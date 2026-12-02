@@ -408,62 +408,64 @@ export function StudyScreen({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {current && !flipped && current.hint && (
+        {(current || stackHasCards) && (
+          <div className="flex items-center gap-1.5">
+            {current && !flipped && current.hint && (
+              <button
+                className={`t-btn ${hintShown ? 'active' : ''}`}
+                style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+                onClick={() => {
+                  playClick(420);
+                  setHintShown((h) => !h);
+                }}
+                title="Toggle hint"
+              >
+                Hint
+              </button>
+            )}
             <button
-              className={`t-btn ${hintShown ? 'active' : ''}`}
+              className="t-btn"
               style={{ height: 30, fontSize: 12, padding: '0 9px' }}
               onClick={() => {
-                playClick(420);
-                setHintShown((h) => !h);
+                playClick(380);
+                setStudyMode((m) => (m === 'fsrs' ? 'free' : 'fsrs'));
               }}
-              title="Toggle hint"
+              title="Switch between FSRS scheduled review and Free Practice"
             >
-              Hint
+              {studyMode === 'fsrs' ? 'FSRS' : 'Free'}
             </button>
-          )}
-          <button
-            className="t-btn"
-            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-            onClick={() => {
-              playClick(380);
-              setStudyMode((m) => (m === 'fsrs' ? 'free' : 'fsrs'));
-            }}
-            title="Switch between FSRS scheduled review and Free Practice"
-          >
-            {studyMode === 'fsrs' ? 'FSRS' : 'Free'}
-          </button>
-          <button
-            className="t-btn"
-            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-            onClick={() => {
-              playClick(380);
-              setRecallMode((m) => (m === 'flip' ? 'type' : 'flip'));
-            }}
-          >
-            {recallMode === 'flip' ? 'Flip' : 'Type'}
-          </button>
-          {current && (
             <button
-              className="t-btn icon-only"
-              style={{ height: 30, width: 30, minWidth: 30 }}
-              onClick={openQuickEdit}
-              title="Edit card"
-              aria-label="Edit card"
+              className="t-btn"
+              style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+              onClick={() => {
+                playClick(380);
+                setRecallMode((m) => (m === 'flip' ? 'type' : 'flip'));
+              }}
             >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-              </svg>
+              {recallMode === 'flip' ? 'Flip' : 'Type'}
             </button>
-          )}
-        </div>
+            {current && (
+              <button
+                className="t-btn icon-only"
+                style={{ height: 30, width: 30, minWidth: 30 }}
+                onClick={openQuickEdit}
+                title="Edit card"
+                aria-label="Edit card"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M12 20h9" />
+                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                </svg>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Main Card Stage */}
       {!current ? (
         <div
-          className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center gap-4 my-auto"
+          className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[320px] sm:min-h-[360px] my-auto sm:my-0"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           {!stackHasCards && queue.length === 0 ? (
