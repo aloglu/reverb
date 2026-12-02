@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, count, and, isNull } from 'drizzle-orm';
@@ -13,7 +14,7 @@ import {
 } from '@simplewebauthn/server';
 import { aiAccessModeSchema, aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
-import { aiKeys, passkeys, users } from '../db/schema.js';
+import { aiKeys, passkeys, sessions, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { encryptSecret } from '../services/crypto.js';
 import { DEFAULT_MODELS } from '../services/ai.js';
@@ -49,7 +50,7 @@ function parseTransports(json: string): AuthenticatorTransportFuture[] {
   }
 }
 
-export function createAuthRoutes(db: ReverbDb, config: ServerConfig) {
+export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: DatabaseSync) {
   const auth = new Hono();
 
   // 1. Auth & instance initialization status
@@ -128,25 +129,41 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig) {
 
     const { credential } = verification.registrationInfo;
     const now = Date.now();
-    await db.insert(users).values({
-      id: challengeRec.userId,
-      displayName: challengeRec.displayName,
-      role: 'admin',
-      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
-      aiAccessMode: 'off',
-      createdAt: now,
-    });
+    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const [{ total: currentTotal }] = await db.select({ total: count() }).from(users);
+      if (currentTotal > 0) {
+        if (sqlite) sqlite.exec('ROLLBACK');
+        return c.json({ error: 'Instance is already initialized.' }, 403);
+      }
 
-    await db.insert(passkeys).values({
-      id: credential.id,
-      userId: challengeRec.userId,
-      publicKey: Buffer.from(credential.publicKey).toString('base64'),
-      counter: credential.counter,
-      transports: JSON.stringify(credential.transports ?? []),
-      deviceLabel: parsed.data.deviceLabel,
-      createdAt: now,
-      lastUsedAt: now,
-    });
+      await db.insert(users).values({
+        id: challengeRec.userId,
+        displayName: challengeRec.displayName,
+        role: 'admin',
+        preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+        aiAccessMode: 'off',
+        createdAt: now,
+      });
+
+      await db.insert(passkeys).values({
+        id: credential.id,
+        userId: challengeRec.userId,
+        publicKey: Buffer.from(credential.publicKey).toString('base64'),
+        counter: credential.counter,
+        transports: JSON.stringify(credential.transports ?? []),
+        deviceLabel: parsed.data.deviceLabel,
+        createdAt: now,
+        lastUsedAt: now,
+      });
+
+      if (sqlite) sqlite.exec('COMMIT');
+    } catch (err) {
+      if (sqlite) {
+        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
+      }
+      throw err;
+    }
 
     const session = await createSession(db, config, challengeRec.userId);
     setSessionCookie(c, config, session.rawToken, session.expiresAt);
@@ -316,29 +333,74 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig) {
     const { credential } = verification.registrationInfo;
     const now = Date.now();
 
-    if (validated.type === 'invite') {
-      await db.insert(users).values({
-        id: challengeRec.userId,
-        displayName: challengeRec.displayName,
-        role: 'member',
-        preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
-        aiAccessMode: 'off',
+    if (sqlite) {
+      sqlite.exec('BEGIN IMMEDIATE');
+      try {
+        const res = sqlite
+          .prepare('UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?')
+          .run(now, validated.id, now);
+        if (Number(res.changes) !== 1) {
+          sqlite.exec('ROLLBACK');
+          return c.json({ error: 'This link has already been used or expired.' }, 409);
+        }
+
+        if (validated.type === 'invite') {
+          await db.insert(users).values({
+            id: challengeRec.userId,
+            displayName: challengeRec.displayName,
+            role: 'member',
+            preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+            aiAccessMode: 'off',
+            createdAt: now,
+          });
+        } else if (validated.type === 'recovery') {
+          await db.delete(sessions).where(eq(sessions.userId, challengeRec.userId));
+        }
+
+        await db.insert(passkeys).values({
+          id: credential.id,
+          userId: challengeRec.userId,
+          publicKey: Buffer.from(credential.publicKey).toString('base64'),
+          counter: credential.counter,
+          transports: JSON.stringify(credential.transports ?? []),
+          deviceLabel: parsed.data.deviceLabel,
+          createdAt: now,
+          lastUsedAt: now,
+        });
+
+        sqlite.exec('COMMIT');
+      } catch (err) {
+        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
+        throw err;
+      }
+    } else {
+      if (validated.type === 'invite') {
+        await db.insert(users).values({
+          id: challengeRec.userId,
+          displayName: challengeRec.displayName,
+          role: 'member',
+          preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+          aiAccessMode: 'off',
+          createdAt: now,
+        });
+      } else if (validated.type === 'recovery') {
+        await db.delete(sessions).where(eq(sessions.userId, challengeRec.userId));
+      }
+
+      await db.insert(passkeys).values({
+        id: credential.id,
+        userId: challengeRec.userId,
+        publicKey: Buffer.from(credential.publicKey).toString('base64'),
+        counter: credential.counter,
+        transports: JSON.stringify(credential.transports ?? []),
+        deviceLabel: parsed.data.deviceLabel,
         createdAt: now,
+        lastUsedAt: now,
       });
+
+      await markAuthTokenUsed(db, validated.id);
     }
 
-    await db.insert(passkeys).values({
-      id: credential.id,
-      userId: challengeRec.userId,
-      publicKey: Buffer.from(credential.publicKey).toString('base64'),
-      counter: credential.counter,
-      transports: JSON.stringify(credential.transports ?? []),
-      deviceLabel: parsed.data.deviceLabel,
-      createdAt: now,
-      lastUsedAt: now,
-    });
-
-    await markAuthTokenUsed(db, validated.id);
     const session = await createSession(db, config, challengeRec.userId);
     setSessionCookie(c, config, session.rawToken, session.expiresAt);
     return c.json({ ok: true });
@@ -447,15 +509,26 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig) {
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const targetId = c.req.param('id');
-    const userKeys = await db.select().from(passkeys).where(eq(passkeys.userId, session.user.id));
-    if (userKeys.length <= 1) {
-      return c.json({ error: 'You cannot remove your last remaining passkey.' }, 400);
-    }
-    if (!userKeys.some((k) => k.id === targetId)) {
-      return c.json({ error: 'Passkey not found.' }, 404);
-    }
+    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const userKeys = await db.select().from(passkeys).where(eq(passkeys.userId, session.user.id));
+      if (userKeys.length <= 1) {
+        if (sqlite) sqlite.exec('ROLLBACK');
+        return c.json({ error: 'You cannot remove your last remaining passkey.' }, 400);
+      }
+      if (!userKeys.some((k) => k.id === targetId)) {
+        if (sqlite) sqlite.exec('ROLLBACK');
+        return c.json({ error: 'Passkey not found.' }, 404);
+      }
 
-    await db.delete(passkeys).where(eq(passkeys.id, targetId));
+      await db.delete(passkeys).where(eq(passkeys.id, targetId));
+      if (sqlite) sqlite.exec('COMMIT');
+    } catch (err) {
+      if (sqlite) {
+        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
+      }
+      throw err;
+    }
     return c.json({ ok: true });
   });
 

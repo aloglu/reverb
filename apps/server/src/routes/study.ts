@@ -27,7 +27,8 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig) {
 
     const stackId = c.req.query('stackId');
     const mode = c.req.query('mode') === 'free' ? 'free' : 'fsrs';
-    const limit = Math.min(100, Math.max(1, Number(c.req.query('limit') || 30)));
+    const rawLimit = Number.parseInt(c.req.query('limit') ?? '', 10);
+    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 30;
     const now = Date.now();
 
     const conditions = [eq(cards.userId, session.user.id), eq(cards.suspended, false)];
@@ -77,7 +78,12 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig) {
     if (found.length === 0) return c.json({ error: 'Card not found.' }, 404);
 
     const card = found[0];
-    const now = clientReviewedAt && clientReviewedAt <= Date.now() ? clientReviewedAt : Date.now();
+    const serverNow = Date.now();
+    const minAllowedTs = Math.max(serverNow - 30 * 24 * 60 * 60 * 1000, card.lastReview ?? card.createdAt);
+    const now =
+      clientReviewedAt && clientReviewedAt <= serverNow && clientReviewedAt >= minAllowedTs
+        ? clientReviewedAt
+        : serverNow;
 
     if (mode === 'fsrs') {
       const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now);

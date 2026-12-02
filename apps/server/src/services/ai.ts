@@ -141,13 +141,22 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
   };
 }
 
-export async function getMonthlyUsage(db: ReverbDb, userId: string, now = Date.now()) {
+export async function getMonthlyUsage(
+  db: ReverbDb,
+  userId: string,
+  opts?: { scope?: 'server' | 'user'; now?: number },
+) {
+  const now = opts?.now ?? Date.now();
   const d = new Date(now);
   const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+  const conditions = [eq(aiUsageLogs.userId, userId), gte(aiUsageLogs.createdAt, monthStart)];
+  if (opts?.scope) {
+    conditions.push(eq(aiUsageLogs.scope, opts.scope));
+  }
   const logs = await db
     .select()
     .from(aiUsageLogs)
-    .where(and(eq(aiUsageLogs.userId, userId), gte(aiUsageLogs.createdAt, monthStart)));
+    .where(and(...conditions));
 
   const usedMicroUsd = logs.reduce((sum, l) => sum + l.costMicroUsd, 0);
   const usedTokens = logs.reduce((sum, l) => sum + l.inputTokens + l.outputTokens, 0);

@@ -9,6 +9,7 @@ export interface CardFsrsFields {
   difficulty: number;
   elapsedDays: number;
   scheduledDays: number;
+  learningSteps: number;
   reps: number;
   lapses: number;
   state: number;
@@ -23,6 +24,7 @@ export function createInitialFsrsFields(now = Date.now()): CardFsrsFields {
     difficulty: empty.difficulty,
     elapsedDays: empty.elapsed_days,
     scheduledDays: empty.scheduled_days,
+    learningSteps: empty.learning_steps,
     reps: empty.reps,
     lapses: empty.lapses,
     state: empty.state,
@@ -37,7 +39,7 @@ export function toFsrsCard(fields: CardFsrsFields): FsrsCard {
     difficulty: fields.difficulty,
     elapsed_days: fields.elapsedDays,
     scheduled_days: fields.scheduledDays,
-    learning_steps: 0,
+    learning_steps: fields.learningSteps ?? 0,
     reps: fields.reps,
     lapses: fields.lapses,
     state: fields.state as State,
@@ -115,6 +117,7 @@ export function scheduleReview(
       difficulty: updated.difficulty,
       elapsedDays: updated.elapsed_days,
       scheduledDays: updated.scheduled_days,
+      learningSteps: updated.learning_steps,
       reps: updated.reps,
       lapses: updated.lapses,
       state: updated.state,

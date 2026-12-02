@@ -10,6 +10,8 @@ import { createApp } from '../index.js';
 import { users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import { createVersionRoutes, isNewerVersion } from './version.js';
+import { createInitialFsrsFields, scheduleReview } from '../services/fsrs.js';
+import { csvTransferAdapter } from '../services/transfer/index.js';
 
 test('preferences support 5 themes, 6 sound packs, and legacy migrations', () => {
   const migrated = userPreferencesSchema.parse({ theme: 'slate', sound: false });
@@ -247,6 +249,61 @@ test('stack slugs are readable, deduplicated per user, and update on rename', as
     assert.equal(patch.status, 200);
     const pBody = (await patch.json()) as { slug: string };
     assert.equal(pBody.slug, 'modern-art');
+  } finally {
+    handle.close();
+  }
+});
+
+test('FSRS cards in Learning graduate to Review after second Good rating', () => {
+  const t0 = Date.UTC(2026, 0, 1, 12, 0, 0);
+  const initial = createInitialFsrsFields(t0);
+  const first = scheduleReview(initial, 3, t0);
+  assert.equal(first.stateAfter, 1); // Learning
+  assert.equal(first.next.learningSteps, 1);
+
+  const second = scheduleReview(first.next, 3, first.next.due);
+  assert.equal(second.stateAfter, 2); // Graduated to Review!
+  assert.ok(second.next.scheduledDays >= 1);
+});
+
+test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origin POST, and CSV strips BOM', async () => {
+  const bomCsv = '\uFEFFfront,back,hint,cardType,tags\nHello,World,,basic,test';
+  const parsed = csvTransferAdapter.parse(bomCsv);
+  assert.equal(parsed.length, 1);
+  assert.equal(parsed[0].front, 'Hello');
+
+  const handle = openDatabase(':memory:');
+  const cfg = loadConfig({
+    REVERB_SECRET: '0123456789abcdef0123456789abcdef',
+    APP_URL: 'http://localhost:3000',
+  });
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_sec',
+      displayName: 'Sec',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const sess = await createSession(handle.db, cfg, 'usr_sec');
+    const app = createApp(cfg, handle);
+
+    const qRes = await app.request('/api/study/queue?limit=abc', {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` },
+    });
+    assert.equal(qRes.status, 200);
+
+    const csrfRes = await app.request('/api/stacks', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        origin: 'https://evil.example.com',
+        cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}`,
+      },
+      body: JSON.stringify({ name: 'Evil' }),
+    });
+    assert.equal(csrfRes.status, 403);
   } finally {
     handle.close();
   }

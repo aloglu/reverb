@@ -110,6 +110,7 @@ export const cards = sqliteTable(
     difficulty: real('difficulty').notNull().default(0),
     elapsedDays: integer('elapsed_days').notNull().default(0),
     scheduledDays: integer('scheduled_days').notNull().default(0),
+    learningSteps: integer('learning_steps').notNull().default(0),
     reps: integer('reps').notNull().default(0),
     lapses: integer('lapses').notNull().default(0),
     state: integer('state').notNull().default(0),
@@ -192,6 +193,7 @@ export const aiUsageLogs = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    scope: text('scope', { enum: ['server', 'user'] }).notNull().default('server'),
     provider: text('provider', { enum: ['openai', 'anthropic', 'google', 'openrouter'] }).notNull(),
     model: text('model').notNull(),
     inputTokens: integer('input_tokens').notNull().default(0),

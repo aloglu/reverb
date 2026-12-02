@@ -218,6 +218,16 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
     if (found.length === 0) return c.json({ error: 'Image not found.' }, 404);
 
     const row = found[0];
+    // Clear any card references to this image so cards do not keep dangling IDs
+    await db
+      .update(cards)
+      .set({ frontImageId: null })
+      .where(and(eq(cards.userId, session.user.id), eq(cards.frontImageId, row.id)));
+    await db
+      .update(cards)
+      .set({ backImageId: null })
+      .where(and(eq(cards.userId, session.user.id), eq(cards.backImageId, row.id)));
+
     const filePath = path.join(getMediaDir(config), `${row.id}.${row.ext}`);
     try {
       fs.unlinkSync(filePath);

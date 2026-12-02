@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, inArray, asc } from 'drizzle-orm';
@@ -14,7 +15,9 @@ const importBodySchema = z.object({
   content: z.string().min(1).max(5_000_000),
 });
 
-export function createTransferRoutes(db: ReverbDb, config: ServerConfig) {
+const MAX_IMPORT_CARDS = 5000;
+
+export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?: DatabaseSync) {
   const app = new Hono();
 
   app.get('/stacks/:stackId/export', async (c) => {
@@ -101,38 +104,50 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig) {
     if (parsedCards.length === 0) {
       return c.json({ error: 'No valid cards found to import.' }, 400);
     }
+    if (parsedCards.length > MAX_IMPORT_CARDS) {
+      return c.json({ error: `Imports are limited to ${MAX_IMPORT_CARDS} cards per file.` }, 400);
+    }
 
     const now = Date.now();
     const fsrsInit = createInitialFsrsFields(now);
     const existingTags = await db.select().from(tags).where(eq(tags.userId, session.user.id));
     const tagNameToId = new Map(existingTags.map((t) => [t.name, t.id]));
 
-    for (const item of parsedCards) {
-      const cardId = `crd_${crypto.randomUUID()}`;
-      await db.insert(cards).values({
-        id: cardId,
-        stackId,
-        userId: session.user.id,
-        cardType: item.cardType,
-        front: item.front,
-        back: item.back,
-        hint: item.hint,
-        suspended: false,
-        ...fsrsInit,
-        createdAt: now,
-        updatedAt: now,
-      });
+    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      for (const item of parsedCards) {
+        const cardId = `crd_${crypto.randomUUID()}`;
+        await db.insert(cards).values({
+          id: cardId,
+          stackId,
+          userId: session.user.id,
+          cardType: item.cardType,
+          front: item.front,
+          back: item.back,
+          hint: item.hint,
+          suspended: false,
+          ...fsrsInit,
+          createdAt: now,
+          updatedAt: now,
+        });
 
-      const uniqueTags = [...new Set(item.tags)];
-      for (const tName of uniqueTags) {
-        let tagId = tagNameToId.get(tName);
-        if (!tagId) {
-          tagId = `tag_${crypto.randomUUID()}`;
-          await db.insert(tags).values({ id: tagId, userId: session.user.id, name: tName });
-          tagNameToId.set(tName, tagId);
+        const uniqueTags = [...new Set(item.tags)];
+        for (const tName of uniqueTags) {
+          let tagId = tagNameToId.get(tName);
+          if (!tagId) {
+            tagId = `tag_${crypto.randomUUID()}`;
+            await db.insert(tags).values({ id: tagId, userId: session.user.id, name: tName });
+            tagNameToId.set(tName, tagId);
+          }
+          await db.insert(cardTags).values({ cardId, tagId });
         }
-        await db.insert(cardTags).values({ cardId, tagId });
       }
+      if (sqlite) sqlite.exec('COMMIT');
+    } catch (err) {
+      if (sqlite) {
+        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
+      }
+      throw err;
     }
 
     return c.json({ imported: parsedCards.length }, 201);

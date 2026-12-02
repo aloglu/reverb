@@ -6,6 +6,7 @@ import { isSecureRequest } from './session.js';
 
 const CHALLENGE_COOKIE_NAME = 'reverb_webauthn_ch';
 const CHALLENGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
+const MAX_CHALLENGES = 10_000;
 
 export interface ChallengeRecord {
   challenge: string;
@@ -33,6 +34,11 @@ export function issueChallenge(
   record: Omit<ChallengeRecord, 'expiresAt'>,
 ): void {
   pruneExpired();
+  while (store.size >= MAX_CHALLENGES) {
+    const oldest = store.keys().next().value;
+    if (oldest === undefined) break;
+    store.delete(oldest);
+  }
   const id = crypto.randomBytes(24).toString('base64url');
   const expiresAt = Date.now() + CHALLENGE_TTL_MS;
   store.set(id, { ...record, expiresAt });

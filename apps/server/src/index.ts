@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
+import { bodyLimit } from 'hono/body-limit';
 import { secureHeaders } from 'hono/secure-headers';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
@@ -35,24 +36,56 @@ export function createApp(
     }),
   );
 
-  app.get('/api/health', (c) => {
-    const row = dbHandle.sqlite.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
-    return c.json({
-      status: 'ok',
-      db: row?.ok === 1 ? 'ok' : 'error',
-      rpId: config.rpId,
-      origin: config.origin,
-    });
+  app.onError((err, c) => {
+    console.error('Unhandled server error:', err);
+    return c.json({ error: 'Internal server error' }, 500);
   });
 
-  app.route('/api/auth', createAuthRoutes(dbHandle.db, config));
+  // CSRF defense-in-depth: reject cross-origin state-changing API requests
+  app.use('/api/*', async (c, next) => {
+    const method = c.req.method.toUpperCase();
+    if (method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS') {
+      const origin = c.req.header('origin');
+      if (origin && origin !== config.origin) {
+        return c.json({ error: 'Cross-origin request rejected.' }, 403);
+      }
+    }
+    return next();
+  });
+
+  // Enforce request body limits before buffering in memory
+  app.use('/api/media/*', bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ error: 'Image must be smaller than 5 MB.' }, 413) }));
+  app.use('/api/transfer/*', bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ error: 'Import file is too large.' }, 413) }));
+  app.use('/api/*', async (c, next) => {
+    if (c.req.path.startsWith('/api/media') || c.req.path.startsWith('/api/transfer')) {
+      return next();
+    }
+    return bodyLimit({ maxSize: 1024 * 1024, onError: (ctx) => ctx.json({ error: 'Request body too large.' }, 413) })(c, next);
+  });
+
+  app.get('/api/health', (c) => {
+    try {
+      const row = dbHandle.sqlite.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
+      if (row?.ok !== 1) return c.json({ status: 'error', db: 'error' }, 503);
+      return c.json({
+        status: 'ok',
+        db: 'ok',
+        rpId: config.rpId,
+        origin: config.origin,
+      });
+    } catch {
+      return c.json({ status: 'error', db: 'error' }, 503);
+    }
+  });
+
+  app.route('/api/auth', createAuthRoutes(dbHandle.db, config, dbHandle.sqlite));
   app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
   app.route('/api/stacks', createStackRoutes(dbHandle.db, config));
   app.route('/api/cards', createCardRoutes(dbHandle.db, config));
   app.route('/api/study', createStudyRoutes(dbHandle.db, config));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
-  app.route('/api/transfer', createTransferRoutes(dbHandle.db, config));
+  app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.sqlite));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
@@ -84,7 +117,16 @@ if (isMain) {
   });
 
   const shutdown = () => {
+    const forceTimer = setTimeout(() => {
+      dbHandle.close();
+      process.exit(0);
+    }, 5000);
+    forceTimer.unref();
+    if ('closeIdleConnections' in server && typeof server.closeIdleConnections === 'function') {
+      server.closeIdleConnections();
+    }
     server.close(() => {
+      clearTimeout(forceTimer);
       dbHandle.close();
       process.exit(0);
     });

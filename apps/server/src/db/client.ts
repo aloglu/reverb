@@ -86,6 +86,7 @@ CREATE TABLE IF NOT EXISTS cards (
   difficulty REAL NOT NULL DEFAULT 0,
   elapsed_days INTEGER NOT NULL DEFAULT 0,
   scheduled_days INTEGER NOT NULL DEFAULT 0,
+  learning_steps INTEGER NOT NULL DEFAULT 0,
   reps INTEGER NOT NULL DEFAULT 0,
   lapses INTEGER NOT NULL DEFAULT 0,
   state INTEGER NOT NULL DEFAULT 0,
@@ -139,6 +140,7 @@ CREATE INDEX IF NOT EXISTS idx_ai_keys_scope_user ON ai_keys(scope, user_id);
 CREATE TABLE IF NOT EXISTS ai_usage_logs (
   id TEXT PRIMARY KEY NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  scope TEXT NOT NULL DEFAULT 'server',
   provider TEXT NOT NULL,
   model TEXT NOT NULL,
   input_tokens INTEGER NOT NULL DEFAULT 0,
@@ -188,6 +190,15 @@ function runSafeMigrations(sqlite: DatabaseSync): void {
   }
   if (!colNames.has('back_image_id')) {
     sqlite.exec('ALTER TABLE cards ADD COLUMN back_image_id TEXT;');
+  }
+  if (!colNames.has('learning_steps')) {
+    sqlite.exec('ALTER TABLE cards ADD COLUMN learning_steps INTEGER NOT NULL DEFAULT 0;');
+  }
+
+  const aiUsageCols = sqlite.prepare('PRAGMA table_info(ai_usage_logs)').all() as { name: string }[];
+  const aiUsageColNames = new Set(aiUsageCols.map((c) => c.name));
+  if (!aiUsageColNames.has('scope')) {
+    sqlite.exec("ALTER TABLE ai_usage_logs ADD COLUMN scope TEXT NOT NULL DEFAULT 'server';");
   }
 
   const stackCols = sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[];

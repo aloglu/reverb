@@ -52,15 +52,17 @@ export function createAiRoutes(
   generator: DraftGeneratorFn = generateFlashcards,
 ) {
   const app = new Hono();
+  const inFlightSharedUsers = new Set<string>();
 
   app.get('/config', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
+    const usageScope = session.user.aiAccessMode === 'shared' ? 'server' : undefined;
     const [serverKeys, userKeys, usage] = await Promise.all([
       db.select().from(aiKeys).where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId))).limit(1),
       db.select().from(aiKeys).where(and(eq(aiKeys.scope, 'user'), eq(aiKeys.userId, session.user.id))).limit(1),
-      getMonthlyUsage(db, session.user.id),
+      getMonthlyUsage(db, session.user.id, { scope: usageScope }),
     ]);
 
     return c.json({
@@ -153,9 +155,13 @@ export function createAiRoutes(
       return c.json({ error: 'Please enter notes or a topic to draft from.' }, 400);
     }
 
-    // Enforce monthly spend and token caps for shared key usage
-    if (session.user.aiAccessMode === 'shared') {
-      const usage = await getMonthlyUsage(db, session.user.id);
+    // Enforce per-user concurrency guard and monthly spend/token caps for shared key usage
+    const isShared = session.user.aiAccessMode === 'shared';
+    if (isShared) {
+      if (inFlightSharedUsers.has(session.user.id)) {
+        return c.json({ error: 'An AI draft is already running. Please wait for it to finish.' }, 429);
+      }
+      const usage = await getMonthlyUsage(db, session.user.id, { scope: 'server' });
       const budgetMicroUsd = session.user.monthlyBudgetCents * 10_000;
       if (
         (budgetMicroUsd > 0 && usage.usedMicroUsd >= budgetMicroUsd) ||
@@ -208,34 +214,40 @@ export function createAiRoutes(
       count: parsed.data.count,
       existingStackNames: userStacks.map((s) => s.name),
     };
+    if (isShared) inFlightSharedUsers.add(session.user.id);
     try {
-      draft = await generator(genParams);
-    } catch (firstErr) {
-      const friendly = formatFriendlyAiError(firstErr);
-      // Automatically retry once on transient 502/format/timeout errors
-      if (friendly.status === 502) {
-        try {
-          draft = await generator(genParams);
-        } catch (secondErr) {
-          const retryErr = formatFriendlyAiError(secondErr);
-          return c.json({ error: retryErr.message }, retryErr.status);
+      try {
+        draft = await generator(genParams);
+      } catch (firstErr) {
+        const friendly = formatFriendlyAiError(firstErr);
+        // Automatically retry once on transient 502/format/timeout errors
+        if (friendly.status === 502) {
+          try {
+            draft = await generator(genParams);
+          } catch (secondErr) {
+            const retryErr = formatFriendlyAiError(secondErr);
+            return c.json({ error: retryErr.message }, retryErr.status);
+          }
+        } else {
+          return c.json({ error: friendly.message }, friendly.status);
         }
-      } else {
-        return c.json({ error: friendly.message }, friendly.status);
       }
-    }
 
-    await db.insert(aiUsageLogs).values({
-      id: `aiu_${crypto.randomUUID()}`,
-      userId: session.user.id,
-      provider: activeKey.provider,
-      model: activeKey.model,
-      inputTokens: draft.inputTokens,
-      outputTokens: draft.outputTokens,
-      costMicroUsd: draft.costMicroUsd,
-      estimated: draft.estimated,
-      createdAt: Date.now(),
-    });
+      await db.insert(aiUsageLogs).values({
+        id: `aiu_${crypto.randomUUID()}`,
+        userId: session.user.id,
+        scope: isShared ? 'server' : 'user',
+        provider: activeKey.provider,
+        model: activeKey.model,
+        inputTokens: draft.inputTokens,
+        outputTokens: draft.outputTokens,
+        costMicroUsd: draft.costMicroUsd,
+        estimated: draft.estimated,
+        createdAt: Date.now(),
+      });
+    } finally {
+      if (isShared) inFlightSharedUsers.delete(session.user.id);
+    }
 
     return c.json({
       suggestedStackName: draft.suggestedStackName ?? null,

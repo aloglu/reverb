@@ -54,20 +54,25 @@ export const jsonTransferAdapter: TransferAdapter = {
       : jsonPayloadSchema.parse(raw);
 
     return parsed.cards.map((c) => ({
-      front: c.front.trim(),
-      back: c.back.trim(),
-      hint: c.hint.trim(),
+      front: c.front.trim().slice(0, 4000),
+      back: c.back.trim().slice(0, 4000),
+      hint: c.hint.trim().slice(0, 500),
       cardType: c.cardType ?? (hasClozeBlanks(c.front) ? 'cloze' : 'basic'),
-      tags: c.tags.map((t) => t.trim().toLowerCase()).filter(Boolean),
+      tags: c.tags
+        .map((t) => t.trim().toLowerCase().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 20),
     }));
   },
 };
 
 function escapeCsvCell(value: string): string {
-  if (/[",\r\n]/.test(value)) {
-    return `"${value.replace(/"/g, '""')}"`;
+  // Neutralize spreadsheet formula injection (Excel/Calc)
+  const safe = /^[=+\-@\t\r]/.test(value) ? `'${value}` : value;
+  if (/[",\r\n]/.test(safe)) {
+    return `"${safe.replace(/"/g, '""')}"`;
   }
-  return value;
+  return safe;
 }
 
 function parseCsvRows(input: string): string[][] {
@@ -136,7 +141,8 @@ export const csvTransferAdapter: TransferAdapter = {
     return [header, ...lines].join('\n');
   },
   parse(content) {
-    const rows = parseCsvRows(content);
+    const cleanContent = content.replace(/^\uFEFF/, '');
+    const rows = parseCsvRows(cleanContent);
     if (rows.length === 0) return [];
 
     const first = rows[0].map((c) => c.trim().toLowerCase());
@@ -145,17 +151,18 @@ export const csvTransferAdapter: TransferAdapter = {
 
     const result: TransferCard[] = [];
     for (const cols of dataRows) {
-      const front = (cols[0] ?? '').trim();
+      const front = (cols[0] ?? '').trim().slice(0, 4000);
       if (!front) continue;
-      const back = (cols[1] ?? '').trim();
-      const hint = (cols[2] ?? '').trim();
+      const back = (cols[1] ?? '').trim().slice(0, 4000);
+      const hint = (cols[2] ?? '').trim().slice(0, 500);
       const rawType = (cols[3] ?? '').trim().toLowerCase();
       const cardType: CardType =
         rawType === 'cloze' || hasClozeBlanks(front) ? 'cloze' : 'basic';
       const tags = (cols[4] ?? '')
         .split(/[;|]/)
-        .map((t) => t.trim().toLowerCase())
-        .filter(Boolean);
+        .map((t) => t.trim().toLowerCase().slice(0, 40))
+        .filter(Boolean)
+        .slice(0, 20);
 
       result.push({ front, back, hint, cardType, tags });
     }
