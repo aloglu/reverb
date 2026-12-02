@@ -1,0 +1,17 @@
+{
+  "name": "reverb",
+  "short_name": "reverb",
+  "description": "Self-hosted flashcard and spaced repetition (SRS) app.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ECE7DC",
+  "theme_color": "#C4512C",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

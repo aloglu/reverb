@@ -1,0 +1,16 @@
+services:
+  reverb:
+    image: ghcr.io/YOUR_GITHUB_USER/reverb:latest
+    container_name: reverb
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    environment:
+      # Your public HTTPS URL (required for WebAuthn Passkeys)
+      APP_URL: https://reverb.example.com
+      # Generate with: openssl rand -hex 32
+      REVERB_SECRET: replace-with-64-char-hex-secret
+      PORT: "3000"
+      DATA_DIR: /data
+    volumes:
+      - ./data:/data
