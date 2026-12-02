@@ -649,7 +649,7 @@ body {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  justify-content: center;
+  justify-content: safe center;
   align-items: center;
   text-align: center;
   gap: 14px;
@@ -790,7 +790,7 @@ body {
 
 .switch.on::after {
   transform: translateX(18px);
-  background: #FFFFFF;
+  background: var(--accent-ink);
 }
 
 /* Hide number input spinner arrows */

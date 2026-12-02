@@ -63,7 +63,7 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBa
           <path d="M17.5 7.5c1.6 1.5 1.6 7.5 0 9" />
           <path d="M20.5 5.2c2.5 2.6 2.5 11 0 13.6" opacity="0.55" />
         </svg>
-        <span>reverb</span>
+        <span className="hidden min-[420px]:inline">reverb</span>
       </button>
 
       <div className="seg-rail" ref={railRef}>

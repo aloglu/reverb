@@ -406,7 +406,7 @@ export function App() {
 
       {toast && (
         <div
-          className="panel-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 h-[34px] px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] whitespace-nowrap"
+          className="panel-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
           style={
             toast.tone === 'success'
               ? {

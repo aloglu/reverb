@@ -30,13 +30,35 @@ interface StatsScreenProps {
 
 export function StatsScreen({ onStudyStack }: StatsScreenProps) {
   const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const fetchStats = () => {
+    setLoadError(null);
     const tz = new Date().getTimezoneOffset();
     apiFetch<StatsResponse>(`/api/stats?tzOffsetMinutes=${encodeURIComponent(String(tz))}`)
       .then(setStats)
-      .catch(() => setStats(null));
+      .catch((err) => {
+        setStats(null);
+        setLoadError(err instanceof Error ? err.message : 'Could not load stats');
+      });
+  };
+
+  useEffect(() => {
+    fetchStats();
   }, []);
+
+  if (loadError) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">
+        <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>
+          {loadError}
+        </div>
+        <button className="t-btn" onClick={fetchStats}>
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (!stats) {
     return (

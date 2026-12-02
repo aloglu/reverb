@@ -31,7 +31,10 @@ export function resolveTagBackground(tabColor: string, dueCount: number): string
  * Computes readable foreground ink (#1D1A16 or #FFFDF9) for custom hex tag colors.
  */
 export function resolveTagInk(tabColor: string, dueCount: number): string {
-  if (dueCount === 0 || !isHexColor(tabColor)) return '#FFFDF9';
+  if (dueCount === 0) return '#FFFDF9';
+  if (!isHexColor(tabColor)) {
+    return tabColor === 'accent' || !PRESET_MAP.has(tabColor) ? 'var(--accent-ink)' : '#FFFDF9';
+  }
   const r = parseInt(tabColor.slice(1, 3), 16);
   const g = parseInt(tabColor.slice(3, 5), 16);
   const b = parseInt(tabColor.slice(5, 7), 16);

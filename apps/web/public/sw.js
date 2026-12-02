@@ -53,6 +53,12 @@ self.addEventListener('fetch', (event) => {
         }
         return res;
       })
-      .catch(() => caches.match(request).then((hit) => hit || caches.match('/'))),
+      .catch(() =>
+        caches.match(request).then((hit) => {
+          if (hit) return hit;
+          if (request.mode === 'navigate') return caches.match('/');
+          return Response.error();
+        }),
+      ),
   );
 });

@@ -45,6 +45,7 @@ export function StudyScreen({
   const [recallMode, setRecallMode] = useState<RecallMode>(defaultRecall);
   const [queue, setQueue] = useState<StudyCardItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [exitingDir, setExitingDir] = useState<number | null>(null);
@@ -55,6 +56,7 @@ export function StudyScreen({
   const [results, setResults] = useState<(RatingValue | null)[]>([]);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0, dragging: false });
   const [editing, setEditing] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
   const [editFront, setEditFront] = useState('');
   const [editBack, setEditBack] = useState('');
   const [editHint, setEditHint] = useState('');
@@ -64,14 +66,34 @@ export function StudyScreen({
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef(false);
+  const reqSeqRef = useRef(0);
+  const advanceTimerRef = useRef<number | null>(null);
+  const flipTimerRef = useRef<number | null>(null);
+
+  const clearTimers = useCallback(() => {
+    if (advanceTimerRef.current) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+    if (flipTimerRef.current) {
+      window.clearTimeout(flipTimerRef.current);
+      flipTimerRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearTimers, [clearTimers]);
 
   const loadQueue = useCallback(async () => {
+    clearTimers();
+    const seq = ++reqSeqRef.current;
     setLoading(true);
+    setLoadError(null);
     try {
       await flushPendingReviews();
       const params = new URLSearchParams({ mode: studyMode });
       if (stackId) params.set('stackId', stackId);
       const data = await apiFetch<{ queue: StudyCardItem[] }>(`/api/study/queue?${params.toString()}`);
+      if (seq !== reqSeqRef.current) return;
       setQueue(data.queue);
       setResults(new Array(data.queue.length).fill(null));
       setIdx(0);
@@ -81,10 +103,13 @@ export function StudyScreen({
       setTypedInput('');
       setDiffResult(null);
       cardShownAtRef.current = Date.now();
+    } catch (err) {
+      if (seq !== reqSeqRef.current) return;
+      setLoadError(err instanceof Error ? err.message : 'Could not load study queue');
     } finally {
-      setLoading(false);
+      if (seq === reqSeqRef.current) setLoading(false);
     }
-  }, [stackId, studyMode]);
+  }, [clearTimers, stackId, studyMode]);
 
   useEffect(() => {
     loadQueue();
@@ -119,7 +144,9 @@ export function StudyScreen({
       setExitingDir(meta?.dir ?? 1);
       setResults((prev) => prev.map((r, i) => (i === idx ? rating : r)));
 
-      window.setTimeout(() => {
+      if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = window.setTimeout(() => {
+        advanceTimerRef.current = null;
         setIdx((i) => i + 1);
         setFlipped(false);
         setExitingDir(null);
@@ -147,8 +174,10 @@ export function StudyScreen({
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (editing || !current) return;
-      const tag = (document.activeElement?.tagName || '').toUpperCase();
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const active = document.activeElement as HTMLElement | null;
+      const tag = (active?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) return;
       if (e.code === 'Space') {
         e.preventDefault();
         flipCard();
@@ -173,7 +202,13 @@ export function StudyScreen({
     const res = diffTypedRecall(typedInput, expected);
     setDiffResult(res);
     playClick(res.exactMatch ? 540 : 220, 0.04);
-    if (!flipped) window.setTimeout(() => flipCard(), 280);
+    if (!flipped && !flipTimerRef.current) {
+      flipTimerRef.current = window.setTimeout(() => {
+        flipTimerRef.current = null;
+        playPaperFlip();
+        setFlipped(true);
+      }, 280);
+    }
   }
 
   function openQuickEdit() {
@@ -189,34 +224,41 @@ export function StudyScreen({
 
   async function saveQuickEdit(e: React.FormEvent) {
     e.preventDefault();
-    if (!current) return;
-    await apiFetch(`/api/cards/${encodeURIComponent(current.id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({
-        front: editFront,
-        back: editBack,
-        hint: editHint,
-        frontImageId: editFrontImageId,
-        backImageId: editBackImageId,
-      }),
-    });
-    setQueue((prev) =>
-      prev.map((c, i) =>
-        i === idx
-          ? {
-              ...c,
-              front: editFront,
-              back: editBack,
-              hint: editHint,
-              frontImageId: editFrontImageId,
-              backImageId: editBackImageId,
-            }
-          : c,
-      ),
-    );
-    setEditing(false);
-    playClick(520);
-    onToast('Card updated');
+    if (!current || savingEdit) return;
+    setSavingEdit(true);
+    try {
+      await apiFetch(`/api/cards/${encodeURIComponent(current.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          front: editFront,
+          back: editBack,
+          hint: editHint,
+          frontImageId: editFrontImageId,
+          backImageId: editBackImageId,
+        }),
+      });
+      setQueue((prev) =>
+        prev.map((c, i) =>
+          i === idx
+            ? {
+                ...c,
+                front: editFront,
+                back: editBack,
+                hint: editHint,
+                frontImageId: editFrontImageId,
+                backImageId: editBackImageId,
+              }
+            : c,
+        ),
+      );
+      setEditing(false);
+      playClick(520);
+      onToast('Card updated');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update card');
+    } finally {
+      setSavingEdit(false);
+    }
   }
 
   function renderFrontContent(card: StudyCardItem) {
@@ -328,6 +370,19 @@ export function StudyScreen({
     exitingDir !== null
       ? `translate3d(${exitingDir * 380}px, -22px, 0) rotate(${exitingDir * 13}deg)`
       : `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`;
+
+  if (loadError) {
+    return (
+      <div className="flex-1 flex flex-col items-center justify-center gap-3 px-4 text-center">
+        <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>
+          {loadError}
+        </div>
+        <button className="t-btn" onClick={loadQueue}>
+          Retry
+        </button>
+      </div>
+    );
+  }
 
   if (loading) {
     return (
@@ -489,6 +544,11 @@ export function StudyScreen({
                   if (Math.abs(dx) > 6 || Math.abs(dy) > 6) didDragRef.current = true;
                   if (didDragRef.current) setDragOffset({ x: dx, y: dy, dragging: true });
                 }}
+                onPointerCancel={() => {
+                  dragStartRef.current = null;
+                  didDragRef.current = false;
+                  setDragOffset({ x: 0, y: 0, dragging: false });
+                }}
                 onPointerUp={() => {
                   if (!dragStartRef.current) return;
                   dragStartRef.current = null;
@@ -631,7 +691,7 @@ export function StudyScreen({
 
       {/* Slide-Up Quick Inline Edit Sheet */}
       {editing && (
-        <ModalPortal>
+        <ModalPortal onClose={() => setEditing(false)}>
           <div
             className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
             style={{ background: 'rgba(0, 0, 0, 0.35)' }}
@@ -719,8 +779,8 @@ export function StudyScreen({
                 <button type="button" className="t-btn" onClick={() => setEditing(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="t-btn primary">
-                  Save Changes
+                <button type="submit" className="t-btn primary" disabled={savingEdit}>
+                  {savingEdit ? 'Saving…' : 'Save Changes'}
                 </button>
               </div>
             </form>
