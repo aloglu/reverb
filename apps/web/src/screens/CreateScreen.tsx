@@ -9,6 +9,7 @@ const NEW_STACK_VALUE = '__new__';
 interface CreateScreenProps {
   stacks: StackSummary[];
   initialStackId?: string | null;
+  initialMode?: 'manual' | 'ai';
   aiEnabled: boolean;
   onBack: () => void;
   onCardAdded: () => Promise<void>;
@@ -27,8 +28,16 @@ interface StagedCard {
   kept: boolean;
 }
 
-export function CreateScreen({ stacks, initialStackId, aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
-  const [mode, setMode] = useState<'manual' | 'ai'>('manual');
+export function CreateScreen({
+  stacks,
+  initialStackId,
+  initialMode = 'manual',
+  aiEnabled,
+  onBack,
+  onCardAdded,
+  onToast,
+}: CreateScreenProps) {
+  const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
   const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || NEW_STACK_VALUE);
   const [newStackName, setNewStackName] = useState('');
   const [front, setFront] = useState('');
@@ -225,8 +234,7 @@ export function CreateScreen({ stacks, initialStackId, aiEnabled, onBack, onCard
     return (
       <div className="flex items-center gap-2 flex-wrap">
         <select
-          className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
-          style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+          className="t-select"
           value={stackId}
           onChange={(e) => setStackId(e.target.value)}
         >
@@ -240,8 +248,7 @@ export function CreateScreen({ stacks, initialStackId, aiEnabled, onBack, onCard
 
         {stackId === NEW_STACK_VALUE && (
           <input
-            className="rounded-xl px-3 py-1.5 text-xs outline-none w-44"
-            style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+            className="t-input w-44"
             value={newStackName}
             onChange={(e) => setNewStackName(e.target.value)}
             placeholder="New stack name…"
@@ -423,8 +430,7 @@ export function CreateScreen({ stacks, initialStackId, aiEnabled, onBack, onCard
 
             <div className="flex items-center justify-between gap-2 flex-wrap">
               <select
-                className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                className="t-select"
                 value={style}
                 onChange={(e) => setStyle(e.target.value as 'mixed' | 'basic' | 'cloze')}
               >

@@ -79,6 +79,7 @@ export function App() {
   const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
   const [studyStackId, setStudyStackId] = useState<string | null>(null);
   const [createStackId, setCreateStackId] = useState<string | null>(null);
+  const [createMode, setCreateMode] = useState<'manual' | 'ai'>('manual');
   const [indexStack, setIndexStack] = useState<StackSummary | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(null);
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
@@ -141,19 +142,28 @@ export function App() {
     if (next === activeScreen) return;
     playClick(320, 0.024);
     if (next === 'study') setStudyStackId(null);
-    if (next === 'create') setCreateStackId(null);
+    if (next === 'create') {
+      setCreateStackId(null);
+      setCreateMode('manual');
+    }
     setActiveScreen(next);
   }
 
-  function openCreateForStack(stackId: string | null) {
+  function openCreateForStack(stackId: string | null, mode: 'manual' | 'ai' = 'manual') {
     setCreateStackId(stackId);
+    setCreateMode(mode);
     setActiveScreen('create');
   }
 
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
     const optimistic = { ...preferences, ...patch };
+    if (patch.soundPack !== undefined) {
+      setSoundPack(patch.soundPack);
+    }
     setPreferences(optimistic);
-    playClick(380, 0.024);
+    if (patch.soundPack === undefined) {
+      playClick(380, 0.024);
+    }
     try {
       const res = await apiFetch<{ preferences: UserPreferences }>('/api/me/preferences', {
         method: 'PATCH',
@@ -194,11 +204,6 @@ export function App() {
           <BoxScreen
             stacks={stacks}
             onStudyStack={(id) => {
-              const target = stacks.find((s) => s.id === id);
-              if (target && target.totalCards === 0) {
-                openCreateForStack(id);
-                return;
-              }
               setStudyStackId(id);
               setActiveScreen('study');
             }}
@@ -218,14 +223,16 @@ export function App() {
         {activeScreen === 'study' && (
           <StudyScreen
             stackId={studyStackId}
+            stackName={studyStackId ? stacks.find((s) => s.id === studyStackId)?.name ?? null : null}
             stackHasCards={
               studyStackId
                 ? (stacks.find((s) => s.id === studyStackId)?.totalCards ?? 0) > 0
                 : totalCards > 0
             }
+            aiEnabled={status.user.aiAccessMode !== 'off'}
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
-            onAddCards={() => openCreateForStack(studyStackId)}
+            onAddCards={(mode = 'manual') => openCreateForStack(studyStackId, mode)}
             onDone={() => {
               loadStacks();
               setActiveScreen('box');
@@ -242,7 +249,7 @@ export function App() {
             stack={indexStack}
             allStacks={stacks}
             onBack={() => setActiveScreen('box')}
-            onAddCards={() => openCreateForStack(indexStack.id)}
+            onAddCards={() => openCreateForStack(indexStack.id, 'manual')}
             onChanged={loadStacks}
             onToast={showToast}
           />
@@ -262,6 +269,7 @@ export function App() {
           <CreateScreen
             stacks={stacks}
             initialStackId={createStackId}
+            initialMode={createMode}
             aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => setActiveScreen('box')}
             onCardAdded={loadStacks}

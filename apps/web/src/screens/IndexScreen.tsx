@@ -116,8 +116,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onChanged, o
           </svg>
         </button>
         <input
-          className="flex-1 h-[34px] rounded-xl px-3 text-sm outline-none"
-          style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+          className="t-input flex-1"
+          style={{ background: 'var(--surface)' }}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={`Search ${stackName}…`}

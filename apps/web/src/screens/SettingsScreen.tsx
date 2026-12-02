@@ -298,8 +298,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Theme</div>
             <select
-              className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-select"
               value={preferences.theme}
               onChange={(e) => onUpdatePreferences({ theme: e.target.value as ThemeId })}
             >
@@ -314,8 +313,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Appearance</div>
             <select
-              className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-select"
               value={preferences.appearance}
               onChange={(e) => onUpdatePreferences({ appearance: e.target.value as Appearance })}
             >
@@ -337,8 +335,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Sound Pack</div>
             <select
-              className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-select"
               value={preferences.soundPack}
               onChange={(e) => {
                 const pack = e.target.value as SoundPack;
@@ -358,8 +355,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <div className="text-sm font-semibold">Default Recall Mode</div>
             <select
-              className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-select"
               value={preferences.defaultRecall}
               onChange={(e) => onUpdatePreferences({ defaultRecall: e.target.value as RecallMode })}
             >
@@ -383,8 +379,7 @@ export function SettingsScreen({
             <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
               <div className="text-sm font-semibold">Key Source</div>
               <select
-                className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                className="t-select"
                 value={aiCfg.aiAccessMode}
                 onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
               >
@@ -398,8 +393,7 @@ export function SettingsScreen({
               <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
-                    className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    className="t-select"
                     value={byokProvider}
                     onChange={(e) => setByokProvider(e.target.value as AiProvider)}
                   >
@@ -409,8 +403,7 @@ export function SettingsScreen({
                     <option value="google">Google Gemini</option>
                   </select>
                   <input
-                    className="rounded-xl px-3 py-1.5 text-xs outline-none"
-                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    className="t-input"
                     type="text"
                     autoComplete="off"
                     spellCheck={false}
@@ -424,8 +417,7 @@ export function SettingsScreen({
                 </div>
                 <div className="flex items-center gap-2">
                   <input
-                    className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none key-mask"
-                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    className="t-input flex-1 key-mask"
                     type="text"
                     autoComplete="off"
                     spellCheck={false}
@@ -531,8 +523,7 @@ export function SettingsScreen({
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
-                  className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  className="t-select"
                   value={srvProvider}
                   onChange={(e) => setSrvProvider(e.target.value as AiProvider)}
                 >
@@ -542,8 +533,7 @@ export function SettingsScreen({
                   <option value="google">Google Gemini</option>
                 </select>
                 <input
-                  className="rounded-xl px-3 py-1.5 text-xs outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  className="t-input"
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
@@ -557,8 +547,7 @@ export function SettingsScreen({
               </div>
               <div className="flex items-center gap-2">
                 <input
-                  className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none key-mask"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  className="t-input flex-1 key-mask"
                   type="text"
                   autoComplete="off"
                   spellCheck={false}
@@ -575,37 +564,19 @@ export function SettingsScreen({
               </div>
             </div>
 
-            {members.length > 0 && (
-              <div
-                className="flex items-center justify-between gap-3 px-4 py-2 border-b text-[11px] font-bold uppercase tracking-wider"
-                style={{ borderColor: 'var(--line)', color: 'var(--ink-3)', background: 'var(--surface-2)' }}
-              >
-                <span>Member</span>
-                <div className="flex items-center gap-5">
-                  <span>Monthly Limit</span>
-                  <span className="w-[44px] text-center">Access</span>
-                </div>
-              </div>
-            )}
-
             {members.map((m) => (
               <div
                 key={m.id}
                 className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
                 style={{ borderColor: 'var(--line)' }}
               >
-                <div className="min-w-[110px]">
-                  <div className="text-sm font-semibold">{m.displayName}</div>
-                  <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                    {m.monthlyBudgetCents === 0 ? 'Unlimited' : `$${(m.monthlyBudgetCents / 100).toFixed(2)} / mo`}
-                  </div>
-                </div>
-                <div className="flex items-center gap-5">
-                  <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
-                    <span>$</span>
+                <div className="text-sm font-semibold">{m.displayName}</div>
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-2)' }}>
+                    <span>Limit $</span>
                     <input
-                      className="no-spinner w-16 rounded-lg px-2 py-1 text-xs font-semibold tabular-nums outline-none text-right"
-                      style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                      className="t-input no-spinner w-16 font-semibold tabular-nums text-right"
+                      style={{ padding: '0 8px' }}
                       type="number"
                       min="0"
                       max="1000"
@@ -618,6 +589,7 @@ export function SettingsScreen({
                       }}
                       title="Monthly limit in USD (0 = unlimited)"
                     />
+                    <span style={{ color: 'var(--ink-3)' }}>/mo</span>
                   </label>
                   <button
                     className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
@@ -650,47 +622,34 @@ export function SettingsScreen({
             </div>
 
             {generatedLink && (
-              <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div
-                  className="rounded-xl p-2.5 flex flex-col gap-2"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+              <div className="flex items-center gap-2 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+                <input
+                  readOnly
+                  className="t-input flex-1 min-w-0 font-mono text-xs"
+                  value={generatedLink.url}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label={generatedLink.kind === 'invite' ? 'Invite link' : 'Passkey reset link'}
+                />
+                <button
+                  type="button"
+                  className="t-btn"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(generatedLink.url).catch(() => {});
+                    playClick(460);
+                    onToast('Link copied');
+                  }}
                 >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>
-                      {generatedLink.kind === 'invite' ? 'Invite link · single use' : 'Passkey reset link · single use'}
-                    </span>
-                    <button
-                      type="button"
-                      className="text-xs font-bold border-0 bg-transparent cursor-pointer px-1"
-                      style={{ color: 'var(--ink-3)' }}
-                      onClick={() => setGeneratedLink(null)}
-                      aria-label="Dismiss link"
-                    >
-                      ×
-                    </button>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      readOnly
-                      className="flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none"
-                      style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                      value={generatedLink.url}
-                      onFocus={(e) => e.currentTarget.select()}
-                    />
-                    <button
-                      type="button"
-                      className="t-btn"
-                      style={{ height: 30, fontSize: 12 }}
-                      onClick={() => {
-                        navigator.clipboard?.writeText(generatedLink.url).catch(() => {});
-                        playClick(460);
-                        onToast('Link copied');
-                      }}
-                    >
-                      Copy
-                    </button>
-                  </div>
-                </div>
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  className="t-btn icon-only"
+                  onClick={() => setGeneratedLink(null)}
+                  aria-label="Dismiss link"
+                  title="Dismiss"
+                >
+                  ×
+                </button>
               </div>
             )}
 
@@ -729,21 +688,17 @@ export function SettingsScreen({
           >
             <div>
               <div className="text-sm font-semibold tabular-nums">reverb v{versionInfo.currentVersion}</div>
-              {versionInfo.latestVersion && (
-                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                  {versionInfo.updateAvailable ? (
-                    <a
-                      href={versionInfo.releaseUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="font-semibold underline"
-                      style={{ color: 'var(--accent)' }}
-                    >
-                      v{versionInfo.latestVersion} available on GitHub →
-                    </a>
-                  ) : (
-                    'Up to date'
-                  )}
+              {versionInfo.updateAvailable && versionInfo.latestVersion && (
+                <div className="text-xs mt-0.5">
+                  <a
+                    href={versionInfo.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold underline"
+                    style={{ color: 'var(--accent)' }}
+                  >
+                    v{versionInfo.latestVersion} available on GitHub →
+                  </a>
                 </div>
               )}
             </div>

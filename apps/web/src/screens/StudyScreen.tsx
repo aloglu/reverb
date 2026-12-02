@@ -17,10 +17,12 @@ import { ImageSlot } from '../components/ImageSlot';
 
 interface StudyScreenProps {
   stackId: string | null;
+  stackName: string | null;
   stackHasCards: boolean;
+  aiEnabled: boolean;
   defaultRecall: RecallMode;
   showIntervals: boolean;
-  onAddCards: () => void;
+  onAddCards: (mode?: 'manual' | 'ai') => void;
   onDone: () => void;
   onReviewed: () => void;
   onToast: (msg: string) => void;
@@ -35,7 +37,9 @@ const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }
 
 export function StudyScreen({
   stackId,
+  stackName,
   stackHasCards,
+  aiEnabled,
   defaultRecall,
   showIntervals,
   onAddCards,
@@ -66,6 +70,27 @@ export function StudyScreen({
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
+
+  async function handleQuickImport(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !stackId) return;
+    const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
+    const content = await file.text();
+    try {
+      const res = await apiFetch<{ imported: number }>(
+        `/api/transfer/stacks/${encodeURIComponent(stackId)}/import`,
+        { method: 'POST', body: JSON.stringify({ format, content }) },
+      );
+      playClick(520);
+      onReviewed();
+      await loadQueue();
+      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Import failed');
+    }
+  }
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -345,7 +370,7 @@ export function StudyScreen({
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
           <div className="flex items-center gap-2 text-sm font-bold truncate">
-            <span className="truncate">{current?.stackName ?? 'Study Desk'}</span>
+            <span className="truncate">{current?.stackName ?? stackName ?? 'Study Desk'}</span>
             {current && (
               <span
                 className="text-[11px] font-semibold px-2 py-0.5 rounded-md"
@@ -444,13 +469,27 @@ export function StudyScreen({
           {!stackHasCards && queue.length === 0 ? (
             <>
               <div className="text-xl font-bold">No cards yet</div>
-              <div className="flex items-center gap-2">
-                <button className="t-btn primary" onClick={onAddCards}>
-                  + Add Cards
+              <input
+                ref={importInputRef}
+                type="file"
+                accept=".json,.csv,application/json,text/csv"
+                className="hidden"
+                onChange={handleQuickImport}
+              />
+              <div className="flex items-center justify-center gap-2 flex-wrap">
+                <button className="t-btn primary" onClick={() => onAddCards('manual')}>
+                  Add Manually
                 </button>
-                <button className="t-btn" onClick={onDone}>
-                  Back to Box
-                </button>
+                {aiEnabled && (
+                  <button className="t-btn" onClick={() => onAddCards('ai')}>
+                    AI Assist
+                  </button>
+                )}
+                {stackId && (
+                  <button className="t-btn" onClick={() => importInputRef.current?.click()}>
+                    Import
+                  </button>
+                )}
               </div>
             </>
           ) : (

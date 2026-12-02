@@ -802,3 +802,29 @@ body {
 .key-mask {
   -webkit-text-security: disc;
 }
+
+/* Unified 34px Controls (matches .t-btn height and radius) */
+.t-input,
+.t-select {
+  height: 34px;
+  border-radius: 10px;
+  padding: 0 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  color: var(--ink);
+  font-family: inherit;
+  font-size: 13px;
+  outline: none;
+  transition: border-color 0.14s ease;
+}
+
+.t-select {
+  font-weight: 600;
+  padding-right: 10px;
+  cursor: pointer;
+}
+
+.t-input:focus,
+.t-select:focus {
+  border-color: var(--line-strong);
+}
