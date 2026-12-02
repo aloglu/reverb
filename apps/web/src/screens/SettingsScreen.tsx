@@ -782,13 +782,17 @@ export function SettingsScreen({
                       </span>
                       <div className="w-px h-4" style={{ background: 'var(--line-strong)' }} />
                       <label
-                        className="flex items-center gap-0.5 text-xs transition-opacity"
+                        className="flex items-center gap-1 text-xs transition-opacity"
                         style={{ color: 'var(--ink-2)', opacity: sharedOn ? 1 : 0.4 }}
                       >
                         <span>$</span>
                         <input
-                          className="no-spinner w-12 bg-transparent border-0 outline-none text-xs font-semibold tabular-nums text-right"
-                          style={{ color: 'var(--ink)' }}
+                          className="no-spinner w-14 h-[24px] px-1.5 rounded-[6px] outline-none text-xs font-semibold tabular-nums text-right"
+                          style={{
+                            color: 'var(--ink)',
+                            background: sharedOn ? 'var(--surface)' : 'transparent',
+                            border: sharedOn ? '1px solid var(--line-strong)' : '1px solid transparent',
+                          }}
                           type="number"
                           min="0"
                           max="1000"

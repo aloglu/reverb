@@ -311,7 +311,7 @@ export function App() {
 
       {toast && (
         <div
-          className="panel-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl text-xs font-semibold shadow-lg flex items-center gap-2 max-w-[90vw]"
+          className="panel-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 h-[34px] px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] whitespace-nowrap"
           style={
             toast.tone === 'success'
               ? {
