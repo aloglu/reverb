@@ -148,6 +148,9 @@ export function App() {
     const apply = () => {
       document.documentElement.dataset.surface = preferences.theme;
       document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
+      const deskColor = getComputedStyle(document.documentElement).getPropertyValue('--desk').trim();
+      const meta = document.querySelector('meta[name="theme-color"]');
+      if (meta && deskColor) meta.setAttribute('content', deskColor);
     };
     apply();
     setSoundPack(preferences.soundPack);

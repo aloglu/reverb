@@ -4,6 +4,7 @@ import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/bro
 import type { AiAccessMode, AiProvider, Appearance, RecallMode, SoundPack, ThemeId, UserPreferences } from '@reverb/shared';
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
 import { playClick, playPaperFlip } from '../lib/sound';
+import { ModalPortal } from '../components/ModalPortal';
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
@@ -75,7 +76,7 @@ export function SettingsScreen({
 
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
-  const [renamingMemberId, setRenamingMemberId] = useState<string | null>(null);
+  const [renamingMember, setRenamingMember] = useState<AdminUserItem | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
@@ -270,15 +271,19 @@ export function SettingsScreen({
     }
   }
 
-  async function handleSaveMemberName(target: AdminUserItem) {
+  async function handleSaveMemberName(e: React.FormEvent) {
+    e.preventDefault();
+    if (!renamingMember || busyAction) return;
+    const target = renamingMember;
     const nextName = renameDraft.trim();
-    if (!nextName || nextName === target.displayName) {
-      setRenamingMemberId(null);
+    if (!nextName) return;
+    if (nextName === target.displayName) {
+      setRenamingMember(null);
       return;
     }
     const prevName = target.displayName;
+    setBusyAction('renameMember');
     setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, displayName: nextName } : m)));
-    setRenamingMemberId(null);
     playClick(460);
 
     try {
@@ -286,11 +291,14 @@ export function SettingsScreen({
         method: 'PATCH',
         body: JSON.stringify({ displayName: nextName }),
       });
+      setRenamingMember(null);
       onToast(`Renamed to ${nextName}`);
       onRefreshAccount().catch(() => {});
     } catch (err) {
       setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, displayName: prevName } : m)));
       onToast(err instanceof Error ? err.message : 'Could not rename member');
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -829,44 +837,25 @@ export function SettingsScreen({
                   className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
                   style={{ borderColor: 'var(--line)' }}
                 >
-                  <div className="flex items-center gap-2 min-w-[120px]">
-                    {renamingMemberId === m.id ? (
-                      <input
-                        className="t-input w-36 font-semibold"
-                        style={{ height: 30, padding: '0 8px' }}
-                        value={renameDraft}
-                        onChange={(e) => setRenameDraft(e.target.value)}
-                        onBlur={() => handleSaveMemberName(m)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                          if (e.key === 'Escape') setRenamingMemberId(null);
-                        }}
-                        maxLength={60}
-                        autoFocus
-                        aria-label={`Rename ${m.displayName}`}
-                      />
-                    ) : (
-                      <>
-                        <span className="text-sm font-semibold">{m.displayName}</span>
-                        <button
-                          type="button"
-                          className="border-0 bg-transparent p-0.5 cursor-pointer inline-flex items-center"
-                          style={{ color: 'var(--ink-3)' }}
-                          onClick={() => {
-                            playClick(340, 0.02);
-                            setRenameDraft(m.displayName);
-                            setRenamingMemberId(m.id);
-                          }}
-                          title={`Rename ${m.displayName}`}
-                          aria-label={`Rename ${m.displayName}`}
-                        >
-                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <path d="M12 20h9" />
-                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                          </svg>
-                        </button>
-                      </>
-                    )}
+                  <div className="flex items-center gap-2 min-w-[100px]">
+                    <span className="text-sm font-semibold">{m.displayName}</span>
+                    <button
+                      type="button"
+                      className="border-0 bg-transparent p-0.5 cursor-pointer inline-flex items-center"
+                      style={{ color: 'var(--ink-3)' }}
+                      onClick={() => {
+                        playClick(340, 0.02);
+                        setRenameDraft(m.displayName);
+                        setRenamingMember(m);
+                      }}
+                      title={`Rename ${m.displayName}`}
+                      aria-label={`Rename ${m.displayName}`}
+                    >
+                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M12 20h9" />
+                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                      </svg>
+                    </button>
                     <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
                       {m.role}
                     </span>
@@ -975,6 +964,48 @@ export function SettingsScreen({
             </button>
           </div>
         </div>
+      )}
+
+      {/* Rename Member Modal (slide-up on mobile, centered on desktop) */}
+      {renamingMember && (
+        <ModalPortal onClose={() => setRenamingMember(null)}>
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setRenamingMember(null)}
+          >
+            <form
+              className="sheet-panel w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-4"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveMemberName}
+            >
+              <div className="w-9 h-1 rounded-full mx-auto -mt-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
+              <div className="text-base font-bold">Rename Member</div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Name
+                </label>
+                <input
+                  className="t-input w-full"
+                  value={renameDraft}
+                  onChange={(e) => setRenameDraft(e.target.value)}
+                  maxLength={60}
+                  autoFocus
+                  required
+                />
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="t-btn" onClick={() => setRenamingMember(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="t-btn primary" disabled={busyAction === 'renameMember'}>
+                  {busyAction === 'renameMember' ? 'Saving…' : 'Save'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
     </section>
   );
