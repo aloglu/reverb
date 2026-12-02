@@ -1,11 +1,13 @@
 import { useState } from 'react';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
+import { ModalPortal } from '../components/ModalPortal';
 
 interface BoxScreenProps {
   stacks: StackSummary[];
   onStudyStack: (stackId: string) => void;
   onOpenIndex: (stack: StackSummary) => void;
+  onOpenHelp: () => void;
   onStacksChanged: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -17,7 +19,7 @@ const TAB_COLORS: Record<string, string> = {
   hard: 'var(--c-hard)',
 };
 
-export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, onToast }: BoxScreenProps) {
+export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onStacksChanged, onToast }: BoxScreenProps) {
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState('accent');
@@ -47,9 +49,14 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
           <p className="text-sm max-w-xs" style={{ color: 'var(--ink-2)' }}>
             Create your first stack to start adding flashcards and daily reviews.
           </p>
-          <button className="t-btn primary" onClick={() => setCreating(true)}>
-            + New Stack
-          </button>
+          <div className="flex items-center gap-2">
+            <button className="t-btn primary" onClick={() => setCreating(true)}>
+              + New Stack
+            </button>
+            <button className="t-btn" onClick={onOpenHelp}>
+              How it works
+            </button>
+          </div>
         </div>
       ) : (
         <div className="box-tray">
@@ -95,8 +102,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
                         onOpenIndex(stack);
                       }}
                     >
-                      <span>Index</span>
-                      <span aria-hidden="true">›</span>
+                      Index
                     </button>
                   </div>
                 </div>
@@ -115,63 +121,65 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
       )}
 
       {creating && (
-        <div
-          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-          onClick={() => setCreating(false)}
-        >
-          <form
-            className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateStack}
+        <ModalPortal>
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setCreating(false)}
           >
-            <div className="text-base font-bold">New Stack</div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Name
-              </label>
-              <input
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Phrasal Verbs, Networking, History…"
-                autoFocus
-                required
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Tag Color
-              </label>
-              <div className="flex items-center gap-2.5">
-                {Object.entries(TAB_COLORS).map(([key, color]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="w-7 h-7 rounded-full cursor-pointer border-0"
-                    style={{
-                      background: color,
-                      outline: newColor === key ? '2px solid var(--ink)' : 'none',
-                      outlineOffset: 2,
-                    }}
-                    onClick={() => setNewColor(key)}
-                    aria-label={`Tag color ${key}`}
-                  />
-                ))}
+            <form
+              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleCreateStack}
+            >
+              <div className="text-base font-bold">New Stack</div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Name
+                </label>
+                <input
+                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  value={newName}
+                  onChange={(e) => setNewName(e.target.value)}
+                  placeholder="Phrasal Verbs, Networking, History…"
+                  autoFocus
+                  required
+                />
               </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="t-btn" onClick={() => setCreating(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="t-btn primary">
-                Create Stack
-              </button>
-            </div>
-          </form>
-        </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Tag Color
+                </label>
+                <div className="flex items-center gap-2.5">
+                  {Object.entries(TAB_COLORS).map(([key, color]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="w-7 h-7 rounded-full cursor-pointer border-0"
+                      style={{
+                        background: color,
+                        outline: newColor === key ? '2px solid var(--ink)' : 'none',
+                        outlineOffset: 2,
+                      }}
+                      onClick={() => setNewColor(key)}
+                      aria-label={`Tag color ${key}`}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="t-btn" onClick={() => setCreating(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="t-btn primary">
+                  Create Stack
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
     </section>
   );

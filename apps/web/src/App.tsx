@@ -17,6 +17,7 @@ import { IndexScreen } from './screens/IndexScreen';
 import { CreateScreen } from './screens/CreateScreen';
 import { SettingsScreen } from './screens/SettingsScreen';
 import { StatsScreen } from './screens/StatsScreen';
+import { HelpScreen } from './screens/HelpScreen';
 
 function parseTokenFromPath(): { type: 'invite' | 'recovery'; token: string } | null {
   const path = window.location.pathname;
@@ -40,6 +41,7 @@ export function App() {
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUserItem[]>([]);
   const [activeScreen, setActiveScreen] = useState<ScreenName>('box');
+  const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
   const [studyStackId, setStudyStackId] = useState<string | null>(null);
   const [indexStack, setIndexStack] = useState<StackSummary | null>(null);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
@@ -155,6 +157,10 @@ export function App() {
               setIndexStack(stk);
               setActiveScreen('index');
             }}
+            onOpenHelp={() => {
+              setHelpReturnTo('box');
+              setActiveScreen('help');
+            }}
             onStacksChanged={loadStacks}
             onToast={showToast}
           />
@@ -214,8 +220,21 @@ export function App() {
             adminUsers={adminUsers}
             onUpdatePreferences={handleUpdatePreferences}
             onRefreshAccount={loadAccount}
+            onOpenHelp={() => {
+              setHelpReturnTo('settings');
+              setActiveScreen('help');
+            }}
             onLogout={handleLogout}
             onToast={showToast}
+          />
+        )}
+
+        {activeScreen === 'help' && (
+          <HelpScreen
+            onBack={() => {
+              playClick(320, 0.024);
+              setActiveScreen(helpReturnTo);
+            }}
           />
         )}
       </main>

@@ -51,7 +51,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
   const mTotal = Math.max(1, stats.maturity.total);
 
   return (
-    <section className="w-full max-w-[720px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[720px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       {/* KPI Strip */}
       <div className="grid grid-cols-3 gap-2.5">
         <div

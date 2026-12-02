@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import { aiAccessModeSchema, aiProviderSchema } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
-import { aiKeys, aiUsageLogs, users } from '../db/schema.js';
+import { aiKeys, aiUsageLogs, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { decryptSecret, encryptSecret } from '../services/crypto.js';
@@ -175,6 +175,11 @@ export function createAiRoutes(
       return c.json({ error: 'Stored API key could not be decrypted. Please re-save it in Settings.' }, 500);
     }
 
+    const userStacks = await db
+      .select({ name: stacks.name })
+      .from(stacks)
+      .where(eq(stacks.userId, session.user.id));
+
     let draft;
     try {
       draft = await generator({
@@ -184,6 +189,7 @@ export function createAiRoutes(
         notes: parsed.data.notes,
         style: parsed.data.style,
         count: parsed.data.count,
+        existingStackNames: userStacks.map((s) => s.name),
       });
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'AI provider request failed.';
@@ -203,6 +209,7 @@ export function createAiRoutes(
     });
 
     return c.json({
+      suggestedStackName: draft.suggestedStackName ?? null,
       cards: draft.cards,
       usage: {
         inputTokens: draft.inputTokens,

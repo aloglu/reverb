@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type CardItem, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
+import { ModalPortal } from '../components/ModalPortal';
 
 const TAB_COLORS: Record<string, string> = {
   accent: 'var(--accent)',
@@ -259,93 +260,97 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
 
       {/* Edit Stack Modal */}
       {editingStack && (
-        <div
-          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-          onClick={() => setEditingStack(false)}
-        >
-          <form
-            className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleSaveStack}
+        <ModalPortal>
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setEditingStack(false)}
           >
-            <div className="text-base font-bold">Edit Stack</div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Name
-              </label>
-              <input
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={stackName}
-                onChange={(e) => setStackName(e.target.value)}
-                required
-              />
-            </div>
-            <div className="flex flex-col gap-1.5">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Tag Color
-              </label>
-              <div className="flex items-center gap-2.5">
-                {Object.entries(TAB_COLORS).map(([key, color]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    className="w-7 h-7 rounded-full cursor-pointer border-0"
-                    style={{
-                      background: color,
-                      outline: stackColor === key ? '2px solid var(--ink)' : 'none',
-                      outlineOffset: 2,
-                    }}
-                    onClick={() => setStackColor(key)}
-                    aria-label={`Tag color ${key}`}
-                  />
-                ))}
+            <form
+              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleSaveStack}
+            >
+              <div className="text-base font-bold">Edit Stack</div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Name
+                </label>
+                <input
+                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  value={stackName}
+                  onChange={(e) => setStackName(e.target.value)}
+                  required
+                />
               </div>
-            </div>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="t-btn primary">
-                Save
-              </button>
-            </div>
-          </form>
-        </div>
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Tag Color
+                </label>
+                <div className="flex items-center gap-2.5">
+                  {Object.entries(TAB_COLORS).map(([key, color]) => (
+                    <button
+                      key={key}
+                      type="button"
+                      className="w-7 h-7 rounded-full cursor-pointer border-0"
+                      style={{
+                        background: color,
+                        outline: stackColor === key ? '2px solid var(--ink)' : 'none',
+                        outlineOffset: 2,
+                      }}
+                      onClick={() => setStackColor(key)}
+                      aria-label={`Tag color ${key}`}
+                    />
+                  ))}
+                </div>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="t-btn primary">
+                  Save
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
 
       {/* Delete Stack Confirmation Modal */}
       {confirmDelete && (
-        <div
-          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-          onClick={() => setConfirmDelete(false)}
-        >
+        <ModalPortal>
           <div
-            className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            onClick={(e) => e.stopPropagation()}
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setConfirmDelete(false)}
           >
-            <div className="text-base font-bold">Delete “{stackName}”?</div>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-              This permanently removes the stack and all {cards.length} card{cards.length === 1 ? '' : 's'} inside it.
-            </p>
-            <div className="flex justify-end gap-2">
-              <button className="t-btn" onClick={() => setConfirmDelete(false)}>
-                Cancel
-              </button>
-              <button
-                className="t-btn primary"
-                style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
-                onClick={handleDeleteStack}
-              >
-                Delete Stack
-              </button>
+            <div
+              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-base font-bold">Delete “{stackName}”?</div>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                This permanently removes the stack and all {cards.length} card{cards.length === 1 ? '' : 's'} inside it.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button className="t-btn" onClick={() => setConfirmDelete(false)}>
+                  Cancel
+                </button>
+                <button
+                  className="t-btn primary"
+                  style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
+                  onClick={handleDeleteStack}
+                >
+                  Delete Stack
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+        </ModalPortal>
       )}
     </section>
   );

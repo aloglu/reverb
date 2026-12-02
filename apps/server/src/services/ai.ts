@@ -32,9 +32,11 @@ export interface DraftGenerationParams {
   notes: string;
   style: 'mixed' | 'basic' | 'cloze';
   count: number;
+  existingStackNames?: string[];
 }
 
 export interface DraftGenerationResult {
+  suggestedStackName?: string;
   cards: {
     cardType: 'basic' | 'cloze';
     front: string;
@@ -97,6 +99,11 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
         ? 'Generate ONLY basic front/back question-and-answer cards.'
         : 'Mix basic front/back cards and cloze cards (using {{word}} double-curly-brace syntax for blanks).';
 
+  const existingHint =
+    params.existingStackNames && params.existingStackNames.length > 0
+      ? `The user currently has these stacks: ${params.existingStackNames.join(', ')}.`
+      : 'The user has no stacks yet.';
+
   const result = await generateObject({
     model,
     schema: generatedCardsBatchSchema,
@@ -104,7 +111,9 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
       'You create concise, high-clarity spaced repetition flashcards.',
       'Each card should test one clear concept. Avoid long paragraphs.',
       styleInstruction,
-      `Generate around ${params.count} cards based strictly on the user notes or topic.`,
+      `If the user specifies a card count in their prompt (up to 25), follow that count; otherwise generate around ${params.count} cards.`,
+      existingHint,
+      'If the user asks to place the cards in a specific deck or stack (or mentions a clear stack name), set suggestedStackName to that name (reusing the exact casing of an existing stack if it matches case-insensitively). Otherwise omit suggestedStackName.',
     ].join(' '),
     prompt: params.notes,
   });
@@ -114,6 +123,7 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
   const costMicroUsd = estimateCostMicroUsd(params.provider, inputTokens, outputTokens);
 
   return {
+    suggestedStackName: result.object.suggestedStackName?.trim() || undefined,
     cards: result.object.cards.map((c) => ({
       cardType: c.cardType,
       front: c.front.trim(),

@@ -36,6 +36,7 @@ test('AI keys are encrypted at rest, drafts land in staging without saving cards
     const mockGenerator: DraftGeneratorFn = async (params) => {
       assert.equal(params.apiKey, 'sk-secret-provider-key-999');
       return {
+        suggestedStackName: 'Economics',
         cards: [
           {
             cardType: 'basic',
@@ -78,7 +79,8 @@ test('AI keys are encrypted at rest, drafts land in staging without saving cards
       body: JSON.stringify({ notes: 'English phrasal verbs', style: 'mixed', count: 3 }),
     });
     assert.equal(draft1.status, 200);
-    const body1 = (await draft1.json()) as { cards: { front: string }[] };
+    const body1 = (await draft1.json()) as { suggestedStackName: string | null; cards: { front: string }[] };
+    assert.equal(body1.suggestedStackName, 'Economics');
     assert.equal(body1.cards.length, 1);
     assert.equal(body1.cards[0].front, 'iron out');
 

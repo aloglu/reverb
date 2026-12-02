@@ -251,17 +251,26 @@ body {
 .folder:nth-child(6) { animation-delay: 0.2s; }
 
 @keyframes folderEnter {
-  from { opacity: 0; transform: translateY(14px); }
-  to { opacity: 1; transform: translateY(0); }
+  from { opacity: 0; transform: translateY(12px); }
+  to { opacity: 1; transform: none; }
 }
 
 .screen-in {
-  animation: screenIn 0.3s var(--spring) both;
+  animation: screenIn 0.28s var(--spring) both;
 }
 
 @keyframes screenIn {
   from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: translateY(0); }
+  to { opacity: 1; transform: none; }
+}
+
+.panel-in {
+  animation: panelIn 0.24s var(--spring) both;
+}
+
+@keyframes panelIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
 }
 
 .index-link {
@@ -361,7 +370,10 @@ body {
 }
 
 /* 3D Lift-and-Flip Study Card + Stacked Under-Cards */
-.card-stage { perspective: 1400px; }
+.card-stage {
+  perspective: 1400px;
+  transform-style: preserve-3d;
+}
 
 .deck-under,
 .deck-under-2 {
@@ -371,11 +383,11 @@ body {
   background: var(--surface);
   border: 1px solid var(--line);
   pointer-events: none;
-  transition: transform 0.34s var(--spring), opacity 0.34s ease;
+  transition: transform 0.32s var(--spring), opacity 0.32s ease;
 }
 
 .deck-under {
-  transform: translateY(10px) scale(0.955);
+  transform: translate3d(0, 10px, -28px) scale(0.955);
   opacity: 0.72;
   z-index: 1;
   padding: 28px 24px;
@@ -386,32 +398,36 @@ body {
 }
 
 .deck-under.promoting {
-  transform: translateY(0) scale(1);
+  transform: translate3d(0, 0, 0) scale(1);
   opacity: 1;
 }
 
 .deck-under-2 {
-  transform: translateY(19px) scale(0.91);
+  transform: translate3d(0, 19px, -56px) scale(0.91);
   opacity: 0.4;
   z-index: 0;
 }
 
-.card-mover {
+.card-deal-wrap {
   position: relative;
   z-index: 2;
   width: 100%;
   height: 100%;
-  cursor: pointer;
-  will-change: transform, opacity;
-}
-
-.card-mover.entering {
-  animation: cardDeal 0.36s var(--spring) both;
+  animation: cardDeal 0.3s var(--spring) both;
 }
 
 @keyframes cardDeal {
-  from { opacity: 0; transform: translateY(16px) scale(0.96); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: translateY(12px) scale(0.975); }
+  to { opacity: 1; transform: none; }
+}
+
+.card-mover {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  transform-style: preserve-3d;
+  will-change: transform, opacity;
 }
 
 .card-flipper {
@@ -419,20 +435,10 @@ body {
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
-  transition: transform 0.56s var(--spring-flip);
+  transition: transform 0.52s var(--spring);
 }
 
 .card-flipper.flipped { transform: rotateY(180deg); }
-
-.card-flipper.flip-animating {
-  animation: cardLift 0.56s var(--spring-flip);
-}
-
-@keyframes cardLift {
-  0% { scale: 1; }
-  45% { scale: 1.035; }
-  100% { scale: 1; }
-}
 
 .card-face {
   position: absolute;
@@ -450,14 +456,12 @@ body {
   align-items: center;
   text-align: center;
   gap: 14px;
-  transition: box-shadow 0.28s ease;
+  transform: rotateY(0deg) translateZ(1px);
 }
 
-.card-flipper.flip-animating .card-face {
-  box-shadow: var(--card-shadow-air);
+.card-back {
+  transform: rotateY(180deg) translateZ(1px);
 }
-
-.card-back { transform: rotateY(180deg); }
 
 .swipe-stamp {
   position: absolute;

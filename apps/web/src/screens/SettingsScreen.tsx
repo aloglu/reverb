@@ -30,6 +30,7 @@ interface SettingsScreenProps {
   adminUsers: AdminUserItem[];
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   onRefreshAccount: () => Promise<void>;
+  onOpenHelp: () => void;
   onLogout: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -41,6 +42,7 @@ export function SettingsScreen({
   adminUsers,
   onUpdatePreferences,
   onRefreshAccount,
+  onOpenHelp,
   onLogout,
   onToast,
 }: SettingsScreenProps) {
@@ -178,7 +180,14 @@ export function SettingsScreen({
   }
 
   return (
-    <section className="w-full max-w-[640px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
+    <section className="screen-in w-full max-w-[640px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-lg font-bold tracking-tight">Settings</h1>
+        <button className="t-btn" onClick={onOpenHelp}>
+          Guide &amp; FAQ
+        </button>
+      </div>
+
       {/* Preferences */}
       <div>
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>

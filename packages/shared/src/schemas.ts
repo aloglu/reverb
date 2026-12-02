@@ -63,5 +63,6 @@ export const generatedCardSchema = z.object({
 });
 
 export const generatedCardsBatchSchema = z.object({
+  suggestedStackName: z.string().trim().min(1).max(80).optional(),
   cards: z.array(generatedCardSchema).min(1).max(25),
 });

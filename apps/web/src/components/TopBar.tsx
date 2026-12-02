@@ -1,6 +1,6 @@
 import { useEffect, useRef } from 'react';
 
-export type ScreenName = 'box' | 'study' | 'index' | 'stats' | 'create' | 'settings';
+export type ScreenName = 'box' | 'study' | 'index' | 'stats' | 'create' | 'settings' | 'help';
 
 interface TopBarProps {
   activeScreen: ScreenName;

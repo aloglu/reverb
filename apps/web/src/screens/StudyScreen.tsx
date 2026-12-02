@@ -12,6 +12,7 @@ import {
 import { apiFetch, type StudyCardItem } from '../lib/api';
 import { enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
+import { ModalPortal } from '../components/ModalPortal';
 
 interface StudyScreenProps {
   stackId: string | null;
@@ -43,7 +44,6 @@ export function StudyScreen({
   const [loading, setLoading] = useState(true);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
-  const [flipAnimating, setFlipAnimating] = useState(false);
   const [exitingDir, setExitingDir] = useState<number | null>(null);
   const [pressedKey, setPressedKey] = useState<RatingValue | null>(null);
   const [hintShown, setHintShown] = useState(false);
@@ -60,7 +60,6 @@ export function StudyScreen({
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef(false);
-  const flipTimerRef = useRef<number | null>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -95,10 +94,6 @@ export function StudyScreen({
   const flipCard = useCallback(() => {
     if (!current || exitingDir !== null) return;
     playPaperFlip();
-    setFlipAnimating(false);
-    requestAnimationFrame(() => setFlipAnimating(true));
-    if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
-    flipTimerRef.current = window.setTimeout(() => setFlipAnimating(false), 580);
     setFlipped((f) => !f);
   }, [current, exitingDir]);
 
@@ -124,7 +119,6 @@ export function StudyScreen({
       window.setTimeout(() => {
         setIdx((i) => i + 1);
         setFlipped(false);
-        setFlipAnimating(false);
         setExitingDir(null);
         setHintShown(false);
         setRevealedBlanks({});
@@ -370,64 +364,64 @@ export function StudyScreen({
               </div>
             )}
 
-            <div
-              key={current.id}
-              className="card-mover entering"
-              style={{
-                transform: moverTransform,
-                opacity: exitingDir !== null ? 0 : 1,
-                transition: dragOffset.dragging
-                  ? 'none'
-                  : 'transform 0.26s var(--spring), opacity 0.24s ease',
-              }}
-              onPointerDown={(e) => {
-                if (exitingDir !== null) return;
-                if ((e.target as HTMLElement).closest('button, input')) return;
-                dragStartRef.current = { x: e.clientX, y: e.clientY };
-                didDragRef.current = false;
-                setDragOffset({ x: 0, y: 0, dragging: true });
-                e.currentTarget.setPointerCapture(e.pointerId);
-              }}
-              onPointerMove={(e) => {
-                if (!dragStartRef.current) return;
-                const dx = e.clientX - dragStartRef.current.x;
-                const dy = e.clientY - dragStartRef.current.y;
-                if (Math.abs(dx) > 6 || Math.abs(dy) > 6) didDragRef.current = true;
-                if (didDragRef.current) setDragOffset({ x: dx, y: dy, dragging: true });
-              }}
-              onPointerUp={() => {
-                if (!dragStartRef.current) return;
-                dragStartRef.current = null;
-                if (!didDragRef.current) {
-                  setDragOffset({ x: 0, y: 0, dragging: false });
-                  flipCard();
-                  return;
-                }
-                if (flipped && Math.abs(dragOffset.x) > 95) {
-                  if (dragOffset.x > 130) commitRating(4);
-                  else if (dragOffset.x > 0) commitRating(3);
-                  else commitRating(1);
-                } else {
-                  setDragOffset({ x: 0, y: 0, dragging: false });
-                }
-              }}
-            >
-              {showStamp && (
-                <div
-                  className="swipe-stamp"
-                  style={{
-                    opacity: stampOpacity,
-                    color: stampColor,
-                    left: dragOffset.x > 0 ? 20 : 'auto',
-                    right: dragOffset.x > 0 ? 'auto' : 20,
-                    transform: dragOffset.x > 0 ? 'rotate(-5deg)' : 'rotate(5deg)',
-                  }}
-                >
-                  {stampText}
-                </div>
-              )}
+            <div key={current.id} className="card-deal-wrap">
+              <div
+                className="card-mover"
+                style={{
+                  transform: moverTransform,
+                  opacity: exitingDir !== null ? 0 : 1,
+                  transition: dragOffset.dragging
+                    ? 'none'
+                    : 'transform 0.26s var(--spring), opacity 0.24s ease',
+                }}
+                onPointerDown={(e) => {
+                  if (exitingDir !== null) return;
+                  if ((e.target as HTMLElement).closest('button, input')) return;
+                  dragStartRef.current = { x: e.clientX, y: e.clientY };
+                  didDragRef.current = false;
+                  setDragOffset({ x: 0, y: 0, dragging: true });
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                }}
+                onPointerMove={(e) => {
+                  if (!dragStartRef.current) return;
+                  const dx = e.clientX - dragStartRef.current.x;
+                  const dy = e.clientY - dragStartRef.current.y;
+                  if (Math.abs(dx) > 6 || Math.abs(dy) > 6) didDragRef.current = true;
+                  if (didDragRef.current) setDragOffset({ x: dx, y: dy, dragging: true });
+                }}
+                onPointerUp={() => {
+                  if (!dragStartRef.current) return;
+                  dragStartRef.current = null;
+                  if (!didDragRef.current) {
+                    setDragOffset({ x: 0, y: 0, dragging: false });
+                    flipCard();
+                    return;
+                  }
+                  if (flipped && Math.abs(dragOffset.x) > 95) {
+                    if (dragOffset.x > 130) commitRating(4);
+                    else if (dragOffset.x > 0) commitRating(3);
+                    else commitRating(1);
+                  } else {
+                    setDragOffset({ x: 0, y: 0, dragging: false });
+                  }
+                }}
+              >
+                {showStamp && (
+                  <div
+                    className="swipe-stamp"
+                    style={{
+                      opacity: stampOpacity,
+                      color: stampColor,
+                      left: dragOffset.x > 0 ? 20 : 'auto',
+                      right: dragOffset.x > 0 ? 'auto' : 20,
+                      transform: dragOffset.x > 0 ? 'rotate(-5deg)' : 'rotate(5deg)',
+                    }}
+                  >
+                    {stampText}
+                  </div>
+                )}
 
-              <div className={`card-flipper ${flipped ? 'flipped' : ''} ${flipAnimating ? 'flip-animating' : ''}`}>
+                <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
                 <div className="card-face">
                   {renderFrontContent(current)}
                   {recallMode === 'type' && !flipped && (
@@ -495,6 +489,7 @@ export function StudyScreen({
                   )}
                 </div>
               </div>
+              </div>
             </div>
           </div>
 
@@ -554,69 +549,71 @@ export function StudyScreen({
 
       {/* Slide-Up Quick Inline Edit Sheet */}
       {editing && (
-        <div
-          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-          onClick={() => setEditing(false)}
-        >
-          <form
-            className="sheet-panel w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-3.5"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={saveQuickEdit}
+        <ModalPortal>
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setEditing(false)}
           >
-            <div className="w-9 h-1 rounded-full mx-auto mb-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
-            <div className="flex items-center justify-between">
-              <div className="text-base font-bold">Edit Card</div>
-              <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>
-                Close
-              </button>
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Front
-              </label>
-              <input
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={editFront}
-                onChange={(e) => setEditFront(e.target.value)}
-                required
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Back
-              </label>
-              <textarea
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                rows={3}
-                value={editBack}
-                onChange={(e) => setEditBack(e.target.value)}
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Hint
-              </label>
-              <input
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={editHint}
-                onChange={(e) => setEditHint(e.target.value)}
-              />
-            </div>
-            <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="t-btn" onClick={() => setEditing(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="t-btn primary">
-                Save Changes
-              </button>
-            </div>
-          </form>
-        </div>
+            <form
+              className="sheet-panel w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-3.5"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={saveQuickEdit}
+            >
+              <div className="w-9 h-1 rounded-full mx-auto mb-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
+              <div className="flex items-center justify-between">
+                <div className="text-base font-bold">Edit Card</div>
+                <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>
+                  Close
+                </button>
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Front
+                </label>
+                <input
+                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  value={editFront}
+                  onChange={(e) => setEditFront(e.target.value)}
+                  required
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Back
+                </label>
+                <textarea
+                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  rows={3}
+                  value={editBack}
+                  onChange={(e) => setEditBack(e.target.value)}
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Hint
+                </label>
+                <input
+                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  value={editHint}
+                  onChange={(e) => setEditHint(e.target.value)}
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" className="t-btn" onClick={() => setEditing(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="t-btn primary">
+                  Save Changes
+                </button>
+              </div>
+            </form>
+          </div>
+        </ModalPortal>
       )}
     </section>
   );

@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { hasClozeBlanks, type CardType } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
@@ -41,6 +41,23 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
   const [committing, setCommitting] = useState(false);
 
   const frontRef = useRef<HTMLInputElement>(null);
+  const modeRailRef = useRef<HTMLDivElement>(null);
+  const modeThumbRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const position = () => {
+      const rail = modeRailRef.current;
+      const thumb = modeThumbRef.current;
+      if (!rail || !thumb) return;
+      const active = rail.querySelector<HTMLButtonElement>('.seg-tab.active');
+      if (!active) return;
+      thumb.style.width = `${active.offsetWidth}px`;
+      thumb.style.transform = `translateX(${active.offsetLeft - 3}px)`;
+    };
+    position();
+    window.addEventListener('resize', position);
+    return () => window.removeEventListener('resize', position);
+  }, [mode, aiEnabled]);
 
   function wrapSelectionAsCloze() {
     const el = frontRef.current;
@@ -120,7 +137,10 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
     }
     setDrafting(true);
     try {
-      const res = await apiFetch<{ cards: Omit<StagedCard, 'id' | 'kept'>[] }>('/api/ai/draft', {
+      const res = await apiFetch<{
+        suggestedStackName: string | null;
+        cards: Omit<StagedCard, 'id' | 'kept'>[];
+      }>('/api/ai/draft', {
         method: 'POST',
         body: JSON.stringify({ notes: notes.trim(), style, count: 5 }),
       });
@@ -132,6 +152,20 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           kept: true,
         })),
       );
+
+      // Smart case-insensitive stack matching or auto-creation prefill
+      if (res.suggestedStackName) {
+        const needle = res.suggestedStackName.trim().toLowerCase();
+        const match = stacks.find((s) => s.name.trim().toLowerCase() === needle);
+        if (match) {
+          setStackId(match.id);
+          setNewStackName('');
+        } else {
+          setStackId(NEW_STACK_VALUE);
+          setNewStackName(res.suggestedStackName.trim());
+        }
+      }
+
       onToast(`Drafted ${res.cards.length} cards to staging queue`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Drafting failed');
@@ -210,28 +244,28 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
   return (
     <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2.5">
-          <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-          <h1 className="text-lg font-bold tracking-tight">Create Cards</h1>
-        </div>
+        <h1 className="text-lg font-bold tracking-tight">Create Cards</h1>
 
         {aiEnabled && (
-          <div className="seg-rail">
+          <div className="seg-rail" ref={modeRailRef}>
+            <div className="seg-thumb" ref={modeThumbRef} />
             <button
               className={`seg-tab ${mode === 'manual' ? 'active' : ''}`}
-              style={mode === 'manual' ? { background: 'var(--surface)' } : undefined}
-              onClick={() => setMode('manual')}
+              onClick={() => {
+                if (mode === 'manual') return;
+                playClick(340, 0.022);
+                setMode('manual');
+              }}
             >
               Manual
             </button>
             <button
               className={`seg-tab ${mode === 'ai' ? 'active' : ''}`}
-              style={mode === 'ai' ? { background: 'var(--surface)' } : undefined}
-              onClick={() => setMode('ai')}
+              onClick={() => {
+                if (mode === 'ai') return;
+                playClick(340, 0.022);
+                setMode('ai');
+              }}
             >
               AI Assist
             </button>
@@ -241,7 +275,8 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
 
       {mode === 'manual' || !aiEnabled ? (
         <div
-          className="rounded-2xl p-5 flex flex-col gap-4"
+          key="manual"
+          className="panel-in rounded-2xl p-5 flex flex-col gap-4"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="flex flex-col gap-1">
@@ -323,7 +358,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           </div>
         </div>
       ) : (
-        <div className="flex flex-col gap-4">
+        <div key="ai" className="panel-in flex flex-col gap-4">
           {/* Source Notes Panel */}
           <div
             className="rounded-2xl p-5 flex flex-col gap-4"
