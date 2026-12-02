@@ -9,6 +9,24 @@
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="manifest" href="/manifest.webmanifest" />
     <title>reverb</title>
+    <script>
+      try {
+        var raw = localStorage.getItem('reverb.theme');
+        if (raw) {
+          var t = JSON.parse(raw);
+          if (t && t.theme) document.documentElement.dataset.surface = t.theme;
+          if (t && t.appearance) {
+            var resolved =
+              t.appearance === 'system'
+                ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+                  ? 'dark'
+                  : 'light'
+                : t.appearance;
+            document.documentElement.dataset.theme = resolved;
+          }
+        }
+      } catch (e) {}
+    </script>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link

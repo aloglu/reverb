@@ -69,9 +69,26 @@ function inferToastTone(msg: string): 'info' | 'success' | 'error' {
   return 'info';
 }
 
+function loadCachedPreferences(): UserPreferences {
+  try {
+    const raw = localStorage.getItem('reverb.theme');
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<Pick<UserPreferences, 'theme' | 'appearance'>>;
+      return {
+        ...DEFAULT_USER_PREFERENCES,
+        ...(parsed.theme ? { theme: parsed.theme } : {}),
+        ...(parsed.appearance ? { appearance: parsed.appearance } : {}),
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_USER_PREFERENCES;
+}
+
 export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
-  const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
+  const [preferences, setPreferences] = useState<UserPreferences>(loadCachedPreferences);
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [stacksLoaded, setStacksLoaded] = useState(false);
   const [totalDue, setTotalDue] = useState(0);
@@ -121,6 +138,14 @@ export function App() {
     document.documentElement.dataset.surface = preferences.theme;
     document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
     setSoundPack(preferences.soundPack);
+    try {
+      localStorage.setItem(
+        'reverb.theme',
+        JSON.stringify({ theme: preferences.theme, appearance: preferences.appearance }),
+      );
+    } catch {
+      // Ignore storage errors in private browsing
+    }
   }, [preferences]);
 
   const loadStacks = useCallback(async () => {
