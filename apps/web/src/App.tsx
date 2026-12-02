@@ -212,6 +212,19 @@ export function App() {
     await loadAccount();
   }
 
+  const matchedStack = route.stackSlug
+    ? stacks.find((s) => s.slug === route.stackSlug || s.id === route.stackSlug) ?? null
+    : null;
+
+  useEffect(() => {
+    if (!stacksLoaded || !status?.user) return;
+    if (activeScreen === 'index' && !matchedStack) {
+      navigateTo('box', null, true);
+    } else if (activeScreen === 'study' && totalCards === 0) {
+      navigateTo('box', null, true);
+    }
+  }, [activeScreen, matchedStack, navigateTo, stacksLoaded, status?.user, totalCards]);
+
   if (!status) {
     return (
       <div className="min-h-dvh flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
@@ -223,19 +236,6 @@ export function App() {
   if (!status.user || tokenPath) {
     return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={loadAccount} />;
   }
-
-  const matchedStack = route.stackSlug
-    ? stacks.find((s) => s.slug === route.stackSlug || s.id === route.stackSlug) ?? null
-    : null;
-
-  useEffect(() => {
-    if (!stacksLoaded) return;
-    if (activeScreen === 'index' && !matchedStack) {
-      navigateTo('box', null, true);
-    } else if (activeScreen === 'study' && totalCards === 0) {
-      navigateTo('box', null, true);
-    }
-  }, [activeScreen, matchedStack, navigateTo, stacksLoaded, totalCards]);
 
   return (
     <div className="min-h-dvh flex flex-col">
