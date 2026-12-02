@@ -379,12 +379,11 @@ body {
 
 .cloze-slot {
   display: inline-block;
-  min-width: 58px;
-  padding: 1px 9px 2px;
-  margin: 0 3px;
-  border-radius: 7px;
-  border-bottom: 2px solid var(--line-strong);
-  background: var(--well);
+  min-width: 72px;
+  margin: 0 4px;
+  border-bottom: 2px dashed var(--ink-3);
+  background: transparent;
+  line-height: 1.1;
   vertical-align: baseline;
 }
 
