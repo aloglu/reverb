@@ -66,6 +66,7 @@ export function CreateScreen({
   const frontRef = useRef<HTMLInputElement>(null);
   const modeRailRef = useRef<HTMLDivElement>(null);
   const modeThumbRef = useRef<HTMLDivElement>(null);
+  const hasModePositionedRef = useRef(false);
 
   useEffect(() => {
     const position = () => {
@@ -74,8 +75,16 @@ export function CreateScreen({
       if (!rail || !thumb) return;
       const active = rail.querySelector<HTMLButtonElement>('.seg-tab.active');
       if (!active) return;
+      if (!hasModePositionedRef.current) {
+        thumb.style.transition = 'none';
+      }
       thumb.style.width = `${active.offsetWidth}px`;
       thumb.style.transform = `translateX(${active.offsetLeft - 3}px)`;
+      if (!hasModePositionedRef.current) {
+        void thumb.offsetWidth;
+        thumb.style.transition = '';
+        hasModePositionedRef.current = true;
+      }
     };
     position();
     window.addEventListener('resize', position);

@@ -51,7 +51,18 @@ export function SettingsScreen({
   onToast,
 }: SettingsScreenProps) {
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
-  const [aiCfg, setAiCfg] = useState<AiConfigState | null>(null);
+  const [aiCfg, setAiCfg] = useState<AiConfigState>(() => ({
+    aiAccessMode: user.aiAccessMode,
+    serverKeyConfigured: false,
+    serverProvider: null,
+    serverModel: null,
+    byokConfigured: false,
+    byokProvider: 'openrouter',
+    byokModel: '',
+    budgetCents: user.monthlyBudgetCents,
+    tokenCap: user.monthlyTokenCap,
+    usage: { usedMicroUsd: 0, usedCents: 0, usedTokens: 0, requestCount: 0 },
+  }));
   const [byokProvider, setByokProvider] = useState<AiProvider>('openrouter');
   const [byokModel, setByokModel] = useState('');
   const [byokKey, setByokKey] = useState('');
@@ -69,7 +80,7 @@ export function SettingsScreen({
     latestVersion?: string;
     updateAvailable?: boolean;
     releaseUrl?: string;
-  } | null>(null);
+  }>({ currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
 
   useEffect(() => {
@@ -842,7 +853,7 @@ export function SettingsScreen({
                   className="hover:underline"
                   style={{ color: 'var(--ink)' }}
                 >
-                  reverb v{versionInfo.currentVersion}
+                  reverb{versionInfo.currentVersion ? ` v${versionInfo.currentVersion}` : ''}
                 </a>
               </div>
               <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>

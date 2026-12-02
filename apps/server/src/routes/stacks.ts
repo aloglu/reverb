@@ -7,6 +7,7 @@ import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js
 import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
+import { cleanupOrphanedMedia } from './media.js';
 
 const updateStackSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
@@ -124,7 +125,13 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const stackId = c.req.param('id');
+    const stackCards = await db
+      .select({ frontImageId: cards.frontImageId, backImageId: cards.backImageId })
+      .from(cards)
+      .where(and(eq(cards.stackId, stackId), eq(cards.userId, session.user.id)));
+    const candidateMedia = stackCards.flatMap((r) => [r.frontImageId, r.backImageId]);
     await db.delete(stacks).where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)));
+    await cleanupOrphanedMedia(db, config, session.user.id, candidateMedia);
     return c.json({ ok: true });
   });
 

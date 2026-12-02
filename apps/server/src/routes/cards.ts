@@ -8,6 +8,7 @@ import { cards, cardTags, media, stacks, tags } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields, formatDueShort } from '../services/fsrs.js';
+import { cleanupOrphanedMedia, collectCardMediaIds } from './media.js';
 
 const updateCardSchema = z.object({
   stackId: z.string().min(1).optional(),
@@ -242,7 +243,9 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
 
     const now = Date.now();
     if (action === 'delete') {
+      const candidateMedia = await collectCardMediaIds(db, session.user.id, ownedIds);
       await db.delete(cards).where(inArray(cards.id, ownedIds));
+      await cleanupOrphanedMedia(db, config, session.user.id, candidateMedia);
     } else if (action === 'suspend') {
       await db.update(cards).set({ suspended: true, updatedAt: now }).where(inArray(cards.id, ownedIds));
     } else if (action === 'unsuspend') {
@@ -289,7 +292,9 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const cardId = c.req.param('id');
+    const candidateMedia = await collectCardMediaIds(db, session.user.id, [cardId]);
     await db.delete(cards).where(and(eq(cards.id, cardId), eq(cards.userId, session.user.id)));
+    await cleanupOrphanedMedia(db, config, session.user.id, candidateMedia);
     return c.json({ ok: true });
   });
 

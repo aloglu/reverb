@@ -2,23 +2,131 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { and, eq } from 'drizzle-orm';
+import { and, eq, inArray, or } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
-import { media } from '../db/schema.js';
+import { cards, media } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB
 
-const MIME_TO_EXT: Record<string, string> = {
-  'image/png': 'png',
-  'image/jpeg': 'jpg',
-  'image/webp': 'webp',
-  'image/gif': 'gif',
-};
-
 function getMediaDir(config: ServerConfig): string {
   return path.join(config.dataDir, 'media');
+}
+
+/**
+ * Detect actual image format from file magic bytes (never trust client MIME headers).
+ */
+export function detectImageFormat(buf: Buffer): { mimeType: string; ext: string } | null {
+  if (buf.byteLength < 12) return null;
+
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return { mimeType: 'image/png', ext: 'png' };
+  }
+
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return { mimeType: 'image/jpeg', ext: 'jpg' };
+  }
+
+  // GIF87a or GIF89a
+  if (
+    buf[0] === 0x47 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x38 &&
+    (buf[4] === 0x37 || buf[4] === 0x39) &&
+    buf[5] === 0x61
+  ) {
+    return { mimeType: 'image/gif', ext: 'gif' };
+  }
+
+  // WebP: RIFF....WEBP
+  if (
+    buf[0] === 0x52 &&
+    buf[1] === 0x49 &&
+    buf[2] === 0x46 &&
+    buf[3] === 0x46 &&
+    buf[8] === 0x57 &&
+    buf[9] === 0x45 &&
+    buf[10] === 0x42 &&
+    buf[11] === 0x50
+  ) {
+    return { mimeType: 'image/webp', ext: 'webp' };
+  }
+
+  return null;
+}
+
+/**
+ * Delete media rows and files on disk that are no longer referenced by any card.
+ */
+export async function cleanupOrphanedMedia(
+  db: ReverbDb,
+  config: ServerConfig,
+  userId: string,
+  candidateIds: (string | null | undefined)[],
+): Promise<void> {
+  const uniqueIds = [...new Set(candidateIds.filter((id): id is string => Boolean(id)))];
+  if (uniqueIds.length === 0) return;
+
+  for (const mediaId of uniqueIds) {
+    const stillUsed = await db
+      .select({ id: cards.id })
+      .from(cards)
+      .where(
+        and(
+          eq(cards.userId, userId),
+          or(eq(cards.frontImageId, mediaId), eq(cards.backImageId, mediaId)),
+        ),
+      )
+      .limit(1);
+    if (stillUsed.length > 0) continue;
+
+    const rows = await db
+      .select()
+      .from(media)
+      .where(and(eq(media.id, mediaId), eq(media.userId, userId)))
+      .limit(1);
+    if (rows.length === 0) continue;
+
+    const row = rows[0];
+    const filePath = path.join(getMediaDir(config), `${row.id}.${row.ext}`);
+    try {
+      fs.unlinkSync(filePath);
+    } catch {
+      // Ignore already-removed file
+    }
+    await db.delete(media).where(eq(media.id, row.id));
+  }
+}
+
+export async function collectCardMediaIds(
+  db: ReverbDb,
+  userId: string,
+  cardIds: string[],
+): Promise<string[]> {
+  if (cardIds.length === 0) return [];
+  const rows = await db
+    .select({ frontImageId: cards.frontImageId, backImageId: cards.backImageId })
+    .from(cards)
+    .where(and(eq(cards.userId, userId), inArray(cards.id, cardIds)));
+  const ids: string[] = [];
+  for (const r of rows) {
+    if (r.frontImageId) ids.push(r.frontImageId);
+    if (r.backImageId) ids.push(r.backImageId);
+  }
+  return ids;
 }
 
 export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
@@ -34,26 +142,26 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       return c.json({ error: 'Attach an image file.' }, 400);
     }
 
-    const ext = MIME_TO_EXT[file.type];
-    if (!ext) {
-      return c.json({ error: 'Only PNG, JPEG, WebP, or GIF images are supported.' }, 400);
-    }
-
     if (file.size <= 0 || file.size > MAX_MEDIA_BYTES) {
       return c.json({ error: 'Image must be smaller than 5 MB.' }, 400);
     }
 
     const buf = Buffer.from(await file.arrayBuffer());
+    const detected = detectImageFormat(buf);
+    if (!detected) {
+      return c.json({ error: 'Only valid PNG, JPEG, WebP, or GIF images are supported.' }, 400);
+    }
+
     const id = `med_${crypto.randomUUID()}`;
     const dir = getMediaDir(config);
     fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${id}.${ext}`), buf);
+    fs.writeFileSync(path.join(dir, `${id}.${detected.ext}`), buf);
 
     await db.insert(media).values({
       id,
       userId: session.user.id,
-      mimeType: file.type,
-      ext,
+      mimeType: detected.mimeType,
+      ext: detected.ext,
       sizeBytes: buf.byteLength,
       createdAt: Date.now(),
     });
@@ -62,7 +170,7 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       {
         id,
         url: `/api/media/${id}`,
-        mimeType: file.type,
+        mimeType: detected.mimeType,
         sizeBytes: buf.byteLength,
       },
       201,
@@ -92,6 +200,7 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
         'Content-Type': row.mimeType,
         'Cache-Control': 'private, max-age=31536000, immutable',
         'X-Content-Type-Options': 'nosniff',
+        'Content-Security-Policy': "default-src 'none'; sandbox",
       },
     });
   });

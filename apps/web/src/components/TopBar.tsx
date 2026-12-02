@@ -12,6 +12,7 @@ interface TopBarProps {
 export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBarProps) {
   const railRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
+  const hasPositionedRef = useRef(false);
   const tabTarget = activeScreen === 'index' ? 'box' : activeScreen;
 
   useEffect(() => {
@@ -24,9 +25,17 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBa
         thumb.style.opacity = '0';
         return;
       }
+      if (!hasPositionedRef.current) {
+        thumb.style.transition = 'none';
+      }
       thumb.style.opacity = '1';
       thumb.style.width = `${active.offsetWidth}px`;
       thumb.style.transform = `translateX(${active.offsetLeft - 3}px)`;
+      if (!hasPositionedRef.current) {
+        void thumb.offsetWidth;
+        thumb.style.transition = '';
+        hasPositionedRef.current = true;
+      }
     };
 
     position();

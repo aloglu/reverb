@@ -244,7 +244,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
                   <span className="font-semibold" style={{ color: 'var(--ink)' }}>{s.name}</span>
                   <span className="text-xs tabular-nums" style={{ color: 'var(--ink-2)' }}>
                     {s.retentionRate !== null ? `${s.retentionRate}% · ` : ''}
-                    {s.dueCount > 0 ? `${s.dueCount} due` : 'clear'}
+                    {s.totalCards === 0 ? 'empty' : s.dueCount > 0 ? `${s.dueCount} due` : 'clear'}
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>

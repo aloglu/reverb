@@ -73,6 +73,7 @@ export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
   const [stacks, setStacks] = useState<StackSummary[]>([]);
+  const [stacksLoaded, setStacksLoaded] = useState(false);
   const [totalDue, setTotalDue] = useState(0);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUserItem[]>([]);
@@ -126,6 +127,7 @@ export function App() {
     const data = await apiFetch<{ stacks: StackSummary[]; totalDue: number }>('/api/stacks');
     setStacks(data.stacks);
     setTotalDue(data.totalDue);
+    setStacksLoaded(true);
   }, []);
 
   const loadAccount = useCallback(async () => {
@@ -226,6 +228,15 @@ export function App() {
     ? stacks.find((s) => s.slug === route.stackSlug || s.id === route.stackSlug) ?? null
     : null;
 
+  useEffect(() => {
+    if (!stacksLoaded) return;
+    if (activeScreen === 'index' && !matchedStack) {
+      navigateTo('box', null, true);
+    } else if (activeScreen === 'study' && totalCards === 0) {
+      navigateTo('box', null, true);
+    }
+  }, [activeScreen, matchedStack, navigateTo, stacksLoaded, totalCards]);
+
   return (
     <div className="min-h-dvh flex flex-col">
       <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} />
@@ -289,7 +300,12 @@ export function App() {
             stacks={stacks}
             onStudyStack={(id) => {
               const target = stacks.find((s) => s.id === id);
-              navigateTo('study', target?.slug ?? null);
+              if (!target) return;
+              if (target.totalCards === 0) {
+                openCreateForStack(target.slug, 'manual');
+                return;
+              }
+              navigateTo('study', target.slug);
             }}
           />
         )}

@@ -108,9 +108,9 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     const sessB = await createSession(handle.db, cfg, 'usr_b');
     const app = createApp(cfg, handle);
 
-    // 1. Reject non-image upload
+    // 1. Reject spoofed MIME type (HTML claiming to be image/png)
     const badForm = new FormData();
-    badForm.append('file', new File(['hello'], 'note.txt', { type: 'text/plain' }));
+    badForm.append('file', new File(['<html><script>alert(1)</script></html>'], 'evil.png', { type: 'image/png' }));
     const badRes = await app.request('/api/media', {
       method: 'POST',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
@@ -118,8 +118,8 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     });
     assert.equal(badRes.status, 400);
 
-    // 2. Upload valid PNG as Alice
-    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    // 2. Upload valid PNG as Alice (16 bytes with real PNG magic header)
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82]);
     const form = new FormData();
     form.append('file', new File([pngBytes], 'diagram.png', { type: 'image/png' }));
     const upRes = await app.request('/api/media', {
@@ -131,12 +131,13 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     const { id: mediaId } = (await upRes.json()) as { id: string };
     assert.ok(mediaId.startsWith('med_'));
 
-    // 3. Alice can fetch it; Bob gets 404
+    // 3. Alice can fetch it (with sandbox CSP); Bob gets 404
     const getA = await app.request(`/api/media/${mediaId}`, {
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
     });
     assert.equal(getA.status, 200);
     assert.equal(getA.headers.get('content-type'), 'image/png');
+    assert.equal(getA.headers.get('content-security-policy'), "default-src 'none'; sandbox");
 
     const getB = await app.request(`/api/media/${mediaId}`, {
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessB.rawToken}` },
@@ -168,6 +169,7 @@ test('media upload, auth isolation, card image attachment, and study queue work 
       }),
     });
     assert.equal(crdRes.status, 201);
+    const { id: cardId } = (await crdRes.json()) as { id: string };
 
     const qRes = await app.request(`/api/study/queue?stackId=${stackId}`, {
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
@@ -175,6 +177,18 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     assert.equal(qRes.status, 200);
     const qBody = (await qRes.json()) as { queue: { frontImageId: string | null }[] };
     assert.equal(qBody.queue[0]?.frontImageId, mediaId);
+
+    // 5. Deleting the card cleans up the orphaned media file and DB row
+    const delCard = await app.request(`/api/cards/${cardId}`, {
+      method: 'DELETE',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
+    });
+    assert.equal(delCard.status, 200);
+
+    const afterDel = await app.request(`/api/media/${mediaId}`, {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
+    });
+    assert.equal(afterDel.status, 404);
   } finally {
     handle.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
