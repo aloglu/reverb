@@ -91,6 +91,19 @@ test('stacks, cards, FSRS review, Free Practice, and batch actions work end-to-e
     assert.equal(batchRes.status, 200);
     const suspendedCard = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
     assert.equal(suspendedCard.suspended, true);
+
+    // 6. PATCH card with non-owned stackId must return 404
+    const badMove = await app.request(`/api/cards/${cardId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ stackId: 'stk_not_owned' }),
+    });
+    assert.equal(badMove.status, 404);
+
+    // 7. Unknown /api/* path must return JSON 404 (not SPA HTML)
+    const missingApi = await app.request('/api/does-not-exist', { headers });
+    assert.equal(missingApi.status, 404);
+    assert.deepEqual(await missingApi.json(), { error: 'Not found' });
   } finally {
     handle.close();
   }

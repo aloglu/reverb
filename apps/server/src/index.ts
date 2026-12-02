@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
+import { secureHeaders } from 'hono/secure-headers';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { loadConfig, type ServerConfig } from './env.js';
@@ -23,6 +24,15 @@ export function createApp(
 ) {
   const app = new Hono();
 
+  app.use(
+    '*',
+    secureHeaders({
+      xFrameOptions: 'DENY',
+      xContentTypeOptions: 'nosniff',
+      referrerPolicy: 'same-origin',
+    }),
+  );
+
   app.get('/api/health', (c) => {
     const row = dbHandle.sqlite.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
     return c.json({
@@ -43,15 +53,17 @@ export function createApp(
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator));
 
+  // Unmatched API paths return JSON 404 rather than SPA HTML
+  app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
+
   // Serve built frontend bundle in production (single-port architecture)
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
   const webDistDir = path.resolve(__dirname, '../../web/dist');
-  if (fs.existsSync(webDistDir)) {
+  const indexHtmlPath = path.join(webDistDir, 'index.html');
+  if (fs.existsSync(indexHtmlPath)) {
+    const cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
     app.use('/*', serveStatic({ root: path.relative(process.cwd(), webDistDir) }));
-    app.get('*', (c) => {
-      const indexHtml = fs.readFileSync(path.join(webDistDir, 'index.html'), 'utf8');
-      return c.html(indexHtml);
-    });
+    app.get('*', (c) => c.html(cachedIndexHtml));
   }
 
   return app;
@@ -63,7 +75,16 @@ if (isMain) {
   const dbHandle = openDatabase(config.dbPath);
   const app = createApp(config, dbHandle);
 
-  serve({ fetch: app.fetch, port: config.port }, (info) => {
-    console.log(`reverb listening on http://localhost:${info.port} (APP_URL=${config.origin})`);
+  const server = serve({ fetch: app.fetch, port: config.port, hostname: '0.0.0.0' }, (info) => {
+    console.log(`reverb listening on http://0.0.0.0:${info.port} (APP_URL=${config.origin})`);
   });
+
+  const shutdown = () => {
+    server.close(() => {
+      dbHandle.close();
+      process.exit(0);
+    });
+  };
+  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', shutdown);
 }

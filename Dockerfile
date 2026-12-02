@@ -14,6 +14,7 @@ COPY packages/ packages/
 COPY apps/ apps/
 
 RUN npm run build
+RUN find packages apps -path '*/dist/*' -name '*.test.*' -delete
 RUN npm prune --omit=dev
 
 FROM node:24-alpine AS runner

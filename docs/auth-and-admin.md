@@ -1,0 +1,36 @@
+# Passkeys & Admin Controls
+
+reverb uses Passkeys (WebAuthn) exclusively. There are no passwords and no email server to configure.
+
+## First-Run Admin Setup
+
+When you start reverb with an empty database, the app opens **First-Run Setup**. Enter your display name and register a Passkey. That account becomes the instance admin, and first-run setup locks permanently.
+
+## Adding Another Device
+
+1. Sign in on an existing device.
+2. Open **Settings → Account & Passkeys**.
+3. Click **+ Add Device** and register the new Passkey.
+
+You can remove old Passkeys from the same list. reverb blocks deleting your last remaining Passkey so you cannot lock yourself out.
+
+## Inviting Members
+
+1. Sign in as the admin.
+2. Open **Settings → Server Admin**.
+3. Click **Invite** to generate a one-time onboarding link (valid for 24 hours).
+4. Share the link with the new member so they can choose a display name and register their Passkey.
+
+## Account Recovery
+
+### Recovering a Member
+Open **Settings → Server Admin** and click **Recovery** next to the member's name. Send them the one-time link (valid for 1 hour) to register a new Passkey.
+
+### Recovering a Locked-Out Admin
+Run the built-in CLI command inside the container:
+
+```bash
+docker exec reverb reverb recover-admin
+```
+
+The command prints a one-time recovery URL (valid for 1 hour) for the admin account.

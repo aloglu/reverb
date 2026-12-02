@@ -1,6 +1,6 @@
 services:
   reverb:
-    image: ghcr.io/YOUR_GITHUB_USER/reverb:latest
+    image: ghcr.io/aloglu/reverb:latest
     container_name: reverb
     restart: unless-stopped
     ports:

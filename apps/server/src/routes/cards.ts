@@ -160,6 +160,15 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     if (existing.length === 0) return c.json({ error: 'Card not found.' }, 404);
 
     const cur = existing[0];
+    if (parsed.data.stackId && parsed.data.stackId !== cur.stackId) {
+      const targetStack = await db
+        .select()
+        .from(stacks)
+        .where(and(eq(stacks.id, parsed.data.stackId), eq(stacks.userId, session.user.id)))
+        .limit(1);
+      if (targetStack.length === 0) return c.json({ error: 'Target stack not found.' }, 404);
+    }
+
     const nextFront = parsed.data.front ?? cur.front;
     const nextType =
       parsed.data.cardType ?? (hasClozeBlanks(nextFront) ? 'cloze' : cur.cardType);
