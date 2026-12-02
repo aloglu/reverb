@@ -3,7 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, asc } from 'drizzle-orm';
 import { createStackSchema } from '@reverb/shared';
-import type { ReverbDb } from '../db/client.js';
+import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
@@ -40,6 +40,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
 
       return {
         id: st.id,
+        slug: st.slug || slugifyStackName(st.name),
         name: st.name,
         tabColor: st.tabColor,
         totalCards,
@@ -65,18 +66,21 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
     const now = Date.now();
     const id = `stk_${crypto.randomUUID()}`;
     const existing = await db.select().from(stacks).where(eq(stacks.userId, session.user.id));
+    const taken = new Set(existing.map((s) => s.slug).filter(Boolean));
+    const slug = pickUniqueSlug(slugifyStackName(parsed.data.name), taken);
 
     await db.insert(stacks).values({
       id,
       userId: session.user.id,
       name: parsed.data.name,
+      slug,
       tabColor: parsed.data.tabColor ?? 'accent',
       sortOrder: existing.length,
       createdAt: now,
       updatedAt: now,
     });
 
-    return c.json({ id, name: parsed.data.name, tabColor: parsed.data.tabColor ?? 'accent' }, 201);
+    return c.json({ id, slug, name: parsed.data.name, tabColor: parsed.data.tabColor ?? 'accent' }, 201);
   });
 
   app.patch('/:id', async (c) => {
@@ -94,16 +98,25 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       .limit(1);
     if (existing.length === 0) return c.json({ error: 'Stack not found.' }, 404);
 
+    const nextName = parsed.data.name ?? existing[0].name;
+    let nextSlug = existing[0].slug;
+    if (parsed.data.name && parsed.data.name !== existing[0].name) {
+      const userStacks = await db.select().from(stacks).where(eq(stacks.userId, session.user.id));
+      const taken = new Set(userStacks.filter((s) => s.id !== stackId).map((s) => s.slug).filter(Boolean));
+      nextSlug = pickUniqueSlug(slugifyStackName(nextName), taken);
+    }
+
     await db
       .update(stacks)
       .set({
-        name: parsed.data.name ?? existing[0].name,
+        name: nextName,
+        slug: nextSlug,
         tabColor: parsed.data.tabColor ?? existing[0].tabColor,
         updatedAt: Date.now(),
       })
       .where(eq(stacks.id, stackId));
 
-    return c.json({ ok: true });
+    return c.json({ ok: true, slug: nextSlug });
   });
 
   app.delete('/:id', async (c) => {

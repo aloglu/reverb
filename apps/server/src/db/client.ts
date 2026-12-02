@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS stacks (
   id TEXT PRIMARY KEY NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
   name TEXT NOT NULL,
+  slug TEXT NOT NULL DEFAULT '',
   tab_color TEXT NOT NULL DEFAULT 'accent',
   sort_order INTEGER NOT NULL DEFAULT 0,
   created_at INTEGER NOT NULL,
@@ -159,6 +160,26 @@ CREATE TABLE IF NOT EXISTS media (
 CREATE INDEX IF NOT EXISTS idx_media_user_id ON media(user_id);
 `;
 
+export function slugifyStackName(name: string): string {
+  const ascii = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/ı/g, 'i')
+    .replace(/İ/g, 'i')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60);
+  return ascii || 'stack';
+}
+
+export function pickUniqueSlug(base: string, taken: Set<string>): string {
+  if (!taken.has(base)) return base;
+  let n = 2;
+  while (taken.has(`${base}-${n}`)) n += 1;
+  return `${base}-${n}`;
+}
+
 function runSafeMigrations(sqlite: DatabaseSync): void {
   const cardCols = sqlite.prepare('PRAGMA table_info(cards)').all() as { name: string }[];
   const colNames = new Set(cardCols.map((c) => c.name));
@@ -167,6 +188,34 @@ function runSafeMigrations(sqlite: DatabaseSync): void {
   }
   if (!colNames.has('back_image_id')) {
     sqlite.exec('ALTER TABLE cards ADD COLUMN back_image_id TEXT;');
+  }
+
+  const stackCols = sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[];
+  const stackColNames = new Set(stackCols.map((c) => c.name));
+  if (!stackColNames.has('slug')) {
+    sqlite.exec("ALTER TABLE stacks ADD COLUMN slug TEXT NOT NULL DEFAULT '';");
+  }
+
+  // Backfill readable slugs for any existing stacks with empty slugs
+  const allStacks = sqlite
+    .prepare('SELECT id, user_id, name, slug FROM stacks ORDER BY created_at ASC')
+    .all() as { id: string; user_id: string; name: string; slug: string }[];
+  const takenByUser = new Map<string, Set<string>>();
+  for (const st of allStacks) {
+    if (st.slug) {
+      const set = takenByUser.get(st.user_id) ?? new Set<string>();
+      set.add(st.slug);
+      takenByUser.set(st.user_id, set);
+    }
+  }
+  const updateStmt = sqlite.prepare('UPDATE stacks SET slug = ? WHERE id = ?');
+  for (const st of allStacks) {
+    if (st.slug) continue;
+    const set = takenByUser.get(st.user_id) ?? new Set<string>();
+    const slug = pickUniqueSlug(slugifyStackName(st.name), set);
+    set.add(slug);
+    takenByUser.set(st.user_id, set);
+    updateStmt.run(slug, st.id);
   }
 }
 

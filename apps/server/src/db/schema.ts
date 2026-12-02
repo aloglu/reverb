@@ -78,6 +78,7 @@ export const stacks = sqliteTable(
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
     name: text('name').notNull(),
+    slug: text('slug').notNull().default(''),
     tabColor: text('tab_color').notNull().default('accent'),
     sortOrder: integer('sort_order').notNull().default(0),
     createdAt: integer('created_at').notNull(),

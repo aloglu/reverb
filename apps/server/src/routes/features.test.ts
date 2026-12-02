@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_USER_PREFERENCES, userPreferencesSchema } from '@reverb/shared';
 import { loadConfig } from '../env.js';
-import { openDatabase } from '../db/client.js';
+import { openDatabase, slugifyStackName } from '../db/client.js';
 import { createApp } from '../index.js';
 import { users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
@@ -178,5 +178,62 @@ test('media upload, auth isolation, card image attachment, and study queue work 
   } finally {
     handle.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('stack slugs are readable, deduplicated per user, and update on rename', async () => {
+  assert.equal(slugifyStackName('Phrasal Verbs!'), 'phrasal-verbs');
+  assert.equal(slugifyStackName('Türkçe Kelimeler'), 'turkce-kelimeler');
+  assert.equal(slugifyStackName('日本語'), 'stack');
+
+  const handle = openDatabase(':memory:');
+  const cfg = loadConfig({
+    REVERB_SECRET: '0123456789abcdef0123456789abcdef',
+    APP_URL: 'http://localhost:3000',
+  });
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_s',
+      displayName: 'Slugger',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const sess = await createSession(handle.db, cfg, 'usr_s');
+    const headers = {
+      'content-type': 'application/json',
+      cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}`,
+    };
+    const app = createApp(cfg, handle);
+
+    const r1 = await app.request('/api/stacks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'World History' }),
+    });
+    assert.equal(r1.status, 201);
+    const b1 = (await r1.json()) as { id: string; slug: string };
+    assert.equal(b1.slug, 'world-history');
+
+    const r2 = await app.request('/api/stacks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'World History' }),
+    });
+    assert.equal(r2.status, 201);
+    const b2 = (await r2.json()) as { id: string; slug: string };
+    assert.equal(b2.slug, 'world-history-2');
+
+    const patch = await app.request(`/api/stacks/${b2.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ name: 'Modern Art' }),
+    });
+    assert.equal(patch.status, 200);
+    const pBody = (await patch.json()) as { slug: string };
+    assert.equal(pBody.slug, 'modern-art');
+  } finally {
+    handle.close();
   }
 });

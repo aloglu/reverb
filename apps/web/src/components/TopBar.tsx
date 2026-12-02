@@ -63,7 +63,7 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBa
           className={`seg-tab ${tabTarget === 'box' ? 'active' : ''}`}
           onClick={() => onNavigate('box')}
         >
-          Box
+          Stacks
         </button>
         <button
           className={`seg-tab ${tabTarget === 'study' ? 'active' : ''}`}

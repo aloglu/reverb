@@ -9,6 +9,7 @@ import {
 } from './lib/api';
 import { flushPendingReviews } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
+import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { TopBar, type ScreenName } from './components/TopBar';
 import { AuthScreen } from './screens/AuthScreen';
 import { BoxScreen } from './screens/BoxScreen';
@@ -75,17 +76,39 @@ export function App() {
   const [totalDue, setTotalDue] = useState(0);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUserItem[]>([]);
-  const [activeScreen, setActiveScreen] = useState<ScreenName>('box');
+  const [route, setRoute] = useState<ParsedRoute>(() =>
+    parseRoute(window.location.pathname, window.location.search),
+  );
   const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
-  const [studyStackId, setStudyStackId] = useState<string | null>(null);
-  const [createStackId, setCreateStackId] = useState<string | null>(null);
   const [createMode, setCreateMode] = useState<'manual' | 'ai'>('manual');
-  const [indexStack, setIndexStack] = useState<StackSummary | null>(null);
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(null);
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
   const toastTimerRef = useRef<number | null>(null);
 
+  const activeScreen = route.screen;
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
+
+  const navigateTo = useCallback((screen: ScreenName, stackSlug: string | null = null, replace = false) => {
+    const nextPath = buildRoutePath(screen, stackSlug);
+    const currentFull = `${window.location.pathname}${window.location.search}`;
+    if (currentFull !== nextPath) {
+      if (replace) {
+        window.history.replaceState(null, '', nextPath);
+      } else {
+        window.history.pushState(null, '', nextPath);
+      }
+    }
+    setRoute({ screen, stackSlug });
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setTokenPath(parseTokenFromPath());
+      setRoute(parseRoute(window.location.pathname, window.location.search));
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const showToast = useCallback((msg: string, tone?: 'info' | 'success' | 'error') => {
     setToast({ msg, tone: tone ?? inferToastTone(msg) });
@@ -109,7 +132,11 @@ export function App() {
     const data = await apiFetch<AuthStatus>('/api/auth/status');
     setStatus(data);
     if (data.user) {
-      setTokenPath(null);
+      if (tokenPath) {
+        setTokenPath(null);
+        window.history.replaceState(null, '', '/');
+        setRoute({ screen: 'box', stackSlug: null });
+      }
       setPreferences(data.user.preferences);
       await loadStacks();
       const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
@@ -139,25 +166,20 @@ export function App() {
   }, [loadStacks, showToast]);
 
   function handleNavigate(next: ScreenName) {
-    if (next === activeScreen) return;
+    if (next === activeScreen && !route.stackSlug) return;
     if (next === 'study' && totalCards === 0) {
       playClick(260, 0.02);
       showToast('Add cards first to start studying', 'info');
       return;
     }
     playClick(320, 0.024);
-    if (next === 'study') setStudyStackId(null);
-    if (next === 'create') {
-      setCreateStackId(null);
-      setCreateMode('manual');
-    }
-    setActiveScreen(next);
+    if (next === 'create') setCreateMode('manual');
+    navigateTo(next, null);
   }
 
-  function openCreateForStack(stackId: string | null, mode: 'manual' | 'ai' = 'manual') {
-    setCreateStackId(stackId);
+  function openCreateForStack(stackSlug: string | null, mode: 'manual' | 'ai' = 'manual') {
     setCreateMode(mode);
-    setActiveScreen('create');
+    navigateTo('create', stackSlug);
   }
 
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
@@ -184,7 +206,7 @@ export function App() {
     await apiFetch('/api/auth/logout', { method: 'POST' });
     setStacks([]);
     setTotalDue(0);
-    setActiveScreen('box');
+    navigateTo('box', null, true);
     await loadAccount();
   }
 
@@ -200,6 +222,10 @@ export function App() {
     return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={loadAccount} />;
   }
 
+  const matchedStack = route.stackSlug
+    ? stacks.find((s) => s.slug === route.stackSlug || s.id === route.stackSlug) ?? null
+    : null;
+
   return (
     <div className="min-h-dvh flex flex-col">
       <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} />
@@ -210,20 +236,19 @@ export function App() {
             stacks={stacks}
             onStudyStack={(id) => {
               const target = stacks.find((s) => s.id === id);
-              if (target && target.totalCards === 0) {
-                openCreateForStack(id, 'manual');
+              if (!target) return;
+              if (target.totalCards === 0) {
+                openCreateForStack(target.slug, 'manual');
                 return;
               }
-              setStudyStackId(id);
-              setActiveScreen('study');
+              navigateTo('study', target.slug);
             }}
             onOpenIndex={(stk) => {
-              setIndexStack(stk);
-              setActiveScreen('index');
+              navigateTo('index', stk.slug);
             }}
             onOpenHelp={() => {
               setHelpReturnTo('box');
-              setActiveScreen('help');
+              navigateTo('help');
             }}
             onStacksChanged={loadStacks}
             onToast={showToast}
@@ -232,13 +257,13 @@ export function App() {
 
         {activeScreen === 'study' && (
           <StudyScreen
-            stackId={studyStackId}
-            stackName={studyStackId ? stacks.find((s) => s.id === studyStackId)?.name ?? null : null}
+            stackId={matchedStack?.id ?? null}
+            stackName={matchedStack?.name ?? null}
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
             onDone={() => {
               loadStacks();
-              setActiveScreen('box');
+              navigateTo('box');
             }}
             onReviewed={() => {
               loadStacks();
@@ -247,12 +272,13 @@ export function App() {
           />
         )}
 
-        {activeScreen === 'index' && indexStack && (
+        {activeScreen === 'index' && matchedStack && (
           <IndexScreen
-            stack={indexStack}
+            stack={matchedStack}
             allStacks={stacks}
-            onBack={() => setActiveScreen('box')}
-            onAddCards={() => openCreateForStack(indexStack.id, 'manual')}
+            onBack={() => navigateTo('box')}
+            onAddCards={() => openCreateForStack(matchedStack.slug, 'manual')}
+            onSlugChanged={(nextSlug) => navigateTo('index', nextSlug, true)}
             onChanged={loadStacks}
             onToast={showToast}
           />
@@ -262,8 +288,8 @@ export function App() {
           <StatsScreen
             stacks={stacks}
             onStudyStack={(id) => {
-              setStudyStackId(id);
-              setActiveScreen('study');
+              const target = stacks.find((s) => s.id === id);
+              navigateTo('study', target?.slug ?? null);
             }}
           />
         )}
@@ -271,10 +297,10 @@ export function App() {
         {activeScreen === 'create' && (
           <CreateScreen
             stacks={stacks}
-            initialStackId={createStackId}
+            initialStackId={matchedStack?.id ?? null}
             initialMode={createMode}
             aiEnabled={status.user.aiAccessMode !== 'off'}
-            onBack={() => setActiveScreen('box')}
+            onBack={() => navigateTo('box')}
             onCardAdded={loadStacks}
             onToast={showToast}
           />
@@ -292,7 +318,7 @@ export function App() {
             onRefreshAccount={loadAccount}
             onOpenHelp={() => {
               setHelpReturnTo('settings');
-              setActiveScreen('help');
+              navigateTo('help');
             }}
             onLogout={handleLogout}
             onToast={showToast}
@@ -303,7 +329,7 @@ export function App() {
           <HelpScreen
             onBack={() => {
               playClick(320, 0.024);
-              setActiveScreen(helpReturnTo);
+              navigateTo(helpReturnTo);
             }}
           />
         )}

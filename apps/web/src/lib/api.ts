@@ -35,6 +35,7 @@ export interface AdminUserItem {
 
 export interface StackSummary {
   id: string;
+  slug: string;
   name: string;
   tabColor: string;
   totalCards: number;

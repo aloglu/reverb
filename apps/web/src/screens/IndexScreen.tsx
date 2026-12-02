@@ -9,11 +9,12 @@ interface IndexScreenProps {
   allStacks: StackSummary[];
   onBack: () => void;
   onAddCards: () => void;
+  onSlugChanged?: (nextSlug: string) => void;
   onChanged: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-export function IndexScreen({ stack, allStacks, onBack, onAddCards, onChanged, onToast }: IndexScreenProps) {
+export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -60,13 +61,16 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onChanged, o
   async function handleSaveStack(e: React.FormEvent) {
     e.preventDefault();
     if (!stackName.trim()) return;
-    await apiFetch(`/api/stacks/${encodeURIComponent(stack.id)}`, {
+    const res = await apiFetch<{ ok: boolean; slug?: string }>(`/api/stacks/${encodeURIComponent(stack.id)}`, {
       method: 'PATCH',
       body: JSON.stringify({ name: stackName.trim(), tabColor: stackColor }),
     });
     playClick(480);
     setEditingStack(false);
     await onChanged();
+    if (res.slug && res.slug !== stack.slug) {
+      onSlugChanged?.(res.slug);
+    }
     onToast('Stack updated');
   }
 

@@ -447,7 +447,7 @@ export function StudyScreen({
               </button>
             )}
             <button className="t-btn primary" onClick={onDone}>
-              Back to Box
+              Back to Stacks
             </button>
           </div>
         </div>

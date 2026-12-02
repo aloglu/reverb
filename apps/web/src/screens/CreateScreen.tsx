@@ -39,6 +39,14 @@ export function CreateScreen({
 }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
   const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || NEW_STACK_VALUE);
+
+  useEffect(() => {
+    if (initialStackId) {
+      setStackId(initialStackId);
+    } else if (stackId === NEW_STACK_VALUE && stacks[0]?.id && !newStackName) {
+      setStackId(stacks[0].id);
+    }
+  }, [initialStackId, stacks]);
   const [newStackName, setNewStackName] = useState('');
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');

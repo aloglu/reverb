@@ -44,7 +44,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
           className="rounded-3xl p-8 text-center flex flex-col items-center gap-4"
           style={{ background: 'var(--well)', border: '1px solid var(--line)', boxShadow: 'var(--well-shadow)' }}
         >
-          <div className="text-base font-bold">Your card box is empty</div>
+          <div className="text-base font-bold">No stacks yet</div>
           <div className="flex items-center gap-2">
             <button className="t-btn primary" onClick={() => setCreating(true)}>
               + New Stack
