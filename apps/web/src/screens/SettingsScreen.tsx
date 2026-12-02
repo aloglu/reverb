@@ -46,7 +46,7 @@ export function SettingsScreen({
   onLogout,
   onToast,
 }: SettingsScreenProps) {
-  const [generatedLink, setGeneratedLink] = useState<string | null>(null);
+  const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
   const [aiCfg, setAiCfg] = useState<AiConfigState | null>(null);
   const [byokProvider, setByokProvider] = useState<AiProvider>('openrouter');
   const [byokModel, setByokModel] = useState('');
@@ -261,20 +261,20 @@ export function SettingsScreen({
 
   async function handleMintInvite() {
     const res = await apiFetch<{ url: string }>('/api/admin/invites', { method: 'POST' });
-    setGeneratedLink(res.url);
+    setGeneratedLink({ kind: 'invite', url: res.url });
     navigator.clipboard?.writeText(res.url).catch(() => {});
     playClick(480);
-    onToast('One-time invite link copied');
+    onToast('Invite link copied');
   }
 
   async function handleMintRecovery(userId: string) {
     const res = await apiFetch<{ url: string }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
       method: 'POST',
     });
-    setGeneratedLink(res.url);
+    setGeneratedLink({ kind: 'recovery', url: res.url });
     navigator.clipboard?.writeText(res.url).catch(() => {});
     playClick(480);
-    onToast('One-time recovery link copied');
+    onToast('Reset link copied');
   }
 
   return (
@@ -295,13 +295,8 @@ export function SettingsScreen({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div>
-              <div className="text-sm font-semibold">Theme</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Warm Paper is default
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Theme</div>
             <select
               className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -311,18 +306,13 @@ export function SettingsScreen({
               <option value="paper">Warm Paper</option>
               <option value="studio">Crisp Studio</option>
               <option value="sage">Sage Desk</option>
-              <option value="slate">Slate Ink</option>
-              <option value="sepia">Sepia Archive</option>
+              <option value="ocean">Ocean Blue</option>
+              <option value="plum">Soft Plum</option>
             </select>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div>
-              <div className="text-sm font-semibold">Appearance</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Light, dark, or match system
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Appearance</div>
             <select
               className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -335,13 +325,8 @@ export function SettingsScreen({
             </select>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div>
-              <div className="text-sm font-semibold">Show Next Interval</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Display next review time on rating keys
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Show Next Interval</div>
             <button
               className={`switch ${preferences.showIntervals ? 'on' : ''}`}
               onClick={() => onUpdatePreferences({ showIntervals: !preferences.showIntervals })}
@@ -349,13 +334,8 @@ export function SettingsScreen({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div>
-              <div className="text-sm font-semibold">Sound Pack</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Audio feedback for card flips and keys
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Sound Pack</div>
             <select
               className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -367,19 +347,16 @@ export function SettingsScreen({
               }}
             >
               <option value="paper">Paper</option>
+              <option value="chime">Chime</option>
+              <option value="droplet">Droplet</option>
               <option value="mechanical">Mechanical</option>
               <option value="wood">Wood</option>
               <option value="off">Off</option>
             </select>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
-            <div>
-              <div className="text-sm font-semibold">Default Recall Mode</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Can still be toggled per session
-              </div>
-            </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="text-sm font-semibold">Default Recall Mode</div>
             <select
               className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -403,13 +380,8 @@ export function SettingsScreen({
             className="rounded-2xl overflow-hidden"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
-            <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-              <div>
-                <div className="text-sm font-semibold">Key Source</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                  Use server key, bring your own, or disable AI
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+              <div className="text-sm font-semibold">Key Source</div>
               <select
                 className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -439,6 +411,12 @@ export function SettingsScreen({
                   <input
                     className="rounded-xl px-3 py-1.5 text-xs outline-none"
                     style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
                     value={byokModel}
                     onChange={(e) => setByokModel(e.target.value)}
                     placeholder="Model ID (optional)"
@@ -446,19 +424,21 @@ export function SettingsScreen({
                 </div>
                 <div className="flex items-center gap-2">
                   <input
-                    className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
+                    className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none key-mask"
                     style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                    type="password"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
                     value={byokKey}
                     onChange={(e) => setByokKey(e.target.value)}
-                    placeholder={aiCfg.byokConfigured ? 'Saved (enter new key to replace)' : 'sk-…'}
+                    placeholder={aiCfg.byokConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
                   />
                   <button className="t-btn primary" onClick={handleSaveByok}>
                     Save Key
                   </button>
-                </div>
-                <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                  Encrypted at rest with AES-256-GCM. Own keys are not capped by the server.
                 </div>
               </div>
             )}
@@ -501,8 +481,8 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
             <div>
               <div className="text-sm font-semibold">{user.displayName}</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Role: {user.role}
+              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
+                {user.role}
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -564,6 +544,12 @@ export function SettingsScreen({
                 <input
                   className="rounded-xl px-3 py-1.5 text-xs outline-none"
                   style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
                   value={srvModel}
                   onChange={(e) => setSrvModel(e.target.value)}
                   placeholder="Model ID (optional)"
@@ -571,18 +557,36 @@ export function SettingsScreen({
               </div>
               <div className="flex items-center gap-2">
                 <input
-                  className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
+                  className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none key-mask"
                   style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  type="password"
+                  type="text"
+                  autoComplete="off"
+                  spellCheck={false}
+                  data-1p-ignore="true"
+                  data-lpignore="true"
+                  data-bwignore="true"
                   value={srvKey}
                   onChange={(e) => setSrvKey(e.target.value)}
-                  placeholder={aiCfg?.serverKeyConfigured ? 'Enter new key to replace…' : 'sk-…'}
+                  placeholder={aiCfg?.serverKeyConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
                 />
                 <button className="t-btn primary" onClick={handleSaveServerKey}>
                   Save
                 </button>
               </div>
             </div>
+
+            {members.length > 0 && (
+              <div
+                className="flex items-center justify-between gap-3 px-4 py-2 border-b text-[11px] font-bold uppercase tracking-wider"
+                style={{ borderColor: 'var(--line)', color: 'var(--ink-3)', background: 'var(--surface-2)' }}
+              >
+                <span>Member</span>
+                <div className="flex items-center gap-5">
+                  <span>Monthly Limit</span>
+                  <span className="w-[44px] text-center">Access</span>
+                </div>
+              </div>
+            )}
 
             {members.map((m) => (
               <div
@@ -593,14 +597,14 @@ export function SettingsScreen({
                 <div className="min-w-[110px]">
                   <div className="text-sm font-semibold">{m.displayName}</div>
                   <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                    {m.monthlyBudgetCents === 0 ? 'Unlimited' : `$${(m.monthlyBudgetCents / 100).toFixed(2)} / mo cap`}
+                    {m.monthlyBudgetCents === 0 ? 'Unlimited' : `$${(m.monthlyBudgetCents / 100).toFixed(2)} / mo`}
                   </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-2)' }}>
+                <div className="flex items-center gap-5">
+                  <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
                     <span>$</span>
                     <input
-                      className="w-16 rounded-lg px-2 py-1 text-xs font-semibold tabular-nums outline-none"
+                      className="no-spinner w-16 rounded-lg px-2 py-1 text-xs font-semibold tabular-nums outline-none text-right"
                       style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                       type="number"
                       min="0"
@@ -612,13 +616,13 @@ export function SettingsScreen({
                       onKeyDown={(e) => {
                         if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
                       }}
-                      title="Monthly shared AI limit in USD (0 = unlimited)"
+                      title="Monthly limit in USD (0 = unlimited)"
                     />
                   </label>
                   <button
                     className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
                     onClick={() => handleToggleMemberAi(m)}
-                    title="Toggle shared AI key access"
+                    title="Toggle shared AI access"
                     aria-label={`Toggle shared AI for ${m.displayName}`}
                   />
                 </div>
@@ -638,24 +642,55 @@ export function SettingsScreen({
             className="rounded-2xl overflow-hidden"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
-            <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-              <div>
-                <div className="text-sm font-semibold">Invite Member</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                  One-time passkey onboarding link
-                </div>
-              </div>
+            <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+              <div className="text-sm font-semibold">Invite Member</div>
               <button className="t-btn primary" onClick={handleMintInvite}>
-                Invite
+                + Invite
               </button>
             </div>
 
             {generatedLink && (
-              <div
-                className="px-4 py-3 border-b text-xs break-all select-all"
-                style={{ borderColor: 'var(--line)', background: 'var(--well)' }}
-              >
-                {generatedLink}
+              <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+                <div
+                  className="rounded-xl p-2.5 flex flex-col gap-2"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-semibold" style={{ color: 'var(--ink-2)' }}>
+                      {generatedLink.kind === 'invite' ? 'Invite link · single use' : 'Passkey reset link · single use'}
+                    </span>
+                    <button
+                      type="button"
+                      className="text-xs font-bold border-0 bg-transparent cursor-pointer px-1"
+                      style={{ color: 'var(--ink-3)' }}
+                      onClick={() => setGeneratedLink(null)}
+                      aria-label="Dismiss link"
+                    >
+                      ×
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      className="flex-1 min-w-0 rounded-lg px-2.5 py-1.5 text-xs font-mono outline-none"
+                      style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                      value={generatedLink.url}
+                      onFocus={(e) => e.currentTarget.select()}
+                    />
+                    <button
+                      type="button"
+                      className="t-btn"
+                      style={{ height: 30, fontSize: 12 }}
+                      onClick={() => {
+                        navigator.clipboard?.writeText(generatedLink.url).catch(() => {});
+                        playClick(460);
+                        onToast('Link copied');
+                      }}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -665,15 +700,17 @@ export function SettingsScreen({
                 className="flex items-center justify-between gap-4 px-4 py-3 border-b last:border-b-0"
                 style={{ borderColor: 'var(--line)' }}
               >
-                <div>
-                  <div className="text-sm font-semibold">{m.displayName}</div>
-                  <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
+                <div className="flex items-baseline gap-2">
+                  <span className="text-sm font-semibold">{m.displayName}</span>
+                  <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
                     {m.role}
-                  </div>
+                  </span>
                 </div>
-                <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleMintRecovery(m.id)}>
-                  Recovery
-                </button>
+                {m.id !== user.id && (
+                  <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleMintRecovery(m.id)}>
+                    Reset Passkey
+                  </button>
+                )}
               </div>
             ))}
           </div>
@@ -687,14 +724,14 @@ export function SettingsScreen({
             About
           </div>
           <div
-            className="rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4 flex-wrap"
+            className="rounded-2xl px-4 py-3 flex items-center justify-between gap-4 flex-wrap"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
             <div>
               <div className="text-sm font-semibold tabular-nums">reverb v{versionInfo.currentVersion}</div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                {versionInfo.latestVersion ? (
-                  versionInfo.updateAvailable ? (
+              {versionInfo.latestVersion && (
+                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
+                  {versionInfo.updateAvailable ? (
                     <a
                       href={versionInfo.releaseUrl}
                       target="_blank"
@@ -706,11 +743,9 @@ export function SettingsScreen({
                     </a>
                   ) : (
                     'Up to date'
-                  )
-                ) : (
-                  'Self-hosted spaced repetition'
-                )}
-              </div>
+                  )}
+                </div>
+              )}
             </div>
             <button className="t-btn" disabled={checkingVersion} onClick={handleCheckUpdates}>
               {checkingVersion ? 'Checking…' : 'Check for Updates'}

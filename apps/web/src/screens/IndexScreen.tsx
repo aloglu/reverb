@@ -8,11 +8,12 @@ interface IndexScreenProps {
   stack: StackSummary;
   allStacks: StackSummary[];
   onBack: () => void;
+  onAddCards: () => void;
   onChanged: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: IndexScreenProps) {
+export function IndexScreen({ stack, allStacks, onBack, onAddCards, onChanged, onToast }: IndexScreenProps) {
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
@@ -143,11 +144,21 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
             style={{ height: 28, fontSize: 12, padding: '0 9px' }}
             onClick={() => setEditingStack(true)}
           >
-            Edit
+            Rename
           </button>
         </div>
 
         <div className="flex items-center gap-1.5 flex-wrap">
+          <button
+            className="t-btn primary"
+            style={{ height: 30, fontSize: 12 }}
+            onClick={() => {
+              playClick(420);
+              onAddCards();
+            }}
+          >
+            + Add Card
+          </button>
           <input
             ref={fileInputRef}
             type="file"
@@ -187,8 +198,13 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
       >
         {cards.length === 0 ? (
-          <div className="p-8 text-center text-sm" style={{ color: 'var(--ink-2)' }}>
-            No cards in this stack yet.
+          <div className="p-8 text-center flex flex-col items-center gap-3">
+            <div className="text-sm" style={{ color: 'var(--ink-2)' }}>
+              No cards in this stack yet.
+            </div>
+            <button className="t-btn primary" onClick={onAddCards}>
+              + Add Cards
+            </button>
           </div>
         ) : (
           cards.map((card) => (

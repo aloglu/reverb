@@ -33,6 +33,41 @@ function resolveAppearance(pref: UserPreferences['appearance']): 'light' | 'dark
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
 }
 
+function inferToastTone(msg: string): 'info' | 'success' | 'error' {
+  const lower = msg.toLowerCase();
+  if (
+    lower.includes('failed') ||
+    lower.includes('could not') ||
+    lower.includes('cannot') ||
+    lower.includes('error') ||
+    lower.includes('invalid') ||
+    lower.includes('enter ') ||
+    lower.includes('paste ') ||
+    lower.includes('offline') ||
+    lower.includes('limit') ||
+    lower.includes('create another')
+  ) {
+    return 'error';
+  }
+  if (
+    lower.includes('saved') ||
+    lower.includes('added') ||
+    lower.includes('created') ||
+    lower.includes('updated') ||
+    lower.includes('copied') ||
+    lower.includes('enabled') ||
+    lower.includes('imported') ||
+    lower.includes('synced') ||
+    lower.includes('up to date') ||
+    lower.includes('drafted') ||
+    lower.includes('set $') ||
+    lower.includes('pasted')
+  ) {
+    return 'success';
+  }
+  return 'info';
+}
+
 export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences>(DEFAULT_USER_PREFERENCES);
@@ -43,15 +78,18 @@ export function App() {
   const [activeScreen, setActiveScreen] = useState<ScreenName>('box');
   const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
   const [studyStackId, setStudyStackId] = useState<string | null>(null);
+  const [createStackId, setCreateStackId] = useState<string | null>(null);
   const [indexStack, setIndexStack] = useState<StackSummary | null>(null);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(null);
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
   const toastTimerRef = useRef<number | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
+  const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
+
+  const showToast = useCallback((msg: string, tone?: 'info' | 'success' | 'error') => {
+    setToast({ msg, tone: tone ?? inferToastTone(msg) });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2400);
+    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
   }, []);
 
   useEffect(() => {
@@ -103,7 +141,13 @@ export function App() {
     if (next === activeScreen) return;
     playClick(320, 0.024);
     if (next === 'study') setStudyStackId(null);
+    if (next === 'create') setCreateStackId(null);
     setActiveScreen(next);
+  }
+
+  function openCreateForStack(stackId: string | null) {
+    setCreateStackId(stackId);
+    setActiveScreen('create');
   }
 
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
@@ -143,13 +187,18 @@ export function App() {
 
   return (
     <div className="min-h-dvh flex flex-col">
-      <TopBar activeScreen={activeScreen} dueCount={totalDue} onNavigate={handleNavigate} />
+      <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} />
 
       <main className="flex-1 flex flex-col">
         {activeScreen === 'box' && (
           <BoxScreen
             stacks={stacks}
             onStudyStack={(id) => {
+              const target = stacks.find((s) => s.id === id);
+              if (target && target.totalCards === 0) {
+                openCreateForStack(id);
+                return;
+              }
               setStudyStackId(id);
               setActiveScreen('study');
             }}
@@ -169,8 +218,14 @@ export function App() {
         {activeScreen === 'study' && (
           <StudyScreen
             stackId={studyStackId}
+            stackHasCards={
+              studyStackId
+                ? (stacks.find((s) => s.id === studyStackId)?.totalCards ?? 0) > 0
+                : totalCards > 0
+            }
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
+            onAddCards={() => openCreateForStack(studyStackId)}
             onDone={() => {
               loadStacks();
               setActiveScreen('box');
@@ -187,6 +242,7 @@ export function App() {
             stack={indexStack}
             allStacks={stacks}
             onBack={() => setActiveScreen('box')}
+            onAddCards={() => openCreateForStack(indexStack.id)}
             onChanged={loadStacks}
             onToast={showToast}
           />
@@ -205,6 +261,7 @@ export function App() {
         {activeScreen === 'create' && (
           <CreateScreen
             stacks={stacks}
+            initialStackId={createStackId}
             aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => setActiveScreen('box')}
             onCardAdded={loadStacks}
@@ -239,12 +296,30 @@ export function App() {
         )}
       </main>
 
-      {toastMsg && (
+      {toast && (
         <div
-          className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl text-xs font-semibold shadow-lg"
-          style={{ background: 'var(--ink)', color: 'var(--surface)' }}
+          className="panel-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 px-4 py-2 rounded-xl text-xs font-semibold shadow-lg flex items-center gap-2 max-w-[90vw]"
+          style={
+            toast.tone === 'success'
+              ? {
+                  background: 'color-mix(in srgb, var(--c-good) 16%, var(--surface))',
+                  color: 'var(--c-good)',
+                  border: '1px solid color-mix(in srgb, var(--c-good) 45%, transparent)',
+                }
+              : toast.tone === 'error'
+                ? {
+                    background: 'color-mix(in srgb, var(--c-again) 16%, var(--surface))',
+                    color: 'var(--c-again)',
+                    border: '1px solid color-mix(in srgb, var(--c-again) 45%, transparent)',
+                  }
+                : {
+                    background: 'var(--surface)',
+                    color: 'var(--ink)',
+                    border: '1px solid var(--line-strong)',
+                  }
+          }
         >
-          {toastMsg}
+          <span>{toast.msg}</span>
         </div>
       )}
     </div>

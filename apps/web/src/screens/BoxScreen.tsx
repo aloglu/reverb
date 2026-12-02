@@ -45,9 +45,6 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
           style={{ background: 'var(--well)', border: '1px solid var(--line)', boxShadow: 'var(--well-shadow)' }}
         >
           <div className="text-base font-bold">Your card box is empty</div>
-          <p className="text-sm max-w-xs" style={{ color: 'var(--ink-2)' }}>
-            Create your first stack to start adding flashcards and daily reviews.
-          </p>
           <div className="flex items-center gap-2">
             <button className="t-btn primary" onClick={() => setCreating(true)}>
               + New Stack
@@ -73,7 +70,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
               >
                 <div className="folder-sheet-2">
                   <div className="folder-tab" style={{ background: tabBg, color: tabInk }}>
-                    {stack.dueCount > 0 ? `${stack.dueCount} due` : 'clear'}
+                    {stack.totalCards === 0 ? 'empty' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'clear'}
                   </div>
                 </div>
                 <div className="folder-sheet" />
@@ -105,7 +102,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                         onOpenIndex(stack);
                       }}
                     >
-                      Index
+                      Edit
                     </button>
                   </div>
                 </div>

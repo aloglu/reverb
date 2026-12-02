@@ -8,6 +8,7 @@ const NEW_STACK_VALUE = '__new__';
 
 interface CreateScreenProps {
   stacks: StackSummary[];
+  initialStackId?: string | null;
   aiEnabled: boolean;
   onBack: () => void;
   onCardAdded: () => Promise<void>;
@@ -26,9 +27,9 @@ interface StagedCard {
   kept: boolean;
 }
 
-export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
+export function CreateScreen({ stacks, initialStackId, aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>('manual');
-  const [stackId, setStackId] = useState(stacks[0]?.id ?? NEW_STACK_VALUE);
+  const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || NEW_STACK_VALUE);
   const [newStackName, setNewStackName] = useState('');
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
@@ -445,14 +446,16 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           >
             <div className="flex items-baseline justify-between gap-2">
               <div className="text-sm font-bold">Staging Queue</div>
-              <div className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                {staged.length > 0 ? `${keptCount} of ${staged.length} kept` : 'Keep, edit, or drop before saving'}
-              </div>
+              {staged.length > 0 && (
+                <div className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                  {keptCount} of {staged.length} kept
+                </div>
+              )}
             </div>
 
             {staged.length === 0 ? (
-              <div className="text-xs py-5 text-center" style={{ color: 'var(--ink-2)' }}>
-                Generated cards appear here for review before being added to a stack.
+              <div className="text-xs py-5 text-center" style={{ color: 'var(--ink-3)' }}>
+                No drafts yet.
               </div>
             ) : (
               <div className="flex flex-col gap-2.5">

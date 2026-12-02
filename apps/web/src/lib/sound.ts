@@ -28,6 +28,47 @@ export function playClick(freq = 340, dur = 0.032, overridePack?: SoundPack): vo
     if (!ctx) return;
     const now = ctx.currentTime;
 
+    if (pack === 'chime') {
+      // Delicate, airy glass bell harmonic (light, soothing, zero thump)
+      const base = Math.min(1320, Math.max(760, freq * 2.4));
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc1.type = 'sine';
+      osc2.type = 'sine';
+      osc1.frequency.setValueAtTime(base, now);
+      osc2.frequency.setValueAtTime(base * 1.5, now);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.038, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.14);
+      osc1.connect(gain);
+      osc2.connect(gain);
+      gain.connect(ctx.destination);
+      osc1.start(now);
+      osc2.start(now);
+      osc1.stop(now + 0.15);
+      osc2.stop(now + 0.15);
+      return;
+    }
+
+    if (pack === 'droplet') {
+      // Soft, delicate upward water-drop / silk ping
+      const base = Math.min(980, Math.max(540, freq * 1.9));
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(base * 0.85, now);
+      osc.frequency.exponentialRampToValueAtTime(base * 1.32, now + 0.055);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.045, now + 0.005);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.075);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.08);
+      return;
+    }
+
     if (pack === 'mechanical') {
       // Crisp high-Q switch click + short housing bottom-out
       const len = Math.floor(ctx.sampleRate * 0.018);
@@ -105,6 +146,43 @@ export function playPaperFlip(overridePack?: SoundPack): void {
     const ctx = getAudio();
     if (!ctx) return;
     const now = ctx.currentTime;
+
+    if (pack === 'chime') {
+      // Soft two-note ascending crystalline shimmer
+      const notes = [880, 1174.66];
+      notes.forEach((n, idx) => {
+        const start = now + idx * 0.04;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(n, start);
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.linearRampToValueAtTime(0.032, start + 0.008);
+        gain.gain.exponentialRampToValueAtTime(0.0008, start + 0.18);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.19);
+      });
+      return;
+    }
+
+    if (pack === 'droplet') {
+      // Gentle airy double droplet
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(620, now);
+      osc.frequency.exponentialRampToValueAtTime(1040, now + 0.07);
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.linearRampToValueAtTime(0.042, now + 0.006);
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + 0.1);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + 0.11);
+      return;
+    }
 
     if (pack === 'mechanical') {
       // Snappy double-tick card turn

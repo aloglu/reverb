@@ -1,12 +1,12 @@
 import { z } from 'zod';
 
-export const themeIdSchema = z.enum(['paper', 'studio', 'sage', 'slate', 'sepia']);
+export const themeIdSchema = z.enum(['paper', 'studio', 'sage', 'ocean', 'plum']);
 export type ThemeId = z.infer<typeof themeIdSchema>;
 
 export const appearanceSchema = z.enum(['light', 'dark', 'system']);
 export type Appearance = z.infer<typeof appearanceSchema>;
 
-export const soundPackSchema = z.enum(['paper', 'mechanical', 'wood', 'off']);
+export const soundPackSchema = z.enum(['paper', 'chime', 'droplet', 'mechanical', 'wood', 'off']);
 export type SoundPack = z.infer<typeof soundPackSchema>;
 
 export const recallModeSchema = z.enum(['flip', 'type']);
@@ -42,9 +42,14 @@ const userPreferencesObjectSchema = z.object({
 });
 
 export const userPreferencesSchema = z.preprocess((raw) => {
-  if (raw && typeof raw === 'object' && !('soundPack' in raw) && 'sound' in raw) {
-    const obj = raw as Record<string, unknown>;
-    return { ...obj, soundPack: obj.sound === false ? 'off' : 'paper' };
+  if (raw && typeof raw === 'object') {
+    const obj = { ...(raw as Record<string, unknown>) };
+    if (!('soundPack' in obj) && 'sound' in obj) {
+      obj.soundPack = obj.sound === false ? 'off' : 'paper';
+    }
+    if (obj.theme === 'slate') obj.theme = 'ocean';
+    if (obj.theme === 'sepia') obj.theme = 'plum';
+    return obj;
   }
   return raw;
 }, userPreferencesObjectSchema);

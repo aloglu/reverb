@@ -11,14 +11,18 @@ import { users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import { createVersionRoutes, isNewerVersion } from './version.js';
 
-test('preferences support 5 themes, 4 sound packs, and legacy sound=false migration', () => {
-  const migrated = userPreferencesSchema.parse({ theme: 'sage', sound: false });
-  assert.equal(migrated.theme, 'sage');
+test('preferences support 5 themes, 6 sound packs, and legacy migrations', () => {
+  const migrated = userPreferencesSchema.parse({ theme: 'slate', sound: false });
+  assert.equal(migrated.theme, 'ocean');
   assert.equal(migrated.soundPack, 'off');
 
-  const full = userPreferencesSchema.parse({ theme: 'sepia', soundPack: 'mechanical' });
-  assert.equal(full.theme, 'sepia');
-  assert.equal(full.soundPack, 'mechanical');
+  const migratedSepia = userPreferencesSchema.parse({ theme: 'sepia', soundPack: 'chime' });
+  assert.equal(migratedSepia.theme, 'plum');
+  assert.equal(migratedSepia.soundPack, 'chime');
+
+  const full = userPreferencesSchema.parse({ theme: 'sage', soundPack: 'droplet' });
+  assert.equal(full.theme, 'sage');
+  assert.equal(full.soundPack, 'droplet');
 });
 
 test('version check compares semver and handles 404 or newer GitHub releases', async () => {

@@ -17,8 +17,10 @@ import { ImageSlot } from '../components/ImageSlot';
 
 interface StudyScreenProps {
   stackId: string | null;
+  stackHasCards: boolean;
   defaultRecall: RecallMode;
   showIntervals: boolean;
+  onAddCards: () => void;
   onDone: () => void;
   onReviewed: () => void;
   onToast: (msg: string) => void;
@@ -33,8 +35,10 @@ const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }
 
 export function StudyScreen({
   stackId,
+  stackHasCards,
   defaultRecall,
   showIntervals,
+  onAddCards,
   onDone,
   onReviewed,
   onToast,
@@ -437,22 +441,33 @@ export function StudyScreen({
           className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center gap-4 my-auto"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
-          <p className="text-sm max-w-xs" style={{ color: 'var(--ink-2)' }}>
-            {studyMode === 'fsrs'
-              ? 'All scheduled cards are clear. Switch to Free Practice to keep drilling without changing FSRS intervals.'
-              : 'You finished every card in Free Practice.'}
-          </p>
-          <div className="flex items-center gap-2">
-            {studyMode === 'fsrs' && (
-              <button className="t-btn" onClick={() => setStudyMode('free')}>
-                Free Practice
-              </button>
-            )}
-            <button className="t-btn primary" onClick={onDone}>
-              Back to Box
-            </button>
-          </div>
+          {!stackHasCards && queue.length === 0 ? (
+            <>
+              <div className="text-xl font-bold">No cards yet</div>
+              <div className="flex items-center gap-2">
+                <button className="t-btn primary" onClick={onAddCards}>
+                  + Add Cards
+                </button>
+                <button className="t-btn" onClick={onDone}>
+                  Back to Box
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
+              <div className="flex items-center gap-2">
+                {studyMode === 'fsrs' && (
+                  <button className="t-btn" onClick={() => setStudyMode('free')}>
+                    Free Practice
+                  </button>
+                )}
+                <button className="t-btn primary" onClick={onDone}>
+                  Back to Box
+                </button>
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <>

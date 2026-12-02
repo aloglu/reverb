@@ -5,10 +5,11 @@ export type ScreenName = 'box' | 'study' | 'index' | 'stats' | 'create' | 'setti
 interface TopBarProps {
   activeScreen: ScreenName;
   dueCount: number;
+  totalCards: number;
   onNavigate: (screen: ScreenName) => void;
 }
 
-export function TopBar({ activeScreen, dueCount, onNavigate }: TopBarProps) {
+export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBarProps) {
   const railRef = useRef<HTMLDivElement>(null);
   const thumbRef = useRef<HTMLDivElement>(null);
   const tabTarget = activeScreen === 'index' ? 'box' : activeScreen;
@@ -31,7 +32,7 @@ export function TopBar({ activeScreen, dueCount, onNavigate }: TopBarProps) {
     position();
     window.addEventListener('resize', position);
     return () => window.removeEventListener('resize', position);
-  }, [tabTarget, dueCount]);
+  }, [tabTarget, dueCount, totalCards]);
 
   return (
     <header className="w-full max-w-[960px] mx-auto flex items-center justify-between gap-2 px-4 sm:px-9 pt-4 sm:pt-6 pb-3 shrink-0">
@@ -69,12 +70,14 @@ export function TopBar({ activeScreen, dueCount, onNavigate }: TopBarProps) {
           onClick={() => onNavigate('study')}
         >
           Study
-          <span
-            className="text-[11.5px] font-bold tabular-nums"
-            style={{ color: 'var(--accent)' }}
-          >
-            {dueCount > 0 ? dueCount : '✓'}
-          </span>
+          {totalCards > 0 && (
+            <span
+              className="text-[11.5px] font-bold tabular-nums"
+              style={{ color: dueCount > 0 ? 'var(--accent)' : 'var(--c-good)' }}
+            >
+              {dueCount > 0 ? dueCount : '✓'}
+            </span>
+          )}
         </button>
         <button
           className={`seg-tab ${tabTarget === 'stats' ? 'active' : ''}`}
@@ -97,14 +100,16 @@ export function TopBar({ activeScreen, dueCount, onNavigate }: TopBarProps) {
           </svg>
         </button>
         <button
-          className={`t-btn primary icon-only ${activeScreen === 'create' ? 'active' : ''}`}
+          className={`t-btn primary ${activeScreen === 'create' ? 'active' : ''}`}
+          style={{ padding: '0 10px' }}
           onClick={() => onNavigate('create')}
-          title="Create cards"
-          aria-label="Create cards"
+          title="Add cards"
+          aria-label="Add cards"
         >
-          <svg className="w-[15px] h-[15px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+          <svg className="w-[14px] h-[14px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round">
             <path d="M12 5v14M5 12h14" />
           </svg>
+          <span className="hidden sm:inline">Add</span>
         </button>
       </div>
     </header>
