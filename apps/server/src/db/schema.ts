@@ -1,0 +1,201 @@
+import {
+  sqliteTable,
+  text,
+  integer,
+  real,
+  primaryKey,
+  index,
+  uniqueIndex,
+} from 'drizzle-orm/sqlite-core';
+
+export const users = sqliteTable('users', {
+  id: text('id').primaryKey(),
+  displayName: text('display_name').notNull(),
+  role: text('role', { enum: ['admin', 'member'] }).notNull().default('member'),
+  preferencesJson: text('preferences_json').notNull(),
+  aiAccessMode: text('ai_access_mode', { enum: ['shared', 'byok', 'off'] })
+    .notNull()
+    .default('off'),
+  monthlyBudgetCents: integer('monthly_budget_cents').notNull().default(200),
+  monthlyTokenCap: integer('monthly_token_cap').notNull().default(250000),
+  createdAt: integer('created_at').notNull(),
+});
+
+export const passkeys = sqliteTable(
+  'passkeys',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    publicKey: text('public_key').notNull(),
+    counter: integer('counter').notNull().default(0),
+    transports: text('transports').notNull().default('[]'),
+    deviceLabel: text('device_label').notNull().default('Passkey Device'),
+    createdAt: integer('created_at').notNull(),
+    lastUsedAt: integer('last_used_at'),
+  },
+  (t) => [index('idx_passkeys_user_id').on(t.userId)],
+);
+
+export const authTokens = sqliteTable(
+  'auth_tokens',
+  {
+    id: text('id').primaryKey(),
+    tokenHash: text('token_hash').notNull(),
+    type: text('type', { enum: ['invite', 'recovery'] }).notNull(),
+    targetUserId: text('target_user_id').references(() => users.id, { onDelete: 'cascade' }),
+    createdByUserId: text('created_by_user_id').references(() => users.id, { onDelete: 'set null' }),
+    expiresAt: integer('expires_at').notNull(),
+    usedAt: integer('used_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('idx_auth_tokens_hash').on(t.tokenHash)],
+);
+
+export const sessions = sqliteTable(
+  'sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('idx_sessions_token_hash').on(t.tokenHash),
+    index('idx_sessions_user_id').on(t.userId),
+  ],
+);
+
+export const stacks = sqliteTable(
+  'stacks',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    tabColor: text('tab_color').notNull().default('accent'),
+    sortOrder: integer('sort_order').notNull().default(0),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('idx_stacks_user_id').on(t.userId)],
+);
+
+export const cards = sqliteTable(
+  'cards',
+  {
+    id: text('id').primaryKey(),
+    stackId: text('stack_id')
+      .notNull()
+      .references(() => stacks.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    cardType: text('card_type', { enum: ['basic', 'cloze'] }).notNull().default('basic'),
+    front: text('front').notNull(),
+    back: text('back').notNull().default(''),
+    hint: text('hint').notNull().default(''),
+    suspended: integer('suspended', { mode: 'boolean' }).notNull().default(false),
+    // FSRS scheduling state
+    due: integer('due').notNull(),
+    stability: real('stability').notNull().default(0),
+    difficulty: real('difficulty').notNull().default(0),
+    elapsedDays: integer('elapsed_days').notNull().default(0),
+    scheduledDays: integer('scheduled_days').notNull().default(0),
+    reps: integer('reps').notNull().default(0),
+    lapses: integer('lapses').notNull().default(0),
+    state: integer('state').notNull().default(0),
+    lastReview: integer('last_review'),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [
+    index('idx_cards_user_due').on(t.userId, t.suspended, t.due),
+    index('idx_cards_stack_id').on(t.stackId),
+  ],
+);
+
+export const tags = sqliteTable(
+  'tags',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+  },
+  (t) => [uniqueIndex('idx_tags_user_name').on(t.userId, t.name)],
+);
+
+export const cardTags = sqliteTable(
+  'card_tags',
+  {
+    cardId: text('card_id')
+      .notNull()
+      .references(() => cards.id, { onDelete: 'cascade' }),
+    tagId: text('tag_id')
+      .notNull()
+      .references(() => tags.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.cardId, t.tagId] })],
+);
+
+export const reviewLogs = sqliteTable(
+  'review_logs',
+  {
+    id: text('id').primaryKey(),
+    cardId: text('card_id')
+      .notNull()
+      .references(() => cards.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    rating: integer('rating').notNull(),
+    mode: text('mode', { enum: ['fsrs', 'free'] }).notNull().default('fsrs'),
+    recallMode: text('recall_mode', { enum: ['flip', 'type'] }).notNull().default('flip'),
+    elapsedMs: integer('elapsed_ms').notNull().default(0),
+    stateBefore: integer('state_before').notNull(),
+    stateAfter: integer('state_after').notNull(),
+    reviewedAt: integer('reviewed_at').notNull(),
+  },
+  (t) => [index('idx_review_logs_user_date').on(t.userId, t.reviewedAt)],
+);
+
+export const aiKeys = sqliteTable(
+  'ai_keys',
+  {
+    id: text('id').primaryKey(),
+    scope: text('scope', { enum: ['server', 'user'] }).notNull(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider', { enum: ['openai', 'anthropic', 'google', 'openrouter'] }).notNull(),
+    model: text('model').notNull(),
+    encryptedKey: text('encrypted_key').notNull(),
+    iv: text('iv').notNull(),
+    authTag: text('auth_tag').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [index('idx_ai_keys_scope_user').on(t.scope, t.userId)],
+);
+
+export const aiUsageLogs = sqliteTable(
+  'ai_usage_logs',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    provider: text('provider', { enum: ['openai', 'anthropic', 'google', 'openrouter'] }).notNull(),
+    model: text('model').notNull(),
+    inputTokens: integer('input_tokens').notNull().default(0),
+    outputTokens: integer('output_tokens').notNull().default(0),
+    costMicroUsd: integer('cost_micro_usd').notNull().default(0),
+    estimated: integer('estimated', { mode: 'boolean' }).notNull().default(true),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('idx_ai_usage_user_date').on(t.userId, t.createdAt)],
+);

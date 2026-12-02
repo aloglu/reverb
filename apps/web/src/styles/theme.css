@@ -1,0 +1,178 @@
+@import "tailwindcss";
+
+:root {
+  --font: 'DM Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --spring-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
+  --spring-flip: cubic-bezier(0.25, 0.9, 0.3, 1);
+}
+
+/* ---------- WARM PAPER · LIGHT (DEFAULT) ---------- */
+[data-surface="paper"][data-theme="light"] {
+  --desk: #ECE7DC;
+  --well: #E2DBD0;
+  --surface: #FAF8F3;
+  --surface-2: #F3EFE6;
+  --folder-body: #F7F4EC;
+  --ink: #1D1A16;
+  --ink-2: #625A50;
+  --ink-3: #968D80;
+  --line: rgba(29, 26, 22, 0.09);
+  --line-strong: rgba(29, 26, 22, 0.17);
+  --accent: #C4512C;
+  --accent-soft: rgba(196, 81, 44, 0.11);
+  --accent-ink: #FFFDF9;
+
+  --c-again: #C44332;
+  --c-hard: #B6761B;
+  --c-good: #2B7A52;
+  --c-easy: #2D678C;
+
+  --key-face: #FAF8F3;
+  --key-edge: #CEC6B8;
+
+  --card-shadow: 0 1px 2px rgba(29, 26, 22, 0.07), 0 8px 20px -6px rgba(29, 26, 22, 0.11), 0 20px 36px -18px rgba(29, 26, 22, 0.12);
+  --card-shadow-air: 0 28px 54px -12px rgba(29, 26, 22, 0.24), 0 10px 20px -8px rgba(29, 26, 22, 0.13);
+  --well-shadow: inset 0 1.5px 4px rgba(29, 26, 22, 0.08);
+}
+
+/* ---------- WARM PAPER · DARK ---------- */
+[data-surface="paper"][data-theme="dark"] {
+  --desk: #151311;
+  --well: #0F0E0C;
+  --surface: #221F1B;
+  --surface-2: #2A2621;
+  --folder-body: #24201C;
+  --ink: #F2ECE1;
+  --ink-2: #A69C8E;
+  --ink-3: #70675B;
+  --line: rgba(242, 236, 225, 0.08);
+  --line-strong: rgba(242, 236, 225, 0.16);
+  --accent: #E2744E;
+  --accent-soft: rgba(226, 116, 78, 0.16);
+  --accent-ink: #171310;
+
+  --c-again: #E66F5E;
+  --c-hard: #E0A84C;
+  --c-good: #5BB285;
+  --c-easy: #6DA7CC;
+
+  --key-face: #27231E;
+  --key-edge: #0E0C0A;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.45), 0 10px 26px -6px rgba(0, 0, 0, 0.55);
+  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.8);
+  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5);
+}
+
+/* ---------- CRISP STUDIO · LIGHT ---------- */
+[data-surface="studio"][data-theme="light"] {
+  --desk: #EEF0F4;
+  --well: #E3E6EC;
+  --surface: #FFFFFF;
+  --surface-2: #F6F7FA;
+  --folder-body: #FFFFFF;
+  --ink: #111318;
+  --ink-2: #545C6C;
+  --ink-3: #8D96A6;
+  --line: rgba(17, 19, 24, 0.08);
+  --line-strong: rgba(17, 19, 24, 0.16);
+  --accent: #325CE8;
+  --accent-soft: rgba(50, 92, 232, 0.1);
+  --accent-ink: #FFFFFF;
+
+  --c-again: #D9383A;
+  --c-hard: #C97D0C;
+  --c-good: #188657;
+  --c-easy: #325CE8;
+
+  --key-face: #FFFFFF;
+  --key-edge: #C9D0DC;
+
+  --card-shadow: 0 1px 2px rgba(17, 19, 24, 0.05), 0 8px 20px -6px rgba(17, 19, 24, 0.08), 0 20px 36px -18px rgba(17, 19, 24, 0.09);
+  --card-shadow-air: 0 28px 54px -12px rgba(17, 19, 24, 0.18), 0 10px 20px -8px rgba(17, 19, 24, 0.09);
+  --well-shadow: inset 0 1.5px 4px rgba(17, 19, 24, 0.06);
+}
+
+/* ---------- CRISP STUDIO · DARK ---------- */
+[data-surface="studio"][data-theme="dark"] {
+  --desk: #0D0F13;
+  --well: #080A0D;
+  --surface: #171A21;
+  --surface-2: #1E222B;
+  --folder-body: #181C24;
+  --ink: #F2F4F8;
+  --ink-2: #96A0B2;
+  --ink-3: #636D7E;
+  --line: rgba(242, 244, 248, 0.08);
+  --line-strong: rgba(242, 244, 248, 0.16);
+  --accent: #668AFF;
+  --accent-soft: rgba(102, 138, 255, 0.16);
+  --accent-ink: #0B0F1A;
+
+  --c-again: #F26E70;
+  --c-hard: #EBB54A;
+  --c-good: #40C48E;
+  --c-easy: #668AFF;
+
+  --key-face: #1C2029;
+  --key-edge: #080A0D;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 10px 26px -6px rgba(0, 0, 0, 0.6);
+  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.85);
+  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+body {
+  font-family: var(--font);
+  background: var(--desk);
+  color: var(--ink);
+  min-height: 100dvh;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Universal Zero-Blur Tactile Button */
+.t-btn {
+  --btn-lip: var(--key-edge);
+  height: 34px;
+  min-width: 34px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--btn-lip);
+  background: var(--key-face);
+  color: var(--ink-2);
+  box-shadow: 0 2px 0 var(--btn-lip);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  flex-shrink: 0;
+  cursor: pointer;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  transform: translateY(0);
+  transition: transform 0.08s ease, box-shadow 0.08s ease, color 0.14s ease, filter 0.14s ease;
+}
+
+.t-btn:hover {
+  color: var(--ink);
+}
+
+.t-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 0 0 var(--btn-lip);
+}
+
+.t-btn.primary {
+  --btn-lip: color-mix(in srgb, var(--accent) 74%, #000);
+  background: var(--accent);
+  color: var(--accent-ink);
+}
+
+.t-btn.primary:hover {
+  color: var(--accent-ink);
+  filter: brightness(1.05);
+}

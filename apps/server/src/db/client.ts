@@ -1,0 +1,184 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { drizzle } from 'drizzle-orm/sqlite-proxy';
+import * as schema from './schema.js';
+
+export type ReverbDb = ReturnType<typeof drizzle<typeof schema>>;
+
+export interface DatabaseHandle {
+  sqlite: DatabaseSync;
+  db: ReverbDb;
+  close: () => void;
+}
+
+const INIT_SQL = `
+CREATE TABLE IF NOT EXISTS users (
+  id TEXT PRIMARY KEY NOT NULL,
+  display_name TEXT NOT NULL,
+  role TEXT NOT NULL DEFAULT 'member',
+  preferences_json TEXT NOT NULL,
+  ai_access_mode TEXT NOT NULL DEFAULT 'off',
+  monthly_budget_cents INTEGER NOT NULL DEFAULT 200,
+  monthly_token_cap INTEGER NOT NULL DEFAULT 250000,
+  created_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS passkeys (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  public_key TEXT NOT NULL,
+  counter INTEGER NOT NULL DEFAULT 0,
+  transports TEXT NOT NULL DEFAULT '[]',
+  device_label TEXT NOT NULL DEFAULT 'Passkey Device',
+  created_at INTEGER NOT NULL,
+  last_used_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_passkeys_user_id ON passkeys(user_id);
+
+CREATE TABLE IF NOT EXISTS auth_tokens (
+  id TEXT PRIMARY KEY NOT NULL,
+  token_hash TEXT NOT NULL,
+  type TEXT NOT NULL,
+  target_user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  created_by_user_id TEXT REFERENCES users(id) ON DELETE SET NULL,
+  expires_at INTEGER NOT NULL,
+  used_at INTEGER,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_auth_tokens_hash ON auth_tokens(token_hash);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_sessions_token_hash ON sessions(token_hash);
+CREATE INDEX IF NOT EXISTS idx_sessions_user_id ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS stacks (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  tab_color TEXT NOT NULL DEFAULT 'accent',
+  sort_order INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_stacks_user_id ON stacks(user_id);
+
+CREATE TABLE IF NOT EXISTS cards (
+  id TEXT PRIMARY KEY NOT NULL,
+  stack_id TEXT NOT NULL REFERENCES stacks(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  card_type TEXT NOT NULL DEFAULT 'basic',
+  front TEXT NOT NULL,
+  back TEXT NOT NULL DEFAULT '',
+  hint TEXT NOT NULL DEFAULT '',
+  suspended INTEGER NOT NULL DEFAULT 0,
+  due INTEGER NOT NULL,
+  stability REAL NOT NULL DEFAULT 0,
+  difficulty REAL NOT NULL DEFAULT 0,
+  elapsed_days INTEGER NOT NULL DEFAULT 0,
+  scheduled_days INTEGER NOT NULL DEFAULT 0,
+  reps INTEGER NOT NULL DEFAULT 0,
+  lapses INTEGER NOT NULL DEFAULT 0,
+  state INTEGER NOT NULL DEFAULT 0,
+  last_review INTEGER,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, suspended, due);
+CREATE INDEX IF NOT EXISTS idx_cards_stack_id ON cards(stack_id);
+
+CREATE TABLE IF NOT EXISTS tags (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_name ON tags(user_id, name);
+
+CREATE TABLE IF NOT EXISTS card_tags (
+  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+  PRIMARY KEY (card_id, tag_id)
+);
+
+CREATE TABLE IF NOT EXISTS review_logs (
+  id TEXT PRIMARY KEY NOT NULL,
+  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  rating INTEGER NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'fsrs',
+  recall_mode TEXT NOT NULL DEFAULT 'flip',
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  state_before INTEGER NOT NULL,
+  state_after INTEGER NOT NULL,
+  reviewed_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_review_logs_user_date ON review_logs(user_id, reviewed_at);
+
+CREATE TABLE IF NOT EXISTS ai_keys (
+  id TEXT PRIMARY KEY NOT NULL,
+  scope TEXT NOT NULL,
+  user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  encrypted_key TEXT NOT NULL,
+  iv TEXT NOT NULL,
+  auth_tag TEXT NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_keys_scope_user ON ai_keys(scope, user_id);
+
+CREATE TABLE IF NOT EXISTS ai_usage_logs (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_micro_usd INTEGER NOT NULL DEFAULT 0,
+  estimated INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_user_date ON ai_usage_logs(user_id, created_at);
+`;
+
+export function openDatabase(dbPath: string): DatabaseHandle {
+  if (dbPath !== ':memory:') {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+  }
+
+  const sqlite = new DatabaseSync(dbPath);
+  sqlite.exec('PRAGMA journal_mode = WAL;');
+  sqlite.exec('PRAGMA foreign_keys = ON;');
+  sqlite.exec('PRAGMA busy_timeout = 5000;');
+  sqlite.exec(INIT_SQL);
+
+  const db = drizzle(
+    async (sql, params, method) => {
+      const stmt = sqlite.prepare(sql);
+      const bindParams = params as SQLInputValue[];
+      if (method === 'run') {
+        stmt.run(...bindParams);
+        return { rows: [] };
+      }
+      if (method === 'get') {
+        const row = stmt.get(...bindParams) as Record<string, unknown> | undefined;
+        return { rows: row ? Object.values(row) : (undefined as unknown as unknown[]) };
+      }
+      const rows = stmt.all(...bindParams) as Record<string, unknown>[];
+      return { rows: rows.map((r) => Object.values(r)) };
+    },
+    { schema },
+  );
+
+  return {
+    sqlite,
+    db,
+    close: () => sqlite.close(),
+  };
+}

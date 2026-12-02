@@ -1,0 +1,46 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { Hono } from 'hono';
+import { serve } from '@hono/node-server';
+import { serveStatic } from '@hono/node-server/serve-static';
+import { loadConfig, type ServerConfig } from './env.js';
+import { openDatabase, type DatabaseHandle } from './db/client.js';
+
+export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
+  const app = new Hono();
+
+  app.get('/api/health', (c) => {
+    const row = dbHandle.sqlite.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
+    return c.json({
+      status: 'ok',
+      db: row?.ok === 1 ? 'ok' : 'error',
+      rpId: config.rpId,
+      origin: config.origin,
+    });
+  });
+
+  // Serve built frontend bundle in production (single-port architecture)
+  const __dirname = path.dirname(fileURLToPath(import.meta.url));
+  const webDistDir = path.resolve(__dirname, '../../web/dist');
+  if (fs.existsSync(webDistDir)) {
+    app.use('/*', serveStatic({ root: path.relative(process.cwd(), webDistDir) }));
+    app.get('*', (c) => {
+      const indexHtml = fs.readFileSync(path.join(webDistDir, 'index.html'), 'utf8');
+      return c.html(indexHtml);
+    });
+  }
+
+  return app;
+}
+
+const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+if (isMain) {
+  const config = loadConfig();
+  const dbHandle = openDatabase(config.dbPath);
+  const app = createApp(config, dbHandle);
+
+  serve({ fetch: app.fetch, port: config.port }, (info) => {
+    console.log(`reverb listening on http://localhost:${info.port} (APP_URL=${config.origin})`);
+  });
+}
