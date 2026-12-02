@@ -380,11 +380,12 @@ body {
 .cloze-slot {
   display: inline-block;
   min-width: 72px;
+  height: 1.25em;
   margin: 0 4px;
-  border-bottom: 2px dashed var(--ink-3);
-  background: transparent;
-  line-height: 1.1;
-  vertical-align: baseline;
+  border-radius: 7px;
+  border: 1.5px dashed var(--ink-3);
+  background: var(--surface-2);
+  vertical-align: -0.2em;
 }
 
 /* 3D Lift-and-Flip Study Card + Stacked Under-Cards */
