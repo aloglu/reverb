@@ -13,8 +13,14 @@ import { createStudyRoutes } from './routes/study.js';
 import { createPreferenceRoutes } from './routes/preferences.js';
 import { createStatsRoutes } from './routes/stats.js';
 import { createTransferRoutes } from './routes/transfer.js';
+import { createAiRoutes } from './routes/ai.js';
+import type { DraftGeneratorFn } from './services/ai.js';
 
-export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
+export function createApp(
+  config: ServerConfig,
+  dbHandle: DatabaseHandle,
+  opts?: { aiGenerator?: DraftGeneratorFn },
+) {
   const app = new Hono();
 
   app.get('/api/health', (c) => {
@@ -35,6 +41,7 @@ export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config));
+  app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator));
 
   // Serve built frontend bundle in production (single-port architecture)
   const __dirname = path.dirname(fileURLToPath(import.meta.url));

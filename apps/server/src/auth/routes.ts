@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, count } from 'drizzle-orm';
+import { eq, count, and, isNull } from 'drizzle-orm';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -11,10 +11,12 @@ import {
   type AuthenticationResponseJSON,
   type AuthenticatorTransportFuture,
 } from '@simplewebauthn/server';
-import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { aiAccessModeSchema, aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
-import { passkeys, users } from '../db/schema.js';
+import { aiKeys, passkeys, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
+import { encryptSecret } from '../services/crypto.js';
+import { DEFAULT_MODELS } from '../services/ai.js';
 import {
   createSession,
   deleteSessionByCookie,
@@ -513,6 +515,84 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
       createdByUserId: session.user.id,
     });
     return c.json({ url: minted.url, expiresAt: minted.expiresAt });
+  });
+
+  const adminAiKeySchema = z.object({
+    provider: aiProviderSchema,
+    model: z.string().trim().min(1).max(120).optional(),
+    apiKey: z.string().trim().min(8).max(300),
+  });
+
+  admin.put('/ai-key', async (c) => {
+    const parsed = adminAiKeySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid server AI key payload.' }, 400);
+
+    const enc = encryptSecret(parsed.data.apiKey, config.keys.encryptionKey);
+    const chosenModel = parsed.data.model || DEFAULT_MODELS[parsed.data.provider];
+    const existing = await db
+      .select()
+      .from(aiKeys)
+      .where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId)))
+      .limit(1);
+
+    if (existing.length > 0) {
+      await db
+        .update(aiKeys)
+        .set({
+          provider: parsed.data.provider,
+          model: chosenModel,
+          encryptedKey: enc.ciphertext,
+          iv: enc.iv,
+          authTag: enc.authTag,
+          updatedAt: Date.now(),
+        })
+        .where(eq(aiKeys.id, existing[0].id));
+    } else {
+      await db.insert(aiKeys).values({
+        id: `aik_${crypto.randomUUID()}`,
+        scope: 'server',
+        userId: null,
+        provider: parsed.data.provider,
+        model: chosenModel,
+        encryptedKey: enc.ciphertext,
+        iv: enc.iv,
+        authTag: enc.authTag,
+        updatedAt: Date.now(),
+      });
+    }
+
+    return c.json({ ok: true });
+  });
+
+  admin.delete('/ai-key', async (c) => {
+    await db.delete(aiKeys).where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId)));
+    return c.json({ ok: true });
+  });
+
+  const memberAiSchema = z.object({
+    aiAccessMode: aiAccessModeSchema.optional(),
+    monthlyBudgetCents: z.number().int().min(0).max(100000).optional(),
+    monthlyTokenCap: z.number().int().min(0).max(100_000_000).optional(),
+  });
+
+  admin.patch('/users/:userId/ai', async (c) => {
+    const parsed = memberAiSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid member AI update.' }, 400);
+
+    const targetId = c.req.param('userId');
+    const found = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
+    if (found.length === 0) return c.json({ error: 'User not found.' }, 404);
+
+    await db
+      .update(users)
+      .set({
+        aiAccessMode: parsed.data.aiAccessMode ?? found[0].aiAccessMode,
+        monthlyBudgetCents: parsed.data.monthlyBudgetCents ?? found[0].monthlyBudgetCents,
+        monthlyTokenCap: parsed.data.monthlyTokenCap ?? found[0].monthlyTokenCap,
+      })
+      .where(eq(users.id, targetId));
+
+    return c.json({ ok: true });
   });
 
   return admin;

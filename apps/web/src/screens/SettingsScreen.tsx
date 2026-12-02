@@ -1,9 +1,27 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
-import type { Appearance, RecallMode, ThemeId, UserPreferences } from '@reverb/shared';
+import type { AiAccessMode, AiProvider, Appearance, RecallMode, ThemeId, UserPreferences } from '@reverb/shared';
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser } from '../lib/api';
 import { playClick } from '../lib/sound';
+
+interface AiConfigState {
+  aiAccessMode: AiAccessMode;
+  serverKeyConfigured: boolean;
+  serverProvider: AiProvider | null;
+  serverModel: string | null;
+  byokConfigured: boolean;
+  byokProvider: AiProvider;
+  byokModel: string;
+  budgetCents: number;
+  tokenCap: number;
+  usage: {
+    usedMicroUsd: number;
+    usedCents: number;
+    usedTokens: number;
+    requestCount: number;
+  };
+}
 
 interface SettingsScreenProps {
   user: PublicUser;
@@ -27,6 +45,90 @@ export function SettingsScreen({
   onToast,
 }: SettingsScreenProps) {
   const [generatedLink, setGeneratedLink] = useState<string | null>(null);
+  const [aiCfg, setAiCfg] = useState<AiConfigState | null>(null);
+  const [byokProvider, setByokProvider] = useState<AiProvider>('openrouter');
+  const [byokModel, setByokModel] = useState('');
+  const [byokKey, setByokKey] = useState('');
+  const [srvProvider, setSrvProvider] = useState<AiProvider>('openrouter');
+  const [srvModel, setSrvModel] = useState('');
+  const [srvKey, setSrvKey] = useState('');
+
+  async function loadAiConfig() {
+    const data = await apiFetch<AiConfigState>('/api/ai/config');
+    setAiCfg(data);
+    setByokProvider(data.byokProvider);
+    setByokModel(data.byokModel);
+    if (data.serverProvider) setSrvProvider(data.serverProvider);
+    if (data.serverModel) setSrvModel(data.serverModel);
+  }
+
+  useEffect(() => {
+    loadAiConfig().catch(() => {});
+  }, []);
+
+  async function handleAiModeChange(mode: AiAccessMode) {
+    try {
+      await apiFetch('/api/ai/config', { method: 'PUT', body: JSON.stringify({ aiAccessMode: mode }) });
+      playClick(380);
+      await loadAiConfig();
+      await onRefreshAccount();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not change AI source');
+    }
+  }
+
+  async function handleSaveByok() {
+    if (!byokKey.trim()) return;
+    try {
+      await apiFetch('/api/ai/config', {
+        method: 'PUT',
+        body: JSON.stringify({
+          aiAccessMode: 'byok',
+          provider: byokProvider,
+          model: byokModel.trim() || undefined,
+          apiKey: byokKey.trim(),
+        }),
+      });
+      setByokKey('');
+      playClick(500);
+      onToast('API key encrypted and saved');
+      await loadAiConfig();
+      await onRefreshAccount();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save key');
+    }
+  }
+
+  async function handleSaveServerKey() {
+    if (!srvKey.trim()) return;
+    try {
+      await apiFetch('/api/admin/ai-key', {
+        method: 'PUT',
+        body: JSON.stringify({
+          provider: srvProvider,
+          model: srvModel.trim() || undefined,
+          apiKey: srvKey.trim(),
+        }),
+      });
+      setSrvKey('');
+      playClick(500);
+      onToast('Server AI key encrypted and saved');
+      await loadAiConfig();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save server key');
+    }
+  }
+
+  async function handleToggleMemberAi(target: AdminUserItem) {
+    const nextMode: AiAccessMode = target.aiAccessMode === 'shared' ? 'off' : 'shared';
+    await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
+      method: 'PATCH',
+      body: JSON.stringify({ aiAccessMode: nextMode }),
+    });
+    playClick(380);
+    onToast(`Updated shared AI access for ${target.displayName}`);
+    await onRefreshAccount();
+  }
 
   async function handleAddDevice() {
     try {
@@ -171,6 +273,97 @@ export function SettingsScreen({
         </div>
       </div>
 
+      {/* AI Generation */}
+      {aiCfg && (
+        <div>
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            AI Generation
+          </div>
+          <div
+            className="rounded-2xl overflow-hidden"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+              <div>
+                <div className="text-sm font-semibold">Key Source</div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
+                  Use server key, bring your own, or disable AI
+                </div>
+              </div>
+              <select
+                className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={aiCfg.aiAccessMode}
+                onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
+              >
+                <option value="off">Disabled</option>
+                <option value="shared">Server Shared Key</option>
+                <option value="byok">My Own Key (BYOK)</option>
+              </select>
+            </div>
+
+            {aiCfg.aiAccessMode === 'byok' && (
+              <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    value={byokProvider}
+                    onChange={(e) => setByokProvider(e.target.value as AiProvider)}
+                  >
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="google">Google Gemini</option>
+                  </select>
+                  <input
+                    className="rounded-xl px-3 py-1.5 text-xs outline-none"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    value={byokModel}
+                    onChange={(e) => setByokModel(e.target.value)}
+                    placeholder="Model ID (optional)"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                    type="password"
+                    value={byokKey}
+                    onChange={(e) => setByokKey(e.target.value)}
+                    placeholder={aiCfg.byokConfigured ? 'Saved (enter new key to replace)' : 'sk-…'}
+                  />
+                  <button className="t-btn primary" onClick={handleSaveByok}>
+                    Save Key
+                  </button>
+                </div>
+                <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>
+                  Encrypted at rest with AES-256-GCM.
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col gap-2 px-4 py-3.5">
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-sm font-semibold">Monthly Usage</div>
+                <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>
+                  ${(aiCfg.usage.usedCents / 100).toFixed(2)} / ${(aiCfg.budgetCents / 100).toFixed(2)} est.
+                </span>
+              </div>
+              <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
+                <div
+                  className="h-full rounded-full"
+                  style={{
+                    width: `${Math.min(100, Math.round((aiCfg.usage.usedCents / Math.max(1, aiCfg.budgetCents)) * 100))}%`,
+                    background: 'var(--accent)',
+                  }}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Passkeys */}
       <div>
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
@@ -242,6 +435,43 @@ export function SettingsScreen({
               </div>
             )}
 
+            <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+              <div className="text-sm font-semibold">Server Shared AI Key</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <select
+                  className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  value={srvProvider}
+                  onChange={(e) => setSrvProvider(e.target.value as AiProvider)}
+                >
+                  <option value="openrouter">OpenRouter</option>
+                  <option value="anthropic">Anthropic</option>
+                  <option value="openai">OpenAI</option>
+                  <option value="google">Google Gemini</option>
+                </select>
+                <input
+                  className="rounded-xl px-3 py-1.5 text-xs outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  value={srvModel}
+                  onChange={(e) => setSrvModel(e.target.value)}
+                  placeholder="Model ID (optional)"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <input
+                  className="flex-1 rounded-xl px-3 py-1.5 text-xs outline-none"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  type="password"
+                  value={srvKey}
+                  onChange={(e) => setSrvKey(e.target.value)}
+                  placeholder={aiCfg?.serverKeyConfigured ? 'Server key saved (enter new to replace)' : 'sk-…'}
+                />
+                <button className="t-btn primary" onClick={handleSaveServerKey}>
+                  Save
+                </button>
+              </div>
+            </div>
+
             {adminUsers.map((u) => (
               <div
                 key={u.id}
@@ -251,12 +481,20 @@ export function SettingsScreen({
                 <div>
                   <div className="text-sm font-semibold">{u.displayName}</div>
                   <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
-                    {u.role}
+                    {u.role} · {u.aiAccessMode === 'shared' ? `Shared AI ($${(u.monthlyBudgetCents / 100).toFixed(2)}/mo)` : u.aiAccessMode}
                   </div>
                 </div>
-                <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleMintRecovery(u.id)}>
-                  Recovery
-                </button>
+                <div className="flex items-center gap-2.5">
+                  <button
+                    className={`switch ${u.aiAccessMode === 'shared' ? 'on' : ''}`}
+                    onClick={() => handleToggleMemberAi(u)}
+                    title="Toggle shared AI key access"
+                    aria-label={`Toggle shared AI for ${u.displayName}`}
+                  />
+                  <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleMintRecovery(u.id)}>
+                    Recovery
+                  </button>
+                </div>
               </div>
             ))}
           </div>

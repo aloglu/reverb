@@ -1,0 +1,216 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { and, eq, isNull } from 'drizzle-orm';
+import { aiAccessModeSchema, aiProviderSchema } from '@reverb/shared';
+import type { ReverbDb } from '../db/client.js';
+import { aiKeys, aiUsageLogs, users } from '../db/schema.js';
+import type { ServerConfig } from '../env.js';
+import { getSessionUser } from '../auth/session.js';
+import { decryptSecret, encryptSecret } from '../services/crypto.js';
+import {
+  DEFAULT_MODELS,
+  generateFlashcards,
+  getMonthlyUsage,
+  type DraftGeneratorFn,
+} from '../services/ai.js';
+
+const updateAiConfigSchema = z.object({
+  aiAccessMode: aiAccessModeSchema.optional(),
+  provider: aiProviderSchema.optional(),
+  model: z.string().trim().min(1).max(120).optional(),
+  apiKey: z.string().trim().min(8).max(300).optional(),
+});
+
+const draftRequestSchema = z.object({
+  notes: z.string().trim().min(3).max(12000),
+  style: z.enum(['mixed', 'basic', 'cloze']).default('mixed'),
+  count: z.number().int().min(1).max(15).default(5),
+});
+
+export function createAiRoutes(
+  db: ReverbDb,
+  config: ServerConfig,
+  generator: DraftGeneratorFn = generateFlashcards,
+) {
+  const app = new Hono();
+
+  app.get('/config', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const [serverKeys, userKeys, usage] = await Promise.all([
+      db.select().from(aiKeys).where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId))).limit(1),
+      db.select().from(aiKeys).where(and(eq(aiKeys.scope, 'user'), eq(aiKeys.userId, session.user.id))).limit(1),
+      getMonthlyUsage(db, session.user.id),
+    ]);
+
+    return c.json({
+      aiAccessMode: session.user.aiAccessMode,
+      serverKeyConfigured: serverKeys.length > 0,
+      serverProvider: serverKeys[0]?.provider ?? null,
+      serverModel: serverKeys[0]?.model ?? null,
+      byokConfigured: userKeys.length > 0,
+      byokProvider: userKeys[0]?.provider ?? 'openrouter',
+      byokModel: userKeys[0]?.model ?? DEFAULT_MODELS.openrouter,
+      budgetCents: session.user.monthlyBudgetCents,
+      tokenCap: session.user.monthlyTokenCap,
+      usage,
+    });
+  });
+
+  app.put('/config', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const parsed = updateAiConfigSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid AI settings.' }, 400);
+
+    const { aiAccessMode, provider, model, apiKey } = parsed.data;
+
+    if (aiAccessMode) {
+      if (aiAccessMode === 'shared' && session.user.role !== 'admin' && session.user.aiAccessMode !== 'shared') {
+        return c.json({ error: 'Shared server key access must be enabled by the server admin.' }, 403);
+      }
+      await db.update(users).set({ aiAccessMode }).where(eq(users.id, session.user.id));
+    }
+
+    if (apiKey && provider) {
+      const enc = encryptSecret(apiKey, config.keys.encryptionKey);
+      const chosenModel = model || DEFAULT_MODELS[provider];
+      const existing = await db
+        .select()
+        .from(aiKeys)
+        .where(and(eq(aiKeys.scope, 'user'), eq(aiKeys.userId, session.user.id)))
+        .limit(1);
+
+      if (existing.length > 0) {
+        await db
+          .update(aiKeys)
+          .set({
+            provider,
+            model: chosenModel,
+            encryptedKey: enc.ciphertext,
+            iv: enc.iv,
+            authTag: enc.authTag,
+            updatedAt: Date.now(),
+          })
+          .where(eq(aiKeys.id, existing[0].id));
+      } else {
+        await db.insert(aiKeys).values({
+          id: `aik_${crypto.randomUUID()}`,
+          scope: 'user',
+          userId: session.user.id,
+          provider,
+          model: chosenModel,
+          encryptedKey: enc.ciphertext,
+          iv: enc.iv,
+          authTag: enc.authTag,
+          updatedAt: Date.now(),
+        });
+      }
+    }
+
+    return c.json({ ok: true });
+  });
+
+  app.delete('/byok', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    await db.delete(aiKeys).where(and(eq(aiKeys.scope, 'user'), eq(aiKeys.userId, session.user.id)));
+    return c.json({ ok: true });
+  });
+
+  app.post('/draft', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    if (session.user.aiAccessMode === 'off') {
+      return c.json({ error: 'AI drafting is disabled in your Settings.' }, 403);
+    }
+
+    const parsed = draftRequestSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Please enter notes or a topic to draft from.' }, 400);
+    }
+
+    // Enforce monthly spend and token caps for shared key usage
+    if (session.user.aiAccessMode === 'shared') {
+      const usage = await getMonthlyUsage(db, session.user.id);
+      const budgetMicroUsd = session.user.monthlyBudgetCents * 10_000;
+      if (
+        (budgetMicroUsd > 0 && usage.usedMicroUsd >= budgetMicroUsd) ||
+        (session.user.monthlyTokenCap > 0 && usage.usedTokens >= session.user.monthlyTokenCap)
+      ) {
+        return c.json({ error: 'Monthly shared AI usage limit reached.' }, 429);
+      }
+    }
+
+    const keyRows =
+      session.user.aiAccessMode === 'byok'
+        ? await db.select().from(aiKeys).where(and(eq(aiKeys.scope, 'user'), eq(aiKeys.userId, session.user.id))).limit(1)
+        : await db.select().from(aiKeys).where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId))).limit(1);
+
+    if (keyRows.length === 0) {
+      return c.json(
+        {
+          error:
+            session.user.aiAccessMode === 'byok'
+              ? 'Save your own API key in Settings first.'
+              : 'No server AI key is configured yet.',
+        },
+        400,
+      );
+    }
+
+    const activeKey = keyRows[0];
+    let plainKey: string;
+    try {
+      plainKey = decryptSecret(
+        { ciphertext: activeKey.encryptedKey, iv: activeKey.iv, authTag: activeKey.authTag },
+        config.keys.encryptionKey,
+      );
+    } catch {
+      return c.json({ error: 'Stored API key could not be decrypted. Please re-save it in Settings.' }, 500);
+    }
+
+    let draft;
+    try {
+      draft = await generator({
+        provider: activeKey.provider,
+        apiKey: plainKey,
+        model: activeKey.model,
+        notes: parsed.data.notes,
+        style: parsed.data.style,
+        count: parsed.data.count,
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'AI provider request failed.';
+      return c.json({ error: msg }, 502);
+    }
+
+    await db.insert(aiUsageLogs).values({
+      id: `aiu_${crypto.randomUUID()}`,
+      userId: session.user.id,
+      provider: activeKey.provider,
+      model: activeKey.model,
+      inputTokens: draft.inputTokens,
+      outputTokens: draft.outputTokens,
+      costMicroUsd: draft.costMicroUsd,
+      estimated: draft.estimated,
+      createdAt: Date.now(),
+    });
+
+    return c.json({
+      cards: draft.cards,
+      usage: {
+        inputTokens: draft.inputTokens,
+        outputTokens: draft.outputTokens,
+        costMicroUsd: draft.costMicroUsd,
+      },
+    });
+  });
+
+  return app;
+}

@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { hasClozeBlanks } from '@reverb/shared';
+import { hasClozeBlanks, type CardType } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 
@@ -11,6 +11,16 @@ interface CreateScreenProps {
   onToast: (msg: string) => void;
 }
 
+interface StagedCard {
+  id: string;
+  cardType: CardType;
+  front: string;
+  back: string;
+  hint: string;
+  tags: string[];
+  kept: boolean;
+}
+
 export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>('manual');
   const [stackId, setStackId] = useState(stacks[0]?.id ?? '');
@@ -19,6 +29,13 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
   const [hint, setHint] = useState('');
   const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // AI Assist state
+  const [notes, setNotes] = useState('');
+  const [style, setStyle] = useState<'mixed' | 'basic' | 'cloze'>('mixed');
+  const [drafting, setDrafting] = useState(false);
+  const [staged, setStaged] = useState<StagedCard[]>([]);
+  const [committing, setCommitting] = useState(false);
 
   const frontRef = useRef<HTMLInputElement>(null);
 
@@ -36,23 +53,25 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
     playClick(460);
   }
 
+  async function ensureTargetStack(): Promise<string> {
+    if (stackId) return stackId;
+    if (stacks[0]?.id) return stacks[0].id;
+    const created = await apiFetch<{ id: string }>('/api/stacks', {
+      method: 'POST',
+      body: JSON.stringify({ name: 'General', tabColor: 'accent' }),
+    });
+    setStackId(created.id);
+    return created.id;
+  }
+
   async function saveCard(keepOpen: boolean) {
     if (!front.trim()) {
       onToast('Enter the front of the card first');
       return;
     }
-    let targetStackId = stackId || stacks[0]?.id;
-    if (!targetStackId) {
-      const created = await apiFetch<{ id: string }>('/api/stacks', {
-        method: 'POST',
-        body: JSON.stringify({ name: 'General', tabColor: 'accent' }),
-      });
-      targetStackId = created.id;
-      setStackId(created.id);
-    }
-
     setSaving(true);
     try {
+      const targetStackId = await ensureTargetStack();
       const tags = tagsInput
         .split(',')
         .map((t) => t.trim())
@@ -86,8 +105,67 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
     }
   }
 
+  async function handleGenerateDrafts() {
+    if (notes.trim().length < 3) {
+      onToast('Paste some notes or a topic first');
+      return;
+    }
+    setDrafting(true);
+    try {
+      const res = await apiFetch<{ cards: Omit<StagedCard, 'id' | 'kept'>[] }>('/api/ai/draft', {
+        method: 'POST',
+        body: JSON.stringify({ notes: notes.trim(), style, count: 5 }),
+      });
+      playClick(520);
+      setStaged(
+        res.cards.map((c, i) => ({
+          ...c,
+          id: `stg_${Date.now()}_${i}`,
+          kept: true,
+        })),
+      );
+      onToast(`Drafted ${res.cards.length} cards to staging queue`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Drafting failed');
+    } finally {
+      setDrafting(false);
+    }
+  }
+
+  async function handleCommitDrafts() {
+    const keptCards = staged.filter((c) => c.kept && c.front.trim());
+    if (keptCards.length === 0) return;
+
+    setCommitting(true);
+    try {
+      const targetStackId = await ensureTargetStack();
+      for (const c of keptCards) {
+        await apiFetch('/api/cards', {
+          method: 'POST',
+          body: JSON.stringify({
+            stackId: targetStackId,
+            cardType: hasClozeBlanks(c.front) ? 'cloze' : c.cardType,
+            front: c.front.trim(),
+            back: c.back.trim(),
+            hint: c.hint.trim(),
+            tags: c.tags,
+          }),
+        });
+      }
+      playClick(540);
+      setStaged([]);
+      await onCardAdded();
+      onToast(`Saved ${keptCards.length} card${keptCards.length === 1 ? '' : 's'}`);
+      onBack();
+    } finally {
+      setCommitting(false);
+    }
+  }
+
+  const keptCount = staged.filter((c) => c.kept).length;
+
   return (
-    <section className="w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-10 flex flex-col gap-4">
+    <section className="w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           <button className="t-btn" onClick={onBack}>
@@ -116,7 +194,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
         )}
       </div>
 
-      {mode === 'manual' ? (
+      {mode === 'manual' || !aiEnabled ? (
         <div
           className="rounded-2xl p-5 flex flex-col gap-4"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
@@ -215,11 +293,140 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           </div>
         </div>
       ) : (
-        <div
-          className="rounded-2xl p-6 text-sm"
-          style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
-        >
-          AI Assist drafting and staging queue will be wired in M5.
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+          {/* Source Notes Panel */}
+          <div
+            className="rounded-2xl p-5 flex flex-col gap-4"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Notes or Topic
+              </label>
+              <textarea
+                className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                rows={6}
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                placeholder="Paste study notes, an article excerpt, or describe a topic…"
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <select
+                className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={style}
+                onChange={(e) => setStyle(e.target.value as 'mixed' | 'basic' | 'cloze')}
+              >
+                <option value="mixed">Basic &amp; Cloze</option>
+                <option value="basic">Basic only</option>
+                <option value="cloze">Cloze only</option>
+              </select>
+
+              <button className="t-btn primary" disabled={drafting} onClick={handleGenerateDrafts}>
+                {drafting ? 'Drafting…' : 'Generate Drafts'}
+              </button>
+            </div>
+          </div>
+
+          {/* Staging Review Queue */}
+          <div
+            className="rounded-2xl p-5 flex flex-col gap-3.5"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-sm font-bold">Staging Queue</div>
+              <div className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                Keep, edit, or drop before saving
+              </div>
+            </div>
+
+            {staged.length === 0 ? (
+              <div className="text-xs py-6 text-center" style={{ color: 'var(--ink-2)' }}>
+                Generated cards appear here for review before being added to a stack.
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2.5">
+                {staged.map((item) => (
+                  <div
+                    key={item.id}
+                    className="rounded-xl p-3 flex items-start justify-between gap-2.5"
+                    style={{
+                      background: 'var(--surface-2)',
+                      border: '1px solid var(--line)',
+                      opacity: item.kept ? 1 : 0.45,
+                    }}
+                  >
+                    <div className="flex-1 flex flex-col gap-1.5 min-w-0">
+                      <input
+                        className="w-full bg-transparent text-sm font-semibold outline-none"
+                        style={{ color: 'var(--ink)' }}
+                        value={item.front}
+                        onChange={(e) =>
+                          setStaged((prev) =>
+                            prev.map((s) => (s.id === item.id ? { ...s, front: e.target.value } : s)),
+                          )
+                        }
+                      />
+                      <input
+                        className="w-full bg-transparent text-xs outline-none"
+                        style={{ color: 'var(--ink-2)' }}
+                        value={item.back}
+                        onChange={(e) =>
+                          setStaged((prev) =>
+                            prev.map((s) => (s.id === item.id ? { ...s, back: e.target.value } : s)),
+                          )
+                        }
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="t-btn icon-only"
+                      style={{ height: 28, width: 28, minWidth: 28, fontSize: 12 }}
+                      onClick={() => {
+                        playClick(item.kept ? 260 : 480);
+                        setStaged((prev) =>
+                          prev.map((s) => (s.id === item.id ? { ...s, kept: !s.kept } : s)),
+                        );
+                      }}
+                      title={item.kept ? 'Drop card' : 'Keep card'}
+                    >
+                      {item.kept ? '✓' : '+'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+              <select
+                className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={stackId || stacks[0]?.id || ''}
+                onChange={(e) => setStackId(e.target.value)}
+              >
+                {stacks.length === 0 ? (
+                  <option value="">→ General</option>
+                ) : (
+                  stacks.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      → {s.name}
+                    </option>
+                  ))
+                )}
+              </select>
+
+              <button
+                className="t-btn primary"
+                disabled={keptCount === 0 || committing}
+                onClick={handleCommitDrafts}
+              >
+                {committing ? 'Saving…' : `Keep ${keptCount} Card${keptCount === 1 ? '' : 's'}`}
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </section>
