@@ -1,0 +1,61 @@
+# reverb — Project Guidelines & Settled Decisions
+
+## Overview
+**reverb** is a self-hosted, open-source, general-purpose flashcard and spaced repetition (SRS) web app (PWA) with optional AI-assisted card generation.
+- **Primary UX:** Mobile-priority PWA (designed for quick daily micro-breaks) without treating desktop as an afterthought.
+- **Audience:** Shaped by the author's taste and priorities, while staying intuitive and clean for anyone self-hosting from GitHub.
+- **Current Phase:** Interactive UI/UX design prototype ([mockups/index.html](mockups/index.html)) is settled; moving to architecture planning and production scaffolding.
+
+---
+
+## Architecture & Deployment
+- **Packaging:** Single Docker container built via GitHub Actions, serving both frontend and API from **one internal HTTP port**.
+- **Hosting & Security:**
+  - Tunnel- and reverse-proxy-friendly (Cloudflare Tunnel, Caddy, Nginx, Traefik, Tailscale Serve). Must not require users to open ports.
+  - Require an explicit `APP_URL` env var (defaulting to `http://localhost:3000` in dev) as the single source of truth for WebAuthn `rpID` and `origin`, while still respecting `X-Forwarded-*` headers for client IPs and secure cookies.
+  - Require a `REVERB_SECRET` env var (never written to `/data`), deriving separate subkeys via HKDF for session signing and AES-256-GCM encryption of stored AI API keys.
+- **Stack:** Unified TypeScript
+  - **Frontend:** React, Vite, Tailwind CSS, PWA manifest/service worker (online-first with local retry queue for failed review submissions on flaky mobile connections).
+  - **Backend:** Hono (Node.js) serving API + static frontend bundle.
+  - **Database:** SQLite (WAL mode) with Drizzle ORM, persisted in a single mounted Docker volume (`/data`).
+  - **Core Libraries:** `ts-fsrs` (FSRS scheduling), `@simplewebauthn` (Passkeys), Vercel AI SDK (`ai` + provider adapters + Zod structured output).
+
+---
+
+## Settled Product Requirements (v1)
+
+### Learning & Cards
+- **General-purpose:** Not restricted to language learning; stacks can cover any topic.
+- **Card types:** Basic (Front/Back) and Cloze (`{{word}}` syntax with an editor "Make blank" helper). Extensible schema with `tags`, `hint`, and `suspended` status.
+- **Study modes:**
+  - FSRS-scheduled daily review (default) + Free Practice mode (does not alter SRS state).
+  - Flip-and-rate recall (default) + optional **Typed recall** mode (normalized case/punctuation with visual character diff; user always picks final FSRS rating).
+  - Optional **Show Next Interval** toggle in Settings (`in 1m`, `in 12h`, `in 3d`, `in 8d`).
+- **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), quick slide-up inline edit sheet during review, and clean batch editing in Stack Index (multi-select, tag, move, suspend, delete).
+- **Stats:** Learning stats view backed by an append-only `review_logs` table (retention rate, daily reviews/streak, 7-day forecast, card maturity breakdown, 4-week activity heatmap, and per-stack health).
+- **Data portability:** JSON and CSV import/export per stack behind a clean adapter boundary (so Anki `.apkg` can plug in later).
+
+### Multi-User & Auth
+- **Passkey-only (WebAuthn):** No usernames/passwords and no SMTP/email requirement. HTTPS (or `localhost`) is a documented prerequisite.
+- **Instance Admin:** First-run setup creates the admin. Admin onboards members via one-time invite links and can generate one-time recovery links for locked-out users.
+- **Admin recovery:** Container CLI command to mint a one-time admin recovery link if locked out.
+
+### Optional AI Generation
+- **100% optional:** Manual flashcards and SRS must work completely without any AI key. When disabled, AI UI toggles hide cleanly.
+- **Supported providers:** OpenAI, Anthropic, Google Gemini, and OpenRouter via one unified structured-output pipeline.
+- **Key management & security:**
+  - Admin can add server keys, toggle shared-key access per user, and enforce per-user monthly spend limits (exact USD cost where supported like OpenRouter; token-based estimated USD spend + monthly token/request fallback cap otherwise).
+  - Users can also plug in their own API key (BYOK) or disable AI.
+  - All stored API keys are encrypted at rest with AES-256-GCM using a subkey derived from `REVERB_SECRET`.
+- **Staging workflow:** Generated cards always land in a staging review queue (keep, edit, or drop) inside the full-screen Create view before being saved to an existing or new stack.
+
+---
+
+## Design Principles (Settled)
+- **Modern tactile skeuomorphism:** Resemblance without literal imitation (e.g., stacked cards with flush tilting `due`/`clear` tags on the back-most card, zero-blur tactile key buttons with a crisp `2px`/`3px` physical edge, and neutral rating keycaps with colored legends).
+- **Themes:** Token-based theme system supporting Light, Dark, and System modes. **Warm Paper** is the default theme, with room to add more themes later (e.g., Crisp Studio).
+- **Zero AI-UI clichés:** Avoid hover-floating cards, subtle blurry elevation shadows on buttons, colored one-sided borders, redundant filler subtitles/descriptions, badge clutter, and sparkle-branded "AI Studio" screens.
+- **Card clarity:** Keep study cards serene and spacious—spread stack metadata, edit controls, and hints cleanly onto the surrounding page rather than cramming them onto the card face.
+- **Purposeful motion:** Smooth, responsive spring choreography and tactile micro-interactions (stack right-side fan, sliding toggles, 3D lift-and-flip arc, swipe physics) that spark joy without slowing reviews down.
+- **Clean separation:** Dedicated **Settings** page for preferences, passkeys, AI keys/spend, and server admin controls—never mixed into the card creation/drafting view.
+- **Intuitiveness everywhere:** Prioritize clarity across UI, installation, and documentation.
