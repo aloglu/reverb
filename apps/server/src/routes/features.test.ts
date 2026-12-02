@@ -304,6 +304,18 @@ test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origi
       body: JSON.stringify({ name: 'Evil' }),
     });
     assert.equal(csrfRes.status, 403);
+
+    const renameRes = await app.request('/api/admin/users/usr_sec', {
+      method: 'PATCH',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}`,
+      },
+      body: JSON.stringify({ displayName: 'Abdullah' }),
+    });
+    assert.equal(renameRes.status, 200);
+    const renameBody = (await renameRes.json()) as { ok: boolean; displayName: string };
+    assert.equal(renameBody.displayName, 'Abdullah');
   } finally {
     handle.close();
   }

@@ -75,6 +75,8 @@ export function SettingsScreen({
 
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
+  const [renamingMemberId, setRenamingMemberId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
     latestVersion?: string;
@@ -265,6 +267,30 @@ export function SettingsScreen({
         setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: prevMode } : cur));
       }
       onToast(err instanceof Error ? err.message : 'Could not update shared AI access');
+    }
+  }
+
+  async function handleSaveMemberName(target: AdminUserItem) {
+    const nextName = renameDraft.trim();
+    if (!nextName || nextName === target.displayName) {
+      setRenamingMemberId(null);
+      return;
+    }
+    const prevName = target.displayName;
+    setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, displayName: nextName } : m)));
+    setRenamingMemberId(null);
+    playClick(460);
+
+    try {
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ displayName: nextName }),
+      });
+      onToast(`Renamed to ${nextName}`);
+      onRefreshAccount().catch(() => {});
+    } catch (err) {
+      setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, displayName: prevName } : m)));
+      onToast(err instanceof Error ? err.message : 'Could not rename member');
     }
   }
 
@@ -803,8 +829,44 @@ export function SettingsScreen({
                   className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
                   style={{ borderColor: 'var(--line)' }}
                 >
-                  <div className="flex items-baseline gap-2 min-w-[100px]">
-                    <span className="text-sm font-semibold">{m.displayName}</span>
+                  <div className="flex items-center gap-2 min-w-[120px]">
+                    {renamingMemberId === m.id ? (
+                      <input
+                        className="t-input w-36 font-semibold"
+                        style={{ height: 30, padding: '0 8px' }}
+                        value={renameDraft}
+                        onChange={(e) => setRenameDraft(e.target.value)}
+                        onBlur={() => handleSaveMemberName(m)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                          if (e.key === 'Escape') setRenamingMemberId(null);
+                        }}
+                        maxLength={60}
+                        autoFocus
+                        aria-label={`Rename ${m.displayName}`}
+                      />
+                    ) : (
+                      <>
+                        <span className="text-sm font-semibold">{m.displayName}</span>
+                        <button
+                          type="button"
+                          className="border-0 bg-transparent p-0.5 cursor-pointer inline-flex items-center"
+                          style={{ color: 'var(--ink-3)' }}
+                          onClick={() => {
+                            playClick(340, 0.02);
+                            setRenameDraft(m.displayName);
+                            setRenamingMemberId(m.id);
+                          }}
+                          title={`Rename ${m.displayName}`}
+                          aria-label={`Rename ${m.displayName}`}
+                        >
+                          <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 20h9" />
+                            <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+                          </svg>
+                        </button>
+                      </>
+                    )}
                     <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
                       {m.role}
                     </span>

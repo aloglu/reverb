@@ -572,6 +572,26 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
     return c.json({ url: minted.url, expiresAt: minted.expiresAt });
   });
 
+  const adminRenameUserSchema = z.object({
+    displayName: z.string().trim().min(1).max(60),
+  });
+
+  admin.patch('/users/:userId', async (c) => {
+    const parsed = adminRenameUserSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Enter a valid name (1–60 characters).' }, 400);
+
+    const targetUserId = c.req.param('userId');
+    const target = await db.select({ id: users.id }).from(users).where(eq(users.id, targetUserId)).limit(1);
+    if (target.length === 0) return c.json({ error: 'User not found.' }, 404);
+
+    await db
+      .update(users)
+      .set({ displayName: parsed.data.displayName })
+      .where(eq(users.id, targetUserId));
+
+    return c.json({ ok: true, displayName: parsed.data.displayName });
+  });
+
   admin.post('/users/:userId/recovery', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
