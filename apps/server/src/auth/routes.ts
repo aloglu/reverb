@@ -1,0 +1,519 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { eq, count } from 'drizzle-orm';
+import {
+  generateRegistrationOptions,
+  verifyRegistrationResponse,
+  generateAuthenticationOptions,
+  verifyAuthenticationResponse,
+  type RegistrationResponseJSON,
+  type AuthenticationResponseJSON,
+  type AuthenticatorTransportFuture,
+} from '@simplewebauthn/server';
+import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import type { ReverbDb } from '../db/client.js';
+import { passkeys, users } from '../db/schema.js';
+import type { ServerConfig } from '../env.js';
+import {
+  createSession,
+  deleteSessionByCookie,
+  getSessionUser,
+  setSessionCookie,
+} from './session.js';
+import { consumeChallenge, issueChallenge } from './challenges.js';
+import { markAuthTokenUsed, mintAuthToken, validateAuthToken } from './tokens.js';
+
+const displayNameSchema = z.object({
+  displayName: z.string().trim().min(1).max(60),
+});
+
+const verifyRegisterSchema = z.object({
+  displayName: z.string().trim().min(1).max(60).optional(),
+  deviceLabel: z.string().trim().min(1).max(60).optional().default('Passkey Device'),
+  response: z.custom<RegistrationResponseJSON>((v) => typeof v === 'object' && v !== null),
+});
+
+const verifyAuthSchema = z.object({
+  response: z.custom<AuthenticationResponseJSON>((v) => typeof v === 'object' && v !== null),
+});
+
+function parseTransports(json: string): AuthenticatorTransportFuture[] {
+  try {
+    const parsed = JSON.parse(json);
+    return Array.isArray(parsed) ? (parsed as AuthenticatorTransportFuture[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+export function createAuthRoutes(db: ReverbDb, config: ServerConfig) {
+  const auth = new Hono();
+
+  // 1. Auth & instance initialization status
+  auth.get('/status', async (c) => {
+    const [{ total }] = await db.select({ total: count() }).from(users);
+    const session = await getSessionUser(c, db, config);
+    return c.json({
+      initialized: total > 0,
+      user: session?.user ?? null,
+    });
+  });
+
+  // 2. First-run Admin Passkey setup (only when no users exist)
+  auth.post('/setup/options', async (c) => {
+    const [{ total }] = await db.select({ total: count() }).from(users);
+    if (total > 0) {
+      return c.json({ error: 'Instance is already initialized.' }, 403);
+    }
+
+    const body = displayNameSchema.safeParse(await c.req.json().catch(() => null));
+    if (!body.success) {
+      return c.json({ error: 'Please provide a display name.' }, 400);
+    }
+
+    const userId = `usr_${crypto.randomUUID()}`;
+    const options = await generateRegistrationOptions({
+      rpName: 'reverb',
+      rpID: config.rpId,
+      userName: body.data.displayName,
+      userDisplayName: body.data.displayName,
+      userID: new TextEncoder().encode(userId),
+      attestationType: 'none',
+      authenticatorSelection: {
+        residentKey: 'required',
+        userVerification: 'preferred',
+      },
+    });
+
+    issueChallenge(c, config, {
+      challenge: options.challenge,
+      purpose: 'setup',
+      userId,
+      displayName: body.data.displayName,
+    });
+
+    return c.json(options);
+  });
+
+  auth.post('/setup/verify', async (c) => {
+    const [{ total }] = await db.select({ total: count() }).from(users);
+    if (total > 0) {
+      return c.json({ error: 'Instance is already initialized.' }, 403);
+    }
+
+    const challengeRec = consumeChallenge(c, config, 'setup');
+    if (!challengeRec || !challengeRec.userId || !challengeRec.displayName) {
+      return c.json({ error: 'Registration challenge expired. Please try again.' }, 400);
+    }
+
+    const parsed = verifyRegisterSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid registration payload.' }, 400);
+    }
+
+    const verification = await verifyRegistrationResponse({
+      response: parsed.data.response,
+      expectedChallenge: challengeRec.challenge,
+      expectedOrigin: config.origin,
+      expectedRPID: config.rpId,
+      requireUserVerification: false,
+    }).catch(() => null);
+
+    if (!verification?.verified || !verification.registrationInfo) {
+      return c.json({ error: 'Passkey verification failed.' }, 400);
+    }
+
+    const { credential } = verification.registrationInfo;
+    const now = Date.now();
+    await db.insert(users).values({
+      id: challengeRec.userId,
+      displayName: challengeRec.displayName,
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: now,
+    });
+
+    await db.insert(passkeys).values({
+      id: credential.id,
+      userId: challengeRec.userId,
+      publicKey: Buffer.from(credential.publicKey).toString('base64'),
+      counter: credential.counter,
+      transports: JSON.stringify(credential.transports ?? []),
+      deviceLabel: parsed.data.deviceLabel,
+      createdAt: now,
+      lastUsedAt: now,
+    });
+
+    const session = await createSession(db, config, challengeRec.userId);
+    setSessionCookie(c, config, session.rawToken, session.expiresAt);
+    return c.json({ ok: true });
+  });
+
+  // 3. Discoverable Passkey Sign-In (no username needed)
+  auth.post('/login/options', async (c) => {
+    const options = await generateAuthenticationOptions({
+      rpID: config.rpId,
+      userVerification: 'preferred',
+    });
+
+    issueChallenge(c, config, {
+      challenge: options.challenge,
+      purpose: 'login',
+    });
+
+    return c.json(options);
+  });
+
+  auth.post('/login/verify', async (c) => {
+    const challengeRec = consumeChallenge(c, config, 'login');
+    if (!challengeRec) {
+      return c.json({ error: 'Sign-in challenge expired. Please try again.' }, 400);
+    }
+
+    const parsed = verifyAuthSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid authentication payload.' }, 400);
+    }
+
+    const credId = parsed.data.response.id;
+    const found = await db.select().from(passkeys).where(eq(passkeys.id, credId)).limit(1);
+    if (found.length === 0) {
+      return c.json({ error: 'Passkey not recognized on this server.' }, 401);
+    }
+
+    const stored = found[0];
+    const verification = await verifyAuthenticationResponse({
+      response: parsed.data.response,
+      expectedChallenge: challengeRec.challenge,
+      expectedOrigin: config.origin,
+      expectedRPID: config.rpId,
+      requireUserVerification: false,
+      credential: {
+        id: stored.id,
+        publicKey: new Uint8Array(Buffer.from(stored.publicKey, 'base64')),
+        counter: stored.counter,
+        transports: parseTransports(stored.transports),
+      },
+    }).catch(() => null);
+
+    if (!verification?.verified) {
+      return c.json({ error: 'Passkey verification failed.' }, 401);
+    }
+
+    await db
+      .update(passkeys)
+      .set({
+        counter: verification.authenticationInfo.newCounter,
+        lastUsedAt: Date.now(),
+      })
+      .where(eq(passkeys.id, stored.id));
+
+    const session = await createSession(db, config, stored.userId);
+    setSessionCookie(c, config, session.rawToken, session.expiresAt);
+    return c.json({ ok: true });
+  });
+
+  // 4. One-Time Invite & Recovery Token Flows
+  auth.get('/token/:token', async (c) => {
+    const validated = await validateAuthToken(db, config, c.req.param('token'));
+    if (!validated) {
+      return c.json({ error: 'This link is invalid or has expired.' }, 404);
+    }
+    return c.json({
+      type: validated.type,
+      displayName: validated.targetDisplayName,
+      expiresAt: validated.expiresAt,
+    });
+  });
+
+  auth.post('/token/:token/options', async (c) => {
+    const validated = await validateAuthToken(db, config, c.req.param('token'));
+    if (!validated) {
+      return c.json({ error: 'This link is invalid or has expired.' }, 404);
+    }
+
+    let userId: string;
+    let displayName: string;
+    let excludeCredentials: { id: string; transports?: AuthenticatorTransportFuture[] }[] = [];
+
+    if (validated.type === 'invite') {
+      const body = displayNameSchema.safeParse(await c.req.json().catch(() => null));
+      if (!body.success) {
+        return c.json({ error: 'Please enter a display name.' }, 400);
+      }
+      userId = `usr_${crypto.randomUUID()}`;
+      displayName = body.data.displayName;
+    } else {
+      if (!validated.targetUserId || !validated.targetDisplayName) {
+        return c.json({ error: 'Recovery target account not found.' }, 404);
+      }
+      userId = validated.targetUserId;
+      displayName = validated.targetDisplayName;
+      const existing = await db.select().from(passkeys).where(eq(passkeys.userId, userId));
+      excludeCredentials = existing.map((p) => ({
+        id: p.id,
+        transports: parseTransports(p.transports),
+      }));
+    }
+
+    const options = await generateRegistrationOptions({
+      rpName: 'reverb',
+      rpID: config.rpId,
+      userName: displayName,
+      userDisplayName: displayName,
+      userID: new TextEncoder().encode(userId),
+      attestationType: 'none',
+      excludeCredentials,
+      authenticatorSelection: {
+        residentKey: 'required',
+        userVerification: 'preferred',
+      },
+    });
+
+    issueChallenge(c, config, {
+      challenge: options.challenge,
+      purpose: validated.type,
+      userId,
+      displayName,
+      tokenHash: validated.tokenHash,
+    });
+
+    return c.json(options);
+  });
+
+  auth.post('/token/:token/verify', async (c) => {
+    const validated = await validateAuthToken(db, config, c.req.param('token'));
+    if (!validated) {
+      return c.json({ error: 'This link is invalid or has expired.' }, 404);
+    }
+
+    const challengeRec = consumeChallenge(c, config, validated.type);
+    if (!challengeRec || challengeRec.tokenHash !== validated.tokenHash || !challengeRec.userId || !challengeRec.displayName) {
+      return c.json({ error: 'Registration challenge expired. Please try again.' }, 400);
+    }
+
+    const parsed = verifyRegisterSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid registration payload.' }, 400);
+    }
+
+    const verification = await verifyRegistrationResponse({
+      response: parsed.data.response,
+      expectedChallenge: challengeRec.challenge,
+      expectedOrigin: config.origin,
+      expectedRPID: config.rpId,
+      requireUserVerification: false,
+    }).catch(() => null);
+
+    if (!verification?.verified || !verification.registrationInfo) {
+      return c.json({ error: 'Passkey verification failed.' }, 400);
+    }
+
+    const { credential } = verification.registrationInfo;
+    const now = Date.now();
+
+    if (validated.type === 'invite') {
+      await db.insert(users).values({
+        id: challengeRec.userId,
+        displayName: challengeRec.displayName,
+        role: 'member',
+        preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+        aiAccessMode: 'off',
+        createdAt: now,
+      });
+    }
+
+    await db.insert(passkeys).values({
+      id: credential.id,
+      userId: challengeRec.userId,
+      publicKey: Buffer.from(credential.publicKey).toString('base64'),
+      counter: credential.counter,
+      transports: JSON.stringify(credential.transports ?? []),
+      deviceLabel: parsed.data.deviceLabel,
+      createdAt: now,
+      lastUsedAt: now,
+    });
+
+    await markAuthTokenUsed(db, validated.id);
+    const session = await createSession(db, config, challengeRec.userId);
+    setSessionCookie(c, config, session.rawToken, session.expiresAt);
+    return c.json({ ok: true });
+  });
+
+  // 5. Sign Out
+  auth.post('/logout', async (c) => {
+    await deleteSessionByCookie(c, db, config);
+    return c.json({ ok: true });
+  });
+
+  // 6. Authenticated Passkey Device Management
+  auth.get('/passkeys', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const rows = await db
+      .select({
+        id: passkeys.id,
+        deviceLabel: passkeys.deviceLabel,
+        createdAt: passkeys.createdAt,
+        lastUsedAt: passkeys.lastUsedAt,
+      })
+      .from(passkeys)
+      .where(eq(passkeys.userId, session.user.id));
+
+    return c.json({ passkeys: rows });
+  });
+
+  auth.post('/passkeys/options', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const existing = await db.select().from(passkeys).where(eq(passkeys.userId, session.user.id));
+    const options = await generateRegistrationOptions({
+      rpName: 'reverb',
+      rpID: config.rpId,
+      userName: session.user.displayName,
+      userDisplayName: session.user.displayName,
+      userID: new TextEncoder().encode(session.user.id),
+      attestationType: 'none',
+      excludeCredentials: existing.map((p) => ({
+        id: p.id,
+        transports: parseTransports(p.transports),
+      })),
+      authenticatorSelection: {
+        residentKey: 'required',
+        userVerification: 'preferred',
+      },
+    });
+
+    issueChallenge(c, config, {
+      challenge: options.challenge,
+      purpose: 'add-device',
+      userId: session.user.id,
+      displayName: session.user.displayName,
+    });
+
+    return c.json(options);
+  });
+
+  auth.post('/passkeys/verify', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const challengeRec = consumeChallenge(c, config, 'add-device');
+    if (!challengeRec || challengeRec.userId !== session.user.id) {
+      return c.json({ error: 'Registration challenge expired. Please try again.' }, 400);
+    }
+
+    const parsed = verifyRegisterSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Invalid registration payload.' }, 400);
+    }
+
+    const verification = await verifyRegistrationResponse({
+      response: parsed.data.response,
+      expectedChallenge: challengeRec.challenge,
+      expectedOrigin: config.origin,
+      expectedRPID: config.rpId,
+      requireUserVerification: false,
+    }).catch(() => null);
+
+    if (!verification?.verified || !verification.registrationInfo) {
+      return c.json({ error: 'Passkey verification failed.' }, 400);
+    }
+
+    const { credential } = verification.registrationInfo;
+    const now = Date.now();
+    await db.insert(passkeys).values({
+      id: credential.id,
+      userId: session.user.id,
+      publicKey: Buffer.from(credential.publicKey).toString('base64'),
+      counter: credential.counter,
+      transports: JSON.stringify(credential.transports ?? []),
+      deviceLabel: parsed.data.deviceLabel,
+      createdAt: now,
+      lastUsedAt: now,
+    });
+
+    return c.json({ ok: true });
+  });
+
+  auth.delete('/passkeys/:id', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const targetId = c.req.param('id');
+    const userKeys = await db.select().from(passkeys).where(eq(passkeys.userId, session.user.id));
+    if (userKeys.length <= 1) {
+      return c.json({ error: 'You cannot remove your last remaining passkey.' }, 400);
+    }
+    if (!userKeys.some((k) => k.id === targetId)) {
+      return c.json({ error: 'Passkey not found.' }, 404);
+    }
+
+    await db.delete(passkeys).where(eq(passkeys.id, targetId));
+    return c.json({ ok: true });
+  });
+
+  return auth;
+}
+
+export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
+  const admin = new Hono();
+
+  admin.use('*', async (c, next) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    if (session.user.role !== 'admin') return c.json({ error: 'Admin access required.' }, 403);
+    c.set('adminUserId' as never, session.user.id as never);
+    await next();
+  });
+
+  admin.get('/users', async (c) => {
+    const rows = await db
+      .select({
+        id: users.id,
+        displayName: users.displayName,
+        role: users.role,
+        aiAccessMode: users.aiAccessMode,
+        monthlyBudgetCents: users.monthlyBudgetCents,
+        monthlyTokenCap: users.monthlyTokenCap,
+        createdAt: users.createdAt,
+      })
+      .from(users);
+    return c.json({ users: rows });
+  });
+
+  admin.post('/invites', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const minted = await mintAuthToken(db, config, {
+      type: 'invite',
+      createdByUserId: session.user.id,
+    });
+    return c.json({ url: minted.url, expiresAt: minted.expiresAt });
+  });
+
+  admin.post('/users/:userId/recovery', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const targetUserId = c.req.param('userId');
+    const target = await db.select().from(users).where(eq(users.id, targetUserId)).limit(1);
+    if (target.length === 0) {
+      return c.json({ error: 'User not found.' }, 404);
+    }
+
+    const minted = await mintAuthToken(db, config, {
+      type: 'recovery',
+      targetUserId,
+      createdByUserId: session.user.id,
+    });
+    return c.json({ url: minted.url, expiresAt: minted.expiresAt });
+  });
+
+  return admin;
+}

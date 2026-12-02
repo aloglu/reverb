@@ -8,11 +8,13 @@
     "build": "tsc -p tsconfig.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js",
+    "cli": "node dist/cli.js",
     "test": "node --test dist/**/*.test.js"
   },
   "dependencies": {
     "@hono/node-server": "^1.14.0",
     "@reverb/shared": "*",
+    "@simplewebauthn/server": "^13.1.0",
     "drizzle-orm": "^0.44.0",
     "hono": "^4.7.0",
     "zod": "^3.24.0"

@@ -166,12 +166,13 @@ export function openDatabase(dbPath: string): DatabaseHandle {
         stmt.run(...bindParams);
         return { rows: [] };
       }
+      stmt.setReturnArrays(true);
       if (method === 'get') {
-        const row = stmt.get(...bindParams) as Record<string, unknown> | undefined;
-        return { rows: row ? Object.values(row) : (undefined as unknown as unknown[]) };
+        const row = stmt.get(...bindParams) as unknown as unknown[] | undefined;
+        return { rows: row ?? (undefined as unknown as unknown[]) };
       }
-      const rows = stmt.all(...bindParams) as Record<string, unknown>[];
-      return { rows: rows.map((r) => Object.values(r)) };
+      const rows = stmt.all(...bindParams) as unknown as unknown[][];
+      return { rows };
     },
     { schema },
   );

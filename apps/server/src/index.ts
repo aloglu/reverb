@@ -6,6 +6,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { loadConfig, type ServerConfig } from './env.js';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
+import { createAuthRoutes, createAdminRoutes } from './auth/routes.js';
 
 export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
   const app = new Hono();
@@ -19,6 +20,9 @@ export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
       origin: config.origin,
     });
   });
+
+  app.route('/api/auth', createAuthRoutes(dbHandle.db, config));
+  app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
 
   // Serve built frontend bundle in production (single-port architecture)
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
