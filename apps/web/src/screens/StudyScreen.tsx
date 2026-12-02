@@ -200,11 +200,15 @@ export function StudyScreen({
 
   function renderFrontContent(card: StudyCardItem) {
     if (card.cardType !== 'cloze') {
-      return <div className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug">{card.front}</div>;
+      return (
+        <div className="max-w-[32ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug">
+          {card.front}
+        </div>
+      );
     }
     const segs = parseCloze(card.front);
     return (
-      <div className="text-xl sm:text-2xl font-medium leading-relaxed">
+      <div className="max-w-[36ch] text-xl sm:text-[22px] font-medium leading-relaxed">
         {segs.map((seg, i) =>
           seg.type === 'text' ? (
             <span key={i}>{seg.value}</span>
@@ -212,21 +216,62 @@ export function StudyScreen({
             <button
               key={i}
               type="button"
-              className="inline-block px-2 py-0.5 mx-0.5 rounded-lg font-bold cursor-pointer border-0"
-              style={{
-                background: revealedBlanks[seg.index ?? i] ? 'var(--accent-soft)' : 'var(--well)',
-                color: revealedBlanks[seg.index ?? i] ? 'var(--accent)' : 'var(--ink-3)',
-              }}
+              className={`cloze-slot ${revealedBlanks[seg.index ?? i] ? 'revealed' : ''}`}
               onClick={(e) => {
                 e.stopPropagation();
                 playClick(540);
                 setRevealedBlanks((prev) => ({ ...prev, [seg.index ?? i]: true }));
               }}
             >
-              {revealedBlanks[seg.index ?? i] ? seg.value : '_____'}
+              {revealedBlanks[seg.index ?? i] ? seg.value : '\u00A0'}
             </button>
           ),
         )}
+      </div>
+    );
+  }
+
+  function renderBackContent(card: StudyCardItem) {
+    if (card.cardType === 'cloze') {
+      const segs = parseCloze(card.front);
+      return (
+        <div className="w-full flex flex-col items-center gap-3.5">
+          <div className="max-w-[36ch] text-base sm:text-lg font-medium leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+            {segs.map((seg, i) =>
+              seg.type === 'text' ? (
+                <span key={i}>{seg.value}</span>
+              ) : (
+                <span
+                  key={i}
+                  className="font-bold px-1.5 py-0.5 rounded-md mx-0.5"
+                  style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}
+                >
+                  {seg.value}
+                </span>
+              ),
+            )}
+          </div>
+          {card.back && (
+            <>
+              <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
+              <div className="max-w-[36ch] text-[17px] sm:text-xl font-bold leading-snug" style={{ color: 'var(--ink)' }}>
+                {card.back}
+              </div>
+            </>
+          )}
+        </div>
+      );
+    }
+
+    return (
+      <div className="w-full flex flex-col items-center gap-3.5">
+        <div className="max-w-[36ch] text-sm font-medium leading-snug" style={{ color: 'var(--ink-3)' }}>
+          {card.front}
+        </div>
+        <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
+        <div className="max-w-[34ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" style={{ color: 'var(--ink)' }}>
+          {card.back}
+        </div>
       </div>
     );
   }
@@ -443,16 +488,7 @@ export function StudyScreen({
                 </div>
 
                 <div className="card-face card-back">
-                  {current.cardType === 'cloze' && (
-                    <div className="text-lg font-semibold leading-relaxed">
-                      {stripClozeSyntax(current.front)}
-                    </div>
-                  )}
-                  {current.back && (
-                    <div className="text-lg sm:text-xl font-semibold leading-relaxed" style={{ color: 'var(--ink)' }}>
-                      {current.back}
-                    </div>
-                  )}
+                  {renderBackContent(current)}
 
                   {/* Quiet, understated typed-recall feedback on the flipped card */}
                   {diffResult && (

@@ -78,13 +78,16 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                 </div>
                 <div className="folder-sheet" />
                 <div className="folder-front">
-                  <div className="flex items-start justify-between gap-2.5">
-                    <div className="text-[18px] font-bold tracking-tight leading-snug">{stack.name}</div>
-                    <div className="text-[12.5px] font-semibold tabular-nums pt-0.5" style={{ color: 'var(--ink-3)' }}>
-                      {stack.totalCards}
+                  <div className="flex flex-col gap-1">
+                    <div className="text-[19px] font-bold tracking-tight leading-snug">{stack.name}</div>
+                    <div className="text-xs font-medium tabular-nums" style={{ color: 'var(--ink-3)' }}>
+                      {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
                     </div>
                   </div>
-                  <div className="flex items-center justify-between">
+                  <div
+                    className="flex items-center justify-between pt-3 border-t"
+                    style={{ borderColor: 'var(--line)' }}
+                  >
                     <div className="flex gap-[3px]" title="Card maturity">
                       {Array.from({ length: 7 }).map((_, i) => (
                         <span
