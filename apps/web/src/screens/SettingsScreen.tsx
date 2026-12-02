@@ -75,9 +75,12 @@ export function SettingsScreen({
   const importInputRef = useRef<HTMLInputElement>(null);
 
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
-  const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
-  const [renamingMember, setRenamingMember] = useState<AdminUserItem | null>(null);
-  const [renameDraft, setRenameDraft] = useState('');
+  const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
+  const [editName, setEditName] = useState('');
+  const [editSharedAi, setEditSharedAi] = useState(false);
+  const [editBudget, setEditBudget] = useState('2.00');
+  const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
+  const [memberResetLink, setMemberResetLink] = useState<string | null>(null);
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
     latestVersion?: string;
@@ -99,11 +102,6 @@ export function SettingsScreen({
 
   useEffect(() => {
     setMembers(adminUsers);
-    const initialDrafts: Record<string, string> = {};
-    for (const u of adminUsers) {
-      initialDrafts[u.id] = (u.monthlyBudgetCents / 100).toFixed(2);
-    }
-    setBudgetDrafts(initialDrafts);
   }, [adminUsers]);
 
   async function loadAiConfig() {
@@ -232,108 +230,88 @@ export function SettingsScreen({
     }
   }
 
-  function preserveRowPosition(anchorEl: HTMLElement | null) {
-    if (!anchorEl) return;
-    const beforeTop = anchorEl.getBoundingClientRect().top;
-    requestAnimationFrame(() => {
-      const afterTop = anchorEl.getBoundingClientRect().top;
-      const delta = afterTop - beforeTop;
-      if (Math.abs(delta) > 0.5) {
-        window.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
-      }
-    });
+  function openMemberModal(member: AdminUserItem) {
+    playClick(340, 0.02);
+    setEditingMember(member);
+    setEditName(member.displayName);
+    setEditSharedAi(member.aiAccessMode === 'shared');
+    setEditBudget((member.monthlyBudgetCents / 100).toFixed(2));
+    setConfirmDeleteMember(false);
+    setMemberResetLink(null);
   }
 
-  async function handleToggleMemberAi(target: AdminUserItem, anchorEl?: HTMLElement | null) {
-    const nextMode: AiAccessMode = target.aiAccessMode === 'shared' ? 'off' : 'shared';
-    const prevMode = target.aiAccessMode;
-    preserveRowPosition(anchorEl ?? null);
-    setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, aiAccessMode: nextMode } : m)));
-    if (target.id === user.id) {
-      setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: nextMode } : cur));
-    }
-    playClick(380);
-
-    try {
-      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
-        method: 'PATCH',
-        body: JSON.stringify({ aiAccessMode: nextMode }),
-      });
-      onToast(`Shared AI ${nextMode === 'shared' ? 'enabled' : 'disabled'} for ${target.displayName}`);
-      onRefreshAccount().catch(() => {});
-    } catch (err) {
-      preserveRowPosition(anchorEl ?? null);
-      setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, aiAccessMode: prevMode } : m)));
-      if (target.id === user.id) {
-        setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: prevMode } : cur));
-      }
-      onToast(err instanceof Error ? err.message : 'Could not update shared AI access');
-    }
-  }
-
-  async function handleSaveMemberName(e: React.FormEvent) {
+  async function handleSaveMemberModal(e: React.FormEvent) {
     e.preventDefault();
-    if (!renamingMember || busyAction) return;
-    const target = renamingMember;
-    const nextName = renameDraft.trim();
-    if (!nextName) return;
-    if (nextName === target.displayName) {
-      setRenamingMember(null);
+    if (!editingMember || busyAction) return;
+    const target = editingMember;
+    const nextName = editName.trim();
+    if (!nextName) {
+      onToast('Enter a member name');
       return;
     }
-    const prevName = target.displayName;
-    setBusyAction('renameMember');
-    setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, displayName: nextName } : m)));
-    playClick(460);
+    const parsedBudget = Number(editBudget);
+    if (!Number.isFinite(parsedBudget) || parsedBudget < 0 || parsedBudget > 1000) {
+      onToast('Enter a limit between $0 and $1000');
+      return;
+    }
+    const nextCents = Math.round(parsedBudget * 100);
+    const nextAiMode: AiAccessMode = editSharedAi
+      ? 'shared'
+      : target.aiAccessMode === 'shared'
+        ? 'off'
+        : target.aiAccessMode;
 
+    setBusyAction('saveMember');
     try {
-      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ displayName: nextName }),
-      });
-      setRenamingMember(null);
-      onToast(`Renamed to ${nextName}`);
+      if (nextName !== target.displayName) {
+        await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ displayName: nextName }),
+        });
+      }
+      if (nextAiMode !== target.aiAccessMode || nextCents !== target.monthlyBudgetCents) {
+        await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
+          method: 'PATCH',
+          body: JSON.stringify({ aiAccessMode: nextAiMode, monthlyBudgetCents: nextCents }),
+        });
+      }
+
+      setMembers((prev) =>
+        prev.map((m) =>
+          m.id === target.id
+            ? { ...m, displayName: nextName, aiAccessMode: nextAiMode, monthlyBudgetCents: nextCents }
+            : m,
+        ),
+      );
+      if (target.id === user.id) {
+        setAiCfg((cur) => ({ ...cur, aiAccessMode: nextAiMode, budgetCents: nextCents }));
+      }
+      playClick(500);
+      setEditingMember(null);
+      onToast('Member updated');
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, displayName: prevName } : m)));
-      onToast(err instanceof Error ? err.message : 'Could not rename member');
+      onToast(err instanceof Error ? err.message : 'Could not update member');
     } finally {
       setBusyAction(null);
     }
   }
 
-  async function handleSaveMemberBudget(target: AdminUserItem) {
-    const raw = Number(budgetDrafts[target.id]);
-    if (!Number.isFinite(raw) || raw < 0 || raw > 1000) {
-      onToast('Enter a limit between $0 and $1000');
-      setBudgetDrafts((prev) => ({ ...prev, [target.id]: (target.monthlyBudgetCents / 100).toFixed(2) }));
-      return;
-    }
-    const nextCents = Math.round(raw * 100);
-    if (nextCents === target.monthlyBudgetCents) return;
-
-    const prevCents = target.monthlyBudgetCents;
-    setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, monthlyBudgetCents: nextCents } : m)));
-    if (target.id === user.id) {
-      setAiCfg((cur) => (cur ? { ...cur, budgetCents: nextCents } : cur));
-    }
-    playClick(420);
-
+  async function handleDeleteMember(target: AdminUserItem) {
+    if (busyAction) return;
+    setBusyAction('deleteMember');
     try {
-      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
-        method: 'PATCH',
-        body: JSON.stringify({ monthlyBudgetCents: nextCents }),
-      });
-      onToast(
-        nextCents === 0
-          ? `Removed monthly limit for ${target.displayName}`
-          : `Set $${(nextCents / 100).toFixed(2)}/mo limit for ${target.displayName}`,
-      );
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
+      setMembers((prev) => prev.filter((m) => m.id !== target.id));
+      setEditingMember(null);
+      setConfirmDeleteMember(false);
+      playClick(260);
+      onToast(`Deleted ${target.displayName}`);
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, monthlyBudgetCents: prevCents } : m)));
-      setBudgetDrafts((prev) => ({ ...prev, [target.id]: (prevCents / 100).toFixed(2) }));
-      onToast(err instanceof Error ? err.message : 'Could not update limit');
+      onToast(err instanceof Error ? err.message : 'Could not delete member');
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -389,7 +367,7 @@ export function SettingsScreen({
       const res = await apiFetch<{ url: string }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
         method: 'POST',
       });
-      setGeneratedLink({ kind: 'recovery', url: res.url });
+      setMemberResetLink(res.url);
       navigator.clipboard?.writeText(res.url).catch(() => {});
       playClick(480);
       onToast('Reset link copied');
@@ -829,93 +807,27 @@ export function SettingsScreen({
               </div>
             )}
 
-            {members.map((m) => {
-              const sharedOn = m.aiAccessMode === 'shared';
-              return (
-                <div
-                  key={m.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
-                  style={{ borderColor: 'var(--line)' }}
-                >
-                  <div className="flex items-center gap-2 min-w-[100px]">
-                    <span className="text-sm font-semibold">{m.displayName}</span>
-                    <button
-                      type="button"
-                      className="border-0 bg-transparent p-0.5 cursor-pointer inline-flex items-center"
-                      style={{ color: 'var(--ink-3)' }}
-                      onClick={() => {
-                        playClick(340, 0.02);
-                        setRenameDraft(m.displayName);
-                        setRenamingMember(m);
-                      }}
-                      title={`Rename ${m.displayName}`}
-                      aria-label={`Rename ${m.displayName}`}
-                    >
-                      <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M12 20h9" />
-                        <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                      </svg>
-                    </button>
-                    <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                      {m.role}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-2 flex-wrap">
-                    {/* Unified Shared AI + Monthly Limit pill (fixed 34px height, zero shift) */}
-                    <div
-                      className="h-[34px] rounded-[10px] px-2.5 flex items-center gap-2.5"
-                      style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
-                    >
-                      <button
-                        type="button"
-                        className={`switch ${sharedOn ? 'on' : ''}`}
-                        style={{ transform: 'scale(0.84)', transformOrigin: 'left center', marginRight: -6 }}
-                        onClick={(e) => handleToggleMemberAi(m, e.currentTarget.closest('[data-member-row]') as HTMLElement | null ?? e.currentTarget)}
-                        aria-label={`Toggle shared AI for ${m.displayName}`}
-                      />
-                      <span className="text-xs font-semibold select-none" style={{ color: sharedOn ? 'var(--ink)' : 'var(--ink-3)' }}>
-                        Shared AI
-                      </span>
-                      <div className="w-px h-4" style={{ background: 'var(--line-strong)' }} />
-                      <label
-                        className="flex items-center gap-1 text-xs transition-opacity"
-                        style={{ color: 'var(--ink-2)', opacity: sharedOn ? 1 : 0.4 }}
-                      >
-                        <span>$</span>
-                        <input
-                          className="no-spinner w-14 h-[24px] px-1.5 rounded-[6px] outline-none text-xs font-semibold tabular-nums text-right"
-                          style={{
-                            color: 'var(--ink)',
-                            background: sharedOn ? 'var(--surface)' : 'transparent',
-                            border: sharedOn ? '1px solid var(--line-strong)' : '1px solid transparent',
-                          }}
-                          type="number"
-                          min="0"
-                          max="1000"
-                          step="0.50"
-                          disabled={!sharedOn}
-                          value={budgetDrafts[m.id] ?? (m.monthlyBudgetCents / 100).toFixed(2)}
-                          onChange={(e) => setBudgetDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                          onBlur={() => handleSaveMemberBudget(m)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                          }}
-                          title="Monthly shared AI limit in USD (0 = unlimited)"
-                        />
-                        <span style={{ color: 'var(--ink-3)' }}>/mo</span>
-                      </label>
-                    </div>
-
-                    {m.id !== user.id && (
-                      <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
-                        Reset Passkey
-                      </button>
-                    )}
-                  </div>
+            {members.map((m) => (
+              <div
+                key={m.id}
+                className="flex items-center justify-between gap-4 px-4 py-3 border-b last:border-b-0"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="flex items-baseline gap-2 min-w-0">
+                  <span className="text-sm font-semibold truncate">{m.displayName}</span>
+                  <span className="text-xs shrink-0" style={{ color: 'var(--ink-3)' }}>
+                    {m.role}
+                  </span>
                 </div>
-              );
-            })}
+                <button
+                  type="button"
+                  className="index-link"
+                  onClick={() => openMemberModal(m)}
+                >
+                  Edit
+                </button>
+              </div>
+            ))}
           </div>
         </div>
       )}
@@ -966,41 +878,189 @@ export function SettingsScreen({
         </div>
       )}
 
-      {/* Rename Member Modal (slide-up on mobile, centered on desktop) */}
-      {renamingMember && (
-        <ModalPortal onClose={() => setRenamingMember(null)}>
+      {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
+      {editingMember && (
+        <ModalPortal onClose={() => setEditingMember(null)}>
           <div
             className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
             style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setRenamingMember(null)}
+            onClick={() => setEditingMember(null)}
           >
             <form
-              className="sheet-panel w-full max-w-sm rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-4"
+              className="sheet-panel w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
               style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
               onClick={(e) => e.stopPropagation()}
-              onSubmit={handleSaveMemberName}
+              onSubmit={handleSaveMemberModal}
             >
               <div className="w-9 h-1 rounded-full mx-auto -mt-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
-              <div className="text-base font-bold">Rename Member</div>
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-base font-bold">Edit Member</div>
+                <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
+                  {editingMember.role}
+                </span>
+              </div>
+
+              {/* Private Stats Summary */}
+              <div className="grid grid-cols-2 gap-2.5">
+                <div
+                  className="rounded-xl px-3 py-2.5"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+                >
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
+                    Total Cards
+                  </div>
+                  <div className="text-base font-bold tabular-nums mt-0.5">
+                    {editingMember.cardCount}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl px-3 py-2.5"
+                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+                >
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
+                    Shared AI This Month
+                  </div>
+                  <div className="text-base font-bold tabular-nums mt-0.5">
+                    ${(editingMember.monthlyUsedCents / 100).toFixed(2)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Name */}
               <div className="flex flex-col gap-1">
                 <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                   Name
                 </label>
                 <input
                   className="t-input w-full"
-                  value={renameDraft}
-                  onChange={(e) => setRenameDraft(e.target.value)}
+                  value={editName}
+                  onChange={(e) => setEditName(e.target.value)}
                   maxLength={60}
-                  autoFocus
                   required
                 />
               </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" className="t-btn" onClick={() => setRenamingMember(null)}>
+
+              {/* Shared AI & Monthly Limit */}
+              <div
+                className="rounded-xl p-3 flex flex-col gap-3"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <span className="text-sm font-semibold">Shared AI Access</span>
+                  <button
+                    type="button"
+                    className={`switch ${editSharedAi ? 'on' : ''}`}
+                    onClick={() => {
+                      playClick(380);
+                      setEditSharedAi((v) => !v);
+                    }}
+                    aria-label="Toggle Shared AI access"
+                  />
+                </div>
+                <div
+                  className="flex items-center justify-between gap-3 transition-opacity"
+                  style={{ opacity: editSharedAi ? 1 : 0.45 }}
+                >
+                  <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                    Monthly Limit (0 = unlimited)
+                  </span>
+                  <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
+                    <span>$</span>
+                    <input
+                      className="t-input no-spinner w-20 font-semibold tabular-nums text-right"
+                      style={{ background: 'var(--surface)', padding: '0 8px' }}
+                      type="number"
+                      min="0"
+                      max="1000"
+                      step="0.50"
+                      disabled={!editSharedAi}
+                      value={editBudget}
+                      onChange={(e) => setEditBudget(e.target.value)}
+                    />
+                    <span style={{ color: 'var(--ink-3)' }}>/mo</span>
+                  </label>
+                </div>
+              </div>
+
+              {/* Account Actions (other members only) */}
+              {editingMember.id !== user.id && (
+                <div className="flex flex-col gap-2.5 pt-1 border-t" style={{ borderColor: 'var(--line)' }}>
+                  <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
+                    <button
+                      type="button"
+                      className="t-btn"
+                      disabled={busyAction !== null}
+                      onClick={() => handleMintRecovery(editingMember.id)}
+                    >
+                      Reset Passkey
+                    </button>
+
+                    {!confirmDeleteMember ? (
+                      <button
+                        type="button"
+                        className="t-btn"
+                        style={{ color: 'var(--c-again)' }}
+                        disabled={busyAction !== null}
+                        onClick={() => setConfirmDeleteMember(true)}
+                      >
+                        Delete Account
+                      </button>
+                    ) : (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          className="t-btn"
+                          onClick={() => setConfirmDeleteMember(false)}
+                        >
+                          Keep
+                        </button>
+                        <button
+                          type="button"
+                          className="t-btn primary"
+                          disabled={busyAction === 'deleteMember'}
+                          style={{
+                            background: 'var(--c-again)',
+                            '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
+                          } as React.CSSProperties}
+                          onClick={() => handleDeleteMember(editingMember)}
+                        >
+                          {busyAction === 'deleteMember' ? 'Deleting…' : 'Confirm Delete'}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {memberResetLink && (
+                    <div className="flex items-center gap-2">
+                      <input
+                        readOnly
+                        className="t-input flex-1 min-w-0 font-mono text-xs"
+                        value={memberResetLink}
+                        onFocus={(e) => e.currentTarget.select()}
+                        aria-label="Passkey reset link"
+                      />
+                      <button
+                        type="button"
+                        className="t-btn"
+                        onClick={() => {
+                          navigator.clipboard?.writeText(memberResetLink).catch(() => {});
+                          playClick(460);
+                          onToast('Reset link copied');
+                        }}
+                      >
+                        Copy
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-1">
+                <button type="button" className="t-btn" onClick={() => setEditingMember(null)}>
                   Cancel
                 </button>
-                <button type="submit" className="t-btn primary" disabled={busyAction === 'renameMember'}>
-                  {busyAction === 'renameMember' ? 'Saving…' : 'Save'}
+                <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
+                  {busyAction === 'saveMember' ? 'Saving…' : 'Save'}
                 </button>
               </div>
             </form>

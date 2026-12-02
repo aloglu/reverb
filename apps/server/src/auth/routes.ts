@@ -1,8 +1,10 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, count, and, isNull } from 'drizzle-orm';
+import { eq, count, and, isNull, gte } from 'drizzle-orm';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -14,7 +16,7 @@ import {
 } from '@simplewebauthn/server';
 import { aiAccessModeSchema, aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
-import { aiKeys, passkeys, sessions, users } from '../db/schema.js';
+import { aiKeys, aiUsageLogs, cards, media, passkeys, sessions, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { encryptSecret } from '../services/crypto.js';
 import { DEFAULT_MODELS } from '../services/ai.js';
@@ -547,18 +549,46 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
   });
 
   admin.get('/users', async (c) => {
-    const rows = await db
-      .select({
-        id: users.id,
-        displayName: users.displayName,
-        role: users.role,
-        aiAccessMode: users.aiAccessMode,
-        monthlyBudgetCents: users.monthlyBudgetCents,
-        monthlyTokenCap: users.monthlyTokenCap,
-        createdAt: users.createdAt,
-      })
-      .from(users);
-    return c.json({ users: rows });
+    const now = Date.now();
+    const d = new Date(now);
+    const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
+
+    const [rows, cardRows, usageRows] = await Promise.all([
+      db
+        .select({
+          id: users.id,
+          displayName: users.displayName,
+          role: users.role,
+          aiAccessMode: users.aiAccessMode,
+          monthlyBudgetCents: users.monthlyBudgetCents,
+          monthlyTokenCap: users.monthlyTokenCap,
+          createdAt: users.createdAt,
+        })
+        .from(users),
+      db.select({ userId: cards.userId }).from(cards),
+      db
+        .select({ userId: aiUsageLogs.userId, costMicroUsd: aiUsageLogs.costMicroUsd })
+        .from(aiUsageLogs)
+        .where(and(eq(aiUsageLogs.scope, 'server'), gte(aiUsageLogs.createdAt, monthStart))),
+    ]);
+
+    const cardCountByUser = new Map<string, number>();
+    for (const r of cardRows) {
+      cardCountByUser.set(r.userId, (cardCountByUser.get(r.userId) ?? 0) + 1);
+    }
+
+    const usedMicroByUser = new Map<string, number>();
+    for (const u of usageRows) {
+      usedMicroByUser.set(u.userId, (usedMicroByUser.get(u.userId) ?? 0) + u.costMicroUsd);
+    }
+
+    return c.json({
+      users: rows.map((u) => ({
+        ...u,
+        cardCount: cardCountByUser.get(u.id) ?? 0,
+        monthlyUsedCents: (usedMicroByUser.get(u.id) ?? 0) / 10_000,
+      })),
+    });
   });
 
   admin.post('/invites', async (c) => {
@@ -590,6 +620,34 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
       .where(eq(users.id, targetUserId));
 
     return c.json({ ok: true, displayName: parsed.data.displayName });
+  });
+
+  admin.delete('/users/:userId', async (c) => {
+    const adminUserId = c.get('adminUserId' as never) as unknown as string;
+    const targetUserId = c.req.param('userId');
+    if (targetUserId === adminUserId) {
+      return c.json({ error: 'You cannot delete your own admin account.' }, 400);
+    }
+
+    const target = await db.select({ id: users.id }).from(users).where(eq(users.id, targetUserId)).limit(1);
+    if (target.length === 0) return c.json({ error: 'User not found.' }, 404);
+
+    // Clean up member's uploaded media files on disk before cascading DB deletion
+    const userMedia = await db
+      .select({ id: media.id, ext: media.ext })
+      .from(media)
+      .where(eq(media.userId, targetUserId));
+    const mediaDir = path.join(config.dataDir, 'media');
+    for (const m of userMedia) {
+      try {
+        fs.unlinkSync(path.join(mediaDir, `${m.id}.${m.ext}`));
+      } catch {
+        // Ignore already-deleted file
+      }
+    }
+
+    await db.delete(users).where(eq(users.id, targetUserId));
+    return c.json({ ok: true });
   });
 
   admin.post('/users/:userId/recovery', async (c) => {

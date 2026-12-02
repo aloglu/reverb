@@ -30,6 +30,8 @@ export interface AdminUserItem {
   aiAccessMode: 'shared' | 'byok' | 'off';
   monthlyBudgetCents: number;
   monthlyTokenCap: number;
+  cardCount: number;
+  monthlyUsedCents: number;
   createdAt: number;
 }
 

@@ -316,6 +316,39 @@ test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origi
     assert.equal(renameRes.status, 200);
     const renameBody = (await renameRes.json()) as { ok: boolean; displayName: string };
     assert.equal(renameBody.displayName, 'Abdullah');
+
+    // Admin list returns cardCount and monthlyUsedCents
+    const listRes = await app.request('/api/admin/users', {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` },
+    });
+    assert.equal(listRes.status, 200);
+    const listBody = (await listRes.json()) as {
+      users: { id: string; cardCount: number; monthlyUsedCents: number }[];
+    };
+    assert.equal(listBody.users[0]?.cardCount, 0);
+    assert.equal(listBody.users[0]?.monthlyUsedCents, 0);
+
+    // Admin cannot delete own account
+    const selfDel = await app.request('/api/admin/users/usr_sec', {
+      method: 'DELETE',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` },
+    });
+    assert.equal(selfDel.status, 400);
+
+    // Admin can delete another member
+    await handle.db.insert(users).values({
+      id: 'usr_mem',
+      displayName: 'Member',
+      role: 'member',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const memDel = await app.request('/api/admin/users/usr_mem', {
+      method: 'DELETE',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` },
+    });
+    assert.equal(memDel.status, 200);
   } finally {
     handle.close();
   }
