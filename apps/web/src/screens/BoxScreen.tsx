@@ -2,6 +2,12 @@ import { useState } from 'react';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { ModalPortal } from '../components/ModalPortal';
+import {
+  isHexColor,
+  resolveTagBackground,
+  resolveTagInk,
+  TAG_COLOR_PRESETS,
+} from '../lib/tagColors';
 
 interface BoxScreenProps {
   stacks: StackSummary[];
@@ -11,13 +17,6 @@ interface BoxScreenProps {
   onStacksChanged: () => Promise<void>;
   onToast: (msg: string) => void;
 }
-
-const TAB_COLORS: Record<string, string> = {
-  accent: 'var(--accent)',
-  easy: 'var(--c-easy)',
-  good: 'var(--c-good)',
-  hard: 'var(--c-hard)',
-};
 
 export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onStacksChanged, onToast }: BoxScreenProps) {
   const [creating, setCreating] = useState(false);
@@ -61,7 +60,8 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
       ) : (
         <div className="box-tray">
           {stacks.map((stack) => {
-            const tabBg = stack.dueCount === 0 ? 'var(--c-good)' : (TAB_COLORS[stack.tabColor] ?? 'var(--accent)');
+            const tabBg = resolveTagBackground(stack.tabColor, stack.dueCount);
+            const tabInk = resolveTagInk(stack.tabColor, stack.dueCount);
             return (
               <div
                 key={stack.id}
@@ -72,7 +72,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                 }}
               >
                 <div className="folder-sheet-2">
-                  <div className="folder-tab" style={{ background: tabBg }}>
+                  <div className="folder-tab" style={{ background: tabBg, color: tabInk }}>
                     {stack.dueCount > 0 ? `${stack.dueCount} due` : 'clear'}
                   </div>
                 </div>
@@ -155,21 +155,41 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                 <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                   Tag Color
                 </label>
-                <div className="flex items-center gap-2.5">
-                  {Object.entries(TAB_COLORS).map(([key, color]) => (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {TAG_COLOR_PRESETS.map((preset) => (
                     <button
-                      key={key}
+                      key={preset.key}
                       type="button"
                       className="w-7 h-7 rounded-full cursor-pointer border-0"
                       style={{
-                        background: color,
-                        outline: newColor === key ? '2px solid var(--ink)' : 'none',
+                        background: preset.css,
+                        outline: newColor === preset.key ? '2px solid var(--ink)' : 'none',
                         outlineOffset: 2,
                       }}
-                      onClick={() => setNewColor(key)}
-                      aria-label={`Tag color ${key}`}
+                      onClick={() => setNewColor(preset.key)}
+                      title={preset.label}
+                      aria-label={`Tag color ${preset.label}`}
                     />
                   ))}
+                  <label
+                    className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
+                    style={{
+                      background: isHexColor(newColor) ? newColor : 'var(--well)',
+                      color: isHexColor(newColor) ? resolveTagInk(newColor, 1) : 'var(--ink-2)',
+                      border: '1px dashed var(--line-strong)',
+                      outline: isHexColor(newColor) ? '2px solid var(--ink)' : 'none',
+                      outlineOffset: 2,
+                    }}
+                    title="Custom color"
+                  >
+                    {!isHexColor(newColor) && '+'}
+                    <input
+                      type="color"
+                      className="sr-only"
+                      value={isHexColor(newColor) ? newColor : '#C4512C'}
+                      onChange={(e) => setNewColor(e.target.value)}
+                    />
+                  </label>
                 </div>
               </div>
               <div className="flex justify-end gap-2">

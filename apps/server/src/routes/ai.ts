@@ -28,6 +28,24 @@ const draftRequestSchema = z.object({
   count: z.number().int().min(1).max(15).default(5),
 });
 
+function formatFriendlyAiError(err: unknown): { message: string; status: 401 | 429 | 502 } {
+  const raw = err instanceof Error ? err.message : String(err);
+  const lower = raw.toLowerCase();
+  if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('invalid api key') || lower.includes('authentication')) {
+    return { message: 'API key rejected by provider — check Settings.', status: 401 };
+  }
+  if (lower.includes('429') || lower.includes('rate limit') || lower.includes('quota')) {
+    return { message: 'Provider rate limit hit — wait a moment and try again.', status: 429 };
+  }
+  if (lower.includes('timeout') || lower.includes('abort') || lower.includes('timed out')) {
+    return { message: 'AI provider timed out — please try again.', status: 502 };
+  }
+  if (lower.includes('json') || lower.includes('schema') || lower.includes('object')) {
+    return { message: 'AI returned an unexpected format — please try again.', status: 502 };
+  }
+  return { message: 'AI provider failed — please try again.', status: 502 };
+}
+
 export function createAiRoutes(
   db: ReverbDb,
   config: ServerConfig,
@@ -181,19 +199,30 @@ export function createAiRoutes(
       .where(eq(stacks.userId, session.user.id));
 
     let draft;
+    const genParams = {
+      provider: activeKey.provider,
+      apiKey: plainKey,
+      model: activeKey.model,
+      notes: parsed.data.notes,
+      style: parsed.data.style,
+      count: parsed.data.count,
+      existingStackNames: userStacks.map((s) => s.name),
+    };
     try {
-      draft = await generator({
-        provider: activeKey.provider,
-        apiKey: plainKey,
-        model: activeKey.model,
-        notes: parsed.data.notes,
-        style: parsed.data.style,
-        count: parsed.data.count,
-        existingStackNames: userStacks.map((s) => s.name),
-      });
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'AI provider request failed.';
-      return c.json({ error: msg }, 502);
+      draft = await generator(genParams);
+    } catch (firstErr) {
+      const friendly = formatFriendlyAiError(firstErr);
+      // Automatically retry once on transient 502/format/timeout errors
+      if (friendly.status === 502) {
+        try {
+          draft = await generator(genParams);
+        } catch (secondErr) {
+          const retryErr = formatFriendlyAiError(secondErr);
+          return c.json({ error: retryErr.message }, retryErr.status);
+        }
+      } else {
+        return c.json({ error: friendly.message }, friendly.status);
+      }
     }
 
     await db.insert(aiUsageLogs).values({

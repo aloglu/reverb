@@ -74,13 +74,13 @@ export function formatInterval(targetMs: number, nowMs: number): string {
 
 export function formatDueShort(dueMs: number, nowMs: number, suspended: boolean): string {
   if (suspended) return 'paused';
-  if (dueMs <= nowMs) return 'now';
+  if (dueMs <= nowMs) return 'due';
   const diffHours = Math.round((dueMs - nowMs) / (1000 * 60 * 60));
-  if (diffHours < 24) return `${Math.max(1, diffHours)}h`;
+  if (diffHours < 24) return `in ${Math.max(1, diffHours)}h`;
   const days = Math.round(diffHours / 24);
-  if (days < 30) return `${days}d`;
+  if (days < 30) return `in ${days}d`;
   const months = Math.round(days / 30);
-  return `${months}mo`;
+  return `in ${months}mo`;
 }
 
 export function previewIntervals(fields: CardFsrsFields, now = Date.now()): Record<RatingValue, string> {

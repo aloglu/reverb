@@ -55,6 +55,19 @@ export function SettingsScreen({
   const [srvModel, setSrvModel] = useState('');
   const [srvKey, setSrvKey] = useState('');
 
+  // Optimistic local mirror of adminUsers for instant toggles & budget edits
+  const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
+  const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    setMembers(adminUsers);
+    const initialDrafts: Record<string, string> = {};
+    for (const u of adminUsers) {
+      initialDrafts[u.id] = (u.monthlyBudgetCents / 100).toFixed(2);
+    }
+    setBudgetDrafts(initialDrafts);
+  }, [adminUsers]);
+
   async function loadAiConfig() {
     const data = await apiFetch<AiConfigState>('/api/ai/config');
     setAiCfg(data);
@@ -69,12 +82,16 @@ export function SettingsScreen({
   }, []);
 
   async function handleAiModeChange(mode: AiAccessMode) {
+    if (!aiCfg) return;
+    const previous = aiCfg.aiAccessMode;
+    // Optimistic update (zero dropdown jitter)
+    setAiCfg({ ...aiCfg, aiAccessMode: mode });
+    playClick(380);
     try {
       await apiFetch('/api/ai/config', { method: 'PUT', body: JSON.stringify({ aiAccessMode: mode }) });
-      playClick(380);
-      await loadAiConfig();
-      await onRefreshAccount();
+      onRefreshAccount().catch(() => {});
     } catch (err) {
+      setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: previous } : cur));
       onToast(err instanceof Error ? err.message : 'Could not change AI source');
     }
   }
@@ -93,9 +110,9 @@ export function SettingsScreen({
       });
       setByokKey('');
       playClick(500);
+      setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: 'byok', byokConfigured: true, byokProvider } : cur));
       onToast('API key encrypted and saved');
-      await loadAiConfig();
-      await onRefreshAccount();
+      onRefreshAccount().catch(() => {});
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save key');
     }
@@ -114,8 +131,10 @@ export function SettingsScreen({
       });
       setSrvKey('');
       playClick(500);
+      setAiCfg((cur) =>
+        cur ? { ...cur, serverKeyConfigured: true, serverProvider: srvProvider, serverModel: srvModel || cur.serverModel } : cur,
+      );
       onToast('Server AI key encrypted and saved');
-      await loadAiConfig();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save server key');
     }
@@ -123,13 +142,63 @@ export function SettingsScreen({
 
   async function handleToggleMemberAi(target: AdminUserItem) {
     const nextMode: AiAccessMode = target.aiAccessMode === 'shared' ? 'off' : 'shared';
-    await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
-      method: 'PATCH',
-      body: JSON.stringify({ aiAccessMode: nextMode }),
-    });
+    const prevMode = target.aiAccessMode;
+    // Optimistic update so switch responds immediately
+    setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, aiAccessMode: nextMode } : m)));
+    if (target.id === user.id) {
+      setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: nextMode } : cur));
+    }
     playClick(380);
-    onToast(`Updated shared AI access for ${target.displayName}`);
-    await onRefreshAccount();
+
+    try {
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
+        method: 'PATCH',
+        body: JSON.stringify({ aiAccessMode: nextMode }),
+      });
+      onToast(`Shared AI ${nextMode === 'shared' ? 'enabled' : 'disabled'} for ${target.displayName}`);
+      onRefreshAccount().catch(() => {});
+    } catch (err) {
+      setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, aiAccessMode: prevMode } : m)));
+      if (target.id === user.id) {
+        setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: prevMode } : cur));
+      }
+      onToast(err instanceof Error ? err.message : 'Could not update shared AI access');
+    }
+  }
+
+  async function handleSaveMemberBudget(target: AdminUserItem) {
+    const raw = Number(budgetDrafts[target.id]);
+    if (!Number.isFinite(raw) || raw < 0 || raw > 1000) {
+      onToast('Enter a budget between $0 and $1000');
+      setBudgetDrafts((prev) => ({ ...prev, [target.id]: (target.monthlyBudgetCents / 100).toFixed(2) }));
+      return;
+    }
+    const nextCents = Math.round(raw * 100);
+    if (nextCents === target.monthlyBudgetCents) return;
+
+    const prevCents = target.monthlyBudgetCents;
+    setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, monthlyBudgetCents: nextCents } : m)));
+    if (target.id === user.id) {
+      setAiCfg((cur) => (cur ? { ...cur, budgetCents: nextCents } : cur));
+    }
+    playClick(420);
+
+    try {
+      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
+        method: 'PATCH',
+        body: JSON.stringify({ monthlyBudgetCents: nextCents }),
+      });
+      onToast(
+        nextCents === 0
+          ? `Removed monthly cap for ${target.displayName}`
+          : `Set $${(nextCents / 100).toFixed(2)}/mo cap for ${target.displayName}`,
+      );
+      onRefreshAccount().catch(() => {});
+    } catch (err) {
+      setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, monthlyBudgetCents: prevCents } : m)));
+      setBudgetDrafts((prev) => ({ ...prev, [target.id]: (prevCents / 100).toFixed(2) }));
+      onToast(err instanceof Error ? err.message : 'Could not update budget');
+    }
   }
 
   async function handleAddDevice() {
@@ -188,7 +257,7 @@ export function SettingsScreen({
         </button>
       </div>
 
-      {/* Preferences */}
+      {/* 1. Preferences */}
       <div>
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
           Preferences
@@ -282,7 +351,7 @@ export function SettingsScreen({
         </div>
       </div>
 
-      {/* AI Generation */}
+      {/* 2. AI Generation (Personal) */}
       {aiCfg && (
         <div>
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
@@ -347,7 +416,7 @@ export function SettingsScreen({
                   </button>
                 </div>
                 <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>
-                  Encrypted at rest with AES-256-GCM.
+                  Encrypted at rest with AES-256-GCM. Own keys are not capped by the server.
                 </div>
               </div>
             )}
@@ -356,24 +425,29 @@ export function SettingsScreen({
               <div className="flex items-baseline justify-between gap-2">
                 <div className="text-sm font-semibold">Monthly Usage</div>
                 <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>
-                  ${(aiCfg.usage.usedCents / 100).toFixed(2)} / ${(aiCfg.budgetCents / 100).toFixed(2)} est.
+                  ${(aiCfg.usage.usedCents / 100).toFixed(2)}
+                  {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0
+                    ? ` / $${(aiCfg.budgetCents / 100).toFixed(2)} est.`
+                    : ' est.'}
                 </span>
               </div>
-              <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
-                <div
-                  className="h-full rounded-full"
-                  style={{
-                    width: `${Math.min(100, Math.round((aiCfg.usage.usedCents / Math.max(1, aiCfg.budgetCents)) * 100))}%`,
-                    background: 'var(--accent)',
-                  }}
-                />
-              </div>
+              {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0 && (
+                <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
+                  <div
+                    className="h-full rounded-full"
+                    style={{
+                      width: `${Math.min(100, Math.round((aiCfg.usage.usedCents / Math.max(1, aiCfg.budgetCents)) * 100))}%`,
+                      background: 'var(--accent)',
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>
       )}
 
-      {/* Passkeys */}
+      {/* 3. Account & Passkeys */}
       <div>
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
           Account &amp; Passkeys
@@ -416,36 +490,23 @@ export function SettingsScreen({
         </div>
       </div>
 
-      {/* Server Admin */}
+      {/* 4. Admin · Shared AI */}
       {user.role === 'admin' && (
         <div>
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
-            Server Admin
+            Admin · Shared AI
           </div>
           <div
             className="rounded-2xl overflow-hidden"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
-            <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-              <div>
-                <div className="text-sm font-semibold">Invite Member</div>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                  One-time passkey onboarding link
-                </div>
-              </div>
-              <button className="t-btn primary" onClick={handleMintInvite}>
-                Invite
-              </button>
-            </div>
-
-            {generatedLink && (
-              <div className="px-4 py-3 border-b text-xs break-all select-all" style={{ borderColor: 'var(--line)', background: 'var(--well)' }}>
-                {generatedLink}
-              </div>
-            )}
-
             <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-              <div className="text-sm font-semibold">Server Shared AI Key</div>
+              <div className="flex items-baseline justify-between gap-2">
+                <div className="text-sm font-semibold">Server Key</div>
+                <span className="text-xs font-semibold" style={{ color: aiCfg?.serverKeyConfigured ? 'var(--c-good)' : 'var(--ink-3)' }}>
+                  {aiCfg?.serverKeyConfigured ? `Configured (${aiCfg.serverProvider})` : 'Not set'}
+                </span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                 <select
                   className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
@@ -473,7 +534,7 @@ export function SettingsScreen({
                   type="password"
                   value={srvKey}
                   onChange={(e) => setSrvKey(e.target.value)}
-                  placeholder={aiCfg?.serverKeyConfigured ? 'Server key saved (enter new to replace)' : 'sk-…'}
+                  placeholder={aiCfg?.serverKeyConfigured ? 'Enter new key to replace…' : 'sk-…'}
                 />
                 <button className="t-btn primary" onClick={handleSaveServerKey}>
                   Save
@@ -481,29 +542,96 @@ export function SettingsScreen({
               </div>
             </div>
 
-            {adminUsers.map((u) => (
+            {members.map((m) => (
               <div
-                key={u.id}
+                key={m.id}
+                className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="min-w-[110px]">
+                  <div className="text-sm font-semibold">{m.displayName}</div>
+                  <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>
+                    {m.monthlyBudgetCents === 0 ? 'Unlimited' : `$${(m.monthlyBudgetCents / 100).toFixed(2)} / mo cap`}
+                  </div>
+                </div>
+                <div className="flex items-center gap-3">
+                  <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-2)' }}>
+                    <span>$</span>
+                    <input
+                      className="w-16 rounded-lg px-2 py-1 text-xs font-semibold tabular-nums outline-none"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                      type="number"
+                      min="0"
+                      max="1000"
+                      step="0.50"
+                      value={budgetDrafts[m.id] ?? (m.monthlyBudgetCents / 100).toFixed(2)}
+                      onChange={(e) => setBudgetDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                      onBlur={() => handleSaveMemberBudget(m)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                      }}
+                      title="Monthly shared AI limit in USD (0 = unlimited)"
+                    />
+                  </label>
+                  <button
+                    className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
+                    onClick={() => handleToggleMemberAi(m)}
+                    title="Toggle shared AI key access"
+                    aria-label={`Toggle shared AI for ${m.displayName}`}
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 5. Admin · Members */}
+      {user.role === 'admin' && (
+        <div>
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            Admin · Members
+          </div>
+          <div
+            className="rounded-2xl overflow-hidden"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+              <div>
+                <div className="text-sm font-semibold">Invite Member</div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
+                  One-time passkey onboarding link
+                </div>
+              </div>
+              <button className="t-btn primary" onClick={handleMintInvite}>
+                Invite
+              </button>
+            </div>
+
+            {generatedLink && (
+              <div
+                className="px-4 py-3 border-b text-xs break-all select-all"
+                style={{ borderColor: 'var(--line)', background: 'var(--well)' }}
+              >
+                {generatedLink}
+              </div>
+            )}
+
+            {members.map((m) => (
+              <div
+                key={m.id}
                 className="flex items-center justify-between gap-4 px-4 py-3 border-b last:border-b-0"
                 style={{ borderColor: 'var(--line)' }}
               >
                 <div>
-                  <div className="text-sm font-semibold">{u.displayName}</div>
+                  <div className="text-sm font-semibold">{m.displayName}</div>
                   <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
-                    {u.role} · {u.aiAccessMode === 'shared' ? `Shared AI ($${(u.monthlyBudgetCents / 100).toFixed(2)}/mo)` : u.aiAccessMode}
+                    {m.role}
                   </div>
                 </div>
-                <div className="flex items-center gap-2.5">
-                  <button
-                    className={`switch ${u.aiAccessMode === 'shared' ? 'on' : ''}`}
-                    onClick={() => handleToggleMemberAi(u)}
-                    title="Toggle shared AI key access"
-                    aria-label={`Toggle shared AI for ${u.displayName}`}
-                  />
-                  <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleMintRecovery(u.id)}>
-                    Recovery
-                  </button>
-                </div>
+                <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleMintRecovery(m.id)}>
+                  Recovery
+                </button>
               </div>
             ))}
           </div>

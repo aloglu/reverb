@@ -297,28 +297,32 @@ export function StudyScreen({
               </span>
             )}
           </div>
-          <div className="flex items-center gap-1 flex-wrap">
-            {results.slice(0, 20).map((r, i) => (
-              <span
-                key={i}
-                className="w-2 h-2 rounded-full transition-colors"
-                style={{
-                  background:
-                    r === 1
-                      ? 'var(--c-again)'
-                      : r === 2
-                        ? 'var(--c-hard)'
-                        : r === 3
-                          ? 'var(--c-good)'
-                          : r === 4
-                            ? 'var(--c-easy)'
-                            : i === idx
-                              ? 'var(--ink)'
-                              : 'var(--line-strong)',
-                }}
-              />
-            ))}
-          </div>
+          {queue.length > 0 && (
+            <div className="flex items-center gap-2">
+              <div
+                className="w-28 sm:w-36 h-1.5 rounded-full overflow-hidden"
+                style={{ background: 'var(--well)', boxShadow: 'var(--well-shadow)' }}
+              >
+                {(() => {
+                  const completed = results.filter((r) => r !== null).length;
+                  const pct = Math.round((completed / queue.length) * 100);
+                  return (
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${pct}%`,
+                        background: `color-mix(in srgb, var(--c-good) ${pct}%, var(--accent))`,
+                        transition: 'width 0.32s var(--spring), background-color 0.32s ease',
+                      }}
+                    />
+                  );
+                })()}
+              </div>
+              <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-3)' }}>
+                {results.filter((r) => r !== null).length} / {queue.length}
+              </span>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-1.5">

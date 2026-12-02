@@ -2,13 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type CardItem, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { ModalPortal } from '../components/ModalPortal';
-
-const TAB_COLORS: Record<string, string> = {
-  accent: 'var(--accent)',
-  easy: 'var(--c-easy)',
-  good: 'var(--c-good)',
-  hard: 'var(--c-hard)',
-};
+import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 
 interface IndexScreenProps {
   stack: StackSummary;
@@ -289,21 +283,41 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
                 <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                   Tag Color
                 </label>
-                <div className="flex items-center gap-2.5">
-                  {Object.entries(TAB_COLORS).map(([key, color]) => (
+                <div className="flex items-center gap-2 flex-wrap">
+                  {TAG_COLOR_PRESETS.map((preset) => (
                     <button
-                      key={key}
+                      key={preset.key}
                       type="button"
                       className="w-7 h-7 rounded-full cursor-pointer border-0"
                       style={{
-                        background: color,
-                        outline: stackColor === key ? '2px solid var(--ink)' : 'none',
+                        background: preset.css,
+                        outline: stackColor === preset.key ? '2px solid var(--ink)' : 'none',
                         outlineOffset: 2,
                       }}
-                      onClick={() => setStackColor(key)}
-                      aria-label={`Tag color ${key}`}
+                      onClick={() => setStackColor(preset.key)}
+                      title={preset.label}
+                      aria-label={`Tag color ${preset.label}`}
                     />
                   ))}
+                  <label
+                    className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
+                    style={{
+                      background: isHexColor(stackColor) ? stackColor : 'var(--well)',
+                      color: isHexColor(stackColor) ? resolveTagInk(stackColor, 1) : 'var(--ink-2)',
+                      border: '1px dashed var(--line-strong)',
+                      outline: isHexColor(stackColor) ? '2px solid var(--ink)' : 'none',
+                      outlineOffset: 2,
+                    }}
+                    title="Custom color"
+                  >
+                    {!isHexColor(stackColor) && '+'}
+                    <input
+                      type="color"
+                      className="sr-only"
+                      value={isHexColor(stackColor) ? stackColor : '#C4512C'}
+                      onChange={(e) => setStackColor(e.target.value)}
+                    />
+                  </label>
                 </div>
               </div>
               <div className="flex justify-end gap-2">
