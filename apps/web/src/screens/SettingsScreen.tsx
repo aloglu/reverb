@@ -645,7 +645,7 @@ export function SettingsScreen({
             </div>
             <div className="flex items-center gap-2">
               <button className="t-btn" onClick={handleAddDevice}>
-                + Add Device
+                + Add Passkey
               </button>
               <button className="t-btn" onClick={onLogout}>
                 Sign Out
@@ -738,20 +738,37 @@ export function SettingsScreen({
             {members.map((m) => (
               <div
                 key={m.id}
-                className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
+                className="flex flex-col gap-3 px-4 py-3.5 border-b last:border-b-0"
                 style={{ borderColor: 'var(--line)' }}
               >
-                <div className="flex items-baseline gap-2">
-                  <span className="text-sm font-semibold">{m.displayName}</span>
-                  <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                    {m.role}
-                  </span>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-baseline gap-2">
+                    <span className="text-sm font-semibold">{m.displayName}</span>
+                    <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                      {m.role}
+                    </span>
+                  </div>
+                  {m.id !== user.id && (
+                    <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
+                      Reset Passkey
+                    </button>
+                  )}
                 </div>
 
-                <div className="flex items-center gap-3 flex-wrap">
+                <div className="flex items-center justify-between gap-3 flex-wrap">
+                  <label className="flex items-center gap-2.5 text-xs font-semibold cursor-pointer" style={{ color: 'var(--ink-2)' }}>
+                    <button
+                      type="button"
+                      className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
+                      onClick={() => handleToggleMemberAi(m)}
+                      aria-label={`Toggle shared AI for ${m.displayName}`}
+                    />
+                    <span>Shared AI</span>
+                  </label>
+
                   {m.aiAccessMode === 'shared' && (
-                    <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
-                      <span>$</span>
+                    <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-2)' }}>
+                      <span>Limit $</span>
                       <input
                         className="t-input no-spinner w-16 font-semibold tabular-nums text-right"
                         style={{ padding: '0 8px' }}
@@ -770,22 +787,6 @@ export function SettingsScreen({
                       <span style={{ color: 'var(--ink-3)' }}>/mo</span>
                     </label>
                   )}
-
-                  <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer" style={{ color: 'var(--ink-2)' }}>
-                    <span>Shared AI</span>
-                    <button
-                      type="button"
-                      className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
-                      onClick={() => handleToggleMemberAi(m)}
-                      aria-label={`Toggle shared AI for ${m.displayName}`}
-                    />
-                  </label>
-
-                  {m.id !== user.id && (
-                    <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
-                      Reset Passkey
-                    </button>
-                  )}
                 </div>
               </div>
             ))}
@@ -800,13 +801,26 @@ export function SettingsScreen({
             About
           </div>
           <div
-            className="rounded-2xl px-4 py-3 flex items-center justify-between gap-4 flex-wrap"
+            className="rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4 flex-wrap"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
             <div>
-              <div className="text-sm font-semibold tabular-nums">reverb v{versionInfo.currentVersion}</div>
+              <div className="text-sm font-semibold tabular-nums">
+                <a
+                  href="https://github.com/aloglu/reverb"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="hover:underline"
+                  style={{ color: 'var(--ink)' }}
+                >
+                  reverb v{versionInfo.currentVersion}
+                </a>
+              </div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
+                by Abdullah Aloğlu
+              </div>
               {versionInfo.updateAvailable && versionInfo.latestVersion && (
-                <div className="text-xs mt-0.5">
+                <div className="text-xs mt-1">
                   <a
                     href={versionInfo.releaseUrl}
                     target="_blank"
