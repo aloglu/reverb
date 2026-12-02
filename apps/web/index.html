@@ -14,8 +14,12 @@
         var raw = localStorage.getItem('reverb.theme');
         if (raw) {
           var t = JSON.parse(raw);
-          if (t && t.theme) document.documentElement.dataset.surface = t.theme;
-          if (t && t.appearance) {
+          var themes = ['paper', 'studio', 'sage', 'ocean', 'plum'];
+          var apps = ['light', 'dark', 'system'];
+          if (t && themes.indexOf(t.theme) !== -1) {
+            document.documentElement.dataset.surface = t.theme;
+          }
+          if (t && apps.indexOf(t.appearance) !== -1) {
             var resolved =
               t.appearance === 'system'
                 ? window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches

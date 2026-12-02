@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_USER_PREFERENCES, type UserPreferences } from '@reverb/shared';
+import { appearanceSchema, DEFAULT_USER_PREFERENCES, themeIdSchema, type UserPreferences } from '@reverb/shared';
 import {
   apiFetch,
   type AdminUserItem,
@@ -73,11 +73,13 @@ function loadCachedPreferences(): UserPreferences {
   try {
     const raw = localStorage.getItem('reverb.theme');
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<Pick<UserPreferences, 'theme' | 'appearance'>>;
+      const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const theme = themeIdSchema.safeParse(parsed.theme);
+      const appearance = appearanceSchema.safeParse(parsed.appearance);
       return {
         ...DEFAULT_USER_PREFERENCES,
-        ...(parsed.theme ? { theme: parsed.theme } : {}),
-        ...(parsed.appearance ? { appearance: parsed.appearance } : {}),
+        ...(theme.success ? { theme: theme.data } : {}),
+        ...(appearance.success ? { appearance: appearance.data } : {}),
       };
     }
   } catch {
@@ -135,8 +137,11 @@ export function App() {
   }, []);
 
   useEffect(() => {
-    document.documentElement.dataset.surface = preferences.theme;
-    document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
+    const apply = () => {
+      document.documentElement.dataset.surface = preferences.theme;
+      document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
+    };
+    apply();
     setSoundPack(preferences.soundPack);
     try {
       localStorage.setItem(
@@ -146,6 +151,10 @@ export function App() {
     } catch {
       // Ignore storage errors in private browsing
     }
+    if (preferences.appearance !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    mq.addEventListener('change', apply);
+    return () => mq.removeEventListener('change', apply);
   }, [preferences]);
 
   const loadStacks = useCallback(async () => {
