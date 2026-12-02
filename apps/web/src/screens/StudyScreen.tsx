@@ -284,7 +284,7 @@ export function StudyScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 pb-8 flex-1 flex flex-col justify-between gap-4">
+    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 pb-8 flex-1 flex flex-col justify-between sm:justify-center gap-4 sm:gap-6">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
@@ -387,7 +387,8 @@ export function StudyScreen({
         </div>
       ) : (
         <>
-          <div className="card-stage relative w-full h-[320px] sm:h-[360px] select-none touch-pan-y">
+          <div className="flex flex-col gap-3.5">
+            <div className="card-stage relative w-full h-[320px] sm:h-[360px] select-none touch-pan-y">
             {hasThirdCard && <div className="deck-under-2" />}
             {nextCard && (
               <div className={`deck-under ${exitingDir !== null ? 'promoting' : ''}`}>
@@ -517,24 +518,25 @@ export function StudyScreen({
             </div>
           </div>
 
-          {/* Off-card Hint Strip */}
-          <div className="min-h-[28px] flex items-center justify-center text-xs text-center" style={{ color: 'var(--ink-2)' }}>
-            {!flipped && current.hint ? (
-              hintShown ? (
-                <span>{current.hint}</span>
-              ) : (
-                <button
-                  className="border-0 bg-transparent text-xs font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
-                  style={{ color: 'var(--ink-3)' }}
-                  onClick={() => {
-                    playClick(420);
-                    setHintShown(true);
-                  }}
-                >
-                  Show hint
-                </button>
-              )
-            ) : null}
+            {/* Off-card Hint Strip — tucked directly beneath the card */}
+            <div className="min-h-[26px] flex items-center justify-center text-xs text-center pt-1" style={{ color: 'var(--ink-2)' }}>
+              {!flipped && current.hint ? (
+                hintShown ? (
+                  <span>{current.hint}</span>
+                ) : (
+                  <button
+                    className="border-0 bg-transparent text-xs font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
+                    style={{ color: 'var(--ink-3)' }}
+                    onClick={() => {
+                      playClick(420);
+                      setHintShown(true);
+                    }}
+                  >
+                    Show hint
+                  </button>
+                )
+              ) : null}
+            </div>
           </div>
 
           {/* Rating Keys (equal 56px height) */}
