@@ -20,21 +20,29 @@ interface BoxScreenProps {
 
 export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onStacksChanged, onToast }: BoxScreenProps) {
   const [creating, setCreating] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState('accent');
 
   async function handleCreateStack(e: React.FormEvent) {
     e.preventDefault();
-    if (!newName.trim()) return;
-    await apiFetch('/api/stacks', {
-      method: 'POST',
-      body: JSON.stringify({ name: newName.trim(), tabColor: newColor }),
-    });
-    playClick(500);
-    setNewName('');
-    setCreating(false);
-    await onStacksChanged();
-    onToast('Stack created');
+    if (!newName.trim() || submitting) return;
+    setSubmitting(true);
+    try {
+      await apiFetch('/api/stacks', {
+        method: 'POST',
+        body: JSON.stringify({ name: newName.trim(), tabColor: newColor }),
+      });
+      playClick(500);
+      setNewName('');
+      setCreating(false);
+      await onStacksChanged();
+      onToast('Stack created');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create stack');
+    } finally {
+      setSubmitting(false);
+    }
   }
 
   return (
@@ -121,7 +129,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
       )}
 
       {creating && (
-        <ModalPortal>
+        <ModalPortal onClose={() => setCreating(false)}>
           <div
             className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
             style={{ background: 'rgba(0, 0, 0, 0.35)' }}
@@ -193,8 +201,8 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                 <button type="button" className="t-btn" onClick={() => setCreating(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="t-btn primary">
-                  Create Stack
+                <button type="submit" className="t-btn primary" disabled={submitting}>
+                  {submitting ? 'Creating…' : 'Create Stack'}
                 </button>
               </div>
             </form>

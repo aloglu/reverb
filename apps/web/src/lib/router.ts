@@ -5,6 +5,14 @@ export interface ParsedRoute {
   stackSlug: string | null;
 }
 
+function safeDecode(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 export function parseRoute(pathname: string, search: string): ParsedRoute {
   const clean = pathname.replace(/\/+$/, '') || '/';
 
@@ -14,7 +22,7 @@ export function parseRoute(pathname: string, search: string): ParsedRoute {
 
   const editMatch = clean.match(/^\/stacks\/([^/]+)\/edit$/);
   if (editMatch) {
-    return { screen: 'index', stackSlug: decodeURIComponent(editMatch[1]) };
+    return { screen: 'index', stackSlug: safeDecode(editMatch[1]) };
   }
 
   if (clean === '/study') {
@@ -23,7 +31,7 @@ export function parseRoute(pathname: string, search: string): ParsedRoute {
 
   const studyMatch = clean.match(/^\/study\/([^/]+)$/);
   if (studyMatch) {
-    return { screen: 'study', stackSlug: decodeURIComponent(studyMatch[1]) };
+    return { screen: 'study', stackSlug: safeDecode(studyMatch[1]) };
   }
 
   if (clean === '/stats') {

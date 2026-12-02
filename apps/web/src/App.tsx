@@ -7,7 +7,7 @@ import {
   type PasskeyItem,
   type StackSummary,
 } from './lib/api';
-import { flushPendingReviews } from './lib/offlineQueue';
+import { clearPendingReviews, flushPendingReviews } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { TopBar, type ScreenName } from './components/TopBar';
@@ -20,12 +20,20 @@ import { SettingsScreen } from './screens/SettingsScreen';
 import { StatsScreen } from './screens/StatsScreen';
 import { HelpScreen } from './screens/HelpScreen';
 
+function safeDecodeSegment(value: string): string {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return value;
+  }
+}
+
 function parseTokenFromPath(): { type: 'invite' | 'recovery'; token: string } | null {
   const path = window.location.pathname;
   const inviteMatch = path.match(/^\/invite\/([^/]+)$/);
-  if (inviteMatch) return { type: 'invite', token: decodeURIComponent(inviteMatch[1]) };
+  if (inviteMatch) return { type: 'invite', token: safeDecodeSegment(inviteMatch[1]) };
   const recoverMatch = path.match(/^\/recover\/([^/]+)$/);
-  if (recoverMatch) return { type: 'recovery', token: decodeURIComponent(recoverMatch[1]) };
+  if (recoverMatch) return { type: 'recovery', token: safeDecodeSegment(recoverMatch[1]) };
   return null;
 }
 
@@ -168,12 +176,13 @@ export function App() {
     const data = await apiFetch<AuthStatus>('/api/auth/status');
     setStatus(data);
     if (data.user) {
-      if (tokenPath) {
+      if (parseTokenFromPath()) {
         setTokenPath(null);
         window.history.replaceState(null, '', '/');
         setRoute({ screen: 'box', stackSlug: null });
       }
       setPreferences(data.user.preferences);
+      await flushPendingReviews().catch(() => 0);
       await loadStacks();
       const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
       setPasskeys(pk.passkeys);
@@ -219,6 +228,7 @@ export function App() {
   }
 
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
+    const previous = preferences;
     const optimistic = { ...preferences, ...patch };
     if (patch.soundPack !== undefined) {
       setSoundPack(patch.soundPack);
@@ -234,16 +244,24 @@ export function App() {
       });
       setPreferences(res.preferences);
     } catch {
+      setPreferences(previous);
+      setSoundPack(previous.soundPack);
       showToast('Failed to save preference');
     }
   }
 
   async function handleLogout() {
-    await apiFetch('/api/auth/logout', { method: 'POST' });
+    try {
+      await apiFetch('/api/auth/logout', { method: 'POST' });
+    } catch {
+      // Proceed with local cleanup even if session already expired
+    }
+    clearPendingReviews();
     setStacks([]);
+    setStacksLoaded(false);
     setTotalDue(0);
     navigateTo('box', null, true);
-    await loadAccount();
+    await loadAccount().catch(() => setStatus({ initialized: true, user: null }));
   }
 
   const matchedStack = route.stackSlug
@@ -254,10 +272,10 @@ export function App() {
     if (!stacksLoaded || !status?.user) return;
     if (activeScreen === 'index' && !matchedStack) {
       navigateTo('box', null, true);
-    } else if (activeScreen === 'study' && totalCards === 0) {
+    } else if (activeScreen === 'study' && (totalCards === 0 || (route.stackSlug && !matchedStack))) {
       navigateTo('box', null, true);
     }
-  }, [activeScreen, matchedStack, navigateTo, stacksLoaded, status?.user, totalCards]);
+  }, [activeScreen, matchedStack, navigateTo, route.stackSlug, stacksLoaded, status?.user, totalCards]);
 
   if (!status) {
     return (
@@ -300,7 +318,7 @@ export function App() {
           />
         )}
 
-        {activeScreen === 'study' && (
+        {activeScreen === 'study' && (!route.stackSlug || (stacksLoaded && matchedStack)) && (
           <StudyScreen
             stackId={matchedStack?.id ?? null}
             stackName={matchedStack?.name ?? null}
@@ -319,6 +337,7 @@ export function App() {
 
         {activeScreen === 'index' && matchedStack && (
           <IndexScreen
+            key={matchedStack.id}
             stack={matchedStack}
             allStacks={stacks}
             onBack={() => navigateTo('box')}

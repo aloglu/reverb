@@ -82,9 +82,14 @@ export function SettingsScreen({
     releaseUrl?: string;
   }>({ currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
 
   useEffect(() => {
-    if (!dataStackId && stacks[0]?.id) {
+    if (stacks.length === 0) {
+      if (dataStackId) setDataStackId('');
+      return;
+    }
+    if (!stacks.some((s) => s.id === dataStackId)) {
       setDataStackId(stacks[0].id);
     }
   }, [dataStackId, stacks]);
@@ -148,7 +153,12 @@ export function SettingsScreen({
   }
 
   async function handleSaveByok() {
-    if (!byokKey.trim()) return;
+    if (!byokKey.trim()) {
+      onToast('Paste an API key first');
+      return;
+    }
+    if (busyAction) return;
+    setBusyAction('byok');
     try {
       await apiFetch('/api/ai/config', {
         method: 'PUT',
@@ -166,11 +176,18 @@ export function SettingsScreen({
       onRefreshAccount().catch(() => {});
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save key');
+    } finally {
+      setBusyAction(null);
     }
   }
 
   async function handleSaveServerKey() {
-    if (!srvKey.trim()) return;
+    if (!srvKey.trim()) {
+      onToast('Paste an API key first');
+      return;
+    }
+    if (busyAction) return;
+    setBusyAction('serverKey');
     try {
       await apiFetch('/api/admin/ai-key', {
         method: 'PUT',
@@ -188,6 +205,8 @@ export function SettingsScreen({
       onToast('Server AI key encrypted and saved');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save server key');
+    } finally {
+      setBusyAction(null);
     }
   }
 
@@ -314,21 +333,37 @@ export function SettingsScreen({
   }
 
   async function handleMintInvite() {
-    const res = await apiFetch<{ url: string }>('/api/admin/invites', { method: 'POST' });
-    setGeneratedLink({ kind: 'invite', url: res.url });
-    navigator.clipboard?.writeText(res.url).catch(() => {});
-    playClick(480);
-    onToast('Invite link copied');
+    if (busyAction) return;
+    setBusyAction('invite');
+    try {
+      const res = await apiFetch<{ url: string }>('/api/admin/invites', { method: 'POST' });
+      setGeneratedLink({ kind: 'invite', url: res.url });
+      navigator.clipboard?.writeText(res.url).catch(() => {});
+      playClick(480);
+      onToast('Invite link copied');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create invite link');
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleMintRecovery(userId: string) {
-    const res = await apiFetch<{ url: string }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
-      method: 'POST',
-    });
-    setGeneratedLink({ kind: 'recovery', url: res.url });
-    navigator.clipboard?.writeText(res.url).catch(() => {});
-    playClick(480);
-    onToast('Reset link copied');
+    if (busyAction) return;
+    setBusyAction(`recover:${userId}`);
+    try {
+      const res = await apiFetch<{ url: string }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
+        method: 'POST',
+      });
+      setGeneratedLink({ kind: 'recovery', url: res.url });
+      navigator.clipboard?.writeText(res.url).catch(() => {});
+      playClick(480);
+      onToast('Reset link copied');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not create reset link');
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   return (

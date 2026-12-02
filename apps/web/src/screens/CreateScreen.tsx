@@ -40,14 +40,20 @@ export function CreateScreen({
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
   const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || (stacks.length === 0 ? NEW_STACK_VALUE : ''));
   const [newStackName, setNewStackName] = useState('');
+  const lastInitialStackRef = useRef<string | null | undefined>(initialStackId);
 
   useEffect(() => {
-    if (initialStackId) {
+    if (initialStackId && initialStackId !== lastInitialStackRef.current) {
       setStackId(initialStackId);
-    } else if (!stackId && stacks[0]?.id) {
+      lastInitialStackRef.current = initialStackId;
+    }
+  }, [initialStackId]);
+
+  useEffect(() => {
+    if (!stackId && stacks[0]?.id) {
       setStackId(stacks[0].id);
     }
-  }, [initialStackId, stackId, stacks]);
+  }, [stackId, stacks]);
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
   const [hint, setHint] = useState('');
@@ -161,6 +167,8 @@ export function CreateScreen({
         onToast('Card added');
         onBack();
       }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not save card');
     } finally {
       setSaving(false);
     }
@@ -219,6 +227,7 @@ export function CreateScreen({
     }
 
     setCommitting(true);
+    let savedCount = 0;
     try {
       const targetStackId = await ensureTargetStack();
       for (const c of keptCards) {
@@ -234,12 +243,17 @@ export function CreateScreen({
             tags: c.tags,
           }),
         });
+        savedCount++;
+        setStaged((prev) => prev.filter((item) => item.id !== c.id));
       }
       playClick(540);
       setStaged([]);
       await onCardAdded();
-      onToast(`Saved ${keptCards.length} card${keptCards.length === 1 ? '' : 's'}`);
+      onToast(`Saved ${savedCount} card${savedCount === 1 ? '' : 's'}`);
       onBack();
+    } catch (err) {
+      if (savedCount > 0) await onCardAdded().catch(() => {});
+      onToast(err instanceof Error ? err.message : 'Could not save all drafted cards');
     } finally {
       setCommitting(false);
     }

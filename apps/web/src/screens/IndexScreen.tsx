@@ -17,19 +17,39 @@ interface IndexScreenProps {
 export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [editingStack, setEditingStack] = useState(false);
   const [stackName, setStackName] = useState(stack.name);
   const [stackColor, setStackColor] = useState(stack.tabColor);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
+  const [movingBatch, setMovingBatch] = useState(false);
+  const [moveTargetId, setMoveTargetId] = useState('');
+  const [busy, setBusy] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const reqSeqRef = useRef(0);
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
+    return () => window.clearTimeout(timer);
+  }, [query]);
 
   const loadCards = useCallback(async () => {
+    const seq = ++reqSeqRef.current;
     const params = new URLSearchParams({ stackId: stack.id });
-    if (query.trim()) params.set('q', query.trim());
-    const data = await apiFetch<{ cards: CardItem[] }>(`/api/cards?${params.toString()}`);
-    setCards(data.cards);
-  }, [query, stack.id]);
+    if (debouncedQuery) params.set('q', debouncedQuery);
+    try {
+      const data = await apiFetch<{ cards: CardItem[] }>(`/api/cards?${params.toString()}`);
+      if (seq === reqSeqRef.current) {
+        setCards(data.cards);
+      }
+    } catch (err) {
+      if (seq === reqSeqRef.current) {
+        onToast(err instanceof Error ? err.message : 'Could not load cards');
+      }
+    }
+  }, [debouncedQuery, onToast, stack.id]);
 
   useEffect(() => {
     loadCards();
@@ -58,57 +78,86 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
     }
   }
 
+  function openRenameModal() {
+    setStackName(stack.name);
+    setStackColor(stack.tabColor);
+    setEditingStack(true);
+  }
+
   async function handleSaveStack(e: React.FormEvent) {
     e.preventDefault();
-    if (!stackName.trim()) return;
-    const res = await apiFetch<{ ok: boolean; slug?: string }>(`/api/stacks/${encodeURIComponent(stack.id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ name: stackName.trim(), tabColor: stackColor }),
-    });
-    playClick(480);
-    setEditingStack(false);
-    await onChanged();
-    if (res.slug && res.slug !== stack.slug) {
-      onSlugChanged?.(res.slug);
+    if (!stackName.trim() || busy) return;
+    setBusy(true);
+    try {
+      const res = await apiFetch<{ ok: boolean; slug?: string }>(`/api/stacks/${encodeURIComponent(stack.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ name: stackName.trim(), tabColor: stackColor }),
+      });
+      playClick(480);
+      setEditingStack(false);
+      await onChanged();
+      if (res.slug && res.slug !== stack.slug) {
+        onSlugChanged?.(res.slug);
+      }
+      onToast('Stack updated');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update stack');
+    } finally {
+      setBusy(false);
     }
-    onToast('Stack updated');
   }
 
   async function handleDeleteStack() {
-    await apiFetch(`/api/stacks/${encodeURIComponent(stack.id)}`, { method: 'DELETE' });
-    playClick(260);
-    setConfirmDelete(false);
-    await onChanged();
-    onToast(`Deleted "${stackName}"`);
-    onBack();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/api/stacks/${encodeURIComponent(stack.id)}`, { method: 'DELETE' });
+      playClick(260);
+      setConfirmDelete(false);
+      await onChanged();
+      onToast(`Deleted "${stack.name}"`);
+      onBack();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not delete stack');
+    } finally {
+      setBusy(false);
+    }
   }
 
   const selectedIds = Object.entries(selected)
     .filter(([, v]) => v)
     .map(([k]) => k);
+  const selectedCards = cards.filter((c) => selected[c.id]);
+  const anySelectedSuspended = selectedCards.some((c) => c.suspended);
+  const otherStacks = allStacks.filter((s) => s.id !== stack.id);
 
-  async function runBatch(action: 'suspend' | 'unsuspend' | 'delete' | 'move' | 'tag') {
-    if (selectedIds.length === 0) return;
+  async function runBatch(action: 'suspend' | 'unsuspend' | 'delete' | 'move' | 'tag', targetStackId?: string) {
+    if (selectedIds.length === 0 || busy) return;
     const body: Record<string, unknown> = { cardIds: selectedIds, action };
     if (action === 'tag') {
       const tag = window.prompt('Add tag to selected cards:');
       if (!tag?.trim()) return;
       body.tag = tag.trim();
     } else if (action === 'move') {
-      const other = allStacks.find((s) => s.id !== stack.id);
-      if (!other) {
-        onToast('Create another stack first to move cards');
-        return;
-      }
-      body.stackId = other.id;
+      if (!targetStackId) return;
+      body.stackId = targetStackId;
     }
 
-    await apiFetch('/api/cards/batch', { method: 'POST', body: JSON.stringify(body) });
-    playClick(460);
-    setSelected({});
-    await loadCards();
-    await onChanged();
-    onToast(`Updated ${selectedIds.length} card${selectedIds.length === 1 ? '' : 's'}`);
+    setBusy(true);
+    try {
+      await apiFetch('/api/cards/batch', { method: 'POST', body: JSON.stringify(body) });
+      playClick(460);
+      setSelected({});
+      setConfirmBatchDelete(false);
+      setMovingBatch(false);
+      await loadCards();
+      await onChanged();
+      onToast(`Updated ${selectedIds.length} card${selectedIds.length === 1 ? '' : 's'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update cards');
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -124,7 +173,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
           style={{ background: 'var(--surface)' }}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${stackName}…`}
+          placeholder={`Search ${stack.name}…`}
           type="search"
         />
         <button
@@ -142,11 +191,11 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
         <div className="flex items-center gap-2">
-          <div className="text-base font-bold">{stackName}</div>
+          <div className="text-base font-bold">{stack.name}</div>
           <button
             className="t-btn"
             style={{ height: 28, fontSize: 12, padding: '0 9px' }}
-            onClick={() => setEditingStack(true)}
+            onClick={openRenameModal}
           >
             Rename
           </button>
@@ -204,11 +253,13 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
         {cards.length === 0 ? (
           <div className="p-8 text-center flex flex-col items-center gap-3">
             <div className="text-sm" style={{ color: 'var(--ink-2)' }}>
-              No cards in this stack yet.
+              {debouncedQuery ? 'No matching cards.' : 'No cards in this stack yet.'}
             </div>
-            <button className="t-btn primary" onClick={onAddCards}>
-              + Add Cards
-            </button>
+            {!debouncedQuery && (
+              <button className="t-btn primary" onClick={onAddCards}>
+                + Add Cards
+              </button>
+            )}
           </div>
         ) : (
           cards.map((card) => (
@@ -253,16 +304,38 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
         >
           <span className="text-xs font-semibold">{selectedIds.length} selected</span>
           <div className="flex items-center gap-1.5 flex-wrap">
-            <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => runBatch('tag')}>
+            <button className="t-btn" style={{ height: 28, fontSize: 12 }} disabled={busy} onClick={() => runBatch('tag')}>
               Tag
             </button>
-            <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => runBatch('move')}>
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={busy}
+              onClick={() => {
+                if (otherStacks.length === 0) {
+                  onToast('Create another stack first to move cards');
+                  return;
+                }
+                setMoveTargetId(otherStacks[0].id);
+                setMovingBatch(true);
+              }}
+            >
               Move
             </button>
-            <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => runBatch('suspend')}>
-              Suspend
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={busy}
+              onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
+            >
+              {anySelectedSuspended ? 'Resume' : 'Pause'}
             </button>
-            <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => runBatch('delete')}>
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
+              disabled={busy}
+              onClick={() => setConfirmBatchDelete(true)}
+            >
               Delete
             </button>
             <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setSelected({})}>
@@ -274,7 +347,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
 
       {/* Edit Stack Modal */}
       {editingStack && (
-        <ModalPortal>
+        <ModalPortal onClose={() => setEditingStack(false)}>
           <div
             className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
             style={{ background: 'rgba(0, 0, 0, 0.35)' }}
@@ -292,8 +365,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                   Name
                 </label>
                 <input
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                  className="t-input w-full"
                   value={stackName}
                   onChange={(e) => setStackName(e.target.value)}
                   required
@@ -344,8 +416,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                 <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
                   Cancel
                 </button>
-                <button type="submit" className="t-btn primary">
-                  Save
+                <button type="submit" className="t-btn primary" disabled={busy}>
+                  {busy ? 'Saving…' : 'Save'}
                 </button>
               </div>
             </form>
@@ -353,9 +425,86 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
         </ModalPortal>
       )}
 
+      {/* Move Cards Modal */}
+      {movingBatch && (
+        <ModalPortal onClose={() => setMovingBatch(false)}>
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setMovingBatch(false)}
+          >
+            <div
+              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-base font-bold">
+                Move {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}
+              </div>
+              <select
+                className="t-select w-full"
+                value={moveTargetId}
+                onChange={(e) => setMoveTargetId(e.target.value)}
+              >
+                {otherStacks.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <div className="flex justify-end gap-2">
+                <button className="t-btn" onClick={() => setMovingBatch(false)}>
+                  Cancel
+                </button>
+                <button className="t-btn primary" disabled={busy} onClick={() => runBatch('move', moveTargetId)}>
+                  {busy ? 'Moving…' : 'Move'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
+      {/* Batch Delete Confirmation Modal */}
+      {confirmBatchDelete && (
+        <ModalPortal onClose={() => setConfirmBatchDelete(false)}>
+          <div
+            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+            onClick={() => setConfirmBatchDelete(false)}
+          >
+            <div
+              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="text-base font-bold">
+                Delete {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}?
+              </div>
+              <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                This permanently deletes the selected cards and their review history.
+              </p>
+              <div className="flex justify-end gap-2">
+                <button className="t-btn" onClick={() => setConfirmBatchDelete(false)}>
+                  Cancel
+                </button>
+                <button
+                  className="t-btn primary"
+                  disabled={busy}
+                  style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
+                  onClick={() => runBatch('delete')}
+                >
+                  {busy ? 'Deleting…' : 'Delete'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </ModalPortal>
+      )}
+
       {/* Delete Stack Confirmation Modal */}
       {confirmDelete && (
-        <ModalPortal>
+        <ModalPortal onClose={() => setConfirmDelete(false)}>
           <div
             className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
             style={{ background: 'rgba(0, 0, 0, 0.35)' }}
@@ -366,9 +515,9 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
               style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
               onClick={(e) => e.stopPropagation()}
             >
-              <div className="text-base font-bold">Delete “{stackName}”?</div>
+              <div className="text-base font-bold">Delete “{stack.name}”?</div>
               <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                This permanently removes the stack and all {cards.length} card{cards.length === 1 ? '' : 's'} inside it.
+                This permanently removes the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it.
               </p>
               <div className="flex justify-end gap-2">
                 <button className="t-btn" onClick={() => setConfirmDelete(false)}>
@@ -376,10 +525,11 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                 </button>
                 <button
                   className="t-btn primary"
+                  disabled={busy}
                   style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
                   onClick={handleDeleteStack}
                 >
-                  Delete Stack
+                  {busy ? 'Deleting…' : 'Delete Stack'}
                 </button>
               </div>
             </div>
