@@ -210,9 +210,7 @@ export function StudyScreen({
           seg.type === 'text' ? (
             <span key={i}>{seg.value}</span>
           ) : (
-            <span key={i} className="cloze-slot" aria-label="blank">
-              {'\u00A0'}
-            </span>
+            <span key={i} className="cloze-slot" aria-label="blank" />
           ),
         )}
       </div>
