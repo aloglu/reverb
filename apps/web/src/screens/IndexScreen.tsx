@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type CardItem, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 
@@ -14,6 +14,30 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
+    const content = await file.text();
+    try {
+      const res = await apiFetch<{ imported: number }>(
+        `/api/transfer/stacks/${encodeURIComponent(stack.id)}/import`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ format, content }),
+        },
+      );
+      playClick(520);
+      await loadCards();
+      await onChanged();
+      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Import failed');
+    }
+  }
 
   const loadCards = useCallback(async () => {
     const params = new URLSearchParams({ stackId: stack.id });
@@ -79,6 +103,36 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
         >
           All
         </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-2 flex-wrap">
+        <div className="text-sm font-bold">{stack.name}</div>
+        <div className="flex items-center gap-1.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".json,.csv,application/json,text/csv"
+            className="hidden"
+            onChange={handleImportFile}
+          />
+          <button className="t-btn" style={{ height: 30, fontSize: 12 }} onClick={() => fileInputRef.current?.click()}>
+            Import
+          </button>
+          <a
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, textDecoration: 'none' }}
+            href={`/api/transfer/stacks/${encodeURIComponent(stack.id)}/export?format=json`}
+          >
+            JSON
+          </a>
+          <a
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, textDecoration: 'none' }}
+            href={`/api/transfer/stacks/${encodeURIComponent(stack.id)}/export?format=csv`}
+          >
+            CSV
+          </a>
+        </div>
       </div>
 
       <div

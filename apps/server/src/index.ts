@@ -11,6 +11,8 @@ import { createStackRoutes } from './routes/stacks.js';
 import { createCardRoutes } from './routes/cards.js';
 import { createStudyRoutes } from './routes/study.js';
 import { createPreferenceRoutes } from './routes/preferences.js';
+import { createStatsRoutes } from './routes/stats.js';
+import { createTransferRoutes } from './routes/transfer.js';
 
 export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
   const app = new Hono();
@@ -31,6 +33,8 @@ export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
   app.route('/api/cards', createCardRoutes(dbHandle.db, config));
   app.route('/api/study', createStudyRoutes(dbHandle.db, config));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
+  app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
+  app.route('/api/transfer', createTransferRoutes(dbHandle.db, config));
 
   // Serve built frontend bundle in production (single-port architecture)
   const __dirname = path.dirname(fileURLToPath(import.meta.url));
