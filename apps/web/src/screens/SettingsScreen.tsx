@@ -199,9 +199,22 @@ export function SettingsScreen({
     }
   }
 
-  async function handleToggleMemberAi(target: AdminUserItem) {
+  function preserveRowPosition(anchorEl: HTMLElement | null) {
+    if (!anchorEl) return;
+    const beforeTop = anchorEl.getBoundingClientRect().top;
+    requestAnimationFrame(() => {
+      const afterTop = anchorEl.getBoundingClientRect().top;
+      const delta = afterTop - beforeTop;
+      if (Math.abs(delta) > 0.5) {
+        window.scrollBy({ top: delta, behavior: 'instant' as ScrollBehavior });
+      }
+    });
+  }
+
+  async function handleToggleMemberAi(target: AdminUserItem, anchorEl?: HTMLElement | null) {
     const nextMode: AiAccessMode = target.aiAccessMode === 'shared' ? 'off' : 'shared';
     const prevMode = target.aiAccessMode;
+    preserveRowPosition(anchorEl ?? null);
     setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, aiAccessMode: nextMode } : m)));
     if (target.id === user.id) {
       setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: nextMode } : cur));
@@ -216,6 +229,7 @@ export function SettingsScreen({
       onToast(`Shared AI ${nextMode === 'shared' ? 'enabled' : 'disabled'} for ${target.displayName}`);
       onRefreshAccount().catch(() => {});
     } catch (err) {
+      preserveRowPosition(anchorEl ?? null);
       setMembers((prev) => prev.map((m) => (m.id === target.id ? { ...m, aiAccessMode: prevMode } : m)));
       if (target.id === user.id) {
         setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: prevMode } : cur));
@@ -735,61 +749,72 @@ export function SettingsScreen({
               </div>
             )}
 
-            {members.map((m) => (
-              <div
-                key={m.id}
-                className="flex flex-col gap-3 px-4 py-3.5 border-b last:border-b-0"
-                style={{ borderColor: 'var(--line)' }}
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex items-baseline gap-2">
+            {members.map((m) => {
+              const sharedOn = m.aiAccessMode === 'shared';
+              return (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
+                  style={{ borderColor: 'var(--line)' }}
+                >
+                  <div className="flex items-baseline gap-2 min-w-[100px]">
                     <span className="text-sm font-semibold">{m.displayName}</span>
                     <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
                       {m.role}
                     </span>
                   </div>
-                  {m.id !== user.id && (
-                    <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
-                      Reset Passkey
-                    </button>
-                  )}
-                </div>
 
-                <div className="flex items-center justify-between gap-3 flex-wrap">
-                  <label className="flex items-center gap-2.5 text-xs font-semibold cursor-pointer" style={{ color: 'var(--ink-2)' }}>
-                    <button
-                      type="button"
-                      className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
-                      onClick={() => handleToggleMemberAi(m)}
-                      aria-label={`Toggle shared AI for ${m.displayName}`}
-                    />
-                    <span>Shared AI</span>
-                  </label>
-
-                  {m.aiAccessMode === 'shared' && (
-                    <label className="flex items-center gap-1.5 text-xs" style={{ color: 'var(--ink-2)' }}>
-                      <span>Limit $</span>
-                      <input
-                        className="t-input no-spinner w-16 font-semibold tabular-nums text-right"
-                        style={{ padding: '0 8px' }}
-                        type="number"
-                        min="0"
-                        max="1000"
-                        step="0.50"
-                        value={budgetDrafts[m.id] ?? (m.monthlyBudgetCents / 100).toFixed(2)}
-                        onChange={(e) => setBudgetDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                        onBlur={() => handleSaveMemberBudget(m)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                        }}
-                        title="Monthly shared AI limit in USD (0 = unlimited)"
+                  <div className="flex items-center gap-2 flex-wrap">
+                    {/* Unified Shared AI + Monthly Limit pill (fixed 34px height, zero shift) */}
+                    <div
+                      className="h-[34px] rounded-[10px] px-2.5 flex items-center gap-2.5"
+                      style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+                    >
+                      <button
+                        type="button"
+                        className={`switch ${sharedOn ? 'on' : ''}`}
+                        style={{ transform: 'scale(0.84)', transformOrigin: 'left center', marginRight: -6 }}
+                        onClick={(e) => handleToggleMemberAi(m, e.currentTarget.closest('[data-member-row]') as HTMLElement | null ?? e.currentTarget)}
+                        aria-label={`Toggle shared AI for ${m.displayName}`}
                       />
-                      <span style={{ color: 'var(--ink-3)' }}>/mo</span>
-                    </label>
-                  )}
+                      <span className="text-xs font-semibold select-none" style={{ color: sharedOn ? 'var(--ink)' : 'var(--ink-3)' }}>
+                        Shared AI
+                      </span>
+                      <div className="w-px h-4" style={{ background: 'var(--line-strong)' }} />
+                      <label
+                        className="flex items-center gap-0.5 text-xs transition-opacity"
+                        style={{ color: 'var(--ink-2)', opacity: sharedOn ? 1 : 0.4 }}
+                      >
+                        <span>$</span>
+                        <input
+                          className="no-spinner w-12 bg-transparent border-0 outline-none text-xs font-semibold tabular-nums text-right"
+                          style={{ color: 'var(--ink)' }}
+                          type="number"
+                          min="0"
+                          max="1000"
+                          step="0.50"
+                          disabled={!sharedOn}
+                          value={budgetDrafts[m.id] ?? (m.monthlyBudgetCents / 100).toFixed(2)}
+                          onChange={(e) => setBudgetDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                          onBlur={() => handleSaveMemberBudget(m)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                          }}
+                          title="Monthly shared AI limit in USD (0 = unlimited)"
+                        />
+                        <span style={{ color: 'var(--ink-3)' }}>/mo</span>
+                      </label>
+                    </div>
+
+                    {m.id !== user.id && (
+                      <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
+                        Reset Passkey
+                      </button>
+                    )}
+                  </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

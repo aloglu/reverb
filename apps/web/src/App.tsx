@@ -140,14 +140,13 @@ export function App() {
 
   function handleNavigate(next: ScreenName) {
     if (next === activeScreen) return;
-    playClick(320, 0.024);
-    if (next === 'study') {
-      if (totalCards === 0) {
-        openCreateForStack(stacks[0]?.id ?? null, 'manual');
-        return;
-      }
-      setStudyStackId(null);
+    if (next === 'study' && totalCards === 0) {
+      playClick(260, 0.02);
+      showToast('Add cards first to start studying', 'info');
+      return;
     }
+    playClick(320, 0.024);
+    if (next === 'study') setStudyStackId(null);
     if (next === 'create') {
       setCreateStackId(null);
       setCreateMode('manual');

@@ -67,6 +67,8 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBa
         </button>
         <button
           className={`seg-tab ${tabTarget === 'study' ? 'active' : ''}`}
+          style={totalCards === 0 ? { opacity: 0.45 } : undefined}
+          aria-disabled={totalCards === 0}
           onClick={() => onNavigate('study')}
         >
           Study
