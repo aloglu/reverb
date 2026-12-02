@@ -284,7 +284,7 @@ export function StudyScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 pb-8 flex-1 flex flex-col justify-between sm:justify-center gap-4 sm:gap-6">
+    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
@@ -324,6 +324,19 @@ export function StudyScreen({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {current && !flipped && current.hint && (
+            <button
+              className={`t-btn ${hintShown ? 'active' : ''}`}
+              style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+              onClick={() => {
+                playClick(420);
+                setHintShown((h) => !h);
+              }}
+              title="Toggle hint"
+            >
+              Hint
+            </button>
+          )}
           <button
             className="t-btn"
             style={{ height: 30, fontSize: 12, padding: '0 9px' }}
@@ -518,25 +531,15 @@ export function StudyScreen({
             </div>
           </div>
 
-            {/* Off-card Hint Strip — tucked directly beneath the card */}
-            <div className="min-h-[26px] flex items-center justify-center text-xs text-center pt-1" style={{ color: 'var(--ink-2)' }}>
-              {!flipped && current.hint ? (
-                hintShown ? (
-                  <span>{current.hint}</span>
-                ) : (
-                  <button
-                    className="border-0 bg-transparent text-xs font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
-                    style={{ color: 'var(--ink-3)' }}
-                    onClick={() => {
-                      playClick(420);
-                      setHintShown(true);
-                    }}
-                  >
-                    Show hint
-                  </button>
-                )
-              ) : null}
-            </div>
+            {/* Revealed Hint (only shown when Hint is toggled on) */}
+            {!flipped && hintShown && current.hint && (
+              <div
+                className="panel-in rounded-xl px-3.5 py-2 text-xs text-center"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+              >
+                {current.hint}
+              </div>
+            )}
           </div>
 
           {/* Rating Keys (equal 56px height) */}
