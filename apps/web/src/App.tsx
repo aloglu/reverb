@@ -141,7 +141,13 @@ export function App() {
   function handleNavigate(next: ScreenName) {
     if (next === activeScreen) return;
     playClick(320, 0.024);
-    if (next === 'study') setStudyStackId(null);
+    if (next === 'study') {
+      if (totalCards === 0) {
+        openCreateForStack(stacks[0]?.id ?? null, 'manual');
+        return;
+      }
+      setStudyStackId(null);
+    }
     if (next === 'create') {
       setCreateStackId(null);
       setCreateMode('manual');
@@ -204,6 +210,11 @@ export function App() {
           <BoxScreen
             stacks={stacks}
             onStudyStack={(id) => {
+              const target = stacks.find((s) => s.id === id);
+              if (target && target.totalCards === 0) {
+                openCreateForStack(id, 'manual');
+                return;
+              }
               setStudyStackId(id);
               setActiveScreen('study');
             }}
@@ -224,15 +235,8 @@ export function App() {
           <StudyScreen
             stackId={studyStackId}
             stackName={studyStackId ? stacks.find((s) => s.id === studyStackId)?.name ?? null : null}
-            stackHasCards={
-              studyStackId
-                ? (stacks.find((s) => s.id === studyStackId)?.totalCards ?? 0) > 0
-                : totalCards > 0
-            }
-            aiEnabled={status.user.aiAccessMode !== 'off'}
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
-            onAddCards={(mode = 'manual') => openCreateForStack(studyStackId, mode)}
             onDone={() => {
               loadStacks();
               setActiveScreen('box');
@@ -281,9 +285,11 @@ export function App() {
           <SettingsScreen
             user={status.user}
             preferences={preferences}
+            stacks={stacks}
             passkeys={passkeys}
             adminUsers={adminUsers}
             onUpdatePreferences={handleUpdatePreferences}
+            onStacksChanged={loadStacks}
             onRefreshAccount={loadAccount}
             onOpenHelp={() => {
               setHelpReturnTo('settings');

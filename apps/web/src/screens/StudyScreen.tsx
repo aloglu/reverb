@@ -18,11 +18,8 @@ import { ImageSlot } from '../components/ImageSlot';
 interface StudyScreenProps {
   stackId: string | null;
   stackName: string | null;
-  stackHasCards: boolean;
-  aiEnabled: boolean;
   defaultRecall: RecallMode;
   showIntervals: boolean;
-  onAddCards: (mode?: 'manual' | 'ai') => void;
   onDone: () => void;
   onReviewed: () => void;
   onToast: (msg: string) => void;
@@ -38,11 +35,8 @@ const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }
 export function StudyScreen({
   stackId,
   stackName,
-  stackHasCards,
-  aiEnabled,
   defaultRecall,
   showIntervals,
-  onAddCards,
   onDone,
   onReviewed,
   onToast,
@@ -70,27 +64,6 @@ export function StudyScreen({
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef(false);
-  const importInputRef = useRef<HTMLInputElement>(null);
-
-  async function handleQuickImport(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !stackId) return;
-    const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
-    const content = await file.text();
-    try {
-      const res = await apiFetch<{ imported: number }>(
-        `/api/transfer/stacks/${encodeURIComponent(stackId)}/import`,
-        { method: 'POST', body: JSON.stringify({ format, content }) },
-      );
-      playClick(520);
-      onReviewed();
-      await loadQueue();
-      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Import failed');
-    }
-  }
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -408,58 +381,56 @@ export function StudyScreen({
           )}
         </div>
 
-        {(current || stackHasCards) && (
-          <div className="flex items-center gap-1.5">
-            {current && !flipped && current.hint && (
-              <button
-                className={`t-btn ${hintShown ? 'active' : ''}`}
-                style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-                onClick={() => {
-                  playClick(420);
-                  setHintShown((h) => !h);
-                }}
-                title="Toggle hint"
-              >
-                Hint
-              </button>
-            )}
+        <div className="flex items-center gap-1.5">
+          {current && !flipped && current.hint && (
             <button
-              className="t-btn"
+              className={`t-btn ${hintShown ? 'active' : ''}`}
               style={{ height: 30, fontSize: 12, padding: '0 9px' }}
               onClick={() => {
-                playClick(380);
-                setStudyMode((m) => (m === 'fsrs' ? 'free' : 'fsrs'));
+                playClick(420);
+                setHintShown((h) => !h);
               }}
-              title="Switch between FSRS scheduled review and Free Practice"
+              title="Toggle hint"
             >
-              {studyMode === 'fsrs' ? 'FSRS' : 'Free'}
+              Hint
             </button>
+          )}
+          <button
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+            onClick={() => {
+              playClick(380);
+              setStudyMode((m) => (m === 'fsrs' ? 'free' : 'fsrs'));
+            }}
+            title="Switch between FSRS scheduled review and Free Practice"
+          >
+            {studyMode === 'fsrs' ? 'FSRS' : 'Free'}
+          </button>
+          <button
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+            onClick={() => {
+              playClick(380);
+              setRecallMode((m) => (m === 'flip' ? 'type' : 'flip'));
+            }}
+          >
+            {recallMode === 'flip' ? 'Flip' : 'Type'}
+          </button>
+          {current && (
             <button
-              className="t-btn"
-              style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-              onClick={() => {
-                playClick(380);
-                setRecallMode((m) => (m === 'flip' ? 'type' : 'flip'));
-              }}
+              className="t-btn icon-only"
+              style={{ height: 30, width: 30, minWidth: 30 }}
+              onClick={openQuickEdit}
+              title="Edit card"
+              aria-label="Edit card"
             >
-              {recallMode === 'flip' ? 'Flip' : 'Type'}
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
             </button>
-            {current && (
-              <button
-                className="t-btn icon-only"
-                style={{ height: 30, width: 30, minWidth: 30 }}
-                onClick={openQuickEdit}
-                title="Edit card"
-                aria-label="Edit card"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M12 20h9" />
-                  <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-                </svg>
-              </button>
-            )}
-          </div>
-        )}
+          )}
+        </div>
       </div>
 
       {/* Main Card Stage */}
@@ -468,47 +439,17 @@ export function StudyScreen({
           className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[320px] sm:min-h-[360px] my-auto sm:my-0"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          {!stackHasCards && queue.length === 0 ? (
-            <>
-              <div className="text-xl font-bold">No cards yet</div>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".json,.csv,application/json,text/csv"
-                className="hidden"
-                onChange={handleQuickImport}
-              />
-              <div className="flex items-center justify-center gap-2 flex-wrap">
-                <button className="t-btn primary" onClick={() => onAddCards('manual')}>
-                  Add Manually
-                </button>
-                {aiEnabled && (
-                  <button className="t-btn" onClick={() => onAddCards('ai')}>
-                    AI Assist
-                  </button>
-                )}
-                {stackId && (
-                  <button className="t-btn" onClick={() => importInputRef.current?.click()}>
-                    Import
-                  </button>
-                )}
-              </div>
-            </>
-          ) : (
-            <>
-              <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
-              <div className="flex items-center gap-2">
-                {studyMode === 'fsrs' && (
-                  <button className="t-btn" onClick={() => setStudyMode('free')}>
-                    Free Practice
-                  </button>
-                )}
-                <button className="t-btn primary" onClick={onDone}>
-                  Back to Box
-                </button>
-              </div>
-            </>
-          )}
+          <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
+          <div className="flex items-center gap-2">
+            {studyMode === 'fsrs' && (
+              <button className="t-btn" onClick={() => setStudyMode('free')}>
+                Free Practice
+              </button>
+            )}
+            <button className="t-btn primary" onClick={onDone}>
+              Back to Box
+            </button>
+          </div>
         </div>
       ) : (
         <>
