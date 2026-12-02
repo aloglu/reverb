@@ -1,0 +1,119 @@
+import crypto from 'node:crypto';
+import { Hono } from 'hono';
+import { z } from 'zod';
+import { eq, and, asc } from 'drizzle-orm';
+import { createStackSchema } from '@reverb/shared';
+import type { ReverbDb } from '../db/client.js';
+import { cards, stacks } from '../db/schema.js';
+import type { ServerConfig } from '../env.js';
+import { getSessionUser } from '../auth/session.js';
+
+const updateStackSchema = z.object({
+  name: z.string().trim().min(1).max(80).optional(),
+  tabColor: z.string().trim().min(1).max(32).optional(),
+});
+
+export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
+  const app = new Hono();
+
+  app.get('/', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const userStacks = await db
+      .select()
+      .from(stacks)
+      .where(eq(stacks.userId, session.user.id))
+      .orderBy(asc(stacks.sortOrder), asc(stacks.createdAt));
+
+    const userCards = await db.select().from(cards).where(eq(cards.userId, session.user.id));
+    const now = Date.now();
+
+    const enriched = userStacks.map((st) => {
+      const stackCards = userCards.filter((card) => card.stackId === st.id);
+      const totalCards = stackCards.length;
+      const dueCount = stackCards.filter((card) => !card.suspended && card.due <= now).length;
+      const matureCount = stackCards.filter((card) => card.state === 2 && card.scheduledDays >= 7).length;
+      const reviewedCount = stackCards.filter((card) => card.reps > 0).length;
+      const maturityRatio = totalCards > 0 ? (matureCount + reviewedCount * 0.4) / totalCards : 0;
+      const ticks = Math.min(7, Math.max(0, Math.round(maturityRatio * 7)));
+
+      return {
+        id: st.id,
+        name: st.name,
+        tabColor: st.tabColor,
+        totalCards,
+        dueCount,
+        ticks,
+        createdAt: st.createdAt,
+      };
+    });
+
+    const totalDue = enriched.reduce((sum, s) => sum + s.dueCount, 0);
+    return c.json({ stacks: enriched, totalDue });
+  });
+
+  app.post('/', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const parsed = createStackSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: 'Please enter a valid stack name.' }, 400);
+    }
+
+    const now = Date.now();
+    const id = `stk_${crypto.randomUUID()}`;
+    const existing = await db.select().from(stacks).where(eq(stacks.userId, session.user.id));
+
+    await db.insert(stacks).values({
+      id,
+      userId: session.user.id,
+      name: parsed.data.name,
+      tabColor: parsed.data.tabColor ?? 'accent',
+      sortOrder: existing.length,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    return c.json({ id, name: parsed.data.name, tabColor: parsed.data.tabColor ?? 'accent' }, 201);
+  });
+
+  app.patch('/:id', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const parsed = updateStackSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid stack update.' }, 400);
+
+    const stackId = c.req.param('id');
+    const existing = await db
+      .select()
+      .from(stacks)
+      .where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)))
+      .limit(1);
+    if (existing.length === 0) return c.json({ error: 'Stack not found.' }, 404);
+
+    await db
+      .update(stacks)
+      .set({
+        name: parsed.data.name ?? existing[0].name,
+        tabColor: parsed.data.tabColor ?? existing[0].tabColor,
+        updatedAt: Date.now(),
+      })
+      .where(eq(stacks.id, stackId));
+
+    return c.json({ ok: true });
+  });
+
+  app.delete('/:id', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const stackId = c.req.param('id');
+    await db.delete(stacks).where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)));
+    return c.json({ ok: true });
+  });
+
+  return app;
+}

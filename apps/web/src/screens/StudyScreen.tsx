@@ -1,0 +1,576 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  diffTypedRecall,
+  extractClozeAnswers,
+  parseCloze,
+  stripClozeSyntax,
+  type RatingValue,
+  type RecallMode,
+  type StudyMode,
+  type TypedRecallResult,
+} from '@reverb/shared';
+import { apiFetch, type StudyCardItem } from '../lib/api';
+import { enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
+import { playClick, playPaperFlip } from '../lib/sound';
+
+interface StudyScreenProps {
+  stackId: string | null;
+  defaultRecall: RecallMode;
+  showIntervals: boolean;
+  onDone: () => void;
+  onReviewed: () => void;
+  onToast: (msg: string) => void;
+}
+
+const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }[] = [
+  { value: 1, label: 'Again', dir: -1, pitch: 220 },
+  { value: 2, label: 'Hard', dir: -0.4, pitch: 310 },
+  { value: 3, label: 'Good', dir: 1, pitch: 440 },
+  { value: 4, label: 'Easy', dir: 1.4, pitch: 560 },
+];
+
+export function StudyScreen({
+  stackId,
+  defaultRecall,
+  showIntervals,
+  onDone,
+  onReviewed,
+  onToast,
+}: StudyScreenProps) {
+  const [studyMode, setStudyMode] = useState<StudyMode>('fsrs');
+  const [recallMode, setRecallMode] = useState<RecallMode>(defaultRecall);
+  const [queue, setQueue] = useState<StudyCardItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [idx, setIdx] = useState(0);
+  const [flipped, setFlipped] = useState(false);
+  const [hintShown, setHintShown] = useState(false);
+  const [revealedBlanks, setRevealedBlanks] = useState<Record<number, boolean>>({});
+  const [typedInput, setTypedInput] = useState('');
+  const [diffResult, setDiffResult] = useState<TypedRecallResult | null>(null);
+  const [results, setResults] = useState<(RatingValue | null)[]>([]);
+  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0, dragging: false });
+  const [editing, setEditing] = useState(false);
+  const [editFront, setEditFront] = useState('');
+  const [editBack, setEditBack] = useState('');
+  const [editHint, setEditHint] = useState('');
+
+  const cardShownAtRef = useRef<number>(Date.now());
+  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
+  const didDragRef = useRef(false);
+
+  const loadQueue = useCallback(async () => {
+    setLoading(true);
+    try {
+      await flushPendingReviews();
+      const params = new URLSearchParams({ mode: studyMode });
+      if (stackId) params.set('stackId', stackId);
+      const data = await apiFetch<{ queue: StudyCardItem[] }>(`/api/study/queue?${params.toString()}`);
+      setQueue(data.queue);
+      setResults(new Array(data.queue.length).fill(null));
+      setIdx(0);
+      setFlipped(false);
+      setHintShown(false);
+      setRevealedBlanks({});
+      setTypedInput('');
+      setDiffResult(null);
+      cardShownAtRef.current = Date.now();
+    } finally {
+      setLoading(false);
+    }
+  }, [stackId, studyMode]);
+
+  useEffect(() => {
+    loadQueue();
+  }, [loadQueue]);
+
+  const current = queue[idx];
+
+  const flipCard = useCallback(() => {
+    if (!current) return;
+    playPaperFlip();
+    setFlipped((f) => !f);
+  }, [current]);
+
+  const commitRating = useCallback(
+    async (rating: RatingValue) => {
+      if (!current) return;
+      const meta = RATINGS.find((r) => r.value === rating);
+      playClick(meta?.pitch ?? 400, 0.042);
+
+      const elapsedMs = Math.max(0, Date.now() - cardShownAtRef.current);
+      const payload = {
+        cardId: current.id,
+        rating,
+        mode: studyMode,
+        recallMode,
+        elapsedMs,
+        clientReviewedAt: Date.now(),
+      };
+
+      setResults((prev) => prev.map((r, i) => (i === idx ? rating : r)));
+      setIdx((i) => i + 1);
+      setFlipped(false);
+      setHintShown(false);
+      setRevealedBlanks({});
+      setTypedInput('');
+      setDiffResult(null);
+      setDragOffset({ x: 0, y: 0, dragging: false });
+      cardShownAtRef.current = Date.now();
+
+      try {
+        await apiFetch('/api/study/review', {
+          method: 'POST',
+          body: JSON.stringify(payload),
+        });
+        onReviewed();
+      } catch {
+        enqueueReview(payload);
+        onToast('Offline — review queued and will sync automatically');
+      }
+    },
+    [current, idx, onReviewed, onToast, recallMode, studyMode],
+  );
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (editing || !current) return;
+      const tag = (document.activeElement?.tagName || '').toUpperCase();
+      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        flipCard();
+      } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
+        commitRating(Number(e.key) as RatingValue);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [commitRating, current, editing, flipCard, flipped]);
+
+  function handleCheckTyped(e: React.FormEvent) {
+    e.preventDefault();
+    if (!current) return;
+    const expected =
+      current.cardType === 'cloze'
+        ? extractClozeAnswers(current.front).join(' ')
+        : current.back;
+    const res = diffTypedRecall(typedInput, expected);
+    setDiffResult(res);
+    playClick(res.exactMatch ? 540 : 220, 0.04);
+    if (!flipped) setTimeout(() => flipCard(), 350);
+  }
+
+  function openQuickEdit() {
+    if (!current) return;
+    setEditFront(current.front);
+    setEditBack(current.back);
+    setEditHint(current.hint);
+    setEditing(true);
+    playClick(420);
+  }
+
+  async function saveQuickEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!current) return;
+    await apiFetch(`/api/cards/${encodeURIComponent(current.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ front: editFront, back: editBack, hint: editHint }),
+    });
+    setQueue((prev) =>
+      prev.map((c, i) => (i === idx ? { ...c, front: editFront, back: editBack, hint: editHint } : c)),
+    );
+    setEditing(false);
+    playClick(520);
+    onToast('Card updated');
+  }
+
+  function renderFrontContent(card: StudyCardItem) {
+    if (card.cardType !== 'cloze') {
+      return <div className="text-2xl sm:text-3xl font-bold tracking-tight leading-snug">{card.front}</div>;
+    }
+    const segs = parseCloze(card.front);
+    return (
+      <div className="text-xl sm:text-2xl font-medium leading-relaxed">
+        {segs.map((seg, i) =>
+          seg.type === 'text' ? (
+            <span key={i}>{seg.value}</span>
+          ) : (
+            <button
+              key={i}
+              type="button"
+              className="inline-block px-2 py-0.5 mx-0.5 rounded-lg font-bold cursor-pointer border-0"
+              style={{
+                background: revealedBlanks[seg.index ?? i] ? 'var(--accent-soft)' : 'var(--well)',
+                color: revealedBlanks[seg.index ?? i] ? 'var(--accent)' : 'var(--ink-3)',
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                playClick(540);
+                setRevealedBlanks((prev) => ({ ...prev, [seg.index ?? i]: true }));
+              }}
+            >
+              {revealedBlanks[seg.index ?? i] ? seg.value : '_____'}
+            </button>
+          ),
+        )}
+      </div>
+    );
+  }
+
+  if (loading) {
+    return (
+      <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
+        Loading cards…
+      </div>
+    );
+  }
+
+  return (
+    <section className="w-full max-w-[540px] mx-auto px-4 pt-2 pb-8 flex-1 flex flex-col justify-between gap-4">
+      {/* Study Header (meta lives cleanly OFF the card) */}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-col gap-1.5 min-w-0">
+          <div className="flex items-center gap-2 text-sm font-bold truncate">
+            <span className="truncate">{current?.stackName ?? 'Study Desk'}</span>
+            {current && (
+              <span
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-md"
+                style={{ background: 'var(--well)', color: 'var(--ink-2)' }}
+              >
+                {current.cardType === 'cloze' ? 'Cloze' : 'Basic'}
+              </span>
+            )}
+          </div>
+          <div className="flex items-center gap-1 flex-wrap">
+            {results.slice(0, 20).map((r, i) => (
+              <span
+                key={i}
+                className="w-2 h-2 rounded-full"
+                style={{
+                  background:
+                    r === 1
+                      ? 'var(--c-again)'
+                      : r === 2
+                        ? 'var(--c-hard)'
+                        : r === 3
+                          ? 'var(--c-good)'
+                          : r === 4
+                            ? 'var(--c-easy)'
+                            : i === idx
+                              ? 'var(--ink)'
+                              : 'var(--line-strong)',
+                }}
+              />
+            ))}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <button
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+            onClick={() => {
+              playClick(380);
+              setStudyMode((m) => (m === 'fsrs' ? 'free' : 'fsrs'));
+            }}
+            title="Switch between FSRS scheduled review and Free Practice"
+          >
+            {studyMode === 'fsrs' ? 'FSRS' : 'Free'}
+          </button>
+          <button
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+            onClick={() => {
+              playClick(380);
+              setRecallMode((m) => (m === 'flip' ? 'type' : 'flip'));
+            }}
+          >
+            {recallMode === 'flip' ? 'Flip' : 'Type'}
+          </button>
+          {current && (
+            <button
+              className="t-btn icon-only"
+              style={{ height: 30, width: 30, minWidth: 30 }}
+              onClick={openQuickEdit}
+              title="Edit card"
+              aria-label="Edit card"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Main Card Stage */}
+      {!current ? (
+        <div
+          className="rounded-[22px] p-10 text-center flex flex-col items-center gap-4 my-auto"
+          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+        >
+          <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
+          <p className="text-sm max-w-xs" style={{ color: 'var(--ink-2)' }}>
+            {studyMode === 'fsrs'
+              ? 'All scheduled cards are clear. Switch to Free Practice to keep drilling without changing FSRS intervals.'
+              : 'You finished every card in Free Practice.'}
+          </p>
+          <div className="flex items-center gap-2">
+            {studyMode === 'fsrs' && (
+              <button className="t-btn" onClick={() => setStudyMode('free')}>
+                Free Practice
+              </button>
+            )}
+            <button className="t-btn primary" onClick={onDone}>
+              Back to Box
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          <div className="card-stage relative w-full h-[320px] sm:h-[360px] select-none touch-pan-y">
+            <div
+              className="w-full h-full cursor-pointer"
+              style={{
+                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`,
+                transition: dragOffset.dragging ? 'none' : 'transform 0.28s var(--spring)',
+              }}
+              onPointerDown={(e) => {
+                if ((e.target as HTMLElement).closest('button, input')) return;
+                dragStartRef.current = { x: e.clientX, y: e.clientY };
+                didDragRef.current = false;
+                setDragOffset({ x: 0, y: 0, dragging: true });
+                e.currentTarget.setPointerCapture(e.pointerId);
+              }}
+              onPointerMove={(e) => {
+                if (!dragStartRef.current) return;
+                const dx = e.clientX - dragStartRef.current.x;
+                const dy = e.clientY - dragStartRef.current.y;
+                if (Math.abs(dx) > 6 || Math.abs(dy) > 6) didDragRef.current = true;
+                if (didDragRef.current) setDragOffset({ x: dx, y: dy, dragging: true });
+              }}
+              onPointerUp={() => {
+                if (!dragStartRef.current) return;
+                dragStartRef.current = null;
+                if (!didDragRef.current) {
+                  setDragOffset({ x: 0, y: 0, dragging: false });
+                  flipCard();
+                  return;
+                }
+                if (flipped && Math.abs(dragOffset.x) > 95) {
+                  if (dragOffset.x > 130) commitRating(4);
+                  else if (dragOffset.x > 0) commitRating(3);
+                  else commitRating(1);
+                } else {
+                  setDragOffset({ x: 0, y: 0, dragging: false });
+                }
+              }}
+            >
+              <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
+                <div className="card-face">
+                  {renderFrontContent(current)}
+                  {recallMode === 'type' && !flipped && (
+                    <form
+                      className="w-full max-w-xs mt-2 flex flex-col gap-2"
+                      onSubmit={handleCheckTyped}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <input
+                        className="w-full rounded-xl px-3 py-2 text-sm text-center outline-none"
+                        style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                        value={typedInput}
+                        onChange={(e) => setTypedInput(e.target.value)}
+                        placeholder="Type your recall & press Enter…"
+                        autoFocus
+                      />
+                      {diffResult && (
+                        <div className="text-xs font-medium">
+                          {diffResult.exactMatch ? (
+                            <span style={{ color: 'var(--c-good)' }}>Spot on</span>
+                          ) : (
+                            <span>
+                              {diffResult.parts.map((p, i) => (
+                                <span
+                                  key={i}
+                                  style={{
+                                    color:
+                                      p.kind === 'match'
+                                        ? 'var(--c-good)'
+                                        : p.kind === 'extra'
+                                          ? 'var(--c-again)'
+                                          : 'var(--c-hard)',
+                                    textDecoration: p.kind === 'extra' ? 'line-through' : 'none',
+                                  }}
+                                >
+                                  {p.text}
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                        </div>
+                      )}
+                    </form>
+                  )}
+                </div>
+
+                <div className="card-face card-back">
+                  {current.cardType === 'cloze' && (
+                    <div className="text-lg font-semibold leading-relaxed">
+                      {stripClozeSyntax(current.front)}
+                    </div>
+                  )}
+                  {current.back && (
+                    <div className="text-lg sm:text-xl font-semibold leading-relaxed" style={{ color: 'var(--ink)' }}>
+                      {current.back}
+                    </div>
+                  )}
+                  {diffResult && !diffResult.exactMatch && (
+                    <div className="text-xs px-3 py-1.5 rounded-lg" style={{ background: 'var(--surface-2)' }}>
+                      Your answer:{' '}
+                      {diffResult.parts.map((p, i) => (
+                        <span
+                          key={i}
+                          style={{
+                            color:
+                              p.kind === 'match'
+                                ? 'var(--c-good)'
+                                : p.kind === 'extra'
+                                  ? 'var(--c-again)'
+                                  : 'var(--c-hard)',
+                            textDecoration: p.kind === 'extra' ? 'line-through' : 'none',
+                            fontWeight: 600,
+                          }}
+                        >
+                          {p.text}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          {/* Off-card Hint Strip */}
+          <div className="min-h-[28px] flex items-center justify-center text-xs text-center" style={{ color: 'var(--ink-2)' }}>
+            {!flipped && current.hint ? (
+              hintShown ? (
+                <span>{current.hint}</span>
+              ) : (
+                <button
+                  className="border-0 bg-transparent text-xs font-semibold px-2.5 py-1 rounded-lg cursor-pointer"
+                  style={{ color: 'var(--ink-3)' }}
+                  onClick={() => {
+                    playClick(420);
+                    setHintShown(true);
+                  }}
+                >
+                  Show hint
+                </button>
+              )
+            ) : null}
+          </div>
+
+          {/* Rating Keys */}
+          <div className="flex flex-col items-center gap-2">
+            {!flipped ? (
+              <button className="flip-key" onClick={flipCard}>
+                Show Answer
+              </button>
+            ) : (
+              <div className="w-full grid grid-cols-4 gap-2">
+                {RATINGS.map((r) => (
+                  <button
+                    key={r.value}
+                    className="r-key"
+                    data-rate={r.value}
+                    onClick={() => commitRating(r.value)}
+                  >
+                    <span className="text-[13.5px] font-bold leading-tight" style={{ color: 'var(--r-color)' }}>
+                      {r.label}
+                    </span>
+                    {showIntervals && studyMode === 'fsrs' && (
+                      <span className="text-[11px] font-medium tabular-nums leading-tight" style={{ color: 'var(--ink-3)' }}>
+                        {current.intervals[r.value]}
+                      </span>
+                    )}
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="hidden sm:block text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
+              Space to flip · 1–4 or drag card to rate
+            </div>
+          </div>
+        </>
+      )}
+
+      {/* Slide-Up Quick Inline Edit Sheet */}
+      {editing && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+          onClick={() => setEditing(false)}
+        >
+          <form
+            className="w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-3.5"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={saveQuickEdit}
+          >
+            <div className="flex items-center justify-between">
+              <div className="text-base font-bold">Edit Card</div>
+              <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>
+                Close
+              </button>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Front
+              </label>
+              <input
+                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={editFront}
+                onChange={(e) => setEditFront(e.target.value)}
+                required
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Back
+              </label>
+              <textarea
+                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                rows={3}
+                value={editBack}
+                onChange={(e) => setEditBack(e.target.value)}
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Hint
+              </label>
+              <input
+                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={editHint}
+                onChange={(e) => setEditHint(e.target.value)}
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="t-btn" onClick={() => setEditing(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="t-btn primary">
+                Save Changes
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </section>
+  );
+}

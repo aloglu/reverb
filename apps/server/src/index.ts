@@ -7,6 +7,10 @@ import { serveStatic } from '@hono/node-server/serve-static';
 import { loadConfig, type ServerConfig } from './env.js';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
 import { createAuthRoutes, createAdminRoutes } from './auth/routes.js';
+import { createStackRoutes } from './routes/stacks.js';
+import { createCardRoutes } from './routes/cards.js';
+import { createStudyRoutes } from './routes/study.js';
+import { createPreferenceRoutes } from './routes/preferences.js';
 
 export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
   const app = new Hono();
@@ -23,6 +27,10 @@ export function createApp(config: ServerConfig, dbHandle: DatabaseHandle) {
 
   app.route('/api/auth', createAuthRoutes(dbHandle.db, config));
   app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
+  app.route('/api/stacks', createStackRoutes(dbHandle.db, config));
+  app.route('/api/cards', createCardRoutes(dbHandle.db, config));
+  app.route('/api/study', createStudyRoutes(dbHandle.db, config));
+  app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
 
   // Serve built frontend bundle in production (single-port architecture)
   const __dirname = path.dirname(fileURLToPath(import.meta.url));

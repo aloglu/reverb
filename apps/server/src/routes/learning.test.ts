@@ -1,0 +1,97 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { loadConfig } from '../env.js';
+import { openDatabase } from '../db/client.js';
+import { createApp } from '../index.js';
+import { cards, reviewLogs, users } from '../db/schema.js';
+import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
+import { eq } from 'drizzle-orm';
+
+const testConfig = loadConfig({
+  REVERB_SECRET: '0123456789abcdef0123456789abcdef',
+  APP_URL: 'http://localhost:3000',
+});
+
+test('stacks, cards, FSRS review, Free Practice, and batch actions work end-to-end', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_1',
+      displayName: 'Alex',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_1');
+    const headers = {
+      'content-type': 'application/json',
+      cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}`,
+    };
+    const app = createApp(testConfig, handle);
+
+    // 1. Create stack
+    const stkRes = await app.request('/api/stacks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Phrasal Verbs', tabColor: 'accent' }),
+    });
+    assert.equal(stkRes.status, 201);
+    const { id: stackId } = (await stkRes.json()) as { id: string };
+
+    // 2. Create Cloze card (auto-detected from {{...}})
+    const cardRes = await app.request('/api/cards', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        stackId,
+        front: 'We had to {{gloss over}} the details.',
+        back: 'Treat briefly.',
+        hint: 'Skip over tricky parts',
+        tags: ['english'],
+      }),
+    });
+    assert.equal(cardRes.status, 201);
+    const { id: cardId, cardType } = (await cardRes.json()) as { id: string; cardType: string };
+    assert.equal(cardType, 'cloze');
+
+    // 3. Free Practice review must NOT change FSRS state
+    const beforeCard = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+    const freeRes = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cardId, rating: 4, mode: 'free', recallMode: 'flip', elapsedMs: 1200 }),
+    });
+    assert.equal(freeRes.status, 200);
+    const afterFreeCard = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+    assert.equal(afterFreeCard.reps, beforeCard.reps);
+    assert.equal(afterFreeCard.due, beforeCard.due);
+
+    // 4. FSRS review MUST advance reps and due date and append review_logs
+    const fsrsRes = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cardId, rating: 4, mode: 'fsrs', recallMode: 'type', elapsedMs: 2400 }),
+    });
+    assert.equal(fsrsRes.status, 200);
+    const afterFsrsCard = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+    assert.equal(afterFsrsCard.reps, 1);
+    assert.ok(afterFsrsCard.due > beforeCard.due);
+
+    const logs = await handle.db.select().from(reviewLogs);
+    assert.equal(logs.length, 2);
+
+    // 5. Batch suspend
+    const batchRes = await app.request('/api/cards/batch', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cardIds: [cardId], action: 'suspend' }),
+    });
+    assert.equal(batchRes.status, 200);
+    const suspendedCard = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+    assert.equal(suspendedCard.suspended, true);
+  } finally {
+    handle.close();
+  }
+});

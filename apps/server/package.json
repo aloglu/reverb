@@ -17,6 +17,7 @@
     "@simplewebauthn/server": "^13.1.0",
     "drizzle-orm": "^0.44.0",
     "hono": "^4.7.0",
+    "ts-fsrs": "^5.1.0",
     "zod": "^3.24.0"
   },
   "devDependencies": {

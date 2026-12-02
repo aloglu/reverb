@@ -1,4 +1,4 @@
-import type { UserPreferences } from '@reverb/shared';
+import type { CardType, RatingValue, UserPreferences } from '@reverb/shared';
 
 export interface PublicUser {
   id: string;
@@ -31,6 +31,42 @@ export interface AdminUserItem {
   monthlyBudgetCents: number;
   monthlyTokenCap: number;
   createdAt: number;
+}
+
+export interface StackSummary {
+  id: string;
+  name: string;
+  tabColor: string;
+  totalCards: number;
+  dueCount: number;
+  ticks: number;
+  createdAt: number;
+}
+
+export interface CardItem {
+  id: string;
+  stackId: string;
+  cardType: CardType;
+  front: string;
+  back: string;
+  hint: string;
+  suspended: boolean;
+  due: number;
+  dueLabel: string;
+  isDue: boolean;
+  tags: string[];
+  createdAt: number;
+}
+
+export interface StudyCardItem {
+  id: string;
+  stackId: string;
+  stackName: string;
+  cardType: CardType;
+  front: string;
+  back: string;
+  hint: string;
+  intervals: Record<RatingValue, string>;
 }
 
 export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
