@@ -37,8 +37,6 @@ interface SettingsScreenProps {
   onToast: (msg: string) => void;
 }
 
-type SettingsSection = 'general' | 'ai' | 'data' | 'account' | 'members';
-
 export function SettingsScreen({
   user,
   preferences,
@@ -52,7 +50,6 @@ export function SettingsScreen({
   onLogout,
   onToast,
 }: SettingsScreenProps) {
-  const [section, setSection] = useState<SettingsSection>('general');
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
   const [aiCfg, setAiCfg] = useState<AiConfigState | null>(null);
   const [byokProvider, setByokProvider] = useState<AiProvider>('openrouter');
@@ -62,7 +59,6 @@ export function SettingsScreen({
   const [srvModel, setSrvModel] = useState('');
   const [srvKey, setSrvKey] = useState('');
 
-  // Data import/export state
   const [dataStackId, setDataStackId] = useState(stacks[0]?.id ?? '');
   const importInputRef = useRef<HTMLInputElement>(null);
 
@@ -310,613 +306,525 @@ export function SettingsScreen({
     onToast('Reset link copied');
   }
 
-  const personalItems: { id: SettingsSection; label: string }[] = [
-    { id: 'general', label: 'General' },
-    { id: 'ai', label: 'AI' },
-    { id: 'data', label: 'Data' },
-    { id: 'account', label: 'Account' },
-  ];
-
-  const allItems: { id: SettingsSection; label: string }[] = [
-    ...personalItems,
-    ...(user.role === 'admin' ? [{ id: 'members' as const, label: 'Members' }] : []),
-  ];
-
-  function selectSection(next: SettingsSection) {
-    if (next === section) return;
-    playClick(340, 0.02);
-    setSection(next);
-  }
-
-  function renderFooterLinks() {
-    return (
-      <div className="flex flex-col gap-1.5 text-xs" style={{ color: 'var(--ink-3)' }}>
-        <div className="flex items-center gap-2 flex-wrap">
-          {versionInfo && <span className="tabular-nums font-medium">reverb v{versionInfo.currentVersion}</span>}
-          {versionInfo?.updateAvailable && versionInfo.latestVersion && (
-            <a
-              href={versionInfo.releaseUrl}
-              target="_blank"
-              rel="noreferrer"
-              className="font-semibold underline"
-              style={{ color: 'var(--accent)' }}
-            >
-              v{versionInfo.latestVersion} available →
-            </a>
-          )}
-        </div>
-        <div className="flex items-center gap-3">
-          <button
-            type="button"
-            className="border-0 bg-transparent p-0 text-xs font-medium cursor-pointer hover:underline"
-            style={{ color: 'var(--ink-2)' }}
-            disabled={checkingVersion}
-            onClick={handleCheckUpdates}
-          >
-            {checkingVersion ? 'Checking…' : 'Check for updates'}
-          </button>
-          <span>·</span>
-          <button
-            type="button"
-            className="border-0 bg-transparent p-0 text-xs font-medium cursor-pointer hover:underline"
-            style={{ color: 'var(--ink-2)' }}
-            onClick={onOpenHelp}
-          >
-            Guide &amp; FAQ
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
-    <section className="screen-in w-full max-w-[820px] mx-auto px-4 sm:px-9 pt-2 sm:pt-4 pb-12 flex flex-col md:flex-row gap-6 md:gap-8">
-      {/* Mobile Horizontal Underline Nav (no second pill rail) */}
-      <nav
-        className="flex md:hidden items-center gap-5 border-b overflow-x-auto"
-        style={{ borderColor: 'var(--line)' }}
-        aria-label="Settings sections"
-      >
-        {allItems.map((item) => {
-          const active = section === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => selectSection(item.id)}
-              className="pb-2.5 text-sm font-semibold whitespace-nowrap border-0 bg-transparent cursor-pointer transition-colors"
-              style={{
-                color: active ? 'var(--ink)' : 'var(--ink-3)',
-                borderBottom: active ? '2px solid var(--accent)' : '2px solid transparent',
-                marginBottom: -1,
+    <section className="screen-in w-full max-w-[640px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-lg font-bold tracking-tight">Settings</h1>
+        <button className="t-btn" onClick={onOpenHelp}>
+          Guide &amp; FAQ
+        </button>
+      </div>
+
+      {/* 1. Preferences */}
+      <div>
+        <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+          Preferences
+        </div>
+        <div
+          className="rounded-2xl overflow-hidden"
+          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+        >
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Theme</div>
+            <select
+              className="t-select min-w-[152px]"
+              value={preferences.theme}
+              onChange={(e) => onUpdatePreferences({ theme: e.target.value as ThemeId })}
+            >
+              <option value="paper">Warm Paper</option>
+              <option value="studio">Crisp Studio</option>
+              <option value="sage">Sage Desk</option>
+              <option value="ocean">Ocean Blue</option>
+              <option value="plum">Soft Plum</option>
+            </select>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Appearance</div>
+            <select
+              className="t-select min-w-[152px]"
+              value={preferences.appearance}
+              onChange={(e) => onUpdatePreferences({ appearance: e.target.value as Appearance })}
+            >
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+              <option value="system">System</option>
+            </select>
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Sound Pack</div>
+            <select
+              className="t-select min-w-[152px]"
+              value={preferences.soundPack}
+              onChange={(e) => {
+                const pack = e.target.value as SoundPack;
+                if (pack !== 'off') playPaperFlip(pack);
+                onUpdatePreferences({ soundPack: pack, sound: pack !== 'off' });
               }}
             >
-              {item.label}
-            </button>
-          );
-        })}
-      </nav>
+              <option value="paper">Paper</option>
+              <option value="chime">Chime</option>
+              <option value="droplet">Droplet</option>
+              <option value="mechanical">Mechanical</option>
+              <option value="wood">Wood</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
 
-      {/* Desktop Left Sidebar */}
-      <aside className="hidden md:flex flex-col justify-between w-[180px] shrink-0 min-h-[380px]">
-        <nav className="flex flex-col gap-1" aria-label="Settings sections">
-          {personalItems.map((item) => {
-            const active = section === item.id;
-            return (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => selectSection(item.id)}
-                className="w-full text-left px-3 py-2 rounded-xl text-sm font-semibold border-0 cursor-pointer transition-colors"
-                style={{
-                  background: active ? 'var(--surface)' : 'transparent',
-                  color: active ? 'var(--ink)' : 'var(--ink-2)',
-                  boxShadow: active ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                }}
-              >
-                {item.label}
-              </button>
-            );
-          })}
-
-          {user.role === 'admin' && (
-            <>
-              <div className="my-2 border-t" style={{ borderColor: 'var(--line)' }} />
-              <button
-                type="button"
-                onClick={() => selectSection('members')}
-                className="w-full text-left px-3 py-2 rounded-xl text-sm font-semibold border-0 cursor-pointer transition-colors"
-                style={{
-                  background: section === 'members' ? 'var(--surface)' : 'transparent',
-                  color: section === 'members' ? 'var(--ink)' : 'var(--ink-2)',
-                  boxShadow: section === 'members' ? '0 1px 2px rgba(0,0,0,0.06)' : 'none',
-                }}
-              >
-                Members
-              </button>
-            </>
-          )}
-        </nav>
-
-        <div className="pt-8 px-3">{renderFooterLinks()}</div>
-      </aside>
-
-      {/* Main Settings Content */}
-      <div className="flex-1 min-w-0 flex flex-col gap-5">
-        {/* GENERAL */}
-        {section === 'general' && (
-          <div key="general" className="panel-in flex flex-col gap-4">
-            <h1 className="text-base font-bold tracking-tight px-1">General</h1>
-
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Default Recall Mode</div>
+            <select
+              className="t-select min-w-[152px]"
+              value={preferences.defaultRecall}
+              onChange={(e) => onUpdatePreferences({ defaultRecall: e.target.value as RecallMode })}
             >
-              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Theme</div>
-                <select
-                  className="t-select"
-                  value={preferences.theme}
-                  onChange={(e) => onUpdatePreferences({ theme: e.target.value as ThemeId })}
-                >
-                  <option value="paper">Warm Paper</option>
-                  <option value="studio">Crisp Studio</option>
-                  <option value="sage">Sage Desk</option>
-                  <option value="ocean">Ocean Blue</option>
-                  <option value="plum">Soft Plum</option>
-                </select>
-              </div>
+              <option value="flip">Flip</option>
+              <option value="type">Typed</option>
+            </select>
+          </div>
 
-              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Appearance</div>
-                <select
-                  className="t-select"
-                  value={preferences.appearance}
-                  onChange={(e) => onUpdatePreferences({ appearance: e.target.value as Appearance })}
-                >
-                  <option value="light">Light</option>
-                  <option value="dark">Dark</option>
-                  <option value="system">System</option>
-                </select>
-              </div>
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="text-sm font-semibold">Show Next Interval</div>
+            <button
+              className={`switch ${preferences.showIntervals ? 'on' : ''}`}
+              onClick={() => onUpdatePreferences({ showIntervals: !preferences.showIntervals })}
+              aria-label="Toggle next interval labels"
+            />
+          </div>
+        </div>
+      </div>
 
-              <div className="flex items-center justify-between gap-4 px-4 py-3" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Sound Pack</div>
-                <select
-                  className="t-select"
-                  value={preferences.soundPack}
-                  onChange={(e) => {
-                    const pack = e.target.value as SoundPack;
-                    if (pack !== 'off') playPaperFlip(pack);
-                    onUpdatePreferences({ soundPack: pack, sound: pack !== 'off' });
-                  }}
-                >
-                  <option value="paper">Paper</option>
-                  <option value="chime">Chime</option>
-                  <option value="droplet">Droplet</option>
-                  <option value="mechanical">Mechanical</option>
-                  <option value="wood">Wood</option>
-                  <option value="off">Off</option>
-                </select>
-              </div>
+      {/* 2. AI */}
+      {aiCfg && (
+        <div>
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            AI
+          </div>
+          <div
+            className="rounded-2xl overflow-hidden"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div
+              className={`flex items-center justify-between gap-4 px-4 py-3 ${aiCfg.aiAccessMode !== 'off' ? 'border-b' : ''}`}
+              style={{ borderColor: 'var(--line)' }}
+            >
+              <div className="text-sm font-semibold">Key Source</div>
+              <select
+                className="t-select min-w-[152px]"
+                value={aiCfg.aiAccessMode}
+                onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
+              >
+                <option value="off">Disabled</option>
+                <option value="shared">Server Shared Key</option>
+                <option value="byok">My Own Key (BYOK)</option>
+              </select>
             </div>
 
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            >
+            {aiCfg.aiAccessMode === 'byok' && (
+              <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <select
+                    className="t-select"
+                    value={byokProvider}
+                    onChange={(e) => setByokProvider(e.target.value as AiProvider)}
+                  >
+                    <option value="openrouter">OpenRouter</option>
+                    <option value="anthropic">Anthropic</option>
+                    <option value="openai">OpenAI</option>
+                    <option value="google">Google Gemini</option>
+                  </select>
+                  <input
+                    className="t-input"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    value={byokModel}
+                    onChange={(e) => setByokModel(e.target.value)}
+                    placeholder="Model ID (optional)"
+                  />
+                </div>
+                <div className="flex items-center gap-2">
+                  <input
+                    className="t-input flex-1 key-mask"
+                    type="text"
+                    autoComplete="off"
+                    spellCheck={false}
+                    data-1p-ignore="true"
+                    data-lpignore="true"
+                    data-bwignore="true"
+                    value={byokKey}
+                    onChange={(e) => setByokKey(e.target.value)}
+                    placeholder={aiCfg.byokConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
+                  />
+                  <button className="t-btn primary" onClick={handleSaveByok}>
+                    Save
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {aiCfg.aiAccessMode === 'shared' && (
+              <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                    Server Key
+                  </div>
+                  <span
+                    className="text-xs font-semibold"
+                    style={{ color: aiCfg.serverKeyConfigured ? 'var(--c-good)' : 'var(--ink-3)' }}
+                  >
+                    {aiCfg.serverKeyConfigured ? `Configured (${aiCfg.serverProvider})` : 'Not set'}
+                  </span>
+                </div>
+
+                {user.role === 'admin' && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      <select
+                        className="t-select"
+                        value={srvProvider}
+                        onChange={(e) => setSrvProvider(e.target.value as AiProvider)}
+                      >
+                        <option value="openrouter">OpenRouter</option>
+                        <option value="anthropic">Anthropic</option>
+                        <option value="openai">OpenAI</option>
+                        <option value="google">Google Gemini</option>
+                      </select>
+                      <input
+                        className="t-input"
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        data-bwignore="true"
+                        value={srvModel}
+                        onChange={(e) => setSrvModel(e.target.value)}
+                        placeholder="Model ID (optional)"
+                      />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <input
+                        className="t-input flex-1 key-mask"
+                        type="text"
+                        autoComplete="off"
+                        spellCheck={false}
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        data-bwignore="true"
+                        value={srvKey}
+                        onChange={(e) => setSrvKey(e.target.value)}
+                        placeholder={aiCfg.serverKeyConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
+                      />
+                      <button className="t-btn primary" onClick={handleSaveServerKey}>
+                        Save
+                      </button>
+                    </div>
+                  </>
+                )}
+              </div>
+            )}
+
+            {aiCfg.aiAccessMode !== 'off' && (
+              <div className="flex flex-col gap-2 px-4 py-3.5">
+                <div className="flex items-baseline justify-between gap-2">
+                  <div className="text-sm font-semibold">Monthly Usage</div>
+                  <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>
+                    ${(aiCfg.usage.usedCents / 100).toFixed(2)}
+                    {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0
+                      ? ` / $${(aiCfg.budgetCents / 100).toFixed(2)} est.`
+                      : ' est.'}
+                  </span>
+                </div>
+                {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0 && (
+                  <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.min(100, Math.round((aiCfg.usage.usedCents / Math.max(1, aiCfg.budgetCents)) * 100))}%`,
+                        background: 'var(--accent)',
+                      }}
+                    />
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* 3. Data */}
+      <div>
+        <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+          Data
+        </div>
+        <div
+          className="rounded-2xl overflow-hidden"
+          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+        >
+          {stacks.length === 0 ? (
+            <div className="px-4 py-4 text-sm" style={{ color: 'var(--ink-2)' }}>
+              Create a stack first to import or export cards.
+            </div>
+          ) : (
+            <>
               <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Default Recall Mode</div>
+                <div className="text-sm font-semibold">Stack</div>
                 <select
-                  className="t-select"
-                  value={preferences.defaultRecall}
-                  onChange={(e) => onUpdatePreferences({ defaultRecall: e.target.value as RecallMode })}
+                  className="t-select min-w-[152px]"
+                  value={dataStackId}
+                  onChange={(e) => setDataStackId(e.target.value)}
                 >
-                  <option value="flip">Flip</option>
-                  <option value="type">Typed</option>
+                  {stacks.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
                 </select>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+                <div className="text-sm font-semibold">Import Cards</div>
+                <div>
+                  <input
+                    ref={importInputRef}
+                    type="file"
+                    accept=".json,.csv,application/json,text/csv"
+                    className="hidden"
+                    onChange={handleImportFile}
+                  />
+                  <button className="t-btn" onClick={() => importInputRef.current?.click()}>
+                    Choose JSON / CSV
+                  </button>
+                </div>
               </div>
 
               <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <div className="text-sm font-semibold">Show Next Interval</div>
-                <button
-                  className={`switch ${preferences.showIntervals ? 'on' : ''}`}
-                  onClick={() => onUpdatePreferences({ showIntervals: !preferences.showIntervals })}
-                  aria-label="Toggle next interval labels"
-                />
+                <div className="text-sm font-semibold">Export Cards</div>
+                <div className="flex items-center gap-2">
+                  <a
+                    className="t-btn"
+                    style={{ textDecoration: 'none' }}
+                    href={`/api/transfer/stacks/${encodeURIComponent(dataStackId)}/export?format=json`}
+                  >
+                    JSON
+                  </a>
+                  <a
+                    className="t-btn"
+                    style={{ textDecoration: 'none' }}
+                    href={`/api/transfer/stacks/${encodeURIComponent(dataStackId)}/export?format=csv`}
+                  >
+                    CSV
+                  </a>
+                </div>
               </div>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* 4. Account */}
+      <div>
+        <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+          Account
+        </div>
+        <div
+          className="rounded-2xl overflow-hidden"
+          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+        >
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="flex items-baseline gap-2">
+              <span className="text-sm font-semibold">{user.displayName}</span>
+              <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                {user.role}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <button className="t-btn" onClick={handleAddDevice}>
+                + Add Device
+              </button>
+              <button className="t-btn" onClick={onLogout}>
+                Sign Out
+              </button>
             </div>
           </div>
-        )}
 
-        {/* AI */}
-        {section === 'ai' && aiCfg && (
-          <div key="ai" className="panel-in flex flex-col gap-4">
-            <h1 className="text-base font-bold tracking-tight px-1">AI</h1>
-
+          {passkeys.map((pk) => (
             <div
-              className="rounded-2xl overflow-hidden"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+              key={pk.id}
+              className="flex items-center justify-between gap-4 px-4 py-3.5 border-b last:border-b-0"
+              style={{ borderColor: 'var(--line)' }}
             >
-              <div
-                className={`flex items-center justify-between gap-4 px-4 py-3 ${aiCfg.aiAccessMode !== 'off' ? 'border-b' : ''}`}
-                style={{ borderColor: 'var(--line)' }}
-              >
-                <div className="text-sm font-semibold">Key Source</div>
-                <select
-                  className="t-select"
-                  value={aiCfg.aiAccessMode}
-                  onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <svg
+                  className="w-4 h-4 shrink-0"
+                  style={{ color: 'var(--ink-3)' }}
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
                 >
-                  <option value="off">Disabled</option>
-                  <option value="shared">Server Shared Key</option>
-                  <option value="byok">My Own Key (BYOK)</option>
-                </select>
+                  <circle cx="7.5" cy="15.5" r="4.5" />
+                  <path d="m21 2-9.6 9.6" />
+                  <path d="m15.5 7.5 3 3L22 7l-3-3" />
+                </svg>
+                <span className="text-sm font-medium truncate">{pk.deviceLabel}</span>
               </div>
-
-              {/* Inline BYOK Configuration */}
-              {aiCfg.aiAccessMode === 'byok' && (
-                <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <select
-                      className="t-select"
-                      value={byokProvider}
-                      onChange={(e) => setByokProvider(e.target.value as AiProvider)}
-                    >
-                      <option value="openrouter">OpenRouter</option>
-                      <option value="anthropic">Anthropic</option>
-                      <option value="openai">OpenAI</option>
-                      <option value="google">Google Gemini</option>
-                    </select>
-                    <input
-                      className="t-input"
-                      type="text"
-                      autoComplete="off"
-                      spellCheck={false}
-                      data-1p-ignore="true"
-                      data-lpignore="true"
-                      data-bwignore="true"
-                      value={byokModel}
-                      onChange={(e) => setByokModel(e.target.value)}
-                      placeholder="Model ID (optional)"
-                    />
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <input
-                      className="t-input flex-1 key-mask"
-                      type="text"
-                      autoComplete="off"
-                      spellCheck={false}
-                      data-1p-ignore="true"
-                      data-lpignore="true"
-                      data-bwignore="true"
-                      value={byokKey}
-                      onChange={(e) => setByokKey(e.target.value)}
-                      placeholder={aiCfg.byokConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
-                    />
-                    <button className="t-btn primary" onClick={handleSaveByok}>
-                      Save
-                    </button>
-                  </div>
-                </div>
-              )}
-
-              {/* Inline Server Shared Key Configuration (Admin sees fields directly; member sees status) */}
-              {aiCfg.aiAccessMode === 'shared' && (
-                <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                      Server Key
-                    </div>
-                    <span
-                      className="text-xs font-semibold"
-                      style={{ color: aiCfg.serverKeyConfigured ? 'var(--c-good)' : 'var(--ink-3)' }}
-                    >
-                      {aiCfg.serverKeyConfigured ? `Configured (${aiCfg.serverProvider})` : 'Not set'}
-                    </span>
-                  </div>
-
-                  {user.role === 'admin' && (
-                    <>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                        <select
-                          className="t-select"
-                          value={srvProvider}
-                          onChange={(e) => setSrvProvider(e.target.value as AiProvider)}
-                        >
-                          <option value="openrouter">OpenRouter</option>
-                          <option value="anthropic">Anthropic</option>
-                          <option value="openai">OpenAI</option>
-                          <option value="google">Google Gemini</option>
-                        </select>
-                        <input
-                          className="t-input"
-                          type="text"
-                          autoComplete="off"
-                          spellCheck={false}
-                          data-1p-ignore="true"
-                          data-lpignore="true"
-                          data-bwignore="true"
-                          value={srvModel}
-                          onChange={(e) => setSrvModel(e.target.value)}
-                          placeholder="Model ID (optional)"
-                        />
-                      </div>
-                      <div className="flex items-center gap-2">
-                        <input
-                          className="t-input flex-1 key-mask"
-                          type="text"
-                          autoComplete="off"
-                          spellCheck={false}
-                          data-1p-ignore="true"
-                          data-lpignore="true"
-                          data-bwignore="true"
-                          value={srvKey}
-                          onChange={(e) => setSrvKey(e.target.value)}
-                          placeholder={aiCfg.serverKeyConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
-                        />
-                        <button className="t-btn primary" onClick={handleSaveServerKey}>
-                          Save
-                        </button>
-                      </div>
-                    </>
-                  )}
-                </div>
-              )}
-
-              {/* Monthly Usage (only when AI is enabled) */}
-              {aiCfg.aiAccessMode !== 'off' && (
-                <div className="flex flex-col gap-2 px-4 py-3.5">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <div className="text-sm font-semibold">Monthly Usage</div>
-                    <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>
-                      ${(aiCfg.usage.usedCents / 100).toFixed(2)}
-                      {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0
-                        ? ` / $${(aiCfg.budgetCents / 100).toFixed(2)} est.`
-                        : ' est.'}
-                    </span>
-                  </div>
-                  {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0 && (
-                    <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
-                      <div
-                        className="h-full rounded-full"
-                        style={{
-                          width: `${Math.min(100, Math.round((aiCfg.usage.usedCents / Math.max(1, aiCfg.budgetCents)) * 100))}%`,
-                          background: 'var(--accent)',
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* DATA */}
-        {section === 'data' && (
-          <div key="data" className="panel-in flex flex-col gap-4">
-            <h1 className="text-base font-bold tracking-tight px-1">Data</h1>
-
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            >
-              {stacks.length === 0 ? (
-                <div className="px-4 py-6 text-sm text-center" style={{ color: 'var(--ink-2)' }}>
-                  Create a stack first to import or export cards.
-                </div>
-              ) : (
-                <>
-                  <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                    <div className="text-sm font-semibold">Stack</div>
-                    <select
-                      className="t-select"
-                      value={dataStackId}
-                      onChange={(e) => setDataStackId(e.target.value)}
-                    >
-                      {stacks.map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                    <div className="text-sm font-semibold">Import Cards</div>
-                    <div>
-                      <input
-                        ref={importInputRef}
-                        type="file"
-                        accept=".json,.csv,application/json,text/csv"
-                        className="hidden"
-                        onChange={handleImportFile}
-                      />
-                      <button className="t-btn primary" onClick={() => importInputRef.current?.click()}>
-                        Choose JSON / CSV
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-between gap-4 px-4 py-3">
-                    <div className="text-sm font-semibold">Export Cards</div>
-                    <div className="flex items-center gap-2">
-                      <a
-                        className="t-btn"
-                        style={{ textDecoration: 'none' }}
-                        href={`/api/transfer/stacks/${encodeURIComponent(dataStackId)}/export?format=json`}
-                      >
-                        JSON
-                      </a>
-                      <a
-                        className="t-btn"
-                        style={{ textDecoration: 'none' }}
-                        href={`/api/transfer/stacks/${encodeURIComponent(dataStackId)}/export?format=csv`}
-                      >
-                        CSV
-                      </a>
-                    </div>
-                  </div>
-                </>
-              )}
-            </div>
-          </div>
-        )}
-
-        {/* ACCOUNT */}
-        {section === 'account' && (
-          <div key="account" className="panel-in flex flex-col gap-4">
-            <h1 className="text-base font-bold tracking-tight px-1">Account</h1>
-
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            >
-              <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="flex items-baseline gap-2">
-                  <span className="text-sm font-semibold">{user.displayName}</span>
-                  <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                    {user.role}
-                  </span>
-                </div>
-                <button className="t-btn" onClick={onLogout}>
-                  Sign Out
+              {passkeys.length > 1 && (
+                <button className="t-btn" onClick={() => handleDeletePasskey(pk.id)}>
+                  Remove
                 </button>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Passkeys</div>
-                <button className="t-btn" onClick={handleAddDevice}>
-                  + Add Device
-                </button>
-              </div>
-
-              {passkeys.map((pk) => (
-                <div
-                  key={pk.id}
-                  className="flex items-center justify-between gap-4 px-4 py-3 border-b last:border-b-0"
-                  style={{ borderColor: 'var(--line)' }}
-                >
-                  <div className="text-xs font-semibold">{pk.deviceLabel}</div>
-                  {passkeys.length > 1 && (
-                    <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => handleDeletePasskey(pk.id)}>
-                      Remove
-                    </button>
-                  )}
-                </div>
-              ))}
+              )}
             </div>
-          </div>
-        )}
+          ))}
+        </div>
+      </div>
 
-        {/* MEMBERS (ADMIN ONLY) */}
-        {section === 'members' && user.role === 'admin' && (
-          <div key="members" className="panel-in flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-3 px-1">
-              <h1 className="text-base font-bold tracking-tight">Members</h1>
+      {/* 5. Members (Admin only) */}
+      {user.role === 'admin' && (
+        <div>
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            Members
+          </div>
+          <div
+            className="rounded-2xl overflow-hidden"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+              <div className="text-sm font-semibold">Invite Member</div>
               <button className="t-btn primary" onClick={handleMintInvite}>
                 + Invite
               </button>
             </div>
 
-            <div
-              className="rounded-2xl overflow-hidden"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-            >
-              {generatedLink && (
-                <div className="flex items-center gap-2 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                  <input
-                    readOnly
-                    className="t-input flex-1 min-w-0 font-mono text-xs"
-                    value={generatedLink.url}
-                    onFocus={(e) => e.currentTarget.select()}
-                    aria-label={generatedLink.kind === 'invite' ? 'Invite link' : 'Passkey reset link'}
-                  />
-                  <button
-                    type="button"
-                    className="t-btn"
-                    onClick={() => {
-                      navigator.clipboard?.writeText(generatedLink.url).catch(() => {});
-                      playClick(460);
-                      onToast('Link copied');
-                    }}
+            {generatedLink && (
+              <div className="flex items-center gap-2 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+                <input
+                  readOnly
+                  className="t-input flex-1 min-w-0 font-mono text-xs"
+                  value={generatedLink.url}
+                  onFocus={(e) => e.currentTarget.select()}
+                  aria-label={generatedLink.kind === 'invite' ? 'Invite link' : 'Passkey reset link'}
+                />
+                <button
+                  type="button"
+                  className="t-btn"
+                  onClick={() => {
+                    navigator.clipboard?.writeText(generatedLink.url).catch(() => {});
+                    playClick(460);
+                    onToast('Link copied');
+                  }}
+                >
+                  Copy
+                </button>
+                <button
+                  type="button"
+                  className="t-btn icon-only"
+                  onClick={() => setGeneratedLink(null)}
+                  aria-label="Dismiss link"
+                  title="Dismiss"
+                >
+                  ×
+                </button>
+              </div>
+            )}
+
+            {members.map((m) => (
+              <div
+                key={m.id}
+                className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
+                style={{ borderColor: 'var(--line)' }}
+              >
+                <div className="flex items-baseline gap-2">
+                  <span className="text-sm font-semibold">{m.displayName}</span>
+                  <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                    {m.role}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-3 flex-wrap">
+                  {m.aiAccessMode === 'shared' && (
+                    <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
+                      <span>$</span>
+                      <input
+                        className="t-input no-spinner w-16 font-semibold tabular-nums text-right"
+                        style={{ padding: '0 8px' }}
+                        type="number"
+                        min="0"
+                        max="1000"
+                        step="0.50"
+                        value={budgetDrafts[m.id] ?? (m.monthlyBudgetCents / 100).toFixed(2)}
+                        onChange={(e) => setBudgetDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
+                        onBlur={() => handleSaveMemberBudget(m)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+                        }}
+                        title="Monthly shared AI limit in USD (0 = unlimited)"
+                      />
+                      <span style={{ color: 'var(--ink-3)' }}>/mo</span>
+                    </label>
+                  )}
+
+                  <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer" style={{ color: 'var(--ink-2)' }}>
+                    <span>Shared AI</span>
+                    <button
+                      type="button"
+                      className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
+                      onClick={() => handleToggleMemberAi(m)}
+                      aria-label={`Toggle shared AI for ${m.displayName}`}
+                    />
+                  </label>
+
+                  {m.id !== user.id && (
+                    <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
+                      Reset Passkey
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 6. About */}
+      {versionInfo && (
+        <div>
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            About
+          </div>
+          <div
+            className="rounded-2xl px-4 py-3 flex items-center justify-between gap-4 flex-wrap"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div>
+              <div className="text-sm font-semibold tabular-nums">reverb v{versionInfo.currentVersion}</div>
+              {versionInfo.updateAvailable && versionInfo.latestVersion && (
+                <div className="text-xs mt-0.5">
+                  <a
+                    href={versionInfo.releaseUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="font-semibold underline"
+                    style={{ color: 'var(--accent)' }}
                   >
-                    Copy
-                  </button>
-                  <button
-                    type="button"
-                    className="t-btn icon-only"
-                    onClick={() => setGeneratedLink(null)}
-                    aria-label="Dismiss link"
-                    title="Dismiss"
-                  >
-                    ×
-                  </button>
+                    v{versionInfo.latestVersion} available on GitHub →
+                  </a>
                 </div>
               )}
-
-              {members.map((m) => (
-                <div
-                  key={m.id}
-                  className="flex items-center justify-between gap-3 px-4 py-3 border-b last:border-b-0 flex-wrap"
-                  style={{ borderColor: 'var(--line)' }}
-                >
-                  <div className="flex items-baseline gap-2">
-                    <span className="text-sm font-semibold">{m.displayName}</span>
-                    <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                      {m.role}
-                    </span>
-                  </div>
-
-                  <div className="flex items-center gap-3 flex-wrap">
-                    {m.aiAccessMode === 'shared' && (
-                      <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
-                        <span>$</span>
-                        <input
-                          className="t-input no-spinner w-16 font-semibold tabular-nums text-right"
-                          style={{ padding: '0 8px' }}
-                          type="number"
-                          min="0"
-                          max="1000"
-                          step="0.50"
-                          value={budgetDrafts[m.id] ?? (m.monthlyBudgetCents / 100).toFixed(2)}
-                          onChange={(e) => setBudgetDrafts((prev) => ({ ...prev, [m.id]: e.target.value }))}
-                          onBlur={() => handleSaveMemberBudget(m)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-                          }}
-                          title="Monthly shared AI limit in USD (0 = unlimited)"
-                        />
-                        <span style={{ color: 'var(--ink-3)' }}>/mo</span>
-                      </label>
-                    )}
-
-                    <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer" style={{ color: 'var(--ink-2)' }}>
-                      <span>Shared AI</span>
-                      <button
-                        type="button"
-                        className={`switch ${m.aiAccessMode === 'shared' ? 'on' : ''}`}
-                        onClick={() => handleToggleMemberAi(m)}
-                        aria-label={`Toggle shared AI for ${m.displayName}`}
-                      />
-                    </label>
-
-                    {m.id !== user.id && (
-                      <button className="t-btn" onClick={() => handleMintRecovery(m.id)}>
-                        Reset Passkey
-                      </button>
-                    )}
-                  </div>
-                </div>
-              ))}
             </div>
+            <button className="t-btn" disabled={checkingVersion} onClick={handleCheckUpdates}>
+              {checkingVersion ? 'Checking…' : 'Check for Updates'}
+            </button>
           </div>
-        )}
-
-        {/* Mobile Footer */}
-        <div className="md:hidden pt-4 px-1">{renderFooterLinks()}</div>
-      </div>
+        </div>
+      )}
     </section>
   );
 }
