@@ -47,7 +47,6 @@ export function StudyScreen({
   const [exitingDir, setExitingDir] = useState<number | null>(null);
   const [pressedKey, setPressedKey] = useState<RatingValue | null>(null);
   const [hintShown, setHintShown] = useState(false);
-  const [revealedBlanks, setRevealedBlanks] = useState<Record<number, boolean>>({});
   const [typedInput, setTypedInput] = useState('');
   const [diffResult, setDiffResult] = useState<TypedRecallResult | null>(null);
   const [results, setResults] = useState<(RatingValue | null)[]>([]);
@@ -74,7 +73,6 @@ export function StudyScreen({
       setFlipped(false);
       setExitingDir(null);
       setHintShown(false);
-      setRevealedBlanks({});
       setTypedInput('');
       setDiffResult(null);
       cardShownAtRef.current = Date.now();
@@ -121,7 +119,6 @@ export function StudyScreen({
         setFlipped(false);
         setExitingDir(null);
         setHintShown(false);
-        setRevealedBlanks({});
         setTypedInput('');
         setDiffResult(null);
         setDragOffset({ x: 0, y: 0, dragging: false });
@@ -213,18 +210,9 @@ export function StudyScreen({
           seg.type === 'text' ? (
             <span key={i}>{seg.value}</span>
           ) : (
-            <button
-              key={i}
-              type="button"
-              className={`cloze-slot ${revealedBlanks[seg.index ?? i] ? 'revealed' : ''}`}
-              onClick={(e) => {
-                e.stopPropagation();
-                playClick(540);
-                setRevealedBlanks((prev) => ({ ...prev, [seg.index ?? i]: true }));
-              }}
-            >
-              {revealedBlanks[seg.index ?? i] ? seg.value : '\u00A0'}
-            </button>
+            <span key={i} className="cloze-slot" aria-label="blank">
+              {'\u00A0'}
+            </span>
           ),
         )}
       </div>

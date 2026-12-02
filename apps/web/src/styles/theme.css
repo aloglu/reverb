@@ -383,24 +383,9 @@ body {
   padding: 1px 9px 2px;
   margin: 0 3px;
   border-radius: 7px;
-  border: none;
   border-bottom: 2px solid var(--line-strong);
   background: var(--well);
-  color: var(--ink-3);
-  font-family: inherit;
-  font-weight: 700;
-  cursor: pointer;
-  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
-}
-
-.cloze-slot:hover {
-  border-bottom-color: var(--accent);
-}
-
-.cloze-slot.revealed {
-  background: var(--accent-soft);
-  color: var(--accent);
-  border-bottom-color: transparent;
+  vertical-align: baseline;
 }
 
 /* 3D Lift-and-Flip Study Card + Stacked Under-Cards */
