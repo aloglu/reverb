@@ -8,7 +8,7 @@ import {
   type StackSummary,
 } from './lib/api';
 import { flushPendingReviews } from './lib/offlineQueue';
-import { playClick, setSoundEnabled } from './lib/sound';
+import { playClick, setSoundPack } from './lib/sound';
 import { TopBar, type ScreenName } from './components/TopBar';
 import { AuthScreen } from './screens/AuthScreen';
 import { BoxScreen } from './screens/BoxScreen';
@@ -57,7 +57,7 @@ export function App() {
   useEffect(() => {
     document.documentElement.dataset.surface = preferences.theme;
     document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
-    setSoundEnabled(preferences.sound);
+    setSoundPack(preferences.soundPack);
   }, [preferences]);
 
   const loadStacks = useCallback(async () => {

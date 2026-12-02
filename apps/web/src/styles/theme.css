@@ -123,6 +123,180 @@
   --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
 }
 
+/* ---------- SAGE DESK · LIGHT ---------- */
+[data-surface="sage"][data-theme="light"] {
+  --desk: #DFE6DD;
+  --well: #D2DCD0;
+  --surface: #F6F9F4;
+  --surface-2: #ECF2EA;
+  --folder-body: #F3F7F1;
+  --ink: #16211B;
+  --ink-2: #4C5E53;
+  --ink-3: #7E9185;
+  --line: rgba(22, 33, 27, 0.09);
+  --line-strong: rgba(22, 33, 27, 0.17);
+  --accent: #2E6F52;
+  --accent-soft: rgba(46, 111, 82, 0.12);
+  --accent-ink: #F7FBF8;
+
+  --c-again: #C4453A;
+  --c-hard: #B57A1A;
+  --c-good: #257A52;
+  --c-easy: #2A6E82;
+
+  --key-face: #F6F9F4;
+  --key-edge: #BCC9BA;
+
+  --card-shadow: 0 1px 2px rgba(22, 33, 27, 0.07), 0 8px 20px -6px rgba(22, 33, 27, 0.11), 0 20px 36px -18px rgba(22, 33, 27, 0.12);
+  --card-shadow-air: 0 28px 54px -12px rgba(22, 33, 27, 0.22), 0 10px 20px -8px rgba(22, 33, 27, 0.12);
+  --well-shadow: inset 0 1.5px 4px rgba(22, 33, 27, 0.08);
+}
+
+/* ---------- SAGE DESK · DARK ---------- */
+[data-surface="sage"][data-theme="dark"] {
+  --desk: #111814;
+  --well: #0B110E;
+  --surface: #1B251F;
+  --surface-2: #222F27;
+  --folder-body: #1D2821;
+  --ink: #EAF2EC;
+  --ink-2: #99ADA0;
+  --ink-3: #667A6E;
+  --line: rgba(234, 242, 236, 0.08);
+  --line-strong: rgba(234, 242, 236, 0.16);
+  --accent: #5EC295;
+  --accent-soft: rgba(94, 194, 149, 0.16);
+  --accent-ink: #0B1912;
+
+  --c-again: #E87468;
+  --c-hard: #E4B04F;
+  --c-good: #5EC295;
+  --c-easy: #6CB4CC;
+
+  --key-face: #202C25;
+  --key-edge: #0B110E;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.48), 0 10px 26px -6px rgba(0, 0, 0, 0.58);
+  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.82);
+  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.52);
+}
+
+/* ---------- SLATE INK · LIGHT ---------- */
+[data-surface="slate"][data-theme="light"] {
+  --desk: #DDE4EE;
+  --well: #CFD9E6;
+  --surface: #F7F9FC;
+  --surface-2: #ECF1F7;
+  --folder-body: #F3F6FA;
+  --ink: #131C2B;
+  --ink-2: #4B5B73;
+  --ink-3: #7E8FA8;
+  --line: rgba(19, 28, 43, 0.09);
+  --line-strong: rgba(19, 28, 43, 0.17);
+  --accent: #2A5D8F;
+  --accent-soft: rgba(42, 93, 143, 0.12);
+  --accent-ink: #F7FAFF;
+
+  --c-again: #CF4047;
+  --c-hard: #BE7D14;
+  --c-good: #1F805E;
+  --c-easy: #2A5D8F;
+
+  --key-face: #F7F9FC;
+  --key-edge: #B8C5D6;
+
+  --card-shadow: 0 1px 2px rgba(19, 28, 43, 0.07), 0 8px 20px -6px rgba(19, 28, 43, 0.11), 0 20px 36px -18px rgba(19, 28, 43, 0.12);
+  --card-shadow-air: 0 28px 54px -12px rgba(19, 28, 43, 0.22), 0 10px 20px -8px rgba(19, 28, 43, 0.12);
+  --well-shadow: inset 0 1.5px 4px rgba(19, 28, 43, 0.08);
+}
+
+/* ---------- SLATE INK · DARK ---------- */
+[data-surface="slate"][data-theme="dark"] {
+  --desk: #0E141E;
+  --well: #090D14;
+  --surface: #182130;
+  --surface-2: #1F2B3E;
+  --folder-body: #1A2434;
+  --ink: #EDF2FA;
+  --ink-2: #94A6C2;
+  --ink-3: #627594;
+  --line: rgba(237, 242, 250, 0.08);
+  --line-strong: rgba(237, 242, 250, 0.16);
+  --accent: #68A8E8;
+  --accent-soft: rgba(104, 168, 232, 0.17);
+  --accent-ink: #0A1522;
+
+  --c-again: #EE6E75;
+  --c-hard: #E8B44F;
+  --c-good: #4EC498;
+  --c-easy: #68A8E8;
+
+  --key-face: #1D283A;
+  --key-edge: #080C12;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.5), 0 10px 26px -6px rgba(0, 0, 0, 0.62);
+  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.85);
+  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.55);
+}
+
+/* ---------- SEPIA ARCHIVE · LIGHT ---------- */
+[data-surface="sepia"][data-theme="light"] {
+  --desk: #E5D7C0;
+  --well: #D9C8AD;
+  --surface: #F8F0E1;
+  --surface-2: #EFE4CF;
+  --folder-body: #F5ECDB;
+  --ink: #241911;
+  --ink-2: #685442;
+  --ink-3: #99826C;
+  --line: rgba(36, 25, 17, 0.1);
+  --line-strong: rgba(36, 25, 17, 0.19);
+  --accent: #8F2D36;
+  --accent-soft: rgba(143, 45, 54, 0.12);
+  --accent-ink: #FDF8F2;
+
+  --c-again: #B33535;
+  --c-hard: #A86B15;
+  --c-good: #2E734B;
+  --c-easy: #2F5F82;
+
+  --key-face: #F8F0E1;
+  --key-edge: #C7B497;
+
+  --card-shadow: 0 1px 2px rgba(36, 25, 17, 0.08), 0 8px 20px -6px rgba(36, 25, 17, 0.13), 0 20px 36px -18px rgba(36, 25, 17, 0.14);
+  --card-shadow-air: 0 28px 54px -12px rgba(36, 25, 17, 0.26), 0 10px 20px -8px rgba(36, 25, 17, 0.14);
+  --well-shadow: inset 0 1.5px 4px rgba(36, 25, 17, 0.09);
+}
+
+/* ---------- SEPIA ARCHIVE · DARK ---------- */
+[data-surface="sepia"][data-theme="dark"] {
+  --desk: #18130E;
+  --well: #110D09;
+  --surface: #251E16;
+  --surface-2: #2F261C;
+  --folder-body: #282018;
+  --ink: #F5EAD8;
+  --ink-2: #B5A189;
+  --ink-3: #7E6C57;
+  --line: rgba(245, 234, 216, 0.09);
+  --line-strong: rgba(245, 234, 216, 0.17);
+  --accent: #DF6E78;
+  --accent-soft: rgba(223, 110, 120, 0.17);
+  --accent-ink: #1D0E10;
+
+  --c-again: #E86D6D;
+  --c-hard: #E3AC4C;
+  --c-good: #62B583;
+  --c-easy: #71A8CE;
+
+  --key-face: #2B231A;
+  --key-edge: #0F0B08;
+
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.48), 0 10px 26px -6px rgba(0, 0, 0, 0.58);
+  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.82);
+  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.52);
+}
+
 body {
   font-family: var(--font);
   background: var(--desk);

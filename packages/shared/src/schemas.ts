@@ -1,10 +1,13 @@
 import { z } from 'zod';
 
-export const themeIdSchema = z.enum(['paper', 'studio']);
+export const themeIdSchema = z.enum(['paper', 'studio', 'sage', 'slate', 'sepia']);
 export type ThemeId = z.infer<typeof themeIdSchema>;
 
 export const appearanceSchema = z.enum(['light', 'dark', 'system']);
 export type Appearance = z.infer<typeof appearanceSchema>;
+
+export const soundPackSchema = z.enum(['paper', 'mechanical', 'wood', 'off']);
+export type SoundPack = z.infer<typeof soundPackSchema>;
 
 export const recallModeSchema = z.enum(['flip', 'type']);
 export type RecallMode = z.infer<typeof recallModeSchema>;
@@ -29,14 +32,23 @@ export type AiAccessMode = z.infer<typeof aiAccessModeSchema>;
 export const aiProviderSchema = z.enum(['openai', 'anthropic', 'google', 'openrouter']);
 export type AiProvider = z.infer<typeof aiProviderSchema>;
 
-export const userPreferencesSchema = z.object({
+const userPreferencesObjectSchema = z.object({
   theme: themeIdSchema.default('paper'),
   appearance: appearanceSchema.default('light'),
   sound: z.boolean().default(true),
+  soundPack: soundPackSchema.default('paper'),
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
 });
-export type UserPreferences = z.infer<typeof userPreferencesSchema>;
+
+export const userPreferencesSchema = z.preprocess((raw) => {
+  if (raw && typeof raw === 'object' && !('soundPack' in raw) && 'sound' in raw) {
+    const obj = raw as Record<string, unknown>;
+    return { ...obj, soundPack: obj.sound === false ? 'off' : 'paper' };
+  }
+  return raw;
+}, userPreferencesObjectSchema);
+export type UserPreferences = z.infer<typeof userPreferencesObjectSchema>;
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = userPreferencesSchema.parse({});
 
@@ -51,6 +63,8 @@ export const createCardSchema = z.object({
   front: z.string().trim().min(1).max(4000),
   back: z.string().trim().max(4000).default(''),
   hint: z.string().trim().max(500).default(''),
+  frontImageId: z.string().min(1).max(120).nullable().optional(),
+  backImageId: z.string().min(1).max(120).nullable().optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
 });
 
@@ -60,6 +74,7 @@ export const generatedCardSchema = z.object({
   back: z.string(),
   hint: z.string().optional().default(''),
   tags: z.array(z.string()).optional().default([]),
+  imageQuery: z.string().trim().max(120).optional(),
 });
 
 export const generatedCardsBatchSchema = z.object({

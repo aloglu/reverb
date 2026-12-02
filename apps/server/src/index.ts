@@ -15,6 +15,8 @@ import { createPreferenceRoutes } from './routes/preferences.js';
 import { createStatsRoutes } from './routes/stats.js';
 import { createTransferRoutes } from './routes/transfer.js';
 import { createAiRoutes } from './routes/ai.js';
+import { createMediaRoutes } from './routes/media.js';
+import { createVersionRoutes } from './routes/version.js';
 import type { DraftGeneratorFn } from './services/ai.js';
 
 export function createApp(
@@ -52,6 +54,8 @@ export function createApp(
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator));
+  app.route('/api/media', createMediaRoutes(dbHandle.db, config));
+  app.route('/api/version', createVersionRoutes(dbHandle.db, config));
 
   // Unmatched API paths return JSON 404 rather than SPA HTML
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));

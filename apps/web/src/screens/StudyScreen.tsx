@@ -9,10 +9,11 @@ import {
   type StudyMode,
   type TypedRecallResult,
 } from '@reverb/shared';
-import { apiFetch, type StudyCardItem } from '../lib/api';
+import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } from '../lib/api';
 import { enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { ModalPortal } from '../components/ModalPortal';
+import { ImageSlot } from '../components/ImageSlot';
 
 interface StudyScreenProps {
   stackId: string | null;
@@ -55,6 +56,8 @@ export function StudyScreen({
   const [editFront, setEditFront] = useState('');
   const [editBack, setEditBack] = useState('');
   const [editHint, setEditHint] = useState('');
+  const [editFrontImageId, setEditFrontImageId] = useState<string | null>(null);
+  const [editBackImageId, setEditBackImageId] = useState<string | null>(null);
 
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -176,6 +179,8 @@ export function StudyScreen({
     setEditFront(current.front);
     setEditBack(current.back);
     setEditHint(current.hint);
+    setEditFrontImageId(current.frontImageId);
+    setEditBackImageId(current.backImageId);
     setEditing(true);
     playClick(420);
   }
@@ -185,10 +190,27 @@ export function StudyScreen({
     if (!current) return;
     await apiFetch(`/api/cards/${encodeURIComponent(current.id)}`, {
       method: 'PATCH',
-      body: JSON.stringify({ front: editFront, back: editBack, hint: editHint }),
+      body: JSON.stringify({
+        front: editFront,
+        back: editBack,
+        hint: editHint,
+        frontImageId: editFrontImageId,
+        backImageId: editBackImageId,
+      }),
     });
     setQueue((prev) =>
-      prev.map((c, i) => (i === idx ? { ...c, front: editFront, back: editBack, hint: editHint } : c)),
+      prev.map((c, i) =>
+        i === idx
+          ? {
+              ...c,
+              front: editFront,
+              back: editBack,
+              hint: editHint,
+              frontImageId: editFrontImageId,
+              backImageId: editBackImageId,
+            }
+          : c,
+      ),
     );
     setEditing(false);
     playClick(520);
@@ -196,28 +218,54 @@ export function StudyScreen({
   }
 
   function renderFrontContent(card: StudyCardItem) {
+    const img = card.frontImageId ? (
+      <img
+        src={`/api/media/${encodeURIComponent(card.frontImageId)}`}
+        alt=""
+        className="max-h-[140px] sm:max-h-[175px] max-w-full rounded-xl object-contain"
+        style={{ border: '1px solid var(--line)' }}
+        draggable={false}
+      />
+    ) : null;
+
     if (card.cardType !== 'cloze') {
       return (
-        <div className="max-w-[32ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug">
-          {card.front}
+        <div className="w-full flex flex-col items-center gap-3">
+          {img}
+          <div className="max-w-[32ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug">
+            {card.front}
+          </div>
         </div>
       );
     }
     const segs = parseCloze(card.front);
     return (
-      <div className="max-w-[36ch] text-xl sm:text-[22px] font-medium leading-relaxed">
-        {segs.map((seg, i) =>
-          seg.type === 'text' ? (
-            <span key={i}>{seg.value}</span>
-          ) : (
-            <span key={i} className="cloze-slot" aria-label="blank" />
-          ),
-        )}
+      <div className="w-full flex flex-col items-center gap-3">
+        {img}
+        <div className="max-w-[36ch] text-xl sm:text-[22px] font-medium leading-relaxed">
+          {segs.map((seg, i) =>
+            seg.type === 'text' ? (
+              <span key={i}>{seg.value}</span>
+            ) : (
+              <span key={i} className="cloze-slot" aria-label="blank" />
+            ),
+          )}
+        </div>
       </div>
     );
   }
 
   function renderBackContent(card: StudyCardItem) {
+    const backImg = card.backImageId ? (
+      <img
+        src={`/api/media/${encodeURIComponent(card.backImageId)}`}
+        alt=""
+        className="max-h-[135px] sm:max-h-[165px] max-w-full rounded-xl object-contain"
+        style={{ border: '1px solid var(--line)' }}
+        draggable={false}
+      />
+    ) : null;
+
     if (card.cardType === 'cloze') {
       const segs = parseCloze(card.front);
       return (
@@ -237,12 +285,15 @@ export function StudyScreen({
               ),
             )}
           </div>
-          {card.back && (
+          {(card.back || backImg) && (
             <>
               <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
-              <div className="max-w-[36ch] text-[17px] sm:text-xl font-bold leading-snug" style={{ color: 'var(--ink)' }}>
-                {card.back}
-              </div>
+              {backImg}
+              {card.back && (
+                <div className="max-w-[36ch] text-[17px] sm:text-xl font-bold leading-snug" style={{ color: 'var(--ink)' }}>
+                  {card.back}
+                </div>
+              )}
             </>
           )}
         </div>
@@ -255,9 +306,12 @@ export function StudyScreen({
           {card.front}
         </div>
         <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
-        <div className="max-w-[34ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" style={{ color: 'var(--ink)' }}>
-          {card.back}
-        </div>
+        {backImg}
+        {card.back && (
+          <div className="max-w-[34ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" style={{ color: 'var(--ink)' }}>
+            {card.back}
+          </div>
+        )}
       </div>
     );
   }
@@ -599,28 +653,58 @@ export function StudyScreen({
                   Close
                 </button>
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Front
-                </label>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                    Front
+                  </label>
+                  <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
+                </div>
                 <input
                   className="w-full rounded-xl px-3 py-2 text-sm outline-none"
                   style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                   value={editFront}
                   onChange={(e) => setEditFront(e.target.value)}
+                  onPaste={async (e) => {
+                    const img = extractPastedImage(e);
+                    if (!img) return;
+                    e.preventDefault();
+                    try {
+                      const uploaded = await uploadMediaFile(img);
+                      setEditFrontImageId(uploaded.id);
+                      playClick(460);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Could not paste image');
+                    }
+                  }}
                   required
                 />
               </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Back
-                </label>
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                    Back
+                  </label>
+                  <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
+                </div>
                 <textarea
                   className="w-full rounded-xl px-3 py-2 text-sm outline-none"
                   style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                   rows={3}
                   value={editBack}
                   onChange={(e) => setEditBack(e.target.value)}
+                  onPaste={async (e) => {
+                    const img = extractPastedImage(e);
+                    if (!img) return;
+                    e.preventDefault();
+                    try {
+                      const uploaded = await uploadMediaFile(img);
+                      setEditBackImageId(uploaded.id);
+                      playClick(460);
+                    } catch (err) {
+                      onToast(err instanceof Error ? err.message : 'Could not paste image');
+                    }
+                  }}
                 />
               </div>
               <div className="flex flex-col gap-1">

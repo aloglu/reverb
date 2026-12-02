@@ -100,6 +100,8 @@ export const cards = sqliteTable(
     front: text('front').notNull(),
     back: text('back').notNull().default(''),
     hint: text('hint').notNull().default(''),
+    frontImageId: text('front_image_id'),
+    backImageId: text('back_image_id'),
     suspended: integer('suspended', { mode: 'boolean' }).notNull().default(false),
     // FSRS scheduling state
     due: integer('due').notNull(),
@@ -198,4 +200,19 @@ export const aiUsageLogs = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('idx_ai_usage_user_date').on(t.userId, t.createdAt)],
+);
+
+export const media = sqliteTable(
+  'media',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    mimeType: text('mime_type').notNull(),
+    ext: text('ext').notNull(),
+    sizeBytes: integer('size_bytes').notNull(),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('idx_media_user_id').on(t.userId)],
 );

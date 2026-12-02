@@ -50,6 +50,8 @@ export interface CardItem {
   front: string;
   back: string;
   hint: string;
+  frontImageId: string | null;
+  backImageId: string | null;
   suspended: boolean;
   due: number;
   dueLabel: string;
@@ -66,6 +68,8 @@ export interface StudyCardItem {
   front: string;
   back: string;
   hint: string;
+  frontImageId: string | null;
+  backImageId: string | null;
   intervals: Record<RatingValue, string>;
 }
 
@@ -85,4 +89,31 @@ export async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> 
     throw new Error(msg);
   }
   return data as T;
+}
+
+export async function uploadMediaFile(file: File): Promise<{ id: string; url: string }> {
+  const form = new FormData();
+  form.append('file', file);
+  const res = await fetch('/api/media', {
+    method: 'POST',
+    credentials: 'same-origin',
+    body: form,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const msg = typeof data?.error === 'string' ? data.error : `Upload failed (${res.status})`;
+    throw new Error(msg);
+  }
+  return data as { id: string; url: string };
+}
+
+export function extractPastedImage(e: React.ClipboardEvent): File | null {
+  const items = e.clipboardData?.items;
+  if (!items) return null;
+  for (const item of items) {
+    if (item.kind === 'file' && item.type.startsWith('image/')) {
+      return item.getAsFile();
+    }
+  }
+  return null;
 }

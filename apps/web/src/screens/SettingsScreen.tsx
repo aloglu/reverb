@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
-import type { AiAccessMode, AiProvider, Appearance, RecallMode, ThemeId, UserPreferences } from '@reverb/shared';
+import type { AiAccessMode, AiProvider, Appearance, RecallMode, SoundPack, ThemeId, UserPreferences } from '@reverb/shared';
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser } from '../lib/api';
-import { playClick } from '../lib/sound';
+import { playClick, playPaperFlip } from '../lib/sound';
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
@@ -58,6 +58,13 @@ export function SettingsScreen({
   // Optimistic local mirror of adminUsers for instant toggles & budget edits
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [budgetDrafts, setBudgetDrafts] = useState<Record<string, string>>({});
+  const [versionInfo, setVersionInfo] = useState<{
+    currentVersion: string;
+    latestVersion?: string;
+    updateAvailable?: boolean;
+    releaseUrl?: string;
+  } | null>(null);
+  const [checkingVersion, setCheckingVersion] = useState(false);
 
   useEffect(() => {
     setMembers(adminUsers);
@@ -79,7 +86,29 @@ export function SettingsScreen({
 
   useEffect(() => {
     loadAiConfig().catch(() => {});
+    apiFetch<{ currentVersion: string }>('/api/version')
+      .then((v) => setVersionInfo(v))
+      .catch(() => {});
   }, []);
+
+  async function handleCheckUpdates() {
+    setCheckingVersion(true);
+    playClick(380);
+    try {
+      const res = await apiFetch<{
+        currentVersion: string;
+        latestVersion: string;
+        updateAvailable: boolean;
+        releaseUrl: string;
+      }>('/api/version/check');
+      setVersionInfo(res);
+      onToast(res.updateAvailable ? `Update available: v${res.latestVersion}` : 'You are up to date');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not check for updates');
+    } finally {
+      setCheckingVersion(false);
+    }
+  }
 
   async function handleAiModeChange(mode: AiAccessMode) {
     if (!aiCfg) return;
@@ -281,6 +310,9 @@ export function SettingsScreen({
             >
               <option value="paper">Warm Paper</option>
               <option value="studio">Crisp Studio</option>
+              <option value="sage">Sage Desk</option>
+              <option value="slate">Slate Ink</option>
+              <option value="sepia">Sepia Archive</option>
             </select>
           </div>
 
@@ -319,16 +351,26 @@ export function SettingsScreen({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
             <div>
-              <div className="text-sm font-semibold">Tactile Sound</div>
+              <div className="text-sm font-semibold">Sound Pack</div>
               <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
-                Soft paper flip and key click
+                Audio feedback for card flips and keys
               </div>
             </div>
-            <button
-              className={`switch ${preferences.sound ? 'on' : ''}`}
-              onClick={() => onUpdatePreferences({ sound: !preferences.sound })}
-              aria-label="Toggle tactile sound"
-            />
+            <select
+              className="rounded-xl px-2.5 py-1.5 text-xs font-semibold outline-none"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              value={preferences.soundPack}
+              onChange={(e) => {
+                const pack = e.target.value as SoundPack;
+                if (pack !== 'off') playPaperFlip(pack);
+                onUpdatePreferences({ soundPack: pack, sound: pack !== 'off' });
+              }}
+            >
+              <option value="paper">Paper</option>
+              <option value="mechanical">Mechanical</option>
+              <option value="wood">Wood</option>
+              <option value="off">Off</option>
+            </select>
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5">
@@ -634,6 +676,45 @@ export function SettingsScreen({
                 </button>
               </div>
             ))}
+          </div>
+        </div>
+      )}
+
+      {/* 6. About / Version */}
+      {versionInfo && (
+        <div>
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            About
+          </div>
+          <div
+            className="rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4 flex-wrap"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+          >
+            <div>
+              <div className="text-sm font-semibold tabular-nums">reverb v{versionInfo.currentVersion}</div>
+              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-2)' }}>
+                {versionInfo.latestVersion ? (
+                  versionInfo.updateAvailable ? (
+                    <a
+                      href={versionInfo.releaseUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="font-semibold underline"
+                      style={{ color: 'var(--accent)' }}
+                    >
+                      v{versionInfo.latestVersion} available on GitHub →
+                    </a>
+                  ) : (
+                    'Up to date'
+                  )
+                ) : (
+                  'Self-hosted spaced repetition'
+                )}
+              </div>
+            </div>
+            <button className="t-btn" disabled={checkingVersion} onClick={handleCheckUpdates}>
+              {checkingVersion ? 'Checking…' : 'Check for Updates'}
+            </button>
           </div>
         </div>
       )}

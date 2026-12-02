@@ -1,0 +1,178 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { DEFAULT_USER_PREFERENCES, userPreferencesSchema } from '@reverb/shared';
+import { loadConfig } from '../env.js';
+import { openDatabase } from '../db/client.js';
+import { createApp } from '../index.js';
+import { users } from '../db/schema.js';
+import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
+import { createVersionRoutes, isNewerVersion } from './version.js';
+
+test('preferences support 5 themes, 4 sound packs, and legacy sound=false migration', () => {
+  const migrated = userPreferencesSchema.parse({ theme: 'sage', sound: false });
+  assert.equal(migrated.theme, 'sage');
+  assert.equal(migrated.soundPack, 'off');
+
+  const full = userPreferencesSchema.parse({ theme: 'sepia', soundPack: 'mechanical' });
+  assert.equal(full.theme, 'sepia');
+  assert.equal(full.soundPack, 'mechanical');
+});
+
+test('version check compares semver and handles 404 or newer GitHub releases', async () => {
+  assert.equal(isNewerVersion('0.2.0', '0.1.0'), true);
+  assert.equal(isNewerVersion('v1.0.0', '0.9.9'), true);
+  assert.equal(isNewerVersion('0.1.0', '0.1.0'), false);
+  assert.equal(isNewerVersion('0.0.9', '0.1.0'), false);
+
+  const handle = openDatabase(':memory:');
+  const cfg = loadConfig({
+    REVERB_SECRET: '0123456789abcdef0123456789abcdef',
+    APP_URL: 'http://localhost:3000',
+  });
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_v',
+      displayName: 'Ver',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, cfg, 'usr_v');
+    const cookie = `${SESSION_COOKIE_NAME}=${session.rawToken}`;
+
+    // Mock 404 (no releases yet)
+    const noReleaseApp = createVersionRoutes(handle.db, cfg, async () => new Response(null, { status: 404 }));
+    const res404 = await noReleaseApp.request('/check', { headers: { cookie } });
+    assert.equal(res404.status, 200);
+    const body404 = (await res404.json()) as { updateAvailable: boolean };
+    assert.equal(body404.updateAvailable, false);
+
+    // Mock newer release
+    const newerApp = createVersionRoutes(
+      handle.db,
+      cfg,
+      async () =>
+        new Response(JSON.stringify({ tag_name: 'v9.9.9', html_url: 'https://github.com/aloglu/reverb/releases/tag/v9.9.9' }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    );
+    const resNew = await newerApp.request('/check', { headers: { cookie } });
+    assert.equal(resNew.status, 200);
+    const bodyNew = (await resNew.json()) as { updateAvailable: boolean; latestVersion: string };
+    assert.equal(bodyNew.updateAvailable, true);
+    assert.equal(bodyNew.latestVersion, '9.9.9');
+  } finally {
+    handle.close();
+  }
+});
+
+test('media upload, auth isolation, card image attachment, and study queue work end-to-end', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-media-test-'));
+  const cfg = loadConfig({
+    REVERB_SECRET: '0123456789abcdef0123456789abcdef',
+    APP_URL: 'http://localhost:3000',
+    DATA_DIR: tmpDir,
+  });
+  const handle = openDatabase(cfg.dbPath);
+
+  try {
+    await handle.db.insert(users).values([
+      {
+        id: 'usr_a',
+        displayName: 'Alice',
+        role: 'admin',
+        preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+        aiAccessMode: 'off',
+        createdAt: Date.now(),
+      },
+      {
+        id: 'usr_b',
+        displayName: 'Bob',
+        role: 'member',
+        preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+        aiAccessMode: 'off',
+        createdAt: Date.now(),
+      },
+    ]);
+
+    const sessA = await createSession(handle.db, cfg, 'usr_a');
+    const sessB = await createSession(handle.db, cfg, 'usr_b');
+    const app = createApp(cfg, handle);
+
+    // 1. Reject non-image upload
+    const badForm = new FormData();
+    badForm.append('file', new File(['hello'], 'note.txt', { type: 'text/plain' }));
+    const badRes = await app.request('/api/media', {
+      method: 'POST',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
+      body: badForm,
+    });
+    assert.equal(badRes.status, 400);
+
+    // 2. Upload valid PNG as Alice
+    const pngBytes = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const form = new FormData();
+    form.append('file', new File([pngBytes], 'diagram.png', { type: 'image/png' }));
+    const upRes = await app.request('/api/media', {
+      method: 'POST',
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
+      body: form,
+    });
+    assert.equal(upRes.status, 201);
+    const { id: mediaId } = (await upRes.json()) as { id: string };
+    assert.ok(mediaId.startsWith('med_'));
+
+    // 3. Alice can fetch it; Bob gets 404
+    const getA = await app.request(`/api/media/${mediaId}`, {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
+    });
+    assert.equal(getA.status, 200);
+    assert.equal(getA.headers.get('content-type'), 'image/png');
+
+    const getB = await app.request(`/api/media/${mediaId}`, {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessB.rawToken}` },
+    });
+    assert.equal(getB.status, 404);
+
+    // 4. Attach image to a card and verify it appears in study queue
+    const stkRes = await app.request('/api/stacks', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}`,
+      },
+      body: JSON.stringify({ name: 'Anatomy', tabColor: 'good' }),
+    });
+    const { id: stackId } = (await stkRes.json()) as { id: string };
+
+    const crdRes = await app.request('/api/cards', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}`,
+      },
+      body: JSON.stringify({
+        stackId,
+        front: 'Identify this bone',
+        back: 'Femur',
+        frontImageId: mediaId,
+      }),
+    });
+    assert.equal(crdRes.status, 201);
+
+    const qRes = await app.request(`/api/study/queue?stackId=${stackId}`, {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
+    });
+    assert.equal(qRes.status, 200);
+    const qBody = (await qRes.json()) as { queue: { frontImageId: string | null }[] };
+    assert.equal(qBody.queue[0]?.frontImageId, mediaId);
+  } finally {
+    handle.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});

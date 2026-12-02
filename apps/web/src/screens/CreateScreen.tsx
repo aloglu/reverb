@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { hasClozeBlanks, type CardType } from '@reverb/shared';
-import { apiFetch, type StackSummary } from '../lib/api';
+import { apiFetch, extractPastedImage, uploadMediaFile, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
+import { ImageSlot } from '../components/ImageSlot';
 
 const NEW_STACK_VALUE = '__new__';
 
@@ -20,6 +21,8 @@ interface StagedCard {
   back: string;
   hint: string;
   tags: string[];
+  imageQuery?: string;
+  frontImageId?: string | null;
   kept: boolean;
 }
 
@@ -30,6 +33,8 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
   const [hint, setHint] = useState('');
+  const [frontImageId, setFrontImageId] = useState<string | null>(null);
+  const [backImageId, setBackImageId] = useState<string | null>(null);
   const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -109,6 +114,8 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           front: front.trim(),
           back: back.trim(),
           hint: hint.trim(),
+          frontImageId,
+          backImageId,
           tags,
         }),
       });
@@ -116,6 +123,8 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
       setFront('');
       setBack('');
       setHint('');
+      setFrontImageId(null);
+      setBackImageId(null);
       setTagsInput('');
       await onCardAdded();
       if (keepOpen) {
@@ -194,6 +203,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
             front: c.front.trim(),
             back: c.back.trim(),
             hint: c.hint.trim(),
+            frontImageId: c.frontImageId ?? null,
             tags: c.tags,
           }),
         });
@@ -279,19 +289,22 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           className="panel-in rounded-2xl p-5 flex flex-col gap-4"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center justify-between">
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Front (wrap {'{{words}}'} for Cloze)
               </label>
-              <button
-                type="button"
-                className="text-xs font-semibold border-0 bg-transparent cursor-pointer"
-                style={{ color: 'var(--accent)' }}
-                onClick={wrapSelectionAsCloze}
-              >
-                Make blank
-              </button>
+              <div className="flex items-center gap-3">
+                <ImageSlot imageId={frontImageId} label="Image" compact onChange={setFrontImageId} onError={onToast} />
+                <button
+                  type="button"
+                  className="text-xs font-semibold border-0 bg-transparent cursor-pointer"
+                  style={{ color: 'var(--accent)' }}
+                  onClick={wrapSelectionAsCloze}
+                >
+                  Make blank
+                </button>
+              </div>
             </div>
             <input
               ref={frontRef}
@@ -299,20 +312,49 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
               value={front}
               onChange={(e) => setFront(e.target.value)}
+              onPaste={async (e) => {
+                const img = extractPastedImage(e);
+                if (!img) return;
+                e.preventDefault();
+                try {
+                  const uploaded = await uploadMediaFile(img);
+                  setFrontImageId(uploaded.id);
+                  playClick(460);
+                  onToast('Front image pasted');
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not paste image');
+                }
+              }}
               placeholder="We had to {{gloss over}} the details…"
             />
           </div>
 
-          <div className="flex flex-col gap-1">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-              Back
-            </label>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Back
+              </label>
+              <ImageSlot imageId={backImageId} label="Image" compact onChange={setBackImageId} onError={onToast} />
+            </div>
             <textarea
               className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
               rows={3}
               value={back}
               onChange={(e) => setBack(e.target.value)}
+              onPaste={async (e) => {
+                const img = extractPastedImage(e);
+                if (!img) return;
+                e.preventDefault();
+                try {
+                  const uploaded = await uploadMediaFile(img);
+                  setBackImageId(uploaded.id);
+                  playClick(460);
+                  onToast('Back image pasted');
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not paste image');
+                }
+              }}
               placeholder="Meaning, answer, or example"
             />
           </div>
@@ -445,6 +487,29 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
                           )
                         }
                       />
+                      {(item.imageQuery || item.frontImageId) && (
+                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
+                          {item.imageQuery && !item.frontImageId && (
+                            <span
+                              className="text-[11px] font-medium px-2 py-0.5 rounded-md"
+                              style={{ background: 'var(--well)', color: 'var(--ink-2)' }}
+                            >
+                              Visual suggestion: {item.imageQuery}
+                            </span>
+                          )}
+                          <ImageSlot
+                            imageId={item.frontImageId ?? null}
+                            label="Attach image"
+                            compact
+                            onChange={(id) =>
+                              setStaged((prev) =>
+                                prev.map((s) => (s.id === item.id ? { ...s, frontImageId: id } : s)),
+                              )
+                            }
+                            onError={onToast}
+                          />
+                        </div>
+                      )}
                     </div>
                     <button
                       type="button"

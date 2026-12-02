@@ -43,6 +43,7 @@ export interface DraftGenerationResult {
     back: string;
     hint: string;
     tags: string[];
+    imageQuery?: string;
   }[];
   inputTokens: number;
   outputTokens: number;
@@ -114,6 +115,7 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
       `If the user specifies a card count in their prompt (up to 25), follow that count; otherwise generate around ${params.count} cards.`,
       existingHint,
       'If the user asks to place the cards in a specific deck or stack (or mentions a clear stack name), set suggestedStackName to that name (reusing the exact casing of an existing stack if it matches case-insensitively). Otherwise omit suggestedStackName.',
+      'Only set imageQuery (a short 2-5 word search phrase) when the concept is genuinely visual and clearly benefits from a picture (such as anatomy, geography, flags, architecture, art, plants, or animals). For vocabulary, grammar, code, math, or abstract concepts, ALWAYS omit imageQuery.',
     ].join(' '),
     prompt: params.notes,
   });
@@ -130,6 +132,7 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
       back: c.back.trim(),
       hint: (c.hint ?? '').trim(),
       tags: (c.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
+      imageQuery: c.imageQuery?.trim() || undefined,
     })),
     inputTokens,
     outputTokens,

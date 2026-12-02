@@ -77,6 +77,8 @@ CREATE TABLE IF NOT EXISTS cards (
   front TEXT NOT NULL,
   back TEXT NOT NULL DEFAULT '',
   hint TEXT NOT NULL DEFAULT '',
+  front_image_id TEXT,
+  back_image_id TEXT,
   suspended INTEGER NOT NULL DEFAULT 0,
   due INTEGER NOT NULL,
   stability REAL NOT NULL DEFAULT 0,
@@ -145,7 +147,28 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ai_usage_user_date ON ai_usage_logs(user_id, created_at);
+
+CREATE TABLE IF NOT EXISTS media (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mime_type TEXT NOT NULL,
+  ext TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_media_user_id ON media(user_id);
 `;
+
+function runSafeMigrations(sqlite: DatabaseSync): void {
+  const cardCols = sqlite.prepare('PRAGMA table_info(cards)').all() as { name: string }[];
+  const colNames = new Set(cardCols.map((c) => c.name));
+  if (!colNames.has('front_image_id')) {
+    sqlite.exec('ALTER TABLE cards ADD COLUMN front_image_id TEXT;');
+  }
+  if (!colNames.has('back_image_id')) {
+    sqlite.exec('ALTER TABLE cards ADD COLUMN back_image_id TEXT;');
+  }
+}
 
 export function openDatabase(dbPath: string): DatabaseHandle {
   if (dbPath !== ':memory:') {
@@ -157,6 +180,7 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec('PRAGMA busy_timeout = 5000;');
   sqlite.exec(INIT_SQL);
+  runSafeMigrations(sqlite);
 
   const db = drizzle(
     async (sql, params, method) => {

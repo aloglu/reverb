@@ -53,6 +53,8 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig) {
       front: card.front,
       back: card.back,
       hint: card.hint,
+      frontImageId: card.frontImageId ?? null,
+      backImageId: card.backImageId ?? null,
       intervals: previewIntervals(card, now),
     }));
 

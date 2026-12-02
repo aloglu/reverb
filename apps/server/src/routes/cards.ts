@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
 import { createCardSchema, cardTypeSchema, hasClozeBlanks } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
-import { cards, cardTags, stacks, tags } from '../db/schema.js';
+import { cards, cardTags, media, stacks, tags } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields, formatDueShort } from '../services/fsrs.js';
@@ -15,9 +15,21 @@ const updateCardSchema = z.object({
   front: z.string().trim().min(1).max(4000).optional(),
   back: z.string().trim().max(4000).optional(),
   hint: z.string().trim().max(500).optional(),
+  frontImageId: z.string().min(1).max(120).nullable().optional(),
+  backImageId: z.string().min(1).max(120).nullable().optional(),
   suspended: z.boolean().optional(),
   tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
 });
+
+async function verifyOwnedMedia(db: ReverbDb, userId: string, mediaId: string | null | undefined): Promise<boolean> {
+  if (!mediaId) return true;
+  const rows = await db
+    .select({ id: media.id })
+    .from(media)
+    .where(and(eq(media.id, mediaId), eq(media.userId, userId)))
+    .limit(1);
+  return rows.length > 0;
+}
 
 const batchSchema = z.object({
   cardIds: z.array(z.string().min(1)).min(1).max(200),
@@ -83,6 +95,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
         front: r.front,
         back: r.back,
         hint: r.hint,
+        frontImageId: r.frontImageId ?? null,
+        backImageId: r.backImageId ?? null,
         suspended: r.suspended,
         due: r.due,
         dueLabel: formatDueShort(r.due, now, r.suspended),
@@ -118,6 +132,13 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
       .limit(1);
     if (targetStack.length === 0) return c.json({ error: 'Stack not found.' }, 404);
 
+    if (
+      !(await verifyOwnedMedia(db, session.user.id, parsed.data.frontImageId)) ||
+      !(await verifyOwnedMedia(db, session.user.id, parsed.data.backImageId))
+    ) {
+      return c.json({ error: 'Attached image not found.' }, 400);
+    }
+
     const now = Date.now();
     const id = `crd_${crypto.randomUUID()}`;
     const detectedType = hasClozeBlanks(parsed.data.front) ? 'cloze' : parsed.data.cardType;
@@ -131,6 +152,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
       front: parsed.data.front,
       back: parsed.data.back,
       hint: parsed.data.hint,
+      frontImageId: parsed.data.frontImageId ?? null,
+      backImageId: parsed.data.backImageId ?? null,
       suspended: false,
       ...fsrsFields,
       createdAt: now,
@@ -169,6 +192,13 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
       if (targetStack.length === 0) return c.json({ error: 'Target stack not found.' }, 404);
     }
 
+    if (
+      (parsed.data.frontImageId !== undefined && !(await verifyOwnedMedia(db, session.user.id, parsed.data.frontImageId))) ||
+      (parsed.data.backImageId !== undefined && !(await verifyOwnedMedia(db, session.user.id, parsed.data.backImageId)))
+    ) {
+      return c.json({ error: 'Attached image not found.' }, 400);
+    }
+
     const nextFront = parsed.data.front ?? cur.front;
     const nextType =
       parsed.data.cardType ?? (hasClozeBlanks(nextFront) ? 'cloze' : cur.cardType);
@@ -181,6 +211,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
         front: nextFront,
         back: parsed.data.back ?? cur.back,
         hint: parsed.data.hint ?? cur.hint,
+        frontImageId: parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId,
+        backImageId: parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId,
         suspended: parsed.data.suspended ?? cur.suspended,
         updatedAt: Date.now(),
       })
