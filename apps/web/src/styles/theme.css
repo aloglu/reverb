@@ -241,6 +241,53 @@ body {
   position: relative;
   padding-top: 28px;
   cursor: pointer;
+  animation: folderEnter 0.42s var(--spring) both;
+}
+
+.folder:nth-child(2) { animation-delay: 0.04s; }
+.folder:nth-child(3) { animation-delay: 0.08s; }
+.folder:nth-child(4) { animation-delay: 0.12s; }
+.folder:nth-child(5) { animation-delay: 0.16s; }
+.folder:nth-child(6) { animation-delay: 0.2s; }
+
+@keyframes folderEnter {
+  from { opacity: 0; transform: translateY(14px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.screen-in {
+  animation: screenIn 0.3s var(--spring) both;
+}
+
+@keyframes screenIn {
+  from { opacity: 0; transform: translateY(8px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.index-link {
+  border: none;
+  background: transparent;
+  color: var(--ink-2);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 4px 8px;
+  margin-right: -6px;
+  border-radius: 8px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  transition: background-color 0.15s ease, color 0.15s ease, text-decoration-color 0.15s ease;
+}
+
+.index-link:hover {
+  background: var(--well);
+  color: var(--ink);
+  text-decoration-color: var(--ink-2);
 }
 
 .folder-sheet-2 {
@@ -313,8 +360,59 @@ body {
   gap: 18px;
 }
 
-/* 3D Lift-and-Flip Study Card */
+/* 3D Lift-and-Flip Study Card + Stacked Under-Cards */
 .card-stage { perspective: 1400px; }
+
+.deck-under,
+.deck-under-2 {
+  position: absolute;
+  inset: 0;
+  border-radius: 22px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  pointer-events: none;
+  transition: transform 0.34s var(--spring), opacity 0.34s ease;
+}
+
+.deck-under {
+  transform: translateY(10px) scale(0.955);
+  opacity: 0.72;
+  z-index: 1;
+  padding: 28px 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+
+.deck-under.promoting {
+  transform: translateY(0) scale(1);
+  opacity: 1;
+}
+
+.deck-under-2 {
+  transform: translateY(19px) scale(0.91);
+  opacity: 0.4;
+  z-index: 0;
+}
+
+.card-mover {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  cursor: pointer;
+  will-change: transform, opacity;
+}
+
+.card-mover.entering {
+  animation: cardDeal 0.36s var(--spring) both;
+}
+
+@keyframes cardDeal {
+  from { opacity: 0; transform: translateY(16px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
 
 .card-flipper {
   position: relative;
@@ -325,6 +423,16 @@ body {
 }
 
 .card-flipper.flipped { transform: rotateY(180deg); }
+
+.card-flipper.flip-animating {
+  animation: cardLift 0.56s var(--spring-flip);
+}
+
+@keyframes cardLift {
+  0% { scale: 1; }
+  45% { scale: 1.035; }
+  100% { scale: 1; }
+}
 
 .card-face {
   position: absolute;
@@ -342,14 +450,33 @@ body {
   align-items: center;
   text-align: center;
   gap: 14px;
+  transition: box-shadow 0.28s ease;
+}
+
+.card-flipper.flip-animating .card-face {
+  box-shadow: var(--card-shadow-air);
 }
 
 .card-back { transform: rotateY(180deg); }
 
-/* Neutral Keycaps with Colored Legends */
+.swipe-stamp {
+  position: absolute;
+  top: 20px;
+  z-index: 5;
+  padding: 4px 10px;
+  border-radius: 8px;
+  border: 2px solid currentColor;
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  pointer-events: none;
+  transition: opacity 0.1s ease;
+}
+
+/* Neutral Keycaps with Colored Legends (equal 56px height) */
 .flip-key {
   width: 100%;
-  height: 52px;
+  height: 56px;
   border-radius: 13px;
   border: 1px solid var(--key-edge);
   background: var(--key-face);
@@ -382,6 +509,16 @@ body {
   font-family: inherit;
   transform: translateY(0);
   transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.14s ease;
+  animation: keyPop 0.3s var(--spring-pop) both;
+}
+
+.r-key:nth-child(2) { animation-delay: 0.03s; }
+.r-key:nth-child(3) { animation-delay: 0.06s; }
+.r-key:nth-child(4) { animation-delay: 0.09s; }
+
+@keyframes keyPop {
+  from { opacity: 0; transform: translateY(8px) scale(0.95); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 .r-key:hover { background: var(--surface-2); }
@@ -390,6 +527,32 @@ body {
 .r-key[data-rate="2"] { --r-color: var(--c-hard); }
 .r-key[data-rate="3"] { --r-color: var(--c-good); }
 .r-key[data-rate="4"] { --r-color: var(--c-easy); }
+
+/* Slide-up sheet animation */
+.sheet-backdrop {
+  animation: fadeIn 0.2s ease both;
+}
+
+.sheet-panel {
+  animation: sheetUp 0.32s var(--spring) both;
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes sheetUp {
+  from { opacity: 0; transform: translateY(28px) scale(0.98); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
 
 /* Tactile Switch */
 .switch {

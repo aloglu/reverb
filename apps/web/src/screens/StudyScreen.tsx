@@ -43,6 +43,9 @@ export function StudyScreen({
   const [loading, setLoading] = useState(true);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
+  const [flipAnimating, setFlipAnimating] = useState(false);
+  const [exitingDir, setExitingDir] = useState<number | null>(null);
+  const [pressedKey, setPressedKey] = useState<RatingValue | null>(null);
   const [hintShown, setHintShown] = useState(false);
   const [revealedBlanks, setRevealedBlanks] = useState<Record<number, boolean>>({});
   const [typedInput, setTypedInput] = useState('');
@@ -57,6 +60,7 @@ export function StudyScreen({
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const didDragRef = useRef(false);
+  const flipTimerRef = useRef<number | null>(null);
 
   const loadQueue = useCallback(async () => {
     setLoading(true);
@@ -69,6 +73,7 @@ export function StudyScreen({
       setResults(new Array(data.queue.length).fill(null));
       setIdx(0);
       setFlipped(false);
+      setExitingDir(null);
       setHintShown(false);
       setRevealedBlanks({});
       setTypedInput('');
@@ -84,16 +89,22 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
+  const nextCard = queue[idx + 1];
+  const hasThirdCard = idx + 2 < queue.length;
 
   const flipCard = useCallback(() => {
-    if (!current) return;
+    if (!current || exitingDir !== null) return;
     playPaperFlip();
+    setFlipAnimating(false);
+    requestAnimationFrame(() => setFlipAnimating(true));
+    if (flipTimerRef.current) window.clearTimeout(flipTimerRef.current);
+    flipTimerRef.current = window.setTimeout(() => setFlipAnimating(false), 580);
     setFlipped((f) => !f);
-  }, [current]);
+  }, [current, exitingDir]);
 
   const commitRating = useCallback(
     async (rating: RatingValue) => {
-      if (!current) return;
+      if (!current || exitingDir !== null) return;
       const meta = RATINGS.find((r) => r.value === rating);
       playClick(meta?.pitch ?? 400, 0.042);
 
@@ -107,15 +118,21 @@ export function StudyScreen({
         clientReviewedAt: Date.now(),
       };
 
+      setExitingDir(meta?.dir ?? 1);
       setResults((prev) => prev.map((r, i) => (i === idx ? rating : r)));
-      setIdx((i) => i + 1);
-      setFlipped(false);
-      setHintShown(false);
-      setRevealedBlanks({});
-      setTypedInput('');
-      setDiffResult(null);
-      setDragOffset({ x: 0, y: 0, dragging: false });
-      cardShownAtRef.current = Date.now();
+
+      window.setTimeout(() => {
+        setIdx((i) => i + 1);
+        setFlipped(false);
+        setFlipAnimating(false);
+        setExitingDir(null);
+        setHintShown(false);
+        setRevealedBlanks({});
+        setTypedInput('');
+        setDiffResult(null);
+        setDragOffset({ x: 0, y: 0, dragging: false });
+        cardShownAtRef.current = Date.now();
+      }, 240);
 
       try {
         await apiFetch('/api/study/review', {
@@ -128,7 +145,7 @@ export function StudyScreen({
         onToast('Offline — review queued and will sync automatically');
       }
     },
-    [current, idx, onReviewed, onToast, recallMode, studyMode],
+    [current, exitingDir, idx, onReviewed, onToast, recallMode, studyMode],
   );
 
   useEffect(() => {
@@ -140,7 +157,10 @@ export function StudyScreen({
         e.preventDefault();
         flipCard();
       } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
-        commitRating(Number(e.key) as RatingValue);
+        const val = Number(e.key) as RatingValue;
+        setPressedKey(val);
+        window.setTimeout(() => setPressedKey(null), 130);
+        commitRating(val);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -157,7 +177,7 @@ export function StudyScreen({
     const res = diffTypedRecall(typedInput, expected);
     setDiffResult(res);
     playClick(res.exactMatch ? 540 : 220, 0.04);
-    if (!flipped) setTimeout(() => flipCard(), 350);
+    if (!flipped) window.setTimeout(() => flipCard(), 280);
   }
 
   function openQuickEdit() {
@@ -217,6 +237,17 @@ export function StudyScreen({
     );
   }
 
+  // Swipe stamp calculation
+  const showStamp = flipped && dragOffset.dragging && Math.abs(dragOffset.x) > 36;
+  const stampOpacity = showStamp ? Math.min(1, (Math.abs(dragOffset.x) - 36) / 55) : 0;
+  const stampText = dragOffset.x > 125 ? 'EASY' : dragOffset.x > 0 ? 'GOOD' : 'AGAIN';
+  const stampColor = dragOffset.x > 125 ? 'var(--c-easy)' : dragOffset.x > 0 ? 'var(--c-good)' : 'var(--c-again)';
+
+  const moverTransform =
+    exitingDir !== null
+      ? `translate3d(${exitingDir * 380}px, -22px, 0) rotate(${exitingDir * 13}deg)`
+      : `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`;
+
   if (loading) {
     return (
       <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
@@ -226,7 +257,7 @@ export function StudyScreen({
   }
 
   return (
-    <section className="w-full max-w-[540px] mx-auto px-4 pt-2 pb-8 flex-1 flex flex-col justify-between gap-4">
+    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 pb-8 flex-1 flex flex-col justify-between gap-4">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
@@ -245,7 +276,7 @@ export function StudyScreen({
             {results.slice(0, 20).map((r, i) => (
               <span
                 key={i}
-                className="w-2 h-2 rounded-full"
+                className="w-2 h-2 rounded-full transition-colors"
                 style={{
                   background:
                     r === 1
@@ -307,7 +338,7 @@ export function StudyScreen({
       {/* Main Card Stage */}
       {!current ? (
         <div
-          className="rounded-[22px] p-10 text-center flex flex-col items-center gap-4 my-auto"
+          className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center gap-4 my-auto"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
@@ -330,13 +361,27 @@ export function StudyScreen({
       ) : (
         <>
           <div className="card-stage relative w-full h-[320px] sm:h-[360px] select-none touch-pan-y">
+            {hasThirdCard && <div className="deck-under-2" />}
+            {nextCard && (
+              <div className={`deck-under ${exitingDir !== null ? 'promoting' : ''}`}>
+                <div className="text-lg font-medium opacity-30 line-clamp-2">
+                  {stripClozeSyntax(nextCard.front)}
+                </div>
+              </div>
+            )}
+
             <div
-              className="w-full h-full cursor-pointer"
+              key={current.id}
+              className="card-mover entering"
               style={{
-                transform: `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`,
-                transition: dragOffset.dragging ? 'none' : 'transform 0.28s var(--spring)',
+                transform: moverTransform,
+                opacity: exitingDir !== null ? 0 : 1,
+                transition: dragOffset.dragging
+                  ? 'none'
+                  : 'transform 0.26s var(--spring), opacity 0.24s ease',
               }}
               onPointerDown={(e) => {
+                if (exitingDir !== null) return;
                 if ((e.target as HTMLElement).closest('button, input')) return;
                 dragStartRef.current = { x: e.clientX, y: e.clientY };
                 didDragRef.current = false;
@@ -367,7 +412,22 @@ export function StudyScreen({
                 }
               }}
             >
-              <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
+              {showStamp && (
+                <div
+                  className="swipe-stamp"
+                  style={{
+                    opacity: stampOpacity,
+                    color: stampColor,
+                    left: dragOffset.x > 0 ? 20 : 'auto',
+                    right: dragOffset.x > 0 ? 'auto' : 20,
+                    transform: dragOffset.x > 0 ? 'rotate(-5deg)' : 'rotate(5deg)',
+                  }}
+                >
+                  {stampText}
+                </div>
+              )}
+
+              <div className={`card-flipper ${flipped ? 'flipped' : ''} ${flipAnimating ? 'flip-animating' : ''}`}>
                 <div className="card-face">
                   {renderFrontContent(current)}
                   {recallMode === 'type' && !flipped && (
@@ -384,32 +444,6 @@ export function StudyScreen({
                         placeholder="Type your recall & press Enter…"
                         autoFocus
                       />
-                      {diffResult && (
-                        <div className="text-xs font-medium">
-                          {diffResult.exactMatch ? (
-                            <span style={{ color: 'var(--c-good)' }}>Spot on</span>
-                          ) : (
-                            <span>
-                              {diffResult.parts.map((p, i) => (
-                                <span
-                                  key={i}
-                                  style={{
-                                    color:
-                                      p.kind === 'match'
-                                        ? 'var(--c-good)'
-                                        : p.kind === 'extra'
-                                          ? 'var(--c-again)'
-                                          : 'var(--c-hard)',
-                                    textDecoration: p.kind === 'extra' ? 'line-through' : 'none',
-                                  }}
-                                >
-                                  {p.text}
-                                </span>
-                              ))}
-                            </span>
-                          )}
-                        </div>
-                      )}
                     </form>
                   )}
                 </div>
@@ -425,26 +459,38 @@ export function StudyScreen({
                       {current.back}
                     </div>
                   )}
-                  {diffResult && !diffResult.exactMatch && (
-                    <div className="text-xs px-3 py-1.5 rounded-lg" style={{ background: 'var(--surface-2)' }}>
-                      Your answer:{' '}
-                      {diffResult.parts.map((p, i) => (
-                        <span
-                          key={i}
-                          style={{
-                            color:
-                              p.kind === 'match'
-                                ? 'var(--c-good)'
-                                : p.kind === 'extra'
-                                  ? 'var(--c-again)'
-                                  : 'var(--c-hard)',
-                            textDecoration: p.kind === 'extra' ? 'line-through' : 'none',
-                            fontWeight: 600,
-                          }}
-                        >
-                          {p.text}
+
+                  {/* Quiet, understated typed-recall feedback on the flipped card */}
+                  {diffResult && (
+                    <div
+                      className="mt-2 pt-3 w-full max-w-xs border-t text-[12.5px] leading-snug"
+                      style={{ borderColor: 'var(--line)' }}
+                    >
+                      {diffResult.exactMatch ? (
+                        <span className="font-semibold" style={{ color: 'var(--c-good)' }}>
+                          ✓ Matched
                         </span>
-                      ))}
+                      ) : (
+                        <span style={{ color: 'var(--ink-2)' }}>
+                          {diffResult.parts.map((p, i) => (
+                            <span
+                              key={i}
+                              style={{
+                                color:
+                                  p.kind === 'match'
+                                    ? 'var(--c-good)'
+                                    : p.kind === 'extra'
+                                      ? 'var(--c-again)'
+                                      : 'var(--c-hard)',
+                                textDecoration: p.kind === 'extra' ? 'line-through' : 'none',
+                                fontWeight: p.kind === 'match' ? 500 : 600,
+                              }}
+                            >
+                              {p.text}
+                            </span>
+                          ))}
+                        </span>
+                      )}
                     </div>
                   )}
                 </div>
@@ -472,7 +518,7 @@ export function StudyScreen({
             ) : null}
           </div>
 
-          {/* Rating Keys */}
+          {/* Rating Keys (equal 56px height) */}
           <div className="flex flex-col items-center gap-2">
             {!flipped ? (
               <button className="flip-key" onClick={flipCard}>
@@ -483,7 +529,7 @@ export function StudyScreen({
                 {RATINGS.map((r) => (
                   <button
                     key={r.value}
-                    className="r-key"
+                    className={`r-key ${pressedKey === r.value ? 'pressed' : ''}`}
                     data-rate={r.value}
                     onClick={() => commitRating(r.value)}
                   >
@@ -509,16 +555,17 @@ export function StudyScreen({
       {/* Slide-Up Quick Inline Edit Sheet */}
       {editing && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           style={{ background: 'rgba(0, 0, 0, 0.35)' }}
           onClick={() => setEditing(false)}
         >
           <form
-            className="w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-3.5"
+            className="sheet-panel w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-3.5"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={saveQuickEdit}
           >
+            <div className="w-9 h-1 rounded-full mx-auto mb-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
             <div className="flex items-center justify-between">
               <div className="text-base font-bold">Edit Card</div>
               <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>

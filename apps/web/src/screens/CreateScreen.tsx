@@ -3,6 +3,8 @@ import { hasClozeBlanks, type CardType } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 
+const NEW_STACK_VALUE = '__new__';
+
 interface CreateScreenProps {
   stacks: StackSummary[];
   aiEnabled: boolean;
@@ -23,7 +25,8 @@ interface StagedCard {
 
 export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>('manual');
-  const [stackId, setStackId] = useState(stacks[0]?.id ?? '');
+  const [stackId, setStackId] = useState(stacks[0]?.id ?? NEW_STACK_VALUE);
+  const [newStackName, setNewStackName] = useState('');
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
   const [hint, setHint] = useState('');
@@ -54,19 +57,24 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
   }
 
   async function ensureTargetStack(): Promise<string> {
-    if (stackId) return stackId;
-    if (stacks[0]?.id) return stacks[0].id;
+    if (stackId && stackId !== NEW_STACK_VALUE) return stackId;
+    const name = newStackName.trim() || 'General';
     const created = await apiFetch<{ id: string }>('/api/stacks', {
       method: 'POST',
-      body: JSON.stringify({ name: 'General', tabColor: 'accent' }),
+      body: JSON.stringify({ name, tabColor: 'accent' }),
     });
     setStackId(created.id);
+    setNewStackName('');
     return created.id;
   }
 
   async function saveCard(keepOpen: boolean) {
     if (!front.trim()) {
       onToast('Enter the front of the card first');
+      return;
+    }
+    if (stackId === NEW_STACK_VALUE && !newStackName.trim()) {
+      onToast('Enter a name for the new stack');
       return;
     }
     setSaving(true);
@@ -135,6 +143,10 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
   async function handleCommitDrafts() {
     const keptCards = staged.filter((c) => c.kept && c.front.trim());
     if (keptCards.length === 0) return;
+    if (stackId === NEW_STACK_VALUE && !newStackName.trim()) {
+      onToast('Enter a name for the new stack');
+      return;
+    }
 
     setCommitting(true);
     try {
@@ -164,12 +176,45 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
 
   const keptCount = staged.filter((c) => c.kept).length;
 
+  function renderStackPicker() {
+    return (
+      <div className="flex items-center gap-2 flex-wrap">
+        <select
+          className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
+          style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+          value={stackId}
+          onChange={(e) => setStackId(e.target.value)}
+        >
+          {stacks.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
+          <option value={NEW_STACK_VALUE}>+ New Stack…</option>
+        </select>
+
+        {stackId === NEW_STACK_VALUE && (
+          <input
+            className="rounded-xl px-3 py-1.5 text-xs outline-none w-44"
+            style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+            value={newStackName}
+            onChange={(e) => setNewStackName(e.target.value)}
+            placeholder="New stack name…"
+            autoFocus
+          />
+        )}
+      </div>
+    );
+  }
+
   return (
-    <section className="w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
-          <button className="t-btn" onClick={onBack}>
-            ← Back
+          <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
           </button>
           <h1 className="text-lg font-bold tracking-tight">Create Cards</h1>
         </div>
@@ -265,22 +310,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           </div>
 
           <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-            <select
-              className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-              value={stackId || stacks[0]?.id || ''}
-              onChange={(e) => setStackId(e.target.value)}
-            >
-              {stacks.length === 0 ? (
-                <option value="">General (auto-created)</option>
-              ) : (
-                stacks.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))
-              )}
-            </select>
+            {renderStackPicker()}
 
             <div className="flex items-center gap-2">
               <button className="t-btn" disabled={saving} onClick={() => saveCard(true)}>
@@ -293,7 +323,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
           </div>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+        <div className="flex flex-col gap-4">
           {/* Source Notes Panel */}
           <div
             className="rounded-2xl p-5 flex flex-col gap-4"
@@ -306,7 +336,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
               <textarea
                 className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                rows={6}
+                rows={4}
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
                 placeholder="Paste study notes, an article excerpt, or describe a topic…"
@@ -331,7 +361,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
             </div>
           </div>
 
-          {/* Staging Review Queue */}
+          {/* Full-Width Staging Review Queue */}
           <div
             className="rounded-2xl p-5 flex flex-col gap-3.5"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
@@ -339,12 +369,12 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
             <div className="flex items-baseline justify-between gap-2">
               <div className="text-sm font-bold">Staging Queue</div>
               <div className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                Keep, edit, or drop before saving
+                {staged.length > 0 ? `${keptCount} of ${staged.length} kept` : 'Keep, edit, or drop before saving'}
               </div>
             </div>
 
             {staged.length === 0 ? (
-              <div className="text-xs py-6 text-center" style={{ color: 'var(--ink-2)' }}>
+              <div className="text-xs py-5 text-center" style={{ color: 'var(--ink-2)' }}>
                 Generated cards appear here for review before being added to a stack.
               </div>
             ) : (
@@ -352,7 +382,7 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
                 {staged.map((item) => (
                   <div
                     key={item.id}
-                    className="rounded-xl p-3 flex items-start justify-between gap-2.5"
+                    className="rounded-xl p-3.5 flex items-start justify-between gap-3"
                     style={{
                       background: 'var(--surface-2)',
                       border: '1px solid var(--line)',
@@ -400,23 +430,8 @@ export function CreateScreen({ stacks, aiEnabled, onBack, onCardAdded, onToast }
               </div>
             )}
 
-            <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-              <select
-                className="rounded-xl px-3 py-2 text-xs font-semibold outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={stackId || stacks[0]?.id || ''}
-                onChange={(e) => setStackId(e.target.value)}
-              >
-                {stacks.length === 0 ? (
-                  <option value="">→ General</option>
-                ) : (
-                  stacks.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      → {s.name}
-                    </option>
-                  ))
-                )}
-              </select>
+            <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
+              {renderStackPicker()}
 
               <button
                 className="t-btn primary"

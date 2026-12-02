@@ -37,7 +37,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
   }
 
   return (
-    <section className="w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10 flex flex-col gap-5">
+    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10 flex flex-col gap-5">
       {stacks.length === 0 ? (
         <div
           className="rounded-3xl p-8 text-center flex flex-col items-center gap-4"
@@ -88,15 +88,15 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
                       ))}
                     </div>
                     <button
-                      className="border-0 bg-transparent text-[12.5px] font-semibold px-2 py-1 rounded-lg cursor-pointer"
-                      style={{ color: 'var(--ink-2)' }}
+                      className="index-link"
                       onClick={(e) => {
                         e.stopPropagation();
                         playClick(360);
                         onOpenIndex(stack);
                       }}
                     >
-                      Index
+                      <span>Index</span>
+                      <span aria-hidden="true">›</span>
                     </button>
                   </div>
                 </div>
@@ -116,12 +116,12 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
 
       {creating && (
         <div
-          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
           style={{ background: 'rgba(0, 0, 0, 0.35)' }}
           onClick={() => setCreating(false)}
         >
           <form
-            className="w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+            className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreateStack}
@@ -141,21 +141,26 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onStacksChanged, 
                 required
               />
             </div>
-            <div className="flex items-center gap-2">
-              {Object.entries(TAB_COLORS).map(([key, color]) => (
-                <button
-                  key={key}
-                  type="button"
-                  className="w-7 h-7 rounded-full cursor-pointer"
-                  style={{
-                    background: color,
-                    outline: newColor === key ? '2px solid var(--ink)' : 'none',
-                    outlineOffset: 2,
-                  }}
-                  onClick={() => setNewColor(key)}
-                  aria-label={`Tab color ${key}`}
-                />
-              ))}
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Tag Color
+              </label>
+              <div className="flex items-center gap-2.5">
+                {Object.entries(TAB_COLORS).map(([key, color]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="w-7 h-7 rounded-full cursor-pointer border-0"
+                    style={{
+                      background: color,
+                      outline: newColor === key ? '2px solid var(--ink)' : 'none',
+                      outlineOffset: 2,
+                    }}
+                    onClick={() => setNewColor(key)}
+                    aria-label={`Tag color ${key}`}
+                  />
+                ))}
+              </div>
             </div>
             <div className="flex justify-end gap-2">
               <button type="button" className="t-btn" onClick={() => setCreating(false)}>

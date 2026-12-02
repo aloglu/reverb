@@ -2,6 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type CardItem, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 
+const TAB_COLORS: Record<string, string> = {
+  accent: 'var(--accent)',
+  easy: 'var(--c-easy)',
+  good: 'var(--c-good)',
+  hard: 'var(--c-hard)',
+};
+
 interface IndexScreenProps {
   stack: StackSummary;
   allStacks: StackSummary[];
@@ -14,7 +21,22 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
+  const [editingStack, setEditingStack] = useState(false);
+  const [stackName, setStackName] = useState(stack.name);
+  const [stackColor, setStackColor] = useState(stack.tabColor);
+  const [confirmDelete, setConfirmDelete] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const loadCards = useCallback(async () => {
+    const params = new URLSearchParams({ stackId: stack.id });
+    if (query.trim()) params.set('q', query.trim());
+    const data = await apiFetch<{ cards: CardItem[] }>(`/api/cards?${params.toString()}`);
+    setCards(data.cards);
+  }, [query, stack.id]);
+
+  useEffect(() => {
+    loadCards();
+  }, [loadCards]);
 
   async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
@@ -39,16 +61,27 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
     }
   }
 
-  const loadCards = useCallback(async () => {
-    const params = new URLSearchParams({ stackId: stack.id });
-    if (query.trim()) params.set('q', query.trim());
-    const data = await apiFetch<{ cards: CardItem[] }>(`/api/cards?${params.toString()}`);
-    setCards(data.cards);
-  }, [query, stack.id]);
+  async function handleSaveStack(e: React.FormEvent) {
+    e.preventDefault();
+    if (!stackName.trim()) return;
+    await apiFetch(`/api/stacks/${encodeURIComponent(stack.id)}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ name: stackName.trim(), tabColor: stackColor }),
+    });
+    playClick(480);
+    setEditingStack(false);
+    await onChanged();
+    onToast('Stack updated');
+  }
 
-  useEffect(() => {
-    loadCards();
-  }, [loadCards]);
+  async function handleDeleteStack() {
+    await apiFetch(`/api/stacks/${encodeURIComponent(stack.id)}`, { method: 'DELETE' });
+    playClick(260);
+    setConfirmDelete(false);
+    await onChanged();
+    onToast(`Deleted "${stackName}"`);
+    onBack();
+  }
 
   const selectedIds = Object.entries(selected)
     .filter(([, v]) => v)
@@ -56,7 +89,7 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
 
   async function runBatch(action: 'suspend' | 'unsuspend' | 'delete' | 'move' | 'tag') {
     if (selectedIds.length === 0) return;
-    let body: Record<string, unknown> = { cardIds: selectedIds, action };
+    const body: Record<string, unknown> = { cardIds: selectedIds, action };
     if (action === 'tag') {
       const tag = window.prompt('Add tag to selected cards:');
       if (!tag?.trim()) return;
@@ -79,17 +112,19 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
   }
 
   return (
-    <section className="w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-10 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center gap-2">
-        <button className="t-btn" onClick={onBack}>
-          ← Back
+        <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
         </button>
         <input
           className="flex-1 h-[34px] rounded-xl px-3 text-sm outline-none"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', color: 'var(--ink)' }}
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${stack.name}…`}
+          placeholder={`Search ${stackName}…`}
           type="search"
         />
         <button
@@ -106,8 +141,18 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
       </div>
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="text-sm font-bold">{stack.name}</div>
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-2">
+          <div className="text-base font-bold">{stackName}</div>
+          <button
+            className="t-btn"
+            style={{ height: 28, fontSize: 12, padding: '0 9px' }}
+            onClick={() => setEditingStack(true)}
+          >
+            Edit
+          </button>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
           <input
             ref={fileInputRef}
             type="file"
@@ -132,6 +177,13 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
           >
             CSV
           </a>
+          <button
+            className="t-btn"
+            style={{ height: 30, fontSize: 12, color: 'var(--c-again)' }}
+            onClick={() => setConfirmDelete(true)}
+          >
+            Delete
+          </button>
         </div>
       </div>
 
@@ -201,6 +253,97 @@ export function IndexScreen({ stack, allStacks, onBack, onChanged, onToast }: In
             <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setSelected({})}>
               Clear
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Stack Modal */}
+      {editingStack && (
+        <div
+          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+          onClick={() => setEditingStack(false)}
+        >
+          <form
+            className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveStack}
+          >
+            <div className="text-base font-bold">Edit Stack</div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Name
+              </label>
+              <input
+                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={stackName}
+                onChange={(e) => setStackName(e.target.value)}
+                required
+              />
+            </div>
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Tag Color
+              </label>
+              <div className="flex items-center gap-2.5">
+                {Object.entries(TAB_COLORS).map(([key, color]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className="w-7 h-7 rounded-full cursor-pointer border-0"
+                    style={{
+                      background: color,
+                      outline: stackColor === key ? '2px solid var(--ink)' : 'none',
+                      outlineOffset: 2,
+                    }}
+                    onClick={() => setStackColor(key)}
+                    aria-label={`Tag color ${key}`}
+                  />
+                ))}
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="t-btn primary">
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Delete Stack Confirmation Modal */}
+      {confirmDelete && (
+        <div
+          className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
+          style={{ background: 'rgba(0, 0, 0, 0.35)' }}
+          onClick={() => setConfirmDelete(false)}
+        >
+          <div
+            className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="text-base font-bold">Delete “{stackName}”?</div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+              This permanently removes the stack and all {cards.length} card{cards.length === 1 ? '' : 's'} inside it.
+            </p>
+            <div className="flex justify-end gap-2">
+              <button className="t-btn" onClick={() => setConfirmDelete(false)}>
+                Cancel
+              </button>
+              <button
+                className="t-btn primary"
+                style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
+                onClick={handleDeleteStack}
+              >
+                Delete Stack
+              </button>
+            </div>
           </div>
         </div>
       )}
