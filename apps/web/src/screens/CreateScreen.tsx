@@ -38,16 +38,16 @@ export function CreateScreen({
   onToast,
 }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
-  const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || NEW_STACK_VALUE);
+  const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || (stacks.length === 0 ? NEW_STACK_VALUE : ''));
+  const [newStackName, setNewStackName] = useState('');
 
   useEffect(() => {
     if (initialStackId) {
       setStackId(initialStackId);
-    } else if (stackId === NEW_STACK_VALUE && stacks[0]?.id && !newStackName) {
+    } else if (!stackId && stacks[0]?.id) {
       setStackId(stacks[0].id);
     }
-  }, [initialStackId, stacks]);
-  const [newStackName, setNewStackName] = useState('');
+  }, [initialStackId, stackId, stacks]);
   const [front, setFront] = useState('');
   const [back, setBack] = useState('');
   const [hint, setHint] = useState('');

@@ -586,6 +586,7 @@ body {
   opacity: 0.72;
   z-index: 1;
   padding: 28px 24px;
+  overflow-y: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -645,6 +646,7 @@ body {
   border: 1px solid var(--line);
   box-shadow: var(--card-shadow);
   padding: 28px 24px;
+  overflow-y: auto;
   display: flex;
   flex-direction: column;
   justify-content: center;

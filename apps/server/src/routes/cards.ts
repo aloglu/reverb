@@ -204,6 +204,9 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     const nextType =
       parsed.data.cardType ?? (hasClozeBlanks(nextFront) ? 'cloze' : cur.cardType);
 
+    const nextFrontImageId = parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId;
+    const nextBackImageId = parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId;
+
     await db
       .update(cards)
       .set({
@@ -212,12 +215,19 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
         front: nextFront,
         back: parsed.data.back ?? cur.back,
         hint: parsed.data.hint ?? cur.hint,
-        frontImageId: parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId,
-        backImageId: parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId,
+        frontImageId: nextFrontImageId,
+        backImageId: nextBackImageId,
         suspended: parsed.data.suspended ?? cur.suspended,
         updatedAt: Date.now(),
       })
       .where(eq(cards.id, cardId));
+
+    const replacedMedia: string[] = [];
+    if (cur.frontImageId && cur.frontImageId !== nextFrontImageId) replacedMedia.push(cur.frontImageId);
+    if (cur.backImageId && cur.backImageId !== nextBackImageId) replacedMedia.push(cur.backImageId);
+    if (replacedMedia.length > 0) {
+      await cleanupOrphanedMedia(db, config, session.user.id, replacedMedia);
+    }
 
     if (parsed.data.tags) {
       await syncCardTags(db, session.user.id, cardId, parsed.data.tags);
