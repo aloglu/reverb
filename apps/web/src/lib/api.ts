@@ -120,3 +120,52 @@ export function extractPastedImage(e: React.ClipboardEvent): File | null {
   }
   return null;
 }
+
+export async function exportStackFile(
+  stackId: string,
+  format: 'json' | 'csv',
+): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const res = await fetch(`/api/transfer/stacks/${encodeURIComponent(stackId)}/export?format=${format}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const msg = typeof data?.error === 'string' ? data.error : `Export failed (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || `stack.${format}`;
+  const blob = await res.blob();
+  const mime = blob.type || (format === 'json' ? 'application/json' : 'text/csv');
+
+  const isTouchMobile =
+    window.matchMedia?.('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
+
+  if (isTouchMobile && typeof navigator.share === 'function' && typeof navigator.canShare === 'function') {
+    const file = new File([blob], filename, { type: mime });
+    if (navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: filename });
+        return 'shared';
+      } catch (err) {
+        if (err instanceof DOMException && err.name === 'AbortError') {
+          return 'cancelled';
+        }
+        throw err;
+      }
+    }
+  }
+
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.style.display = 'none';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return 'downloaded';
+}

@@ -110,8 +110,10 @@ export function App() {
   const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
   const [createMode, setCreateMode] = useState<'manual' | 'ai'>('manual');
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(null);
+  const [toastVisible, setToastVisible] = useState(false);
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
   const toastTimerRef = useRef<number | null>(null);
+  const toastUnmountRef = useRef<number | null>(null);
 
   const activeScreen = route.screen;
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
@@ -139,9 +141,16 @@ export function App() {
   }, []);
 
   const showToast = useCallback((msg: string, tone?: 'info' | 'success' | 'error') => {
-    setToast({ msg, tone: tone ?? inferToastTone(msg) });
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2600);
+    if (toastUnmountRef.current) window.clearTimeout(toastUnmountRef.current);
+    setToast({ msg, tone: tone ?? inferToastTone(msg) });
+    window.requestAnimationFrame(() => {
+      window.requestAnimationFrame(() => setToastVisible(true));
+    });
+    toastTimerRef.current = window.setTimeout(() => {
+      setToastVisible(false);
+      toastUnmountRef.current = window.setTimeout(() => setToast(null), 220);
+    }, 2600);
   }, []);
 
   useEffect(() => {
@@ -409,7 +418,8 @@ export function App() {
 
       {toast && (
         <div
-          className="panel-in fixed bottom-6 left-1/2 -translate-x-1/2 z-50 min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
+          className="toast-pill fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
+          data-state={toastVisible ? 'open' : 'closed'}
           style={
             toast.tone === 'success'
               ? {

@@ -12,7 +12,7 @@ import {
 import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } from '../lib/api';
 import { enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
-import { ModalPortal } from '../components/ModalPortal';
+import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
 
 interface StudyScreenProps {
@@ -26,10 +26,10 @@ interface StudyScreenProps {
 }
 
 const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }[] = [
-  { value: 1, label: 'Again', dir: -1, pitch: 220 },
-  { value: 2, label: 'Hard', dir: -0.4, pitch: 310 },
+  { value: 1, label: 'Again', dir: -1.1, pitch: 220 },
+  { value: 2, label: 'Hard', dir: -0.8, pitch: 310 },
   { value: 3, label: 'Good', dir: 1, pitch: 440 },
-  { value: 4, label: 'Easy', dir: 1.4, pitch: 560 },
+  { value: 4, label: 'Easy', dir: 1.25, pitch: 560 },
 ];
 
 export function StudyScreen({
@@ -141,6 +141,7 @@ export function StudyScreen({
         clientReviewedAt: Date.now(),
       };
 
+      setDragOffset((prev) => (prev.dragging ? { ...prev, dragging: false } : prev));
       setExitingDir(meta?.dir ?? 1);
       setResults((prev) => prev.map((r, i) => (i === idx ? rating : r)));
 
@@ -155,7 +156,7 @@ export function StudyScreen({
         setDiffResult(null);
         setDragOffset({ x: 0, y: 0, dragging: false });
         cardShownAtRef.current = Date.now();
-      }, 240);
+      }, 260);
 
       try {
         await apiFetch('/api/study/review', {
@@ -368,7 +369,7 @@ export function StudyScreen({
 
   const moverTransform =
     exitingDir !== null
-      ? `translate3d(${exitingDir * 380}px, -22px, 0) rotate(${exitingDir * 13}deg)`
+      ? `translate3d(${exitingDir * 420}px, -20px, 0) rotate(${exitingDir * 12}deg)`
       : `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`;
 
   if (loadError) {
@@ -393,7 +394,7 @@ export function StudyScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
+    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5 overflow-x-clip">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
@@ -519,15 +520,15 @@ export function StudyScreen({
               </div>
             )}
 
-            <div key={current.id} className="card-deal-wrap">
+            <div key={current.id} className={idx === 0 ? 'card-deal-wrap' : 'card-wrap'}>
               <div
-                className="card-mover"
+                className={`card-mover ${exitingDir !== null ? 'exiting' : ''}`}
                 style={{
                   transform: moverTransform,
                   opacity: exitingDir !== null ? 0 : 1,
                   transition: dragOffset.dragging
                     ? 'none'
-                    : 'transform 0.26s var(--spring), opacity 0.24s ease',
+                    : 'transform 0.28s var(--spring), opacity 0.24s ease',
                 }}
                 onPointerDown={(e) => {
                   if (exitingDir !== null) return;
@@ -582,7 +583,7 @@ export function StudyScreen({
                 )}
 
                 <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
-                <div className="card-face">
+                <div className="card-face card-front">
                   {renderFrontContent(current)}
                   {recallMode === 'type' && !flipped && (
                     <form
@@ -690,103 +691,89 @@ export function StudyScreen({
       )}
 
       {/* Slide-Up Quick Inline Edit Sheet */}
-      {editing && (
-        <ModalPortal onClose={() => setEditing(false)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setEditing(false)}
-          >
-            <form
-              className="sheet-panel w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-3.5"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={saveQuickEdit}
-            >
-              <div className="w-9 h-1 rounded-full mx-auto mb-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
-              <div className="flex items-center justify-between">
-                <div className="text-base font-bold">Edit Card</div>
-                <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>
-                  Close
-                </button>
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                    Front
-                  </label>
-                  <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
-                </div>
-                <input
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  value={editFront}
-                  onChange={(e) => setEditFront(e.target.value)}
-                  onPaste={async (e) => {
-                    const img = extractPastedImage(e);
-                    if (!img) return;
-                    e.preventDefault();
-                    try {
-                      const uploaded = await uploadMediaFile(img);
-                      setEditFrontImageId(uploaded.id);
-                      playClick(460);
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : 'Could not paste image');
-                    }
-                  }}
-                  required
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-center justify-between gap-2">
-                  <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                    Back
-                  </label>
-                  <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
-                </div>
-                <textarea
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  rows={3}
-                  value={editBack}
-                  onChange={(e) => setEditBack(e.target.value)}
-                  onPaste={async (e) => {
-                    const img = extractPastedImage(e);
-                    if (!img) return;
-                    e.preventDefault();
-                    try {
-                      const uploaded = await uploadMediaFile(img);
-                      setEditBackImageId(uploaded.id);
-                      playClick(460);
-                    } catch (err) {
-                      onToast(err instanceof Error ? err.message : 'Could not paste image');
-                    }
-                  }}
-                />
-              </div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Hint
-                </label>
-                <input
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  value={editHint}
-                  onChange={(e) => setEditHint(e.target.value)}
-                />
-              </div>
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" className="t-btn" onClick={() => setEditing(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="t-btn primary" disabled={savingEdit}>
-                  {savingEdit ? 'Saving…' : 'Save Changes'}
-                </button>
-              </div>
-            </form>
+      <SheetModal open={editing} onClose={() => setEditing(false)} maxWidthClass="max-w-md">
+        <form className="flex flex-col gap-3.5" onSubmit={saveQuickEdit}>
+          <div className="flex items-center justify-between">
+            <div className="text-base font-bold">Edit Card</div>
+            <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>
+              Close
+            </button>
           </div>
-        </ModalPortal>
-      )}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Front
+              </label>
+              <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
+            </div>
+            <input
+              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              value={editFront}
+              onChange={(e) => setEditFront(e.target.value)}
+              onPaste={async (e) => {
+                const img = extractPastedImage(e);
+                if (!img) return;
+                e.preventDefault();
+                try {
+                  const uploaded = await uploadMediaFile(img);
+                  setEditFrontImageId(uploaded.id);
+                  playClick(460);
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not paste image');
+                }
+              }}
+              required
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Back
+              </label>
+              <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
+            </div>
+            <textarea
+              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              rows={3}
+              value={editBack}
+              onChange={(e) => setEditBack(e.target.value)}
+              onPaste={async (e) => {
+                const img = extractPastedImage(e);
+                if (!img) return;
+                e.preventDefault();
+                try {
+                  const uploaded = await uploadMediaFile(img);
+                  setEditBackImageId(uploaded.id);
+                  playClick(460);
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not paste image');
+                }
+              }}
+            />
+          </div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Hint
+            </label>
+            <input
+              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              value={editHint}
+              onChange={(e) => setEditHint(e.target.value)}
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" className="t-btn" onClick={() => setEditing(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="t-btn primary" disabled={savingEdit}>
+              {savingEdit ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </SheetModal>
     </section>
   );
 }

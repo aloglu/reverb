@@ -2,9 +2,9 @@ import { useEffect, useRef, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import type { AiAccessMode, AiProvider, Appearance, RecallMode, SoundPack, ThemeId, UserPreferences } from '@reverb/shared';
-import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
+import { apiFetch, exportStackFile, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
 import { playClick, playPaperFlip } from '../lib/sound';
-import { ModalPortal } from '../components/ModalPortal';
+import { SheetModal } from '../components/ModalPortal';
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
@@ -76,6 +76,7 @@ export function SettingsScreen({
 
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
+  const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [editSharedAi, setEditSharedAi] = useState(false);
   const [editBudget, setEditBudget] = useState('2.00');
@@ -230,9 +231,23 @@ export function SettingsScreen({
     }
   }
 
+  async function handleExport(format: 'json' | 'csv') {
+    if (!dataStackId || busyAction) return;
+    setBusyAction(`export:${format}`);
+    try {
+      const outcome = await exportStackFile(dataStackId, format);
+      if (outcome !== 'cancelled') playClick(460);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setBusyAction(null);
+    }
+  }
+
   function openMemberModal(member: AdminUserItem) {
     playClick(340, 0.02);
     setEditingMember(member);
+    setMemberModalOpen(true);
     setEditName(member.displayName);
     setEditSharedAi(member.aiAccessMode === 'shared');
     setEditBudget((member.monthlyBudgetCents / 100).toFixed(2));
@@ -287,7 +302,7 @@ export function SettingsScreen({
         setAiCfg((cur) => ({ ...cur, aiAccessMode: nextAiMode, budgetCents: nextCents }));
       }
       playClick(500);
-      setEditingMember(null);
+      setMemberModalOpen(false);
       onToast('Member updated');
       onRefreshAccount().catch(() => {});
     } catch (err) {
@@ -303,7 +318,7 @@ export function SettingsScreen({
     try {
       await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
       setMembers((prev) => prev.filter((m) => m.id !== target.id));
-      setEditingMember(null);
+      setMemberModalOpen(false);
       setConfirmDeleteMember(false);
       playClick(260);
       onToast(`Deleted ${target.displayName}`);
@@ -678,20 +693,22 @@ export function SettingsScreen({
               <div className="flex items-center justify-between gap-4 px-4 py-3">
                 <div className="text-sm font-semibold">Export Cards</div>
                 <div className="flex items-center gap-2">
-                  <a
+                  <button
+                    type="button"
                     className="t-btn"
-                    style={{ textDecoration: 'none' }}
-                    href={`/api/transfer/stacks/${encodeURIComponent(dataStackId)}/export?format=json`}
+                    disabled={busyAction !== null}
+                    onClick={() => handleExport('json')}
                   >
-                    JSON
-                  </a>
-                  <a
+                    {busyAction === 'export:json' ? 'Exporting…' : 'JSON'}
+                  </button>
+                  <button
+                    type="button"
                     className="t-btn"
-                    style={{ textDecoration: 'none' }}
-                    href={`/api/transfer/stacks/${encodeURIComponent(dataStackId)}/export?format=csv`}
+                    disabled={busyAction !== null}
+                    onClick={() => handleExport('csv')}
                   >
-                    CSV
-                  </a>
+                    {busyAction === 'export:csv' ? 'Exporting…' : 'CSV'}
+                  </button>
                 </div>
               </div>
             </>
@@ -879,194 +896,182 @@ export function SettingsScreen({
       )}
 
       {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
-      {editingMember && (
-        <ModalPortal onClose={() => setEditingMember(null)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setEditingMember(null)}
-          >
-            <form
-              className="sheet-panel w-full max-w-md rounded-t-3xl sm:rounded-2xl p-5 flex flex-col gap-4 max-h-[90dvh] overflow-y-auto"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={handleSaveMemberModal}
-            >
-              <div className="w-9 h-1 rounded-full mx-auto -mt-1 sm:hidden" style={{ background: 'var(--line-strong)' }} />
-              <div className="flex items-baseline justify-between gap-2">
-                <div className="text-base font-bold">Edit Member</div>
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
-                  {editingMember.role}
-                </span>
-              </div>
+      <SheetModal open={memberModalOpen && !!editingMember} onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
+        {editingMember && (
+          <form className="flex flex-col gap-4" onSubmit={handleSaveMemberModal}>
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="text-base font-bold">Edit Member</div>
+              <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
+                {editingMember.role}
+              </span>
+            </div>
 
-              {/* Private Stats Summary */}
-              <div className="grid grid-cols-2 gap-2.5">
-                <div
-                  className="rounded-xl px-3 py-2.5"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
-                >
-                  <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
-                    Total Cards
-                  </div>
-                  <div className="text-base font-bold tabular-nums mt-0.5">
-                    {editingMember.cardCount}
-                  </div>
-                </div>
-                <div
-                  className="rounded-xl px-3 py-2.5"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
-                >
-                  <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
-                    Shared AI This Month
-                  </div>
-                  <div className="text-base font-bold tabular-nums mt-0.5">
-                    ${(editingMember.monthlyUsedCents / 100).toFixed(2)}
-                  </div>
-                </div>
-              </div>
-
-              {/* Name */}
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Name
-                </label>
-                <input
-                  className="t-input w-full"
-                  value={editName}
-                  onChange={(e) => setEditName(e.target.value)}
-                  maxLength={60}
-                  required
-                />
-              </div>
-
-              {/* Shared AI & Monthly Limit */}
+            {/* Private Stats Summary */}
+            <div className="grid grid-cols-2 gap-2.5">
               <div
-                className="rounded-xl p-3 flex flex-col gap-3"
+                className="rounded-xl px-3 py-2.5"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
               >
-                <div className="flex items-center justify-between gap-3">
-                  <span className="text-sm font-semibold">Shared AI Access</span>
-                  <button
-                    type="button"
-                    className={`switch ${editSharedAi ? 'on' : ''}`}
-                    onClick={() => {
-                      playClick(380);
-                      setEditSharedAi((v) => !v);
-                    }}
-                    aria-label="Toggle Shared AI access"
-                  />
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
+                  Total Cards
                 </div>
-                <div
-                  className="flex items-center justify-between gap-3 transition-opacity"
-                  style={{ opacity: editSharedAi ? 1 : 0.45 }}
-                >
-                  <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                    Monthly Limit (0 = unlimited)
-                  </span>
-                  <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
-                    <span>$</span>
-                    <input
-                      className="t-input no-spinner w-20 font-semibold tabular-nums text-right"
-                      style={{ background: 'var(--surface)', padding: '0 8px' }}
-                      type="number"
-                      min="0"
-                      max="1000"
-                      step="0.50"
-                      disabled={!editSharedAi}
-                      value={editBudget}
-                      onChange={(e) => setEditBudget(e.target.value)}
-                    />
-                    <span style={{ color: 'var(--ink-3)' }}>/mo</span>
-                  </label>
+                <div className="text-base font-bold tabular-nums mt-0.5">
+                  {editingMember.cardCount}
                 </div>
               </div>
+              <div
+                className="rounded-xl px-3 py-2.5"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+              >
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
+                  Shared AI This Month
+                </div>
+                <div className="text-base font-bold tabular-nums mt-0.5">
+                  ${(editingMember.monthlyUsedCents / 100).toFixed(2)}
+                </div>
+              </div>
+            </div>
 
-              {/* Account Actions (other members only) */}
-              {editingMember.id !== user.id && (
-                <div className="flex flex-col gap-2.5 pt-1 border-t" style={{ borderColor: 'var(--line)' }}>
-                  <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
+            {/* Name */}
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Name
+              </label>
+              <input
+                className="t-input w-full"
+                value={editName}
+                onChange={(e) => setEditName(e.target.value)}
+                maxLength={60}
+                required
+              />
+            </div>
+
+            {/* Shared AI & Monthly Limit */}
+            <div
+              className="rounded-xl p-3 flex flex-col gap-3"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+            >
+              <div className="flex items-center justify-between gap-3">
+                <span className="text-sm font-semibold">Shared AI Access</span>
+                <button
+                  type="button"
+                  className={`switch ${editSharedAi ? 'on' : ''}`}
+                  onClick={() => {
+                    playClick(380);
+                    setEditSharedAi((v) => !v);
+                  }}
+                  aria-label="Toggle Shared AI access"
+                />
+              </div>
+              <div
+                className="flex items-center justify-between gap-3 transition-opacity"
+                style={{ opacity: editSharedAi ? 1 : 0.45 }}
+              >
+                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Monthly Limit (0 = unlimited)
+                </span>
+                <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
+                  <span>$</span>
+                  <input
+                    className="t-input no-spinner w-20 font-semibold tabular-nums text-right"
+                    style={{ background: 'var(--surface)', padding: '0 8px' }}
+                    type="number"
+                    min="0"
+                    max="1000"
+                    step="0.50"
+                    disabled={!editSharedAi}
+                    value={editBudget}
+                    onChange={(e) => setEditBudget(e.target.value)}
+                  />
+                  <span style={{ color: 'var(--ink-3)' }}>/mo</span>
+                </label>
+              </div>
+            </div>
+
+            {/* Account Actions (other members only) */}
+            {editingMember.id !== user.id && (
+              <div className="flex flex-col gap-2.5 pt-1 border-t" style={{ borderColor: 'var(--line)' }}>
+                <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
+                  <button
+                    type="button"
+                    className="t-btn"
+                    disabled={busyAction !== null}
+                    onClick={() => handleMintRecovery(editingMember.id)}
+                  >
+                    Reset Passkey
+                  </button>
+
+                  {!confirmDeleteMember ? (
                     <button
                       type="button"
                       className="t-btn"
+                      style={{ color: 'var(--c-again)' }}
                       disabled={busyAction !== null}
-                      onClick={() => handleMintRecovery(editingMember.id)}
+                      onClick={() => setConfirmDeleteMember(true)}
                     >
-                      Reset Passkey
+                      Delete Account
                     </button>
-
-                    {!confirmDeleteMember ? (
+                  ) : (
+                    <div className="flex items-center gap-1.5">
                       <button
                         type="button"
                         className="t-btn"
-                        style={{ color: 'var(--c-again)' }}
-                        disabled={busyAction !== null}
-                        onClick={() => setConfirmDeleteMember(true)}
+                        onClick={() => setConfirmDeleteMember(false)}
                       >
-                        Delete Account
+                        Keep
                       </button>
-                    ) : (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          className="t-btn"
-                          onClick={() => setConfirmDeleteMember(false)}
-                        >
-                          Keep
-                        </button>
-                        <button
-                          type="button"
-                          className="t-btn primary"
-                          disabled={busyAction === 'deleteMember'}
-                          style={{
-                            background: 'var(--c-again)',
-                            '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
-                          } as React.CSSProperties}
-                          onClick={() => handleDeleteMember(editingMember)}
-                        >
-                          {busyAction === 'deleteMember' ? 'Deleting…' : 'Confirm Delete'}
-                        </button>
-                      </div>
-                    )}
-                  </div>
-
-                  {memberResetLink && (
-                    <div className="flex items-center gap-2">
-                      <input
-                        readOnly
-                        className="t-input flex-1 min-w-0 font-mono text-xs"
-                        value={memberResetLink}
-                        onFocus={(e) => e.currentTarget.select()}
-                        aria-label="Passkey reset link"
-                      />
                       <button
                         type="button"
-                        className="t-btn"
-                        onClick={() => {
-                          navigator.clipboard?.writeText(memberResetLink).catch(() => {});
-                          playClick(460);
-                          onToast('Reset link copied');
-                        }}
+                        className="t-btn primary"
+                        disabled={busyAction === 'deleteMember'}
+                        style={{
+                          background: 'var(--c-again)',
+                          '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
+                        } as React.CSSProperties}
+                        onClick={() => handleDeleteMember(editingMember)}
                       >
-                        Copy
+                        {busyAction === 'deleteMember' ? 'Deleting…' : 'Confirm Delete'}
                       </button>
                     </div>
                   )}
                 </div>
-              )}
 
-              <div className="flex justify-end gap-2 pt-1">
-                <button type="button" className="t-btn" onClick={() => setEditingMember(null)}>
-                  Cancel
-                </button>
-                <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
-                  {busyAction === 'saveMember' ? 'Saving…' : 'Save'}
-                </button>
+                {memberResetLink && (
+                  <div className="flex items-center gap-2">
+                    <input
+                      readOnly
+                      className="t-input flex-1 min-w-0 font-mono text-xs"
+                      value={memberResetLink}
+                      onFocus={(e) => e.currentTarget.select()}
+                      aria-label="Passkey reset link"
+                    />
+                    <button
+                      type="button"
+                      className="t-btn"
+                      onClick={() => {
+                        navigator.clipboard?.writeText(memberResetLink).catch(() => {});
+                        playClick(460);
+                        onToast('Reset link copied');
+                      }}
+                    >
+                      Copy
+                    </button>
+                  </div>
+                )}
               </div>
-            </form>
-          </div>
-        </ModalPortal>
-      )}
+            )}
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" className="t-btn" onClick={() => setMemberModalOpen(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
+                {busyAction === 'saveMember' ? 'Saving…' : 'Save'}
+              </button>
+            </div>
+          </form>
+        )}
+      </SheetModal>
     </section>
   );
 }

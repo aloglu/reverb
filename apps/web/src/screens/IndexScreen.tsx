@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch, type CardItem, type StackSummary } from '../lib/api';
+import { apiFetch, exportStackFile, type CardItem, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
-import { ModalPortal } from '../components/ModalPortal';
+import { SheetModal } from '../components/ModalPortal';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 
 interface IndexScreenProps {
@@ -75,6 +75,19 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Import failed');
+    }
+  }
+
+  async function handleExport(format: 'json' | 'csv') {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const outcome = await exportStackFile(stack.id, format);
+      if (outcome !== 'cancelled') playClick(460);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Export failed');
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -222,20 +235,24 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
           <button className="t-btn" style={{ height: 30, fontSize: 12 }} onClick={() => fileInputRef.current?.click()}>
             Import
           </button>
-          <a
+          <button
+            type="button"
             className="t-btn"
-            style={{ height: 30, fontSize: 12, textDecoration: 'none' }}
-            href={`/api/transfer/stacks/${encodeURIComponent(stack.id)}/export?format=json`}
+            style={{ height: 30, fontSize: 12 }}
+            disabled={busy}
+            onClick={() => handleExport('json')}
           >
             JSON
-          </a>
-          <a
+          </button>
+          <button
+            type="button"
             className="t-btn"
-            style={{ height: 30, fontSize: 12, textDecoration: 'none' }}
-            href={`/api/transfer/stacks/${encodeURIComponent(stack.id)}/export?format=csv`}
+            style={{ height: 30, fontSize: 12 }}
+            disabled={busy}
+            onClick={() => handleExport('csv')}
           >
             CSV
-          </a>
+          </button>
           <button
             className="t-btn"
             style={{ height: 30, fontSize: 12, color: 'var(--c-again)' }}
@@ -346,196 +363,147 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       )}
 
       {/* Edit Stack Modal */}
-      {editingStack && (
-        <ModalPortal onClose={() => setEditingStack(false)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setEditingStack(false)}
-          >
-            <form
-              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={handleSaveStack}
-            >
-              <div className="text-base font-bold">Edit Stack</div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Name
-                </label>
-                <input
-                  className="t-input w-full"
-                  value={stackName}
-                  onChange={(e) => setStackName(e.target.value)}
-                  required
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Tag Color
-                </label>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {TAG_COLOR_PRESETS.map((preset) => (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      className="w-7 h-7 rounded-full cursor-pointer border-0"
-                      style={{
-                        background: preset.css,
-                        outline: stackColor === preset.key ? '2px solid var(--ink)' : 'none',
-                        outlineOffset: 2,
-                      }}
-                      onClick={() => setStackColor(preset.key)}
-                      title={preset.label}
-                      aria-label={`Tag color ${preset.label}`}
-                    />
-                  ))}
-                  <label
-                    className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
-                    style={{
-                      background: isHexColor(stackColor) ? stackColor : 'var(--well)',
-                      color: isHexColor(stackColor) ? resolveTagInk(stackColor, 1) : 'var(--ink-2)',
-                      border: '1px dashed var(--line-strong)',
-                      outline: isHexColor(stackColor) ? '2px solid var(--ink)' : 'none',
-                      outlineOffset: 2,
-                    }}
-                    title="Custom color"
-                  >
-                    {!isHexColor(stackColor) && '+'}
-                    <input
-                      type="color"
-                      className="sr-only"
-                      value={isHexColor(stackColor) ? stackColor : '#C4512C'}
-                      onChange={(e) => setStackColor(e.target.value)}
-                    />
-                  </label>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="t-btn primary" disabled={busy}>
-                  {busy ? 'Saving…' : 'Save'}
-                </button>
-              </div>
-            </form>
+      <SheetModal open={editingStack} onClose={() => setEditingStack(false)} maxWidthClass="max-w-sm">
+        <form className="flex flex-col gap-4" onSubmit={handleSaveStack}>
+          <div className="text-base font-bold">Edit Stack</div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Name
+            </label>
+            <input
+              className="t-input w-full"
+              value={stackName}
+              onChange={(e) => setStackName(e.target.value)}
+              required
+            />
           </div>
-        </ModalPortal>
-      )}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Tag Color
+            </label>
+            <div className="flex items-center gap-2 flex-wrap">
+              {TAG_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className="w-7 h-7 rounded-full cursor-pointer border-0"
+                  style={{
+                    background: preset.css,
+                    outline: stackColor === preset.key ? '2px solid var(--ink)' : 'none',
+                    outlineOffset: 2,
+                  }}
+                  onClick={() => setStackColor(preset.key)}
+                  title={preset.label}
+                  aria-label={`Tag color ${preset.label}`}
+                />
+              ))}
+              <label
+                className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
+                style={{
+                  background: isHexColor(stackColor) ? stackColor : 'var(--well)',
+                  color: isHexColor(stackColor) ? resolveTagInk(stackColor, 1) : 'var(--ink-2)',
+                  border: '1px dashed var(--line-strong)',
+                  outline: isHexColor(stackColor) ? '2px solid var(--ink)' : 'none',
+                  outlineOffset: 2,
+                }}
+                title="Custom color"
+              >
+                {!isHexColor(stackColor) && '+'}
+                <input
+                  type="color"
+                  className="sr-only"
+                  value={isHexColor(stackColor) ? stackColor : '#C4512C'}
+                  onChange={(e) => setStackColor(e.target.value)}
+                />
+              </label>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="t-btn primary" disabled={busy}>
+              {busy ? 'Saving…' : 'Save'}
+            </button>
+          </div>
+        </form>
+      </SheetModal>
 
       {/* Move Cards Modal */}
-      {movingBatch && (
-        <ModalPortal onClose={() => setMovingBatch(false)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setMovingBatch(false)}
-          >
-            <div
-              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-base font-bold">
-                Move {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}
-              </div>
-              <select
-                className="t-select w-full"
-                value={moveTargetId}
-                onChange={(e) => setMoveTargetId(e.target.value)}
-              >
-                {otherStacks.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.name}
-                  </option>
-                ))}
-              </select>
-              <div className="flex justify-end gap-2">
-                <button className="t-btn" onClick={() => setMovingBatch(false)}>
-                  Cancel
-                </button>
-                <button className="t-btn primary" disabled={busy} onClick={() => runBatch('move', moveTargetId)}>
-                  {busy ? 'Moving…' : 'Move'}
-                </button>
-              </div>
-            </div>
+      <SheetModal open={movingBatch} onClose={() => setMovingBatch(false)} maxWidthClass="max-w-sm">
+        <div className="flex flex-col gap-4">
+          <div className="text-base font-bold">
+            Move {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}
           </div>
-        </ModalPortal>
-      )}
+          <select
+            className="t-select w-full"
+            value={moveTargetId}
+            onChange={(e) => setMoveTargetId(e.target.value)}
+          >
+            {otherStacks.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name}
+              </option>
+            ))}
+          </select>
+          <div className="flex justify-end gap-2">
+            <button className="t-btn" onClick={() => setMovingBatch(false)}>
+              Cancel
+            </button>
+            <button className="t-btn primary" disabled={busy} onClick={() => runBatch('move', moveTargetId)}>
+              {busy ? 'Moving…' : 'Move'}
+            </button>
+          </div>
+        </div>
+      </SheetModal>
 
       {/* Batch Delete Confirmation Modal */}
-      {confirmBatchDelete && (
-        <ModalPortal onClose={() => setConfirmBatchDelete(false)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setConfirmBatchDelete(false)}
-          >
-            <div
-              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
-            >
-              <div className="text-base font-bold">
-                Delete {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}?
-              </div>
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                This permanently deletes the selected cards and their review history.
-              </p>
-              <div className="flex justify-end gap-2">
-                <button className="t-btn" onClick={() => setConfirmBatchDelete(false)}>
-                  Cancel
-                </button>
-                <button
-                  className="t-btn primary"
-                  disabled={busy}
-                  style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
-                  onClick={() => runBatch('delete')}
-                >
-                  {busy ? 'Deleting…' : 'Delete'}
-                </button>
-              </div>
-            </div>
+      <SheetModal open={confirmBatchDelete} onClose={() => setConfirmBatchDelete(false)} maxWidthClass="max-w-sm">
+        <div className="flex flex-col gap-4">
+          <div className="text-base font-bold">
+            Delete {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}?
           </div>
-        </ModalPortal>
-      )}
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+            This permanently deletes the selected cards and their review history.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button className="t-btn" onClick={() => setConfirmBatchDelete(false)}>
+              Cancel
+            </button>
+            <button
+              className="t-btn primary"
+              disabled={busy}
+              style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
+              onClick={() => runBatch('delete')}
+            >
+              {busy ? 'Deleting…' : 'Delete'}
+            </button>
+          </div>
+        </div>
+      </SheetModal>
 
       {/* Delete Stack Confirmation Modal */}
-      {confirmDelete && (
-        <ModalPortal onClose={() => setConfirmDelete(false)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setConfirmDelete(false)}
-          >
-            <div
-              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
+      <SheetModal open={confirmDelete} onClose={() => setConfirmDelete(false)} maxWidthClass="max-w-sm">
+        <div className="flex flex-col gap-4">
+          <div className="text-base font-bold">Delete “{stack.name}”?</div>
+          <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+            This permanently removes the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button className="t-btn" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </button>
+            <button
+              className="t-btn primary"
+              disabled={busy}
+              style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
+              onClick={handleDeleteStack}
             >
-              <div className="text-base font-bold">Delete “{stack.name}”?</div>
-              <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                This permanently removes the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it.
-              </p>
-              <div className="flex justify-end gap-2">
-                <button className="t-btn" onClick={() => setConfirmDelete(false)}>
-                  Cancel
-                </button>
-                <button
-                  className="t-btn primary"
-                  disabled={busy}
-                  style={{ background: 'var(--c-again)', '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)' } as React.CSSProperties}
-                  onClick={handleDeleteStack}
-                >
-                  {busy ? 'Deleting…' : 'Delete Stack'}
-                </button>
-              </div>
-            </div>
+              {busy ? 'Deleting…' : 'Delete Stack'}
+            </button>
           </div>
-        </ModalPortal>
-      )}
+        </div>
+      </SheetModal>
     </section>
   );
 }

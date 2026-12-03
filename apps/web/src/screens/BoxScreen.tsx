@@ -1,7 +1,7 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
-import { ModalPortal } from '../components/ModalPortal';
+import { SheetModal } from '../components/ModalPortal';
 import {
   isHexColor,
   resolveTagBackground,
@@ -23,6 +23,15 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
   const [submitting, setSubmitting] = useState(false);
   const [newName, setNewName] = useState('');
   const [newColor, setNewColor] = useState('accent');
+  const nameInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!creating) return;
+    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+      const raf = window.requestAnimationFrame(() => nameInputRef.current?.focus());
+      return () => window.cancelAnimationFrame(raf);
+    }
+  }, [creating]);
 
   async function handleCreateStack(e: React.FormEvent) {
     e.preventDefault();
@@ -120,7 +129,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
         </div>
       )}
 
-      {stacks.length > 0 && !creating && (
+      {stacks.length > 0 && (
         <div className="flex justify-end">
           <button className="t-btn" onClick={() => setCreating(true)}>
             + New Stack
@@ -128,87 +137,74 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
         </div>
       )}
 
-      {creating && (
-        <ModalPortal onClose={() => setCreating(false)}>
-          <div
-            className="sheet-backdrop fixed inset-0 z-50 flex items-end sm:items-center justify-center p-4"
-            style={{ background: 'rgba(0, 0, 0, 0.35)' }}
-            onClick={() => setCreating(false)}
-          >
-            <form
-              className="sheet-panel w-full max-w-sm rounded-2xl p-5 flex flex-col gap-4"
-              style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-              onClick={(e) => e.stopPropagation()}
-              onSubmit={handleCreateStack}
-            >
-              <div className="text-base font-bold">New Stack</div>
-              <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Name
-                </label>
-                <input
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Phrasal Verbs, Networking, History…"
-                  autoFocus
-                  required
-                />
-              </div>
-              <div className="flex flex-col gap-1.5">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Tag Color
-                </label>
-                <div className="flex items-center gap-2 flex-wrap">
-                  {TAG_COLOR_PRESETS.map((preset) => (
-                    <button
-                      key={preset.key}
-                      type="button"
-                      className="w-7 h-7 rounded-full cursor-pointer border-0"
-                      style={{
-                        background: preset.css,
-                        outline: newColor === preset.key ? '2px solid var(--ink)' : 'none',
-                        outlineOffset: 2,
-                      }}
-                      onClick={() => setNewColor(preset.key)}
-                      title={preset.label}
-                      aria-label={`Tag color ${preset.label}`}
-                    />
-                  ))}
-                  <label
-                    className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
-                    style={{
-                      background: isHexColor(newColor) ? newColor : 'var(--well)',
-                      color: isHexColor(newColor) ? resolveTagInk(newColor, 1) : 'var(--ink-2)',
-                      border: '1px dashed var(--line-strong)',
-                      outline: isHexColor(newColor) ? '2px solid var(--ink)' : 'none',
-                      outlineOffset: 2,
-                    }}
-                    title="Custom color"
-                  >
-                    {!isHexColor(newColor) && '+'}
-                    <input
-                      type="color"
-                      className="sr-only"
-                      value={isHexColor(newColor) ? newColor : '#C4512C'}
-                      onChange={(e) => setNewColor(e.target.value)}
-                    />
-                  </label>
-                </div>
-              </div>
-              <div className="flex justify-end gap-2">
-                <button type="button" className="t-btn" onClick={() => setCreating(false)}>
-                  Cancel
-                </button>
-                <button type="submit" className="t-btn primary" disabled={submitting}>
-                  {submitting ? 'Creating…' : 'Create Stack'}
-                </button>
-              </div>
-            </form>
+      <SheetModal open={creating} onClose={() => setCreating(false)} maxWidthClass="max-w-sm">
+        <form className="flex flex-col gap-4" onSubmit={handleCreateStack}>
+          <div className="text-base font-bold">New Stack</div>
+          <div className="flex flex-col gap-1">
+            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Name
+            </label>
+            <input
+              ref={nameInputRef}
+              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Phrasal Verbs, Networking, History…"
+              required
+            />
           </div>
-        </ModalPortal>
-      )}
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Tag Color
+            </label>
+            <div className="flex items-center gap-2 flex-wrap">
+              {TAG_COLOR_PRESETS.map((preset) => (
+                <button
+                  key={preset.key}
+                  type="button"
+                  className="w-7 h-7 rounded-full cursor-pointer border-0"
+                  style={{
+                    background: preset.css,
+                    outline: newColor === preset.key ? '2px solid var(--ink)' : 'none',
+                    outlineOffset: 2,
+                  }}
+                  onClick={() => setNewColor(preset.key)}
+                  title={preset.label}
+                  aria-label={`Tag color ${preset.label}`}
+                />
+              ))}
+              <label
+                className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
+                style={{
+                  background: isHexColor(newColor) ? newColor : 'var(--well)',
+                  color: isHexColor(newColor) ? resolveTagInk(newColor, 1) : 'var(--ink-2)',
+                  border: '1px dashed var(--line-strong)',
+                  outline: isHexColor(newColor) ? '2px solid var(--ink)' : 'none',
+                  outlineOffset: 2,
+                }}
+                title="Custom color"
+              >
+                {!isHexColor(newColor) && '+'}
+                <input
+                  type="color"
+                  className="sr-only"
+                  value={isHexColor(newColor) ? newColor : '#C4512C'}
+                  onChange={(e) => setNewColor(e.target.value)}
+                />
+              </label>
+            </div>
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="t-btn" onClick={() => setCreating(false)}>
+              Cancel
+            </button>
+            <button type="submit" className="t-btn primary" disabled={submitting}>
+              {submitting ? 'Creating…' : 'Create Stack'}
+            </button>
+          </div>
+        </form>
+      </SheetModal>
     </section>
   );
 }

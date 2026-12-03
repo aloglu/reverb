@@ -299,6 +299,8 @@
 
 html {
   scrollbar-gutter: stable;
+  background: var(--desk);
+  touch-action: manipulation;
 }
 
 body {
@@ -310,6 +312,31 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* Solid safe-area shield behind iOS PWA status bar */
+body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: env(safe-area-inset-top);
+  background: var(--desk);
+  z-index: 40;
+  pointer-events: none;
+}
+
+/* Prevent iOS Safari auto-zoom on form controls (< 16px triggers zoom) */
+@media (max-width: 639px), (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="file"]),
+  textarea,
+  select,
+  .t-input,
+  .t-select {
+    font-size: 16px;
+  }
 }
 
 /* Universal Zero-Blur Tactile Button */
@@ -337,7 +364,9 @@ body {
   transition: transform 0.08s ease, box-shadow 0.08s ease, color 0.14s ease, filter 0.14s ease;
 }
 
-.t-btn:hover { color: var(--ink); }
+@media (hover: hover) {
+  .t-btn:hover { color: var(--ink); }
+}
 .t-btn:active, .t-btn.pressed { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); }
 .t-btn.icon-only { padding: 0; width: 34px; }
 .t-btn.active { color: var(--accent); background: var(--surface); }
@@ -347,7 +376,9 @@ body {
   background: var(--accent);
   color: var(--accent-ink);
 }
-.t-btn.primary:hover { color: var(--accent-ink); filter: brightness(1.05); }
+@media (hover: hover) {
+  .t-btn.primary:hover { color: var(--accent-ink); filter: brightness(1.05); }
+}
 
 /* Segmented Control */
 .seg-rail {
@@ -473,10 +504,12 @@ body {
   transition: background-color 0.15s ease, color 0.15s ease, text-decoration-color 0.15s ease;
 }
 
-.index-link:hover {
-  background: var(--well);
-  color: var(--ink);
-  text-decoration-color: var(--ink-2);
+@media (hover: hover) {
+  .index-link:hover {
+    background: var(--well);
+    color: var(--ink);
+    text-decoration-color: var(--ink-2);
+  }
 }
 
 .folder-sheet-2 {
@@ -568,8 +601,7 @@ body {
 
 /* 3D Lift-and-Flip Study Card + Stacked Under-Cards */
 .card-stage {
-  perspective: 1400px;
-  transform-style: preserve-3d;
+  position: relative;
 }
 
 .deck-under,
@@ -580,11 +612,12 @@ body {
   background: var(--surface);
   border: 1px solid var(--line);
   pointer-events: none;
-  transition: transform 0.32s var(--spring), opacity 0.32s ease;
+  transition: transform 0.26s var(--spring), opacity 0.26s ease;
+  will-change: transform, opacity;
 }
 
 .deck-under {
-  transform: translate3d(0, 10px, -28px) scale(0.955);
+  transform: translate3d(0, 10px, 0) scale(0.955);
   opacity: 0.72;
   z-index: 1;
   padding: 28px 24px;
@@ -601,22 +634,26 @@ body {
 }
 
 .deck-under-2 {
-  transform: translate3d(0, 19px, -56px) scale(0.91);
+  transform: translate3d(0, 19px, 0) scale(0.91);
   opacity: 0.4;
   z-index: 0;
 }
 
+.card-wrap,
 .card-deal-wrap {
   position: relative;
   z-index: 2;
   width: 100%;
   height: 100%;
+}
+
+.card-deal-wrap {
   animation: cardDeal 0.3s var(--spring) both;
 }
 
 @keyframes cardDeal {
-  from { opacity: 0; transform: translateY(12px) scale(0.975); }
-  to { opacity: 1; transform: none; }
+  from { opacity: 0; transform: translate3d(0, 12px, 0) scale(0.975); }
+  to { opacity: 1; transform: translate3d(0, 0, 0) scale(1); }
 }
 
 .card-mover {
@@ -624,7 +661,8 @@ body {
   width: 100%;
   height: 100%;
   cursor: pointer;
-  transform-style: preserve-3d;
+  perspective: 1400px;
+  -webkit-perspective: 1400px;
   will-change: transform, opacity;
 }
 
@@ -633,6 +671,7 @@ body {
   width: 100%;
   height: 100%;
   transform-style: preserve-3d;
+  -webkit-transform-style: preserve-3d;
   transition: transform 0.52s var(--spring);
 }
 
@@ -660,6 +699,10 @@ body {
 
 .card-back {
   transform: rotateY(180deg) translateZ(1px);
+}
+
+.card-mover.exiting .card-flipper.flipped .card-front {
+  visibility: hidden;
 }
 
 .swipe-stamp {
@@ -724,30 +767,76 @@ body {
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
-.r-key:hover { background: var(--surface-2); }
+@media (hover: hover) {
+  .r-key:hover { background: var(--surface-2); }
+}
 .r-key:active, .r-key.pressed { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
 .r-key[data-rate="1"] { --r-color: var(--c-again); }
 .r-key[data-rate="2"] { --r-color: var(--c-hard); }
 .r-key[data-rate="3"] { --r-color: var(--c-good); }
 .r-key[data-rate="4"] { --r-color: var(--c-easy); }
 
-/* Slide-up sheet animation */
+/* Modal / Bottom-Sheet open & close transitions */
 .sheet-backdrop {
-  animation: fadeIn 0.2s ease both;
+  background: rgba(0, 0, 0, 0.36);
+  opacity: 0;
+  transition: opacity 0.22s ease;
+  will-change: opacity;
+}
+
+.sheet-backdrop[data-state="open"] {
+  opacity: 1;
+}
+
+.sheet-backdrop[data-state="closed"] {
+  pointer-events: none;
 }
 
 .sheet-panel {
-  animation: sheetUp 0.32s var(--spring) both;
+  transform: translate3d(0, 100%, 0);
+  transition: transform 0.28s var(--spring);
+  will-change: transform;
 }
 
-@keyframes fadeIn {
-  from { opacity: 0; }
-  to { opacity: 1; }
+.sheet-panel[data-state="open"] {
+  transform: translate3d(0, 0, 0);
 }
 
-@keyframes sheetUp {
-  from { opacity: 0; transform: translateY(28px) scale(0.98); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+.sheet-panel[data-state="closed"] {
+  transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+@media (min-width: 640px) {
+  .sheet-panel {
+    opacity: 0;
+    transform: translate3d(0, 10px, 0) scale(0.96);
+    transition: transform 0.24s var(--spring), opacity 0.18s ease;
+    will-change: transform, opacity;
+  }
+
+  .sheet-panel[data-state="open"] {
+    opacity: 1;
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+
+  .sheet-panel[data-state="closed"] {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0) scale(0.97);
+    transition: transform 0.18s ease, opacity 0.16s ease;
+  }
+}
+
+/* Toast open & close transition */
+.toast-pill {
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.97);
+  transition: opacity 0.2s ease, transform 0.24s var(--spring);
+  pointer-events: none;
+}
+
+.toast-pill[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
 }
 
 @media (prefers-reduced-motion: reduce) {
