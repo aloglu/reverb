@@ -21,7 +21,7 @@
    ```bash
    docker compose up -d
    ```
-4. Open your HTTPS `APP_URL` in a browser to register the first admin Passkey.
+4. Open your HTTPS `APP_URL` in a browser right away to register the first admin Passkey. *(The first person to open an empty instance becomes the admin—complete setup immediately before sharing your URL publicly.)*
 
 ## Documentation
 

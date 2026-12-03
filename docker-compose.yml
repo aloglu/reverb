@@ -4,7 +4,9 @@ services:
     container_name: reverb
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Bound to localhost by default for local reverse proxies / tunnels.
+      # Remove "127.0.0.1:" only if you intentionally need LAN access.
+      - "127.0.0.1:3000:3000"
     environment:
       # Your public HTTPS URL (required for WebAuthn Passkeys)
       APP_URL: https://reverb.example.com
