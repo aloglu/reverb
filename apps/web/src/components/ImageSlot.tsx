@@ -50,7 +50,7 @@ export function ImageSlot({ imageId, label = 'Add image', compact = false, onCha
           <button
             type="button"
             className="t-btn"
-            style={{ height: 26, fontSize: 11.5, padding: '0 8px' }}
+            style={{ height: 28, fontSize: 12, padding: '0 9px' }}
             onClick={() => {
               playClick(280);
               onChange(null);
@@ -62,8 +62,8 @@ export function ImageSlot({ imageId, label = 'Add image', compact = false, onCha
       ) : (
         <button
           type="button"
-          className="text-xs font-semibold border-0 bg-transparent cursor-pointer inline-flex items-center gap-1"
-          style={{ color: 'var(--ink-2)' }}
+          className="t-btn"
+          style={{ height: 28, fontSize: 12, padding: '0 9px', gap: 5 }}
           disabled={uploading}
           onClick={() => inputRef.current?.click()}
         >

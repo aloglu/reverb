@@ -130,8 +130,6 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
-  const nextCard = queue[idx + 1];
-  const hasThirdCard = idx + 2 < queue.length;
 
   const flipCard = useCallback(() => {
     if (!current || exitingDir !== null) return;
@@ -638,10 +636,7 @@ export function StudyScreen({
         <>
           <div className="flex flex-col">
             <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
-            {hasThirdCard && <div className="deck-under-2" />}
-            {nextCard && <div className={`deck-under ${exitingDir !== null ? 'promoting' : ''}`} />}
-
-            <div key={`${dealEpoch}:${current.id}`} className={idx === 0 ? 'card-deal-wrap' : 'card-wrap'}>
+            <div key={`${dealEpoch}:${current.id}`} className="card-deal-wrap">
               <div
                 className={`card-mover ${exitingDir !== null ? 'exiting' : ''}`}
                 style={{
@@ -823,10 +818,20 @@ export function StudyScreen({
       {/* Study Options Sheet */}
       <SheetModal open={optionsOpen} onClose={() => setOptionsOpen(false)} maxWidthClass="max-w-sm">
         <div className="flex flex-col gap-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <div className="text-base font-bold">Study Options</div>
-            <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setOptionsOpen(false)}>
-              Done
+            <button
+              type="button"
+              className="t-btn icon-only"
+              style={{ height: 30, width: 30, minWidth: 30 }}
+              onClick={() => setOptionsOpen(false)}
+              title="Close"
+              aria-label="Close"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
             </button>
           </div>
 
@@ -890,11 +895,21 @@ export function StudyScreen({
 
       {/* Slide-Up Quick Inline Edit Sheet */}
       <SheetModal open={editing} onClose={() => setEditing(false)} maxWidthClass="max-w-md">
-        <form className="flex flex-col gap-3.5" onSubmit={saveQuickEdit}>
-          <div className="flex items-center justify-between">
+        <form className="flex flex-col gap-4" onSubmit={saveQuickEdit}>
+          <div className="flex items-center justify-between gap-2">
             <div className="text-base font-bold">Edit Card</div>
-            <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditing(false)}>
-              Close
+            <button
+              type="button"
+              className="t-btn icon-only"
+              style={{ height: 30, width: 30, minWidth: 30 }}
+              onClick={() => setEditing(false)}
+              title="Close"
+              aria-label="Close"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
             </button>
           </div>
           <div className="flex flex-col gap-1.5">
@@ -905,8 +920,7 @@ export function StudyScreen({
               <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
             </div>
             <input
-              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-input w-full"
               value={editFront}
               onChange={(e) => setEditFront(e.target.value)}
               onPaste={async (e) => {
@@ -932,9 +946,9 @@ export function StudyScreen({
               <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
             </div>
             <textarea
-              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-              rows={3}
+              className="t-input w-full resize-none"
+              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
+              rows={4}
               value={editBack}
               onChange={(e) => setEditBack(e.target.value)}
               onPaste={async (e) => {
@@ -951,21 +965,18 @@ export function StudyScreen({
               }}
             />
           </div>
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5">
             <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Hint
             </label>
             <input
-              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-input w-full"
               value={editHint}
               onChange={(e) => setEditHint(e.target.value)}
+              placeholder="Optional hint"
             />
           </div>
-          <div className="flex justify-end gap-2 pt-1">
-            <button type="button" className="t-btn" onClick={() => setEditing(false)}>
-              Cancel
-            </button>
+          <div className="flex justify-end pt-1">
             <button type="submit" className="t-btn primary" disabled={savingEdit}>
               {savingEdit ? 'Saving…' : 'Save Changes'}
             </button>

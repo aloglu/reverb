@@ -22,7 +22,6 @@ interface StagedCard {
   front: string;
   back: string;
   hint: string;
-  tags: string[];
   imageQuery?: string;
   frontImageId?: string | null;
   kept: boolean;
@@ -59,7 +58,6 @@ export function CreateScreen({
   const [hint, setHint] = useState('');
   const [frontImageId, setFrontImageId] = useState<string | null>(null);
   const [backImageId, setBackImageId] = useState<string | null>(null);
-  const [tagsInput, setTagsInput] = useState('');
   const [saving, setSaving] = useState(false);
 
   // AI Assist state
@@ -100,10 +98,17 @@ export function CreateScreen({
   function wrapSelectionAsCloze() {
     const el = frontRef.current;
     if (!el) return;
-    const start = el.selectionStart ?? 0;
-    const end = el.selectionEnd ?? 0;
+    const start = el.selectionStart ?? front.length;
+    const end = el.selectionEnd ?? front.length;
     if (start === end) {
-      setFront((f) => `${f}{{blank}}`);
+      const insert = '{{word}}';
+      const next = `${front.slice(0, start)}${insert}${front.slice(end)}`;
+      setFront(next);
+      playClick(460);
+      window.requestAnimationFrame(() => {
+        el.focus();
+        el.setSelectionRange(start + 2, start + 6);
+      });
       return;
     }
     const selected = front.slice(start, end);
@@ -135,10 +140,6 @@ export function CreateScreen({
     setSaving(true);
     try {
       const targetStackId = await ensureTargetStack();
-      const tags = tagsInput
-        .split(',')
-        .map((t) => t.trim())
-        .filter(Boolean);
       await apiFetch('/api/cards', {
         method: 'POST',
         body: JSON.stringify({
@@ -149,7 +150,6 @@ export function CreateScreen({
           hint: hint.trim(),
           frontImageId,
           backImageId,
-          tags,
         }),
       });
       playClick(520);
@@ -158,7 +158,6 @@ export function CreateScreen({
       setHint('');
       setFrontImageId(null);
       setBackImageId(null);
-      setTagsInput('');
       await onCardAdded();
       if (keepOpen) {
         onToast('Card added — ready for next');
@@ -240,7 +239,6 @@ export function CreateScreen({
             back: c.back.trim(),
             hint: c.hint.trim(),
             frontImageId: c.frontImageId ?? null,
-            tags: c.tags,
           }),
         });
         savedCount++;
@@ -293,7 +291,23 @@ export function CreateScreen({
   return (
     <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
-        <h1 className="text-lg font-bold tracking-tight">Create Cards</h1>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            className="t-btn icon-only"
+            onClick={() => {
+              playClick(320, 0.024);
+              onBack();
+            }}
+            title="Back"
+            aria-label="Back"
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          </button>
+          <h1 className="text-lg font-bold tracking-tight">Create Cards</h1>
+        </div>
 
         {aiEnabled && (
           <div className="seg-rail" ref={modeRailRef}>
@@ -331,24 +345,24 @@ export function CreateScreen({
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
               <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Front (wrap {'{{words}}'} for Cloze)
+                Front
               </label>
-              <div className="flex items-center gap-3">
+              <div className="flex items-center gap-2">
                 <ImageSlot imageId={frontImageId} label="Image" compact onChange={setFrontImageId} onError={onToast} />
                 <button
                   type="button"
-                  className="text-xs font-semibold border-0 bg-transparent cursor-pointer"
-                  style={{ color: 'var(--accent)' }}
+                  className="t-btn"
+                  style={{ height: 28, fontSize: 12, padding: '0 9px' }}
                   onClick={wrapSelectionAsCloze}
+                  title="Highlight text, then click Hide word to turn it into a fill-in-the-blank"
                 >
-                  Make blank
+                  Hide word
                 </button>
               </div>
             </div>
             <input
               ref={frontRef}
-              className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-input w-full"
               value={front}
               onChange={(e) => setFront(e.target.value)}
               onPaste={async (e) => {
@@ -364,7 +378,7 @@ export function CreateScreen({
                   onToast(err instanceof Error ? err.message : 'Could not paste image');
                 }
               }}
-              placeholder="We had to {{gloss over}} the details…"
+              placeholder="Question, term, or sentence with {{hidden word}}…"
             />
           </div>
 
@@ -376,9 +390,9 @@ export function CreateScreen({
               <ImageSlot imageId={backImageId} label="Image" compact onChange={setBackImageId} onError={onToast} />
             </div>
             <textarea
-              className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-              rows={3}
+              className="t-input w-full resize-none"
+              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
+              rows={4}
               value={back}
               onChange={(e) => setBack(e.target.value)}
               onPaste={async (e) => {
@@ -394,35 +408,20 @@ export function CreateScreen({
                   onToast(err instanceof Error ? err.message : 'Could not paste image');
                 }
               }}
-              placeholder="Meaning, answer, or example"
+              placeholder="Answer, meaning, or explanation"
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Hint (optional)
-              </label>
-              <input
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={hint}
-                onChange={(e) => setHint(e.target.value)}
-                placeholder="Shown quietly below the card"
-              />
-            </div>
-            <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Tags (comma separated)
-              </label>
-              <input
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={tagsInput}
-                onChange={(e) => setTagsInput(e.target.value)}
-                placeholder="english, verbs"
-              />
-            </div>
+          <div className="flex flex-col gap-1.5">
+            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Hint (optional)
+            </label>
+            <input
+              className="t-input w-full"
+              value={hint}
+              onChange={(e) => setHint(e.target.value)}
+              placeholder="Optional clue shown on demand"
+            />
           </div>
 
           <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
