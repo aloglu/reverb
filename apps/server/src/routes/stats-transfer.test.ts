@@ -77,7 +77,7 @@ test('Stats API computes retention, streak, forecast, heatmap, maturity, and sta
   }
 });
 
-test('JSON and CSV transfer adapters round-trip cards with commas, quotes, and tags', async () => {
+test('JSON and CSV transfer adapters round-trip cards with commas and quotes', async () => {
   const handle = openDatabase(':memory:');
   try {
     await handle.db.insert(users).values({
@@ -119,7 +119,6 @@ test('JSON and CSV transfer adapters round-trip cards with commas, quotes, and t
         front: 'What is "WAL", and why use it?',
         back: 'Write-Ahead Logging, for concurrent reads.',
         hint: 'SQLite journal mode',
-        tags: ['sqlite', 'db'],
       }),
     });
 
@@ -149,11 +148,11 @@ test('JSON and CSV transfer adapters round-trip cards with commas, quotes, and t
     assert.equal(impJson.status, 201);
 
     const dstCards = (await (await app.request(`/api/cards?stackId=${dst.id}`, { headers })).json()) as {
-      cards: { front: string; tags: string[] }[];
+      cards: { front: string; hint: string }[];
     };
     assert.equal(dstCards.cards.length, 2);
     assert.equal(dstCards.cards[0].front, 'What is "WAL", and why use it?');
-    assert.deepEqual(dstCards.cards[0].tags.sort(), ['db', 'sqlite']);
+    assert.equal(dstCards.cards[0].hint, 'SQLite journal mode');
   } finally {
     handle.close();
   }

@@ -3,7 +3,6 @@ import {
   text,
   integer,
   real,
-  primaryKey,
   index,
   uniqueIndex,
 } from 'drizzle-orm/sqlite-core';
@@ -122,31 +121,6 @@ export const cards = sqliteTable(
     index('idx_cards_user_due').on(t.userId, t.suspended, t.due),
     index('idx_cards_stack_id').on(t.stackId),
   ],
-);
-
-export const tags = sqliteTable(
-  'tags',
-  {
-    id: text('id').primaryKey(),
-    userId: text('user_id')
-      .notNull()
-      .references(() => users.id, { onDelete: 'cascade' }),
-    name: text('name').notNull(),
-  },
-  (t) => [uniqueIndex('idx_tags_user_name').on(t.userId, t.name)],
-);
-
-export const cardTags = sqliteTable(
-  'card_tags',
-  {
-    cardId: text('card_id')
-      .notNull()
-      .references(() => cards.id, { onDelete: 'cascade' }),
-    tagId: text('tag_id')
-      .notNull()
-      .references(() => tags.id, { onDelete: 'cascade' }),
-  },
-  (t) => [primaryKey({ columns: [t.cardId, t.tagId] })],
 );
 
 export const reviewLogs = sqliteTable(

@@ -2,9 +2,9 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, inArray, asc } from 'drizzle-orm';
+import { eq, and, asc } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
-import { cards, cardTags, stacks, tags } from '../db/schema.js';
+import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields } from '../services/fsrs.js';
@@ -42,19 +42,6 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?
       .where(and(eq(cards.stackId, stackId), eq(cards.userId, session.user.id)))
       .orderBy(asc(cards.createdAt));
 
-    const userTags = await db.select().from(tags).where(eq(tags.userId, session.user.id));
-    const tagMap = new Map(userTags.map((t) => [t.id, t.name]));
-    const cardIds = stackCards.map((card) => card.id);
-    const links = cardIds.length > 0 ? await db.select().from(cardTags).where(inArray(cardTags.cardId, cardIds)) : [];
-    const tagsByCard = new Map<string, string[]>();
-    for (const link of links) {
-      const name = tagMap.get(link.tagId);
-      if (!name) continue;
-      const arr = tagsByCard.get(link.cardId) ?? [];
-      arr.push(name);
-      tagsByCard.set(link.cardId, arr);
-    }
-
     const payload = adapter.serialize(
       stack.name,
       stackCards.map((card) => ({
@@ -62,7 +49,6 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?
         back: card.back,
         hint: card.hint,
         cardType: card.cardType,
-        tags: tagsByCard.get(card.id) ?? [],
       })),
     );
 
@@ -110,8 +96,6 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?
 
     const now = Date.now();
     const fsrsInit = createInitialFsrsFields(now);
-    const existingTags = await db.select().from(tags).where(eq(tags.userId, session.user.id));
-    const tagNameToId = new Map(existingTags.map((t) => [t.name, t.id]));
 
     if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
     try {
@@ -130,17 +114,6 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?
           createdAt: now,
           updatedAt: now,
         });
-
-        const uniqueTags = [...new Set(item.tags)];
-        for (const tName of uniqueTags) {
-          let tagId = tagNameToId.get(tName);
-          if (!tagId) {
-            tagId = `tag_${crypto.randomUUID()}`;
-            await db.insert(tags).values({ id: tagId, userId: session.user.id, name: tName });
-            tagNameToId.set(tName, tagId);
-          }
-          await db.insert(cardTags).values({ cardId, tagId });
-        }
       }
       if (sqlite) sqlite.exec('COMMIT');
     } catch (err) {

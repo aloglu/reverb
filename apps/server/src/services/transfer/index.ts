@@ -6,7 +6,6 @@ export interface TransferCard {
   back: string;
   hint: string;
   cardType: CardType;
-  tags: string[];
 }
 
 export interface TransferAdapter {
@@ -26,7 +25,6 @@ const jsonPayloadSchema = z.object({
       back: z.string().optional().default(''),
       hint: z.string().optional().default(''),
       cardType: cardTypeSchema.optional(),
-      tags: z.array(z.string()).optional().default([]),
     }),
   ),
 });
@@ -58,10 +56,6 @@ export const jsonTransferAdapter: TransferAdapter = {
       back: c.back.trim().slice(0, 4000),
       hint: c.hint.trim().slice(0, 500),
       cardType: c.cardType ?? (hasClozeBlanks(c.front) ? 'cloze' : 'basic'),
-      tags: c.tags
-        .map((t) => t.trim().toLowerCase().slice(0, 40))
-        .filter(Boolean)
-        .slice(0, 20),
     }));
   },
 };
@@ -128,14 +122,13 @@ export const csvTransferAdapter: TransferAdapter = {
   mimeType: 'text/csv; charset=utf-8',
   extension: 'csv',
   serialize(_stackName, cards) {
-    const header = 'front,back,hint,cardType,tags';
+    const header = 'front,back,hint,cardType';
     const lines = cards.map((c) =>
       [
         escapeCsvCell(c.front),
         escapeCsvCell(c.back),
         escapeCsvCell(c.hint),
         escapeCsvCell(c.cardType),
-        escapeCsvCell(c.tags.join(';')),
       ].join(','),
     );
     return [header, ...lines].join('\n');
@@ -158,13 +151,8 @@ export const csvTransferAdapter: TransferAdapter = {
       const rawType = (cols[3] ?? '').trim().toLowerCase();
       const cardType: CardType =
         rawType === 'cloze' || hasClozeBlanks(front) ? 'cloze' : 'basic';
-      const tags = (cols[4] ?? '')
-        .split(/[;|]/)
-        .map((t) => t.trim().toLowerCase().slice(0, 40))
-        .filter(Boolean)
-        .slice(0, 20);
 
-      result.push({ front, back, hint, cardType, tags });
+      result.push({ front, back, hint, cardType });
     }
     return result;
   },

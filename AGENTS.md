@@ -26,12 +26,12 @@
 
 ### Learning & Cards
 - **General-purpose:** Not restricted to language learning; stacks can cover any topic.
-- **Card types:** Basic (Front/Back) and Cloze (`{{word}}` syntax with an editor "Make blank" helper). Extensible schema with `tags`, `hint`, optional front/back images, and `suspended` status.
+- **Card types:** Basic (Front/Back) and Cloze (`{{word}}` syntax with an editor "Hide word" helper). Extensible schema with `hint`, optional front/back images, and `suspended` status.
 - **Study modes:**
   - FSRS-scheduled daily review (default) + Free Practice mode (does not alter SRS state).
   - Flip-and-rate recall (default) + optional **Typed recall** mode (normalized case/punctuation with visual character diff; user always picks final FSRS rating).
   - Optional **Show Next Interval** toggle in Settings (`in 1m`, `in 12h`, `in 3d`, `in 8d`).
-- **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), quick slide-up inline edit sheet during review, and clean batch editing in Stack Index (multi-select, tag, move, suspend, delete).
+- **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), quick slide-up inline edit sheet during review and in Stack Index, and clean batch editing in Stack Index (multi-select, move, suspend, delete).
 - **Stats:** Learning stats view backed by an append-only `review_logs` table (retention rate, daily reviews/streak, 7-day forecast, card maturity breakdown, 4-week activity heatmap, and per-stack health).
 - **Data portability:** JSON and CSV import/export per stack behind a clean adapter boundary (so Anki `.apkg` can plug in later).
 

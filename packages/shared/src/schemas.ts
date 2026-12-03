@@ -74,7 +74,6 @@ export const createCardSchema = z.object({
   hint: z.string().trim().max(500).default(''),
   frontImageId: z.string().min(1).max(120).nullable().optional(),
   backImageId: z.string().min(1).max(120).nullable().optional(),
-  tags: z.array(z.string().trim().min(1).max(40)).max(20).default([]),
 });
 
 export const generatedCardSchema = z.object({
@@ -82,7 +81,6 @@ export const generatedCardSchema = z.object({
   front: z.string().min(1),
   back: z.string(),
   hint: z.string().optional().default(''),
-  tags: z.array(z.string()).optional().default([]),
   imageQuery: z.string().trim().max(120).optional(),
 });
 

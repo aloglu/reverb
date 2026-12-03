@@ -4,7 +4,7 @@ import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
 import { createCardSchema, cardTypeSchema, hasClozeBlanks } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
-import { cards, cardTags, media, stacks, tags } from '../db/schema.js';
+import { cards, media, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields, formatDueShort } from '../services/fsrs.js';
@@ -19,7 +19,6 @@ const updateCardSchema = z.object({
   frontImageId: z.string().min(1).max(120).nullable().optional(),
   backImageId: z.string().min(1).max(120).nullable().optional(),
   suspended: z.boolean().optional(),
-  tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
 });
 
 async function verifyOwnedMedia(db: ReverbDb, userId: string, mediaId: string | null | undefined): Promise<boolean> {
@@ -34,28 +33,9 @@ async function verifyOwnedMedia(db: ReverbDb, userId: string, mediaId: string | 
 
 const batchSchema = z.object({
   cardIds: z.array(z.string().min(1)).min(1).max(200),
-  action: z.enum(['move', 'tag', 'suspend', 'unsuspend', 'delete']),
+  action: z.enum(['move', 'suspend', 'unsuspend', 'delete']),
   stackId: z.string().min(1).optional(),
-  tag: z.string().trim().min(1).max(40).optional(),
 });
-
-async function syncCardTags(db: ReverbDb, userId: string, cardId: string, tagNames: string[]): Promise<void> {
-  await db.delete(cardTags).where(eq(cardTags.cardId, cardId));
-  const uniqueNames = [...new Set(tagNames.map((t) => t.trim().toLowerCase()).filter(Boolean))];
-  for (const name of uniqueNames) {
-    let existing = await db
-      .select()
-      .from(tags)
-      .where(and(eq(tags.userId, userId), eq(tags.name, name)))
-      .limit(1);
-    let tagId = existing[0]?.id;
-    if (!tagId) {
-      tagId = `tag_${crypto.randomUUID()}`;
-      await db.insert(tags).values({ id: tagId, userId, name });
-    }
-    await db.insert(cardTags).values({ cardId, tagId });
-  }
-}
 
 export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
   const app = new Hono();
@@ -73,20 +53,6 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
 
     const cardRows = await db.select().from(cards).where(whereClause).orderBy(desc(cards.createdAt));
 
-    const userTags = await db.select().from(tags).where(eq(tags.userId, session.user.id));
-    const tagMap = new Map(userTags.map((t) => [t.id, t.name]));
-    const cardIds = cardRows.map((r) => r.id);
-    const links = cardIds.length > 0 ? await db.select().from(cardTags).where(inArray(cardTags.cardId, cardIds)) : [];
-
-    const tagsByCard = new Map<string, string[]>();
-    for (const link of links) {
-      const name = tagMap.get(link.tagId);
-      if (!name) continue;
-      const list = tagsByCard.get(link.cardId) ?? [];
-      list.push(name);
-      tagsByCard.set(link.cardId, list);
-    }
-
     const now = Date.now();
     const filtered = cardRows
       .map((r) => ({
@@ -102,16 +68,11 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
         due: r.due,
         dueLabel: formatDueShort(r.due, now, r.suspended),
         isDue: !r.suspended && r.due <= now,
-        tags: tagsByCard.get(r.id) ?? [],
         createdAt: r.createdAt,
       }))
       .filter((r) => {
         if (!q) return true;
-        return (
-          r.front.toLowerCase().includes(q) ||
-          r.back.toLowerCase().includes(q) ||
-          r.tags.some((t) => t.includes(q))
-        );
+        return r.front.toLowerCase().includes(q) || r.back.toLowerCase().includes(q);
       });
 
     return c.json({ cards: filtered });
@@ -160,10 +121,6 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
       createdAt: now,
       updatedAt: now,
     });
-
-    if (parsed.data.tags.length > 0) {
-      await syncCardTags(db, session.user.id, id, parsed.data.tags);
-    }
 
     return c.json({ id, cardType: detectedType }, 201);
   });
@@ -229,10 +186,6 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
       await cleanupOrphanedMedia(db, config, session.user.id, replacedMedia);
     }
 
-    if (parsed.data.tags) {
-      await syncCardTags(db, session.user.id, cardId, parsed.data.tags);
-    }
-
     return c.json({ ok: true });
   });
 
@@ -243,7 +196,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     const parsed = batchSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid batch action.' }, 400);
 
-    const { cardIds, action, stackId, tag } = parsed.data;
+    const { cardIds, action, stackId } = parsed.data;
     const owned = await db
       .select({ id: cards.id })
       .from(cards)
@@ -269,29 +222,6 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
         .limit(1);
       if (target.length === 0) return c.json({ error: 'Target stack not found.' }, 404);
       await db.update(cards).set({ stackId, updatedAt: now }).where(inArray(cards.id, ownedIds));
-    } else if (action === 'tag') {
-      if (!tag) return c.json({ error: 'Tag name is required.' }, 400);
-      const cleanName = tag.trim().toLowerCase();
-      let existingTag = await db
-        .select()
-        .from(tags)
-        .where(and(eq(tags.userId, session.user.id), eq(tags.name, cleanName)))
-        .limit(1);
-      let tagId = existingTag[0]?.id;
-      if (!tagId) {
-        tagId = `tag_${crypto.randomUUID()}`;
-        await db.insert(tags).values({ id: tagId, userId: session.user.id, name: cleanName });
-      }
-      for (const cid of ownedIds) {
-        const hasLink = await db
-          .select()
-          .from(cardTags)
-          .where(and(eq(cardTags.cardId, cid), eq(cardTags.tagId, tagId)))
-          .limit(1);
-        if (hasLink.length === 0) {
-          await db.insert(cardTags).values({ cardId: cid, tagId });
-        }
-      }
     }
 
     return c.json({ updated: ownedIds.length });

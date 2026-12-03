@@ -49,7 +49,6 @@ test('stacks, cards, FSRS review, Free Practice, and batch actions work end-to-e
         front: 'We had to {{gloss over}} the details.',
         back: 'Treat briefly.',
         hint: 'Skip over tricky parts',
-        tags: ['english'],
       }),
     });
     assert.equal(cardRes.status, 201);
@@ -113,7 +112,7 @@ test('duplicate review with same clientReviewId is idempotent and migrations set
   const handle = openDatabase(':memory:');
   try {
     const versionRow = handle.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-    assert.equal(versionRow.user_version, 3);
+    assert.equal(versionRow.user_version, 4);
 
     await handle.db.insert(users).values({
       id: 'usr_dup',

@@ -43,7 +43,6 @@ test('AI keys are encrypted at rest, drafts land in staging without saving cards
             front: 'iron out',
             back: 'Resolve small remaining details.',
             hint: 'Before shipping',
-            tags: ['english'],
           },
         ],
         inputTokens: 1000,

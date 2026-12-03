@@ -42,7 +42,6 @@ export interface DraftGenerationResult {
     front: string;
     back: string;
     hint: string;
-    tags: string[];
     imageQuery?: string;
   }[];
   inputTokens: number;
@@ -131,7 +130,6 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
       front: c.front.trim(),
       back: c.back.trim(),
       hint: (c.hint ?? '').trim(),
-      tags: (c.tags ?? []).map((t) => t.trim().toLowerCase()).filter(Boolean),
       imageQuery: c.imageQuery?.trim() || undefined,
     })),
     inputTokens,

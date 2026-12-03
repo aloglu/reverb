@@ -97,19 +97,6 @@ CREATE TABLE IF NOT EXISTS cards (
 CREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, suspended, due);
 CREATE INDEX IF NOT EXISTS idx_cards_stack_id ON cards(stack_id);
 
-CREATE TABLE IF NOT EXISTS tags (
-  id TEXT PRIMARY KEY NOT NULL,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  name TEXT NOT NULL
-);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_tags_user_name ON tags(user_id, name);
-
-CREATE TABLE IF NOT EXISTS card_tags (
-  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-  tag_id TEXT NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
-  PRIMARY KEY (card_id, tag_id)
-);
-
 CREATE TABLE IF NOT EXISTS review_logs (
   id TEXT PRIMARY KEY NOT NULL,
   card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
@@ -261,6 +248,13 @@ const MIGRATIONS: Migration[] = [
       if (!reviewColNames.has('previous_state_json')) {
         sqlite.exec('ALTER TABLE review_logs ADD COLUMN previous_state_json TEXT;');
       }
+    },
+  },
+  {
+    version: 4,
+    up(sqlite) {
+      sqlite.exec('DROP TABLE IF EXISTS card_tags;');
+      sqlite.exec('DROP TABLE IF EXISTS tags;');
     },
   },
 ];

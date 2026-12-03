@@ -59,7 +59,6 @@ export interface CardItem {
   due: number;
   dueLabel: string;
   isDue: boolean;
-  tags: string[];
   createdAt: number;
 }
 
