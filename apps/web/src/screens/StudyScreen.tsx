@@ -68,6 +68,7 @@ export function StudyScreen({
   const [undoing, setUndoing] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0, dragging: false });
   const [editing, setEditing] = useState(false);
+  const [optionsOpen, setOptionsOpen] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
   const [editFront, setEditFront] = useState('');
   const [editBack, setEditBack] = useState('');
@@ -259,7 +260,7 @@ export function StudyScreen({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing) return;
+      if (editing || optionsOpen) return;
       const active = document.activeElement as HTMLElement | null;
       const tag = (active?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) return;
@@ -291,7 +292,7 @@ export function StudyScreen({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commitRating, current, editing, flipCard, flipped, handleUndo, reducedMotion, undoStack.length, undoing]);
+  }, [commitRating, current, editing, flipCard, flipped, handleUndo, optionsOpen, reducedMotion, undoStack.length, undoing]);
 
   function handleCheckTyped(e: React.FormEvent) {
     e.preventDefault();
@@ -508,10 +509,18 @@ export function StudyScreen({
             <span className="truncate">{current?.stackName ?? stackName ?? 'Study Desk'}</span>
             {current && (
               <span
-                className="text-[11px] font-semibold px-2 py-0.5 rounded-md"
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0"
                 style={{ background: 'var(--well)', color: 'var(--ink-2)' }}
               >
                 {current.cardType === 'cloze' ? 'Cloze' : 'Basic'}
+              </span>
+            )}
+            {studyMode === 'free' && (
+              <span
+                className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0"
+                style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+              >
+                Free Practice
               </span>
             )}
           </div>
@@ -543,7 +552,7 @@ export function StudyScreen({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 shrink-0">
           {undoStack.length > 0 && (
             <button
               className="t-btn icon-only"
@@ -572,41 +581,38 @@ export function StudyScreen({
               Hint
             </button>
           )}
-          <button
-            className="t-btn"
-            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-            onClick={() => {
-              playClick(380);
-              setStudyMode((m) => (m === 'fsrs' ? 'free' : 'fsrs'));
-            }}
-            title="Switch between FSRS scheduled review and Free Practice"
-          >
-            {studyMode === 'fsrs' ? 'FSRS' : 'Free'}
-          </button>
-          <button
-            className="t-btn"
-            style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-            onClick={() => {
-              playClick(380);
-              setRecallMode((m) => (m === 'flip' ? 'type' : 'flip'));
-            }}
-          >
-            {recallMode === 'flip' ? 'Flip' : 'Type'}
-          </button>
           {current && (
             <button
-              className="t-btn icon-only"
-              style={{ height: 30, width: 30, minWidth: 30 }}
+              className="t-btn"
+              style={{ height: 30, fontSize: 12, padding: '0 9px' }}
               onClick={openQuickEdit}
               title="Edit card"
-              aria-label="Edit card"
             >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-              </svg>
+              Edit
             </button>
           )}
+          <button
+            className={`t-btn icon-only ${optionsOpen ? 'active' : ''}`}
+            style={{ height: 30, width: 30, minWidth: 30 }}
+            onClick={() => {
+              playClick(380);
+              setOptionsOpen(true);
+            }}
+            title="Study options"
+            aria-label="Study options"
+          >
+            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+              <line x1="4" y1="21" x2="4" y2="14" />
+              <line x1="4" y1="10" x2="4" y2="3" />
+              <line x1="12" y1="21" x2="12" y2="12" />
+              <line x1="12" y1="8" x2="12" y2="3" />
+              <line x1="20" y1="21" x2="20" y2="16" />
+              <line x1="20" y1="12" x2="20" y2="3" />
+              <line x1="2" y1="14" x2="6" y2="14" />
+              <line x1="10" y1="8" x2="14" y2="8" />
+              <line x1="18" y1="16" x2="22" y2="16" />
+            </svg>
+          </button>
         </div>
       </div>
 
@@ -812,6 +818,84 @@ export function StudyScreen({
           </div>
         </>
       )}
+
+      {/* Study Options Sheet */}
+      <SheetModal open={optionsOpen} onClose={() => setOptionsOpen(false)} maxWidthClass="max-w-sm">
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center justify-between">
+            <div className="text-base font-bold">Study Options</div>
+            <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setOptionsOpen(false)}>
+              Done
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Study Mode
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={`t-btn ${studyMode === 'fsrs' ? 'primary' : ''}`}
+                onClick={() => {
+                  playClick(380);
+                  setStudyMode('fsrs');
+                }}
+              >
+                Scheduled
+              </button>
+              <button
+                type="button"
+                className={`t-btn ${studyMode === 'free' ? 'primary' : ''}`}
+                onClick={() => {
+                  playClick(380);
+                  setStudyMode('free');
+                }}
+              >
+                Free Practice
+              </button>
+            </div>
+            <div className="text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
+              {studyMode === 'fsrs'
+                ? 'Reviews due cards and updates your FSRS schedule.'
+                : 'Extra practice drill without changing your FSRS schedule.'}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Answer Style
+            </div>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={`t-btn ${recallMode === 'flip' ? 'primary' : ''}`}
+                onClick={() => {
+                  playClick(380);
+                  setRecallMode('flip');
+                }}
+              >
+                Flip Card
+              </button>
+              <button
+                type="button"
+                className={`t-btn ${recallMode === 'type' ? 'primary' : ''}`}
+                onClick={() => {
+                  playClick(380);
+                  setRecallMode('type');
+                }}
+              >
+                Typed Recall
+              </button>
+            </div>
+            <div className="text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
+              {recallMode === 'flip'
+                ? 'Recall the answer in your head, then flip to check.'
+                : 'Type your answer before flipping to see a character diff.'}
+            </div>
+          </div>
+        </div>
+      </SheetModal>
 
       {/* Slide-Up Quick Inline Edit Sheet */}
       <SheetModal open={editing} onClose={() => setEditing(false)} maxWidthClass="max-w-md">
