@@ -308,6 +308,7 @@ body {
   background: var(--desk);
   color: var(--ink);
   min-height: 100dvh;
+  overflow-x: clip;
   padding-top: env(safe-area-inset-top);
   padding-bottom: env(safe-area-inset-bottom);
   -webkit-font-smoothing: antialiased;
@@ -612,7 +613,7 @@ body::before {
   background: var(--surface);
   border: 1px solid var(--line);
   pointer-events: none;
-  transition: transform 0.26s var(--spring), opacity 0.26s ease;
+  transition: transform 0.38s var(--spring), opacity 0.34s ease;
   will-change: transform, opacity;
 }
 

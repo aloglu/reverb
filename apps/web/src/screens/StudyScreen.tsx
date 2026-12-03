@@ -156,7 +156,7 @@ export function StudyScreen({
         setDiffResult(null);
         setDragOffset({ x: 0, y: 0, dragging: false });
         cardShownAtRef.current = Date.now();
-      }, 260);
+      }, 380);
 
       try {
         await apiFetch('/api/study/review', {
@@ -367,9 +367,10 @@ export function StudyScreen({
   const stampText = dragOffset.x > 125 ? 'EASY' : dragOffset.x > 0 ? 'GOOD' : 'AGAIN';
   const stampColor = dragOffset.x > 125 ? 'var(--c-easy)' : dragOffset.x > 0 ? 'var(--c-good)' : 'var(--c-again)';
 
+  const exitDistance = typeof window !== 'undefined' ? Math.max(480, Math.round(window.innerWidth * 0.55)) : 560;
   const moverTransform =
     exitingDir !== null
-      ? `translate3d(${exitingDir * 420}px, -20px, 0) rotate(${exitingDir * 12}deg)`
+      ? `translate3d(${Math.round(exitingDir * exitDistance)}px, -24px, 0) rotate(${exitingDir * 16}deg)`
       : `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`;
 
   if (loadError) {
@@ -394,7 +395,7 @@ export function StudyScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5 overflow-x-clip">
+    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
@@ -528,7 +529,9 @@ export function StudyScreen({
                   opacity: exitingDir !== null ? 0 : 1,
                   transition: dragOffset.dragging
                     ? 'none'
-                    : 'transform 0.28s var(--spring), opacity 0.24s ease',
+                    : exitingDir !== null
+                      ? 'transform 0.4s var(--spring), opacity 0.24s ease 0.14s'
+                      : 'transform 0.32s var(--spring), opacity 0.2s ease',
                 }}
                 onPointerDown={(e) => {
                   if (exitingDir !== null) return;
