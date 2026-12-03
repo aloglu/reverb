@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { apiFetch, exportStackFile, type CardItem, type StackSummary } from '../lib/api';
+import { apiFetch, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
+import { ImageSlot } from '../components/ImageSlot';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 
 interface IndexScreenProps {
@@ -26,8 +27,16 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [movingBatch, setMovingBatch] = useState(false);
   const [moveTargetId, setMoveTargetId] = useState('');
+  const [editingCard, setEditingCard] = useState<CardItem | null>(null);
+  const [editFront, setEditFront] = useState('');
+  const [editBack, setEditBack] = useState('');
+  const [editHint, setEditHint] = useState('');
+  const [editTags, setEditTags] = useState('');
+  const [editFrontImageId, setEditFrontImageId] = useState<string | null>(null);
+  const [editBackImageId, setEditBackImageId] = useState<string | null>(null);
+  const [editSuspended, setEditSuspended] = useState(false);
+  const [savingCard, setSavingCard] = useState(false);
   const [busy, setBusy] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -55,39 +64,48 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
     loadCards();
   }, [loadCards]);
 
-  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file) return;
-    const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
-    const content = await file.text();
-    try {
-      const res = await apiFetch<{ imported: number }>(
-        `/api/transfer/stacks/${encodeURIComponent(stack.id)}/import`,
-        {
-          method: 'POST',
-          body: JSON.stringify({ format, content }),
-        },
-      );
-      playClick(520);
-      await loadCards();
-      await onChanged();
-      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Import failed');
-    }
+  function openEditCard(card: CardItem) {
+    setEditFront(card.front);
+    setEditBack(card.back);
+    setEditHint(card.hint);
+    setEditTags(card.tags.join(', '));
+    setEditFrontImageId(card.frontImageId);
+    setEditBackImageId(card.backImageId);
+    setEditSuspended(card.suspended);
+    setEditingCard(card);
+    playClick(420);
   }
 
-  async function handleExport(format: 'json' | 'csv') {
-    if (busy) return;
-    setBusy(true);
+  async function handleSaveCard(e: React.FormEvent) {
+    e.preventDefault();
+    if (!editingCard || !editFront.trim() || savingCard) return;
+    setSavingCard(true);
     try {
-      const outcome = await exportStackFile(stack.id, format);
-      if (outcome !== 'cancelled') playClick(460);
+      const tags = editTags
+        .split(',')
+        .map((t) => t.trim().toLowerCase())
+        .filter(Boolean);
+      await apiFetch(`/api/cards/${encodeURIComponent(editingCard.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          front: editFront.trim(),
+          back: editBack.trim(),
+          hint: editHint.trim(),
+          frontImageId: editFrontImageId,
+          backImageId: editBackImageId,
+          suspended: editSuspended,
+          tags,
+        }),
+      });
+      playClick(520);
+      setEditingCard(null);
+      await loadCards();
+      await onChanged();
+      onToast('Card updated');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Export failed');
+      onToast(err instanceof Error ? err.message : 'Could not update card');
     } finally {
-      setBusy(false);
+      setSavingCard(false);
     }
   }
 
@@ -178,7 +196,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
   }
 
   return (
-    <section className="screen-in w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-24 flex flex-col gap-4">
       <div className="flex items-center gap-2">
         <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -207,59 +225,19 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       </div>
 
       <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2">
-          <div className="text-base font-bold">{stack.name}</div>
+        <div className="text-base font-bold">{stack.name}</div>
+
+        <div className="flex items-center gap-1.5">
           <button
             className="t-btn"
-            style={{ height: 28, fontSize: 12, padding: '0 9px' }}
+            style={{ height: 30, fontSize: 12, padding: '0 10px' }}
             onClick={openRenameModal}
           >
             Rename
           </button>
-        </div>
-
-        <div className="flex items-center gap-1.5 flex-wrap">
-          <button
-            className="t-btn primary"
-            style={{ height: 30, fontSize: 12 }}
-            onClick={() => {
-              playClick(420);
-              onAddCards();
-            }}
-          >
-            + Add Card
-          </button>
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".json,.csv,application/json,text/csv"
-            className="hidden"
-            onChange={handleImportFile}
-          />
-          <button className="t-btn" style={{ height: 30, fontSize: 12 }} onClick={() => fileInputRef.current?.click()}>
-            Import
-          </button>
-          <button
-            type="button"
-            className="t-btn"
-            style={{ height: 30, fontSize: 12 }}
-            disabled={busy}
-            onClick={() => handleExport('json')}
-          >
-            JSON
-          </button>
-          <button
-            type="button"
-            className="t-btn"
-            style={{ height: 30, fontSize: 12 }}
-            disabled={busy}
-            onClick={() => handleExport('csv')}
-          >
-            CSV
-          </button>
           <button
             className="t-btn"
-            style={{ height: 30, fontSize: 12, color: 'var(--c-again)' }}
+            style={{ height: 30, fontSize: 12, padding: '0 10px', color: 'var(--c-again)' }}
             onClick={() => setConfirmDelete(true)}
           >
             Delete
@@ -296,88 +274,207 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
               <input
                 type="checkbox"
                 checked={!!selected[card.id]}
+                aria-label={`Select ${card.front}`}
                 onChange={() => {
                   playClick(360, 0.02);
                   setSelected((prev) => ({ ...prev, [card.id]: !prev[card.id] }));
                 }}
               />
-              <div className="flex-1 min-w-0">
-                <div className="text-sm font-semibold truncate">{card.front}</div>
-                <div className="text-xs truncate" style={{ color: 'var(--ink-2)' }}>
-                  {card.back || (card.tags.length > 0 ? card.tags.map((t) => `#${t}`).join(' ') : 'Cloze card')}
-                </div>
-              </div>
-              <span
-                className="text-xs font-semibold tabular-nums shrink-0"
-                style={{ color: card.isDue ? 'var(--accent)' : 'var(--ink-3)' }}
+              <button
+                type="button"
+                className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer bg-transparent border-0 p-0"
+                style={{ color: 'inherit' }}
+                onClick={() => openEditCard(card)}
               >
-                {card.dueLabel}
-              </span>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold truncate">{card.front}</div>
+                  <div className="text-xs truncate" style={{ color: 'var(--ink-2)' }}>
+                    {card.back || (card.tags.length > 0 ? card.tags.map((t) => `#${t}`).join(' ') : 'Cloze card')}
+                  </div>
+                </div>
+                <span
+                  className="text-xs font-semibold tabular-nums shrink-0"
+                  style={{ color: card.isDue ? 'var(--accent)' : 'var(--ink-3)' }}
+                >
+                  {card.dueLabel}
+                </span>
+              </button>
             </div>
           ))
         )}
       </div>
 
-      <div className="reveal-box" data-open={selectedIds.length > 0 ? 'true' : 'false'}>
-        <div className="reveal-box-inner">
-          <div
-            className="rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
-            style={{ background: 'var(--ink)', color: 'var(--surface)' }}
-            aria-hidden={selectedIds.length === 0}
-          >
-            <span className="text-xs font-semibold">{displayedSelectedCount} selected</span>
-            <div className="flex items-center gap-1.5 flex-wrap">
-              <button
-                className="t-btn"
-                style={{ height: 28, fontSize: 12 }}
-                disabled={busy || selectedIds.length === 0}
-                onClick={() => runBatch('tag')}
-              >
-                Tag
-              </button>
-              <button
-                className="t-btn"
-                style={{ height: 28, fontSize: 12 }}
-                disabled={busy || selectedIds.length === 0}
-                onClick={() => {
-                  if (otherStacks.length === 0) {
-                    onToast('Create another stack first to move cards');
-                    return;
-                  }
-                  setMoveTargetId(otherStacks[0].id);
-                  setMovingBatch(true);
-                }}
-              >
-                Move
-              </button>
-              <button
-                className="t-btn"
-                style={{ height: 28, fontSize: 12 }}
-                disabled={busy || selectedIds.length === 0}
-                onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
-              >
-                {anySelectedSuspended ? 'Resume' : 'Pause'}
-              </button>
-              <button
-                className="t-btn"
-                style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
-                disabled={busy || selectedIds.length === 0}
-                onClick={() => setConfirmBatchDelete(true)}
-              >
-                Delete
-              </button>
-              <button
-                className="t-btn"
-                style={{ height: 28, fontSize: 12 }}
-                disabled={selectedIds.length === 0}
-                onClick={() => setSelected({})}
-              >
-                Clear
-              </button>
-            </div>
+      {/* Floating bottom batch dock (always visible while scrolling) */}
+      <div className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        <div
+          className="floating-dock w-full max-w-[720px] mx-auto rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+          data-open={selectedIds.length > 0 ? 'true' : 'false'}
+          style={{
+            background: 'var(--ink)',
+            color: 'var(--surface)',
+            boxShadow: '0 10px 30px rgba(0, 0, 0, 0.22)',
+          }}
+          aria-hidden={selectedIds.length === 0}
+        >
+          <span className="text-xs font-semibold">{displayedSelectedCount} selected</span>
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={busy || selectedIds.length === 0}
+              tabIndex={selectedIds.length > 0 ? 0 : -1}
+              onClick={() => runBatch('tag')}
+            >
+              Tag
+            </button>
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={busy || selectedIds.length === 0}
+              tabIndex={selectedIds.length > 0 ? 0 : -1}
+              onClick={() => {
+                if (otherStacks.length === 0) {
+                  onToast('Create another stack first to move cards');
+                  return;
+                }
+                setMoveTargetId(otherStacks[0].id);
+                setMovingBatch(true);
+              }}
+            >
+              Move
+            </button>
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={busy || selectedIds.length === 0}
+              tabIndex={selectedIds.length > 0 ? 0 : -1}
+              onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
+            >
+              {anySelectedSuspended ? 'Resume' : 'Pause'}
+            </button>
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
+              disabled={busy || selectedIds.length === 0}
+              tabIndex={selectedIds.length > 0 ? 0 : -1}
+              onClick={() => setConfirmBatchDelete(true)}
+            >
+              Delete
+            </button>
+            <button
+              className="t-btn"
+              style={{ height: 28, fontSize: 12 }}
+              disabled={selectedIds.length === 0}
+              tabIndex={selectedIds.length > 0 ? 0 : -1}
+              onClick={() => setSelected({})}
+            >
+              Clear
+            </button>
           </div>
         </div>
       </div>
+
+      {/* Edit Card Modal */}
+      <SheetModal open={editingCard !== null} onClose={() => setEditingCard(null)} maxWidthClass="max-w-md">
+        <form className="flex flex-col gap-3.5" onSubmit={handleSaveCard}>
+          <div className="flex items-center justify-between">
+            <div className="text-base font-bold">Edit Card</div>
+            <button type="button" className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setEditingCard(null)}>
+              Close
+            </button>
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Front
+              </label>
+              <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
+            </div>
+            <input
+              className="t-input w-full"
+              value={editFront}
+              onChange={(e) => setEditFront(e.target.value)}
+              onPaste={async (e) => {
+                const img = extractPastedImage(e);
+                if (!img) return;
+                e.preventDefault();
+                try {
+                  const uploaded = await uploadMediaFile(img);
+                  setEditFrontImageId(uploaded.id);
+                  playClick(460);
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not paste image');
+                }
+              }}
+              required
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Back
+              </label>
+              <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
+            </div>
+            <textarea
+              className="t-input w-full"
+              rows={3}
+              value={editBack}
+              onChange={(e) => setEditBack(e.target.value)}
+              onPaste={async (e) => {
+                const img = extractPastedImage(e);
+                if (!img) return;
+                e.preventDefault();
+                try {
+                  const uploaded = await uploadMediaFile(img);
+                  setEditBackImageId(uploaded.id);
+                  playClick(460);
+                } catch (err) {
+                  onToast(err instanceof Error ? err.message : 'Could not paste image');
+                }
+              }}
+            />
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Hint
+              </label>
+              <input className="t-input w-full" value={editHint} onChange={(e) => setEditHint(e.target.value)} />
+            </div>
+            <div className="flex flex-col gap-1">
+              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Tags
+              </label>
+              <input
+                className="t-input w-full"
+                value={editTags}
+                onChange={(e) => setEditTags(e.target.value)}
+                placeholder="comma, separated"
+              />
+            </div>
+          </div>
+          <div className="flex items-center justify-between gap-3 pt-1">
+            <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Pause card (skip in reviews)
+            </span>
+            <button
+              type="button"
+              className={`switch ${editSuspended ? 'on' : ''}`}
+              onClick={() => setEditSuspended((v) => !v)}
+              aria-label="Toggle pause card"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button type="button" className="t-btn" onClick={() => setEditingCard(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="t-btn primary" disabled={savingCard}>
+              {savingCard ? 'Saving…' : 'Save Changes'}
+            </button>
+          </div>
+        </form>
+      </SheetModal>
 
       {/* Edit Stack Modal */}
       <SheetModal open={editingStack} onClose={() => setEditingStack(false)} maxWidthClass="max-w-sm">

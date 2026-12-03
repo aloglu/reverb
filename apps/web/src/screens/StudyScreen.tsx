@@ -3,7 +3,6 @@ import {
   diffTypedRecall,
   extractClozeAnswers,
   parseCloze,
-  stripClozeSyntax,
   type RatingValue,
   type RecallMode,
   type StudyMode,
@@ -640,13 +639,7 @@ export function StudyScreen({
           <div className="flex flex-col">
             <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
             {hasThirdCard && <div className="deck-under-2" />}
-            {nextCard && (
-              <div className={`deck-under ${exitingDir !== null ? 'promoting' : ''}`}>
-                <div className="text-lg font-medium opacity-30 line-clamp-2">
-                  {stripClozeSyntax(nextCard.front)}
-                </div>
-              </div>
-            )}
+            {nextCard && <div className={`deck-under ${exitingDir !== null ? 'promoting' : ''}`} />}
 
             <div key={`${dealEpoch}:${current.id}`} className={idx === 0 ? 'card-deal-wrap' : 'card-wrap'}>
               <div

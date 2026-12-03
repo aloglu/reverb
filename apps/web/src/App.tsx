@@ -125,6 +125,10 @@ export function App() {
     parseRoute(window.location.pathname, window.location.search),
   );
   const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
+  const [createReturnTo, setCreateReturnTo] = useState<{ screen: ScreenName; stackSlug: string | null }>({
+    screen: 'box',
+    stackSlug: null,
+  });
   const [createMode, setCreateMode] = useState<'manual' | 'ai'>('manual');
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(null);
   const [toastVisible, setToastVisible] = useState(false);
@@ -264,12 +268,28 @@ export function App() {
       return;
     }
     playClick(320, 0.024);
-    if (next === 'create') setCreateMode('manual');
+    if (next === 'create') {
+      setCreateMode('manual');
+      const contextualSlug =
+        (activeScreen === 'index' || activeScreen === 'study') && route.stackSlug ? route.stackSlug : null;
+      setCreateReturnTo(
+        contextualSlug
+          ? { screen: activeScreen, stackSlug: contextualSlug }
+          : { screen: 'box', stackSlug: null },
+      );
+      navigateTo('create', contextualSlug);
+      return;
+    }
     navigateTo(next, null);
   }
 
-  function openCreateForStack(stackSlug: string | null, mode: 'manual' | 'ai' = 'manual') {
+  function openCreateForStack(
+    stackSlug: string | null,
+    mode: 'manual' | 'ai' = 'manual',
+    returnScreen: ScreenName = 'box',
+  ) {
     setCreateMode(mode);
+    setCreateReturnTo({ screen: returnScreen, stackSlug: returnScreen === 'box' ? null : stackSlug });
     navigateTo('create', stackSlug);
   }
 
@@ -388,7 +408,7 @@ export function App() {
             stack={matchedStack}
             allStacks={stacks}
             onBack={() => navigateTo('box')}
-            onAddCards={() => openCreateForStack(matchedStack.slug, 'manual')}
+            onAddCards={() => openCreateForStack(matchedStack.slug, 'manual', 'index')}
             onSlugChanged={(nextSlug) => navigateTo('index', nextSlug, true)}
             onChanged={loadStacks}
             onToast={showToast}
@@ -416,7 +436,7 @@ export function App() {
             initialStackId={matchedStack?.id ?? null}
             initialMode={createMode}
             aiEnabled={status.user.aiAccessMode !== 'off'}
-            onBack={() => navigateTo('box')}
+            onBack={() => navigateTo(createReturnTo.screen, createReturnTo.stackSlug)}
             onCardAdded={loadStacks}
             onToast={showToast}
           />
