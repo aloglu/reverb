@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, lte, asc } from 'drizzle-orm';
+import { eq, and, lte, asc, desc } from 'drizzle-orm';
 import { ratingSchema, recallModeSchema, studyModeSchema } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
@@ -18,6 +18,28 @@ const reviewInputSchema = z.object({
   elapsedMs: z.number().int().min(0).max(3600000).default(0),
   clientReviewedAt: z.number().int().optional(),
   clientReviewId: z.string().min(1).max(128).optional(),
+});
+
+const undoInputSchema = z
+  .object({
+    reviewLogId: z.string().min(1).max(128).optional(),
+    clientReviewId: z.string().min(1).max(128).optional(),
+  })
+  .refine((v) => Boolean(v.reviewLogId || v.clientReviewId), {
+    message: 'Either reviewLogId or clientReviewId is required.',
+  });
+
+const previousCardStateSchema = z.object({
+  due: z.number(),
+  stability: z.number(),
+  difficulty: z.number(),
+  elapsedDays: z.number(),
+  scheduledDays: z.number(),
+  learningSteps: z.number(),
+  reps: z.number(),
+  lapses: z.number(),
+  state: z.number(),
+  lastReview: z.number().nullable(),
 });
 
 export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: DatabaseSync) {
@@ -77,7 +99,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
     try {
       if (clientReviewId) {
         const existingLog = await db
-          .select({ cardId: reviewLogs.cardId })
+          .select({ id: reviewLogs.id, cardId: reviewLogs.cardId })
           .from(reviewLogs)
           .where(and(eq(reviewLogs.userId, session.user.id), eq(reviewLogs.clientReviewId, clientReviewId)))
           .limit(1);
@@ -88,7 +110,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
             .where(and(eq(cards.id, existingLog[0].cardId), eq(cards.userId, session.user.id)))
             .limit(1);
           if (sqlite) sqlite.exec('COMMIT');
-          return c.json({ ok: true, nextDue: existingCard[0]?.due ?? null });
+          return c.json({ ok: true, nextDue: existingCard[0]?.due ?? null, reviewLogId: existingLog[0].id });
         }
       }
 
@@ -111,6 +133,18 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
           : serverNow;
 
       if (mode === 'fsrs') {
+        const previousState = {
+          due: card.due,
+          stability: card.stability,
+          difficulty: card.difficulty,
+          elapsedDays: card.elapsedDays,
+          scheduledDays: card.scheduledDays,
+          learningSteps: card.learningSteps,
+          reps: card.reps,
+          lapses: card.lapses,
+          state: card.state,
+          lastReview: card.lastReview ?? null,
+        };
         const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now);
         await db
           .update(cards)
@@ -120,8 +154,9 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
           })
           .where(eq(cards.id, card.id));
 
+        const reviewLogId = `rev_${crypto.randomUUID()}`;
         await db.insert(reviewLogs).values({
-          id: `rev_${crypto.randomUUID()}`,
+          id: reviewLogId,
           cardId: card.id,
           userId: session.user.id,
           clientReviewId: clientReviewId ?? null,
@@ -131,16 +166,18 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
           elapsedMs,
           stateBefore,
           stateAfter,
+          previousStateJson: JSON.stringify(previousState),
           reviewedAt: now,
         });
 
         if (sqlite) sqlite.exec('COMMIT');
-        return c.json({ ok: true, nextDue: next.due });
+        return c.json({ ok: true, nextDue: next.due, reviewLogId });
       }
 
       // Free Practice mode: log activity without modifying FSRS state
+      const reviewLogId = `rev_${crypto.randomUUID()}`;
       await db.insert(reviewLogs).values({
-        id: `rev_${crypto.randomUUID()}`,
+        id: reviewLogId,
         cardId: card.id,
         userId: session.user.id,
         clientReviewId: clientReviewId ?? null,
@@ -150,11 +187,101 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
         elapsedMs,
         stateBefore: card.state,
         stateAfter: card.state,
+        previousStateJson: null,
         reviewedAt: now,
       });
 
       if (sqlite) sqlite.exec('COMMIT');
-      return c.json({ ok: true, nextDue: card.due });
+      return c.json({ ok: true, nextDue: card.due, reviewLogId });
+    } catch (err) {
+      if (sqlite) {
+        try {
+          sqlite.exec('ROLLBACK');
+        } catch {
+          // Ignore rollback failure
+        }
+      }
+      throw err;
+    }
+  });
+
+  app.post('/undo', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const parsed = undoInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid undo payload.' }, 400);
+
+    const { reviewLogId, clientReviewId } = parsed.data;
+
+    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const targetCondition = reviewLogId
+        ? and(eq(reviewLogs.id, reviewLogId), eq(reviewLogs.userId, session.user.id))
+        : and(eq(reviewLogs.clientReviewId, clientReviewId!), eq(reviewLogs.userId, session.user.id));
+
+      const foundLogs = await db.select().from(reviewLogs).where(targetCondition).limit(1);
+      if (foundLogs.length === 0) {
+        if (sqlite) sqlite.exec('ROLLBACK');
+        return c.json({ error: 'Review not found.' }, 404);
+      }
+
+      const log = foundLogs[0];
+
+      // Only allow undoing the most recent review for this card so FSRS state stays consistent
+      const latestForCard = await db
+        .select({ id: reviewLogs.id })
+        .from(reviewLogs)
+        .where(and(eq(reviewLogs.userId, session.user.id), eq(reviewLogs.cardId, log.cardId)))
+        .orderBy(desc(reviewLogs.reviewedAt), desc(reviewLogs.id))
+        .limit(1);
+
+      if (latestForCard.length > 0 && latestForCard[0].id !== log.id) {
+        if (sqlite) sqlite.exec('ROLLBACK');
+        return c.json({ error: 'Only the most recent review for this card can be undone.' }, 409);
+      }
+
+      const cardRows = await db
+        .select()
+        .from(cards)
+        .where(and(eq(cards.id, log.cardId), eq(cards.userId, session.user.id)))
+        .limit(1);
+
+      if (cardRows.length === 0) {
+        if (sqlite) sqlite.exec('ROLLBACK');
+        return c.json({ error: 'Card not found.' }, 404);
+      }
+
+      let restoredCard = cardRows[0];
+      if (log.mode === 'fsrs') {
+        if (!log.previousStateJson) {
+          if (sqlite) sqlite.exec('ROLLBACK');
+          return c.json({ error: 'This review cannot be undone.' }, 409);
+        }
+        const prevParsed = previousCardStateSchema.safeParse(JSON.parse(log.previousStateJson));
+        if (!prevParsed.success) {
+          if (sqlite) sqlite.exec('ROLLBACK');
+          return c.json({ error: 'Saved review state is invalid.' }, 409);
+        }
+        const now = Date.now();
+        await db
+          .update(cards)
+          .set({
+            ...prevParsed.data,
+            updatedAt: now,
+          })
+          .where(eq(cards.id, restoredCard.id));
+        restoredCard = { ...restoredCard, ...prevParsed.data, updatedAt: now };
+      }
+
+      await db.delete(reviewLogs).where(eq(reviewLogs.id, log.id));
+
+      if (sqlite) sqlite.exec('COMMIT');
+      return c.json({
+        ok: true,
+        cardId: restoredCard.id,
+        intervals: previewIntervals(restoredCard, Date.now()),
+      });
     } catch (err) {
       if (sqlite) {
         try {

@@ -166,6 +166,7 @@ export const reviewLogs = sqliteTable(
     elapsedMs: integer('elapsed_ms').notNull().default(0),
     stateBefore: integer('state_before').notNull(),
     stateAfter: integer('state_after').notNull(),
+    previousStateJson: text('previous_state_json'),
     reviewedAt: integer('reviewed_at').notNull(),
   },
   (t) => [

@@ -95,10 +95,11 @@ test('openDatabase upgrades a legacy database missing client_review_id cleanly',
     const upgraded = openDatabase(dbPath);
     try {
       const ver = upgraded.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-      assert.equal(ver.user_version, 2);
+      assert.equal(ver.user_version, 3);
 
       const cols = upgraded.sqlite.prepare('PRAGMA table_info(review_logs)').all() as { name: string }[];
       assert.ok(cols.some((c) => c.name === 'client_review_id'));
+      assert.ok(cols.some((c) => c.name === 'previous_state_json'));
 
       const indexes = upgraded.sqlite.prepare('PRAGMA index_list(review_logs)').all() as { name: string }[];
       assert.ok(indexes.some((i) => i.name === 'idx_review_logs_user_client_id'));

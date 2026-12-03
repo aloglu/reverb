@@ -52,6 +52,14 @@ export function clearPendingReviews(): void {
   writeQueue([]);
 }
 
+export function removePendingReview(clientReviewId: string): boolean {
+  const queue = readQueue();
+  const next = queue.filter((item) => item.clientReviewId !== clientReviewId && item.id !== clientReviewId);
+  if (next.length === queue.length) return false;
+  writeQueue(next);
+  return true;
+}
+
 export function enqueueReview(item: Omit<QueuedReview, 'id'>): void {
   const queue = readQueue();
   const clientReviewId = item.clientReviewId || createClientReviewId();

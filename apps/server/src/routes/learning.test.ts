@@ -113,7 +113,7 @@ test('duplicate review with same clientReviewId is idempotent and migrations set
   const handle = openDatabase(':memory:');
   try {
     const versionRow = handle.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-    assert.equal(versionRow.user_version, 2);
+    assert.equal(versionRow.user_version, 3);
 
     await handle.db.insert(users).values({
       id: 'usr_dup',
@@ -185,6 +185,113 @@ test('duplicate review with same clientReviewId is idempotent and migrations set
 
     const logs = await handle.db.select().from(reviewLogs).where(eq(reviewLogs.cardId, cardId));
     assert.equal(logs.length, 1);
+  } finally {
+    handle.close();
+  }
+});
+
+test('POST /api/study/undo restores previous FSRS state, removes log, and rejects out-of-order undo', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_undo',
+      displayName: 'Undo User',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_undo');
+    const headers = {
+      'content-type': 'application/json',
+      cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}`,
+    };
+    const app = createApp(testConfig, handle);
+
+    const stkRes = await app.request('/api/stacks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Undo Deck' }),
+    });
+    const { id: stackId } = (await stkRes.json()) as { id: string };
+
+    const cardRes = await app.request('/api/cards', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ stackId, front: 'Hello', back: 'World' }),
+    });
+    const { id: cardId } = (await cardRes.json()) as { id: string };
+    const initial = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+
+    // 1. First FSRS review
+    const rev1 = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        cardId,
+        rating: 4,
+        mode: 'fsrs',
+        recallMode: 'flip',
+        elapsedMs: 1000,
+        clientReviewId: 'crev_undo_1',
+      }),
+    });
+    assert.equal(rev1.status, 200);
+    const rev1Body = (await rev1.json()) as { ok: boolean; reviewLogId: string };
+    assert.ok(rev1Body.reviewLogId);
+
+    // 2. Second review (Free Practice) on same card
+    const rev2 = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        cardId,
+        rating: 2,
+        mode: 'free',
+        recallMode: 'flip',
+        elapsedMs: 500,
+        clientReviewId: 'crev_undo_2',
+      }),
+    });
+    assert.equal(rev2.status, 200);
+
+    // 3. Attempting to undo the older review (rev1) out of order must fail with 409
+    const outOfOrder = await app.request('/api/study/undo', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientReviewId: 'crev_undo_1' }),
+    });
+    assert.equal(outOfOrder.status, 409);
+
+    // 4. Undo latest review (Free Practice) succeeds and removes only its log
+    const undo2 = await app.request('/api/study/undo', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ clientReviewId: 'crev_undo_2' }),
+    });
+    assert.equal(undo2.status, 200);
+
+    // 5. Now undoing rev1 succeeds and restores exact initial FSRS fields
+    const undo1 = await app.request('/api/study/undo', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ reviewLogId: rev1Body.reviewLogId }),
+    });
+    assert.equal(undo1.status, 200);
+    const undo1Body = (await undo1.json()) as { ok: boolean; cardId: string; intervals: Record<number, string> };
+    assert.equal(undo1Body.cardId, cardId);
+    assert.ok(undo1Body.intervals[3]);
+
+    const restored = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+    assert.equal(restored.reps, initial.reps);
+    assert.equal(restored.due, initial.due);
+    assert.equal(restored.stability, initial.stability);
+    assert.equal(restored.difficulty, initial.difficulty);
+    assert.equal(restored.state, initial.state);
+    assert.equal(restored.lastReview, initial.lastReview);
+
+    const remainingLogs = await handle.db.select().from(reviewLogs).where(eq(reviewLogs.cardId, cardId));
+    assert.equal(remainingLogs.length, 0);
   } finally {
     handle.close();
   }

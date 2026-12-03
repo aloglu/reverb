@@ -1,7 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
-import type { AiAccessMode, AiProvider, Appearance, RecallMode, SoundPack, ThemeId, UserPreferences } from '@reverb/shared';
+import type {
+  AiAccessMode,
+  AiProvider,
+  Appearance,
+  RecallMode,
+  ReducedMotion,
+  SoundPack,
+  ThemeId,
+  UserPreferences,
+} from '@reverb/shared';
 import { apiFetch, exportStackFile, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
@@ -471,13 +480,26 @@ export function SettingsScreen({
             </select>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Show Next Interval</div>
             <button
               className={`switch ${preferences.showIntervals ? 'on' : ''}`}
               onClick={() => onUpdatePreferences({ showIntervals: !preferences.showIntervals })}
               aria-label="Toggle next interval labels"
             />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3">
+            <div className="text-sm font-semibold">Reduced Motion</div>
+            <select
+              className="t-select min-w-[152px]"
+              value={preferences.reducedMotion}
+              onChange={(e) => onUpdatePreferences({ reducedMotion: e.target.value as ReducedMotion })}
+            >
+              <option value="system">System</option>
+              <option value="on">On</option>
+              <option value="off">Off</option>
+            </select>
           </div>
         </div>
       </div>

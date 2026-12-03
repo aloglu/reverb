@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { appearanceSchema, DEFAULT_USER_PREFERENCES, themeIdSchema, type UserPreferences } from '@reverb/shared';
+import {
+  appearanceSchema,
+  DEFAULT_USER_PREFERENCES,
+  reducedMotionSchema,
+  themeIdSchema,
+  type UserPreferences,
+} from '@reverb/shared';
 import {
   apiFetch,
   type AdminUserItem,
@@ -40,6 +46,12 @@ function parseTokenFromPath(): { type: 'invite' | 'recovery'; token: string } | 
 function resolveAppearance(pref: UserPreferences['appearance']): 'light' | 'dark' {
   if (pref !== 'system') return pref;
   return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function resolveReducedMotion(pref: UserPreferences['reducedMotion']): boolean {
+  if (pref === 'on') return true;
+  if (pref === 'off') return false;
+  return Boolean(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches);
 }
 
 function inferToastTone(msg: string): 'info' | 'success' | 'error' {
@@ -84,10 +96,12 @@ function loadCachedPreferences(): UserPreferences {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
       const theme = themeIdSchema.safeParse(parsed.theme);
       const appearance = appearanceSchema.safeParse(parsed.appearance);
+      const reducedMotion = reducedMotionSchema.safeParse(parsed.reducedMotion);
       return {
         ...DEFAULT_USER_PREFERENCES,
         ...(theme.success ? { theme: theme.data } : {}),
         ...(appearance.success ? { appearance: appearance.data } : {}),
+        ...(reducedMotion.success ? { reducedMotion: reducedMotion.data } : {}),
       };
     }
   } catch {
@@ -99,6 +113,9 @@ function loadCachedPreferences(): UserPreferences {
 export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   const [preferences, setPreferences] = useState<UserPreferences>(loadCachedPreferences);
+  const [reducedMotionActive, setReducedMotionActive] = useState<boolean>(() =>
+    resolveReducedMotion(loadCachedPreferences().reducedMotion),
+  );
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [stacksLoaded, setStacksLoaded] = useState(false);
   const [totalDue, setTotalDue] = useState(0);
@@ -157,6 +174,9 @@ export function App() {
     const apply = () => {
       document.documentElement.dataset.surface = preferences.theme;
       document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
+      const isReduced = resolveReducedMotion(preferences.reducedMotion);
+      document.documentElement.dataset.motion = isReduced ? 'reduced' : 'full';
+      setReducedMotionActive(isReduced);
       const deskColor = getComputedStyle(document.documentElement).getPropertyValue('--desk').trim();
       const meta = document.querySelector('meta[name="theme-color"]');
       if (meta && deskColor) meta.setAttribute('content', deskColor);
@@ -166,15 +186,29 @@ export function App() {
     try {
       localStorage.setItem(
         'reverb.theme',
-        JSON.stringify({ theme: preferences.theme, appearance: preferences.appearance }),
+        JSON.stringify({
+          theme: preferences.theme,
+          appearance: preferences.appearance,
+          reducedMotion: preferences.reducedMotion,
+        }),
       );
     } catch {
       // Ignore storage errors in private browsing
     }
-    if (preferences.appearance !== 'system' || !window.matchMedia) return;
-    const mq = window.matchMedia('(prefers-color-scheme: dark)');
-    mq.addEventListener('change', apply);
-    return () => mq.removeEventListener('change', apply);
+    const cleanups: (() => void)[] = [];
+    if (preferences.appearance === 'system' && window.matchMedia) {
+      const mq = window.matchMedia('(prefers-color-scheme: dark)');
+      mq.addEventListener('change', apply);
+      cleanups.push(() => mq.removeEventListener('change', apply));
+    }
+    if (preferences.reducedMotion === 'system' && window.matchMedia) {
+      const mqMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+      mqMotion.addEventListener('change', apply);
+      cleanups.push(() => mqMotion.removeEventListener('change', apply));
+    }
+    return () => {
+      for (const cleanup of cleanups) cleanup();
+    };
   }, [preferences]);
 
   const loadStacks = useCallback(async () => {
@@ -336,6 +370,7 @@ export function App() {
             stackName={matchedStack?.name ?? null}
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
+            reducedMotion={reducedMotionActive}
             onDone={() => {
               loadStacks();
               navigateTo('box');

@@ -6,6 +6,7 @@ import {
   enqueueReview,
   flushPendingReviews,
   getPendingReviewCount,
+  removePendingReview,
 } from './offlineQueue';
 
 function installMockStorage() {
@@ -142,4 +143,33 @@ test('offlineQueue serializes concurrent flushes and preserves reviews enqueued 
     globalThis.fetch = originalFetch;
     clearPendingReviews();
   }
+});
+
+test('removePendingReview cancels a queued review by clientReviewId', () => {
+  installMockStorage();
+  clearPendingReviews();
+
+  enqueueReview({
+    cardId: 'crd_a',
+    rating: 1,
+    mode: 'fsrs',
+    recallMode: 'flip',
+    elapsedMs: 400,
+    clientReviewedAt: 1700000030000,
+    clientReviewId: 'crev_cancel_me',
+  });
+  enqueueReview({
+    cardId: 'crd_b',
+    rating: 3,
+    mode: 'fsrs',
+    recallMode: 'flip',
+    elapsedMs: 500,
+    clientReviewedAt: 1700000031000,
+    clientReviewId: 'crev_keep_me',
+  });
+
+  assert.equal(removePendingReview('crev_missing'), false);
+  assert.equal(removePendingReview('crev_cancel_me'), true);
+  assert.equal(getPendingReviewCount(), 1);
+  clearPendingReviews();
 });

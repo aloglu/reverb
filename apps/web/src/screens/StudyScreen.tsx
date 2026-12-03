@@ -10,7 +10,7 @@ import {
   type TypedRecallResult,
 } from '@reverb/shared';
 import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } from '../lib/api';
-import { createClientReviewId, enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
+import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
@@ -20,9 +20,18 @@ interface StudyScreenProps {
   stackName: string | null;
   defaultRecall: RecallMode;
   showIntervals: boolean;
+  reducedMotion: boolean;
   onDone: () => void;
   onReviewed: () => void;
   onToast: (msg: string) => void;
+}
+
+interface UndoEntry {
+  idx: number;
+  cardId: string;
+  clientReviewId: string;
+  reviewLogId?: string;
+  pendingPromise: Promise<void>;
 }
 
 const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }[] = [
@@ -37,6 +46,7 @@ export function StudyScreen({
   stackName,
   defaultRecall,
   showIntervals,
+  reducedMotion,
   onDone,
   onReviewed,
   onToast,
@@ -54,6 +64,8 @@ export function StudyScreen({
   const [typedInput, setTypedInput] = useState('');
   const [diffResult, setDiffResult] = useState<TypedRecallResult | null>(null);
   const [results, setResults] = useState<(RatingValue | null)[]>([]);
+  const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
+  const [undoing, setUndoing] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0, dragging: false });
   const [editing, setEditing] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -96,6 +108,7 @@ export function StudyScreen({
       if (seq !== reqSeqRef.current) return;
       setQueue(data.queue);
       setResults(new Array(data.queue.length).fill(null));
+      setUndoStack([]);
       setIdx(0);
       setFlipped(false);
       setExitingDir(null);
@@ -127,11 +140,13 @@ export function StudyScreen({
 
   const commitRating = useCallback(
     async (rating: RatingValue) => {
-      if (!current || exitingDir !== null) return;
+      if (!current || exitingDir !== null || undoing) return;
       const meta = RATINGS.find((r) => r.value === rating);
       playClick(meta?.pitch ?? 400, 0.042);
 
+      const currentIdx = idx;
       const elapsedMs = Math.max(0, Date.now() - cardShownAtRef.current);
+      const clientReviewId = createClientReviewId();
       const payload = {
         cardId: current.id,
         rating,
@@ -139,16 +154,10 @@ export function StudyScreen({
         recallMode,
         elapsedMs,
         clientReviewedAt: Date.now(),
-        clientReviewId: createClientReviewId(),
+        clientReviewId,
       };
 
-      setDragOffset((prev) => (prev.dragging ? { ...prev, dragging: false } : prev));
-      setExitingDir(meta?.dir ?? 1);
-      setResults((prev) => prev.map((r, i) => (i === idx ? rating : r)));
-
-      if (advanceTimerRef.current) window.clearTimeout(advanceTimerRef.current);
-      advanceTimerRef.current = window.setTimeout(() => {
-        advanceTimerRef.current = null;
+      const advanceCard = () => {
         setIdx((i) => i + 1);
         setFlipped(false);
         setExitingDir(null);
@@ -157,42 +166,132 @@ export function StudyScreen({
         setDiffResult(null);
         setDragOffset({ x: 0, y: 0, dragging: false });
         cardShownAtRef.current = Date.now();
-      }, 380);
+      };
 
-      try {
-        await apiFetch('/api/study/review', {
-          method: 'POST',
-          body: JSON.stringify(payload),
-        });
-        onReviewed();
-      } catch {
-        enqueueReview(payload);
-        onToast('Offline — review queued and will sync automatically');
+      setDragOffset((prev) => (prev.dragging ? { ...prev, dragging: false } : prev));
+      setResults((prev) => prev.map((r, i) => (i === currentIdx ? rating : r)));
+
+      if (advanceTimerRef.current) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
       }
+
+      if (reducedMotion) {
+        advanceCard();
+      } else {
+        setExitingDir(meta?.dir ?? 1);
+        advanceTimerRef.current = window.setTimeout(() => {
+          advanceTimerRef.current = null;
+          advanceCard();
+        }, 380);
+      }
+
+      const entry: UndoEntry = {
+        idx: currentIdx,
+        cardId: current.id,
+        clientReviewId,
+        pendingPromise: Promise.resolve(),
+      };
+
+      entry.pendingPromise = (async () => {
+        try {
+          const res = await apiFetch<{ ok: boolean; reviewLogId?: string }>('/api/study/review', {
+            method: 'POST',
+            body: JSON.stringify(payload),
+          });
+          if (res.reviewLogId) entry.reviewLogId = res.reviewLogId;
+          onReviewed();
+        } catch {
+          enqueueReview(payload);
+          onToast('Offline — review queued and will sync automatically');
+        }
+      })();
+
+      setUndoStack((prev) => [...prev.slice(-19), entry]);
+      await entry.pendingPromise;
     },
-    [current, exitingDir, idx, onReviewed, onToast, recallMode, studyMode],
+    [current, exitingDir, idx, onReviewed, onToast, recallMode, reducedMotion, studyMode, undoing],
   );
+
+  const handleUndo = useCallback(async () => {
+    if (undoing || undoStack.length === 0) return;
+    const entry = undoStack[undoStack.length - 1];
+    setUndoing(true);
+    clearTimers();
+    try {
+      await entry.pendingPromise;
+      const removedFromOffline = removePendingReview(entry.clientReviewId);
+      let restoredIntervals: Record<RatingValue, string> | undefined;
+      if (!removedFromOffline) {
+        const res = await apiFetch<{ ok: boolean; intervals?: Record<RatingValue, string> }>('/api/study/undo', {
+          method: 'POST',
+          body: JSON.stringify({
+            reviewLogId: entry.reviewLogId,
+            clientReviewId: entry.clientReviewId,
+          }),
+        });
+        restoredIntervals = res.intervals;
+      }
+
+      if (restoredIntervals) {
+        setQueue((prev) =>
+          prev.map((c, i) => (i === entry.idx && c.id === entry.cardId ? { ...c, intervals: restoredIntervals! } : c)),
+        );
+      }
+      setUndoStack((prev) => prev.slice(0, -1));
+      setResults((prev) => prev.map((r, i) => (i === entry.idx ? null : r)));
+      setIdx(entry.idx);
+      setFlipped(true);
+      setExitingDir(null);
+      setHintShown(false);
+      setTypedInput('');
+      setDiffResult(null);
+      setDragOffset({ x: 0, y: 0, dragging: false });
+      cardShownAtRef.current = Date.now();
+      playClick(340, 0.035);
+      onReviewed();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not undo last review');
+    } finally {
+      setUndoing(false);
+    }
+  }, [clearTimers, onReviewed, onToast, undoStack, undoing]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing || !current) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (editing) return;
       const active = document.activeElement as HTMLElement | null;
       const tag = (active?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) return;
+      if (
+        (e.key === 'z' || e.key === 'Z') &&
+        !e.altKey &&
+        !e.shiftKey &&
+        (e.metaKey || e.ctrlKey || (!e.metaKey && !e.ctrlKey))
+      ) {
+        if (undoStack.length > 0 && !undoing) {
+          e.preventDefault();
+          handleUndo();
+        }
+        return;
+      }
+      if (!current) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code === 'Space') {
         e.preventDefault();
         flipCard();
       } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
         const val = Number(e.key) as RatingValue;
-        setPressedKey(val);
-        window.setTimeout(() => setPressedKey(null), 130);
+        if (!reducedMotion) {
+          setPressedKey(val);
+          window.setTimeout(() => setPressedKey(null), 130);
+        }
         commitRating(val);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commitRating, current, editing, flipCard, flipped]);
+  }, [commitRating, current, editing, flipCard, flipped, handleUndo, reducedMotion, undoStack.length, undoing]);
 
   function handleCheckTyped(e: React.FormEvent) {
     e.preventDefault();
@@ -205,11 +304,16 @@ export function StudyScreen({
     setDiffResult(res);
     playClick(res.exactMatch ? 540 : 220, 0.04);
     if (!flipped && !flipTimerRef.current) {
-      flipTimerRef.current = window.setTimeout(() => {
-        flipTimerRef.current = null;
+      if (reducedMotion) {
         playPaperFlip();
         setFlipped(true);
-      }, 280);
+      } else {
+        flipTimerRef.current = window.setTimeout(() => {
+          flipTimerRef.current = null;
+          playPaperFlip();
+          setFlipped(true);
+        }, 280);
+      }
     }
   }
 
@@ -268,7 +372,7 @@ export function StudyScreen({
       <img
         src={`/api/media/${encodeURIComponent(card.frontImageId)}`}
         alt=""
-        className="max-h-[140px] sm:max-h-[175px] max-w-full rounded-xl object-contain"
+        className="max-h-[160px] sm:max-h-[210px] max-w-full rounded-xl object-contain"
         style={{ border: '1px solid var(--line)' }}
         draggable={false}
       />
@@ -278,7 +382,7 @@ export function StudyScreen({
       return (
         <div className="w-full flex flex-col items-center gap-3">
           {img}
-          <div className="max-w-[32ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug">
+          <div className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug">
             {card.front}
           </div>
         </div>
@@ -288,7 +392,7 @@ export function StudyScreen({
     return (
       <div className="w-full flex flex-col items-center gap-3">
         {img}
-        <div className="max-w-[36ch] text-xl sm:text-[22px] font-medium leading-relaxed">
+        <div className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed">
           {segs.map((seg, i) =>
             seg.type === 'text' ? (
               <span key={i}>{seg.value}</span>
@@ -306,7 +410,7 @@ export function StudyScreen({
       <img
         src={`/api/media/${encodeURIComponent(card.backImageId)}`}
         alt=""
-        className="max-h-[135px] sm:max-h-[165px] max-w-full rounded-xl object-contain"
+        className="max-h-[155px] sm:max-h-[200px] max-w-full rounded-xl object-contain"
         style={{ border: '1px solid var(--line)' }}
         draggable={false}
       />
@@ -316,7 +420,7 @@ export function StudyScreen({
       const segs = parseCloze(card.front);
       return (
         <div className="w-full flex flex-col items-center gap-3.5">
-          <div className="max-w-[36ch] text-base sm:text-lg font-medium leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+          <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed" style={{ color: 'var(--ink-2)' }}>
             {segs.map((seg, i) =>
               seg.type === 'text' ? (
                 <span key={i}>{seg.value}</span>
@@ -336,7 +440,7 @@ export function StudyScreen({
               <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
               {backImg}
               {card.back && (
-                <div className="max-w-[36ch] text-[17px] sm:text-xl font-bold leading-snug" style={{ color: 'var(--ink)' }}>
+                <div className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug" style={{ color: 'var(--ink)' }}>
                   {card.back}
                 </div>
               )}
@@ -348,13 +452,13 @@ export function StudyScreen({
 
     return (
       <div className="w-full flex flex-col items-center gap-3.5">
-        <div className="max-w-[36ch] text-sm font-medium leading-snug" style={{ color: 'var(--ink-3)' }}>
+        <div className="max-w-[42ch] text-sm font-medium leading-snug" style={{ color: 'var(--ink-3)' }}>
           {card.front}
         </div>
         <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
         {backImg}
         {card.back && (
-          <div className="max-w-[34ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" style={{ color: 'var(--ink)' }}>
+          <div className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" style={{ color: 'var(--ink)' }}>
             {card.back}
           </div>
         )}
@@ -396,7 +500,7 @@ export function StudyScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[540px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
+    <section className="screen-in w-full max-w-[620px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         <div className="flex flex-col gap-1.5 min-w-0">
@@ -440,6 +544,21 @@ export function StudyScreen({
         </div>
 
         <div className="flex items-center gap-1.5">
+          {undoStack.length > 0 && (
+            <button
+              className="t-btn icon-only"
+              style={{ height: 30, width: 30, minWidth: 30 }}
+              onClick={handleUndo}
+              disabled={undoing}
+              title="Undo last rating (Z)"
+              aria-label="Undo last rating"
+            >
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 14 4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+              </svg>
+            </button>
+          )}
           {current && !flipped && current.hint && (
             <button
               className={`t-btn ${hintShown ? 'active' : ''}`}
@@ -494,7 +613,7 @@ export function StudyScreen({
       {/* Main Card Stage */}
       {!current ? (
         <div
-          className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[320px] sm:min-h-[360px] my-auto sm:my-0"
+          className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[clamp(340px,54dvh,440px)] sm:min-h-[420px] my-auto sm:my-0"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
@@ -512,7 +631,7 @@ export function StudyScreen({
       ) : (
         <>
           <div className="flex flex-col gap-3.5">
-            <div className="card-stage relative w-full h-[320px] sm:h-[360px] select-none touch-pan-y">
+            <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
             {hasThirdCard && <div className="deck-under-2" />}
             {nextCard && (
               <div className={`deck-under ${exitingDir !== null ? 'promoting' : ''}`}>
@@ -688,7 +807,7 @@ export function StudyScreen({
               </div>
             )}
             <div className="hidden sm:block text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
-              Space to flip · 1–4 or drag card to rate
+              Space to flip · 1–4 or drag card to rate · Z to undo
             </div>
           </div>
         </>

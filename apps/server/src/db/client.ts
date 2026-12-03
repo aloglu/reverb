@@ -121,6 +121,7 @@ CREATE TABLE IF NOT EXISTS review_logs (
   elapsed_ms INTEGER NOT NULL DEFAULT 0,
   state_before INTEGER NOT NULL,
   state_after INTEGER NOT NULL,
+  previous_state_json TEXT,
   reviewed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_review_logs_user_date ON review_logs(user_id, reviewed_at);
@@ -250,6 +251,16 @@ const MIGRATIONS: Migration[] = [
       sqlite.exec(
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_review_logs_user_client_id ON review_logs(user_id, client_review_id);',
       );
+    },
+  },
+  {
+    version: 3,
+    up(sqlite) {
+      const reviewCols = sqlite.prepare('PRAGMA table_info(review_logs)').all() as { name: string }[];
+      const reviewColNames = new Set(reviewCols.map((c) => c.name));
+      if (!reviewColNames.has('previous_state_json')) {
+        sqlite.exec('ALTER TABLE review_logs ADD COLUMN previous_state_json TEXT;');
+      }
     },
   },
 ];

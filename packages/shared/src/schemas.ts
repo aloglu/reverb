@@ -6,6 +6,9 @@ export type ThemeId = z.infer<typeof themeIdSchema>;
 export const appearanceSchema = z.enum(['light', 'dark', 'system']);
 export type Appearance = z.infer<typeof appearanceSchema>;
 
+export const reducedMotionSchema = z.enum(['system', 'on', 'off']);
+export type ReducedMotion = z.infer<typeof reducedMotionSchema>;
+
 export const soundPackSchema = z.enum(['paper', 'chime', 'droplet', 'mechanical', 'wood', 'off']);
 export type SoundPack = z.infer<typeof soundPackSchema>;
 
@@ -39,6 +42,7 @@ const userPreferencesObjectSchema = z.object({
   soundPack: soundPackSchema.default('paper'),
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
+  reducedMotion: reducedMotionSchema.default('system'),
 });
 
 export const userPreferencesSchema = z.preprocess((raw) => {

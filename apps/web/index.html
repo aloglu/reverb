@@ -42,6 +42,14 @@
           if (meta && desks[surf] && desks[surf][resolved]) {
             meta.setAttribute('content', desks[surf][resolved]);
           }
+          var motions = ['system', 'on', 'off'];
+          var prefMotion = t && motions.indexOf(t.reducedMotion) !== -1 ? t.reducedMotion : 'system';
+          var isReduced =
+            prefMotion === 'on' ||
+            (prefMotion === 'system' &&
+              window.matchMedia &&
+              window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+          document.documentElement.dataset.motion = isReduced ? 'reduced' : 'full';
         }
       } catch (e) {}
     </script>
