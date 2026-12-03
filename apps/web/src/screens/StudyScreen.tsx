@@ -54,7 +54,8 @@ export function StudyScreen({
   const [studyMode, setStudyMode] = useState<StudyMode>('fsrs');
   const [recallMode, setRecallMode] = useState<RecallMode>(defaultRecall);
   const [queue, setQueue] = useState<StudyCardItem[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [dealEpoch, setDealEpoch] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -99,7 +100,6 @@ export function StudyScreen({
   const loadQueue = useCallback(async () => {
     clearTimers();
     const seq = ++reqSeqRef.current;
-    setLoading(true);
     setLoadError(null);
     try {
       await flushPendingReviews();
@@ -116,12 +116,13 @@ export function StudyScreen({
       setHintShown(false);
       setTypedInput('');
       setDiffResult(null);
+      setDealEpoch((n) => n + 1);
       cardShownAtRef.current = Date.now();
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
       setLoadError(err instanceof Error ? err.message : 'Could not load study queue');
     } finally {
-      if (seq === reqSeqRef.current) setLoading(false);
+      if (seq === reqSeqRef.current) setInitialLoading(false);
     }
   }, [clearTimers, stackId, studyMode]);
 
@@ -492,7 +493,7 @@ export function StudyScreen({
     );
   }
 
-  if (loading) {
+  if (initialLoading) {
     return (
       <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
         Loading cards…
@@ -647,7 +648,7 @@ export function StudyScreen({
               </div>
             )}
 
-            <div key={current.id} className={idx === 0 ? 'card-deal-wrap' : 'card-wrap'}>
+            <div key={`${dealEpoch}:${current.id}`} className={idx === 0 ? 'card-deal-wrap' : 'card-wrap'}>
               <div
                 className={`card-mover ${exitingDir !== null ? 'exiting' : ''}`}
                 style={{
@@ -855,11 +856,6 @@ export function StudyScreen({
                 Free Practice
               </button>
             </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
-              {studyMode === 'fsrs'
-                ? 'Reviews due cards and updates your FSRS schedule.'
-                : 'Extra practice drill without changing your FSRS schedule.'}
-            </div>
           </div>
 
           <div className="flex flex-col gap-1.5">
@@ -887,11 +883,6 @@ export function StudyScreen({
               >
                 Typed Recall
               </button>
-            </div>
-            <div className="text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
-              {recallMode === 'flip'
-                ? 'Recall the answer in your head, then flip to check.'
-                : 'Type your answer before flipping to see a character diff.'}
             </div>
           </div>
         </div>
