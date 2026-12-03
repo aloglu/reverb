@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, lte, asc, desc } from 'drizzle-orm';
+import { eq, and, lte, asc, desc, sql } from 'drizzle-orm';
 import { ratingSchema, recallModeSchema, studyModeSchema } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
@@ -233,7 +233,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
         .select({ id: reviewLogs.id })
         .from(reviewLogs)
         .where(and(eq(reviewLogs.userId, session.user.id), eq(reviewLogs.cardId, log.cardId)))
-        .orderBy(desc(reviewLogs.reviewedAt), desc(reviewLogs.id))
+        .orderBy(desc(reviewLogs.reviewedAt), sql`rowid DESC`)
         .limit(1);
 
       if (latestForCard.length > 0 && latestForCard[0].id !== log.id) {
