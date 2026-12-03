@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDatabase } from './client.js';
@@ -23,5 +27,85 @@ test('openDatabase initializes schema and supports Drizzle CRUD', async () => {
     assert.equal(rows[0].role, 'admin');
   } finally {
     handle.close();
+  }
+});
+
+test('openDatabase upgrades a legacy database missing client_review_id cleanly', () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-mig-'));
+  const dbPath = path.join(tmpDir, 'legacy.db');
+  try {
+    // Seed a legacy v0 review_logs table without client_review_id
+    const legacy = new DatabaseSync(dbPath);
+    legacy.exec(`
+      CREATE TABLE users (
+        id TEXT PRIMARY KEY NOT NULL,
+        display_name TEXT NOT NULL,
+        role TEXT NOT NULL DEFAULT 'member',
+        preferences_json TEXT NOT NULL,
+        ai_access_mode TEXT NOT NULL DEFAULT 'off',
+        monthly_budget_cents INTEGER NOT NULL DEFAULT 200,
+        monthly_token_cap INTEGER NOT NULL DEFAULT 250000,
+        created_at INTEGER NOT NULL
+      );
+      CREATE TABLE stacks (
+        id TEXT PRIMARY KEY NOT NULL,
+        user_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        tab_color TEXT NOT NULL DEFAULT 'accent',
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE cards (
+        id TEXT PRIMARY KEY NOT NULL,
+        stack_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        card_type TEXT NOT NULL DEFAULT 'basic',
+        front TEXT NOT NULL,
+        back TEXT NOT NULL DEFAULT '',
+        hint TEXT NOT NULL DEFAULT '',
+        suspended INTEGER NOT NULL DEFAULT 0,
+        due INTEGER NOT NULL,
+        stability REAL NOT NULL DEFAULT 0,
+        difficulty REAL NOT NULL DEFAULT 0,
+        elapsed_days INTEGER NOT NULL DEFAULT 0,
+        scheduled_days INTEGER NOT NULL DEFAULT 0,
+        reps INTEGER NOT NULL DEFAULT 0,
+        lapses INTEGER NOT NULL DEFAULT 0,
+        state INTEGER NOT NULL DEFAULT 0,
+        last_review INTEGER,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
+      CREATE TABLE review_logs (
+        id TEXT PRIMARY KEY NOT NULL,
+        card_id TEXT NOT NULL,
+        user_id TEXT NOT NULL,
+        rating INTEGER NOT NULL,
+        mode TEXT NOT NULL DEFAULT 'fsrs',
+        recall_mode TEXT NOT NULL DEFAULT 'flip',
+        elapsed_ms INTEGER NOT NULL DEFAULT 0,
+        state_before INTEGER NOT NULL,
+        state_after INTEGER NOT NULL,
+        reviewed_at INTEGER NOT NULL
+      );
+    `);
+    legacy.close();
+
+    const upgraded = openDatabase(dbPath);
+    try {
+      const ver = upgraded.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
+      assert.equal(ver.user_version, 2);
+
+      const cols = upgraded.sqlite.prepare('PRAGMA table_info(review_logs)').all() as { name: string }[];
+      assert.ok(cols.some((c) => c.name === 'client_review_id'));
+
+      const indexes = upgraded.sqlite.prepare('PRAGMA index_list(review_logs)').all() as { name: string }[];
+      assert.ok(indexes.some((i) => i.name === 'idx_review_logs_user_client_id'));
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });

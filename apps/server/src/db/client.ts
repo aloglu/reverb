@@ -124,7 +124,6 @@ CREATE TABLE IF NOT EXISTS review_logs (
   reviewed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_review_logs_user_date ON review_logs(user_id, reviewed_at);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_review_logs_user_client_id ON review_logs(user_id, client_review_id);
 
 CREATE TABLE IF NOT EXISTS ai_keys (
   id TEXT PRIMARY KEY NOT NULL,
