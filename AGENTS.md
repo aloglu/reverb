@@ -4,7 +4,7 @@
 **reverb** is a self-hosted, open-source, general-purpose flashcard and spaced repetition (SRS) web app (PWA) with optional AI-assisted card generation.
 - **Primary UX:** Mobile-priority PWA (designed for quick daily micro-breaks) without treating desktop as an afterthought.
 - **Audience:** Shaped by the author's taste and priorities, while staying intuitive and clean for anyone self-hosting from GitHub.
-- **Current Phase:** Interactive UI/UX design prototype ([mockups/index.html](mockups/index.html)) is settled; moving to architecture planning and production scaffolding.
+- **Current Phase:** v1 production app is implemented and packaged in Docker, with ongoing polish and feature iterations.
 
 ---
 
@@ -17,7 +17,7 @@
 - **Stack:** Unified TypeScript
   - **Frontend:** React, Vite, Tailwind CSS, PWA manifest/service worker (online-first with local retry queue for failed review submissions on flaky mobile connections).
   - **Backend:** Hono (Node.js) serving API + static frontend bundle.
-  - **Database:** SQLite (WAL mode) with Drizzle ORM, persisted in a single mounted Docker volume (`/data`).
+  - **Database:** SQLite (WAL mode) with Drizzle ORM and versioned schema migrations, persisted with uploaded card media in a single mounted Docker volume (`/data`).
   - **Core Libraries:** `ts-fsrs` (FSRS scheduling), `@simplewebauthn` (Passkeys), Vercel AI SDK (`ai` + provider adapters + Zod structured output).
 
 ---
@@ -26,7 +26,7 @@
 
 ### Learning & Cards
 - **General-purpose:** Not restricted to language learning; stacks can cover any topic.
-- **Card types:** Basic (Front/Back) and Cloze (`{{word}}` syntax with an editor "Make blank" helper). Extensible schema with `tags`, `hint`, and `suspended` status.
+- **Card types:** Basic (Front/Back) and Cloze (`{{word}}` syntax with an editor "Make blank" helper). Extensible schema with `tags`, `hint`, optional front/back images, and `suspended` status.
 - **Study modes:**
   - FSRS-scheduled daily review (default) + Free Practice mode (does not alter SRS state).
   - Flip-and-rate recall (default) + optional **Typed recall** mode (normalized case/punctuation with visual character diff; user always picks final FSRS rating).
@@ -53,7 +53,7 @@
 
 ## Design Principles (Settled)
 - **Modern tactile skeuomorphism:** Resemblance without literal imitation (e.g., stacked cards with flush tilting `due`/`clear` tags on the back-most card, zero-blur tactile key buttons with a crisp `2px`/`3px` physical edge, and neutral rating keycaps with colored legends).
-- **Themes:** Token-based theme system supporting Light, Dark, and System modes. **Warm Paper** is the default theme, with room to add more themes later (e.g., Crisp Studio).
+- **Themes & Sound:** Token-based theme system supporting Light, Dark, and System modes across 5 built-in themes (**Warm Paper** default, **Crisp Studio**, **Sage Desk**, **Ocean Blue**, **Soft Plum**), paired with optional tactile sound packs (Paper, Chime, Droplet, Mechanical, Wood, or Off).
 - **Zero AI-UI clichés:** Avoid hover-floating cards, subtle blurry elevation shadows on buttons, colored one-sided borders, redundant filler subtitles/descriptions, badge clutter, and sparkle-branded "AI Studio" screens.
 - **Card clarity:** Keep study cards serene and spacious—spread stack metadata, edit controls, and hints cleanly onto the surrounding page rather than cramming them onto the card face.
 - **Purposeful motion:** Smooth, responsive spring choreography and tactile micro-interactions (stack right-side fan, sliding toggles, 3D lift-and-flip arc, swipe physics) that spark joy without slowing reviews down.
