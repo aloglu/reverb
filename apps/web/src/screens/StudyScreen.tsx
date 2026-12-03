@@ -637,7 +637,7 @@ export function StudyScreen({
         </div>
       ) : (
         <>
-          <div className="flex flex-col gap-3.5">
+          <div className="flex flex-col">
             <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
             {hasThirdCard && <div className="deck-under-2" />}
             {nextCard && (
@@ -775,44 +775,51 @@ export function StudyScreen({
             </div>
           </div>
 
-            {/* Revealed Hint (only shown when Hint is toggled on) */}
-            {!flipped && hintShown && current.hint && (
-              <div
-                className="panel-in rounded-xl px-3.5 py-2 text-xs text-center"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
-              >
-                {current.hint}
+            {/* Revealed Hint (symmetrical expand/collapse) */}
+            <div className="reveal-box" data-open={!flipped && hintShown && Boolean(current.hint) ? 'true' : 'false'}>
+              <div className="reveal-box-inner">
+                {current.hint && (
+                  <div
+                    className="rounded-xl px-3.5 py-2 text-xs text-center mt-3.5"
+                    style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
+                  >
+                    {current.hint}
+                  </div>
+                )}
               </div>
-            )}
+            </div>
           </div>
 
-          {/* Rating Keys (equal 56px height) */}
+          {/* Rating Keys (equal 56px height, symmetrical dock transition) */}
           <div className="flex flex-col items-center gap-2">
-            {!flipped ? (
-              <button className="flip-key" onClick={flipCard}>
-                Show Answer
-              </button>
-            ) : (
-              <div className="w-full grid grid-cols-4 gap-2">
+            <div className="study-dock" data-flipped={flipped ? 'true' : 'false'}>
+              <div className="study-dock-flip" aria-hidden={flipped}>
+                <button className="flip-key" tabIndex={flipped ? -1 : 0} onClick={flipCard}>
+                  Show Answer
+                </button>
+              </div>
+              <div className="study-dock-ratings" aria-hidden={!flipped}>
                 {RATINGS.map((r) => (
-                  <button
-                    key={r.value}
-                    className={`r-key ${pressedKey === r.value ? 'pressed' : ''}`}
-                    data-rate={r.value}
-                    onClick={() => commitRating(r.value)}
-                  >
-                    <span className="text-[13.5px] font-bold leading-tight" style={{ color: 'var(--r-color)' }}>
-                      {r.label}
-                    </span>
-                    {showIntervals && studyMode === 'fsrs' && (
-                      <span className="text-[11px] font-medium tabular-nums leading-tight" style={{ color: 'var(--ink-3)' }}>
-                        {current.intervals[r.value]}
+                  <div key={r.value} className="r-key-slot">
+                    <button
+                      className={`r-key ${pressedKey === r.value ? 'pressed' : ''}`}
+                      data-rate={r.value}
+                      tabIndex={flipped ? 0 : -1}
+                      onClick={() => commitRating(r.value)}
+                    >
+                      <span className="text-[13.5px] font-bold leading-tight" style={{ color: 'var(--r-color)' }}>
+                        {r.label}
                       </span>
-                    )}
-                  </button>
+                      {showIntervals && studyMode === 'fsrs' && (
+                        <span className="text-[11px] font-medium tabular-nums leading-tight" style={{ color: 'var(--ink-3)' }}>
+                          {current.intervals[r.value]}
+                        </span>
+                      )}
+                    </button>
+                  </div>
                 ))}
               </div>
-            )}
+            </div>
             <div className="hidden sm:block text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
               Space to flip · 1–4 or drag card to rate · Z to undo
             </div>

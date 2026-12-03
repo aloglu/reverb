@@ -720,6 +720,97 @@ body::before {
   transition: opacity 0.1s ease;
 }
 
+/* Smooth symmetrical reveal (expand/collapse + fade/slide) */
+.reveal-box {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transform: translateY(-4px);
+  pointer-events: none;
+  transition:
+    grid-template-rows 0.24s var(--spring),
+    opacity 0.18s ease,
+    transform 0.24s var(--spring);
+}
+
+.reveal-box[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+
+.reveal-box-inner {
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* Study action dock: symmetrical Show Answer <-> Rating Keys transition */
+.study-dock {
+  position: relative;
+  width: 100%;
+  height: 60px;
+}
+
+.study-dock-flip {
+  position: absolute;
+  inset: 0 0 4px 0;
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  transition:
+    opacity 0.22s ease 0.05s,
+    transform 0.3s var(--spring-pop) 0.05s;
+}
+
+.study-dock[data-flipped="true"] .study-dock-flip {
+  opacity: 0;
+  transform: translateY(8px) scale(0.97);
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.18s ease;
+}
+
+.study-dock-ratings {
+  position: absolute;
+  inset: 0 0 4px 0;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.5rem;
+  pointer-events: none;
+}
+
+.study-dock[data-flipped="true"] .study-dock-ratings {
+  pointer-events: auto;
+}
+
+.r-key-slot {
+  opacity: 0;
+  transform: translateY(8px) scale(0.95);
+  transition:
+    opacity 0.15s ease,
+    transform 0.18s ease;
+}
+
+.r-key-slot:nth-child(4) { transition-delay: 0ms; }
+.r-key-slot:nth-child(3) { transition-delay: 18ms; }
+.r-key-slot:nth-child(2) { transition-delay: 36ms; }
+.r-key-slot:nth-child(1) { transition-delay: 54ms; }
+
+.study-dock[data-flipped="true"] .r-key-slot {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  transition:
+    opacity 0.22s ease,
+    transform 0.3s var(--spring-pop);
+}
+
+.study-dock[data-flipped="true"] .r-key-slot:nth-child(1) { transition-delay: 20ms; }
+.study-dock[data-flipped="true"] .r-key-slot:nth-child(2) { transition-delay: 48ms; }
+.study-dock[data-flipped="true"] .r-key-slot:nth-child(3) { transition-delay: 76ms; }
+.study-dock[data-flipped="true"] .r-key-slot:nth-child(4) { transition-delay: 104ms; }
+
 /* Neutral Keycaps with Colored Legends (equal 56px height) */
 .flip-key {
   width: 100%;
@@ -734,13 +825,18 @@ body::before {
   font-weight: 600;
   cursor: pointer;
   transform: translateY(0);
-  transition: transform 0.08s ease, box-shadow 0.08s ease;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.14s ease;
+}
+
+@media (hover: hover) {
+  .flip-key:hover { background: var(--surface-2); }
 }
 
 .flip-key:active { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
 
 .r-key {
   --r-color: var(--ink);
+  width: 100%;
   height: 56px;
   border-radius: 13px;
   border: 1px solid var(--key-edge);
@@ -756,16 +852,6 @@ body::before {
   font-family: inherit;
   transform: translateY(0);
   transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.14s ease;
-  animation: keyPop 0.3s var(--spring-pop) both;
-}
-
-.r-key:nth-child(2) { animation-delay: 0.03s; }
-.r-key:nth-child(3) { animation-delay: 0.06s; }
-.r-key:nth-child(4) { animation-delay: 0.09s; }
-
-@keyframes keyPop {
-  from { opacity: 0; transform: translateY(8px) scale(0.95); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
 }
 
 @media (hover: hover) {

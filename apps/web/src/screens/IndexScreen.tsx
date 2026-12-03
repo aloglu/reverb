@@ -140,6 +140,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
   const selectedIds = Object.entries(selected)
     .filter(([, v]) => v)
     .map(([k]) => k);
+  const [displayedSelectedCount, setDisplayedSelectedCount] = useState(0);
+  useEffect(() => {
+    if (selectedIds.length > 0) setDisplayedSelectedCount(selectedIds.length);
+  }, [selectedIds.length]);
   const selectedCards = cards.filter((c) => selected[c.id]);
   const anySelectedSuspended = selectedCards.some((c) => c.suspended);
   const otherStacks = allStacks.filter((s) => s.id !== stack.id);
@@ -314,53 +318,66 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
         )}
       </div>
 
-      {selectedIds.length > 0 && (
-        <div
-          className="rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
-          style={{ background: 'var(--ink)', color: 'var(--surface)' }}
-        >
-          <span className="text-xs font-semibold">{selectedIds.length} selected</span>
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <button className="t-btn" style={{ height: 28, fontSize: 12 }} disabled={busy} onClick={() => runBatch('tag')}>
-              Tag
-            </button>
-            <button
-              className="t-btn"
-              style={{ height: 28, fontSize: 12 }}
-              disabled={busy}
-              onClick={() => {
-                if (otherStacks.length === 0) {
-                  onToast('Create another stack first to move cards');
-                  return;
-                }
-                setMoveTargetId(otherStacks[0].id);
-                setMovingBatch(true);
-              }}
-            >
-              Move
-            </button>
-            <button
-              className="t-btn"
-              style={{ height: 28, fontSize: 12 }}
-              disabled={busy}
-              onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
-            >
-              {anySelectedSuspended ? 'Resume' : 'Pause'}
-            </button>
-            <button
-              className="t-btn"
-              style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
-              disabled={busy}
-              onClick={() => setConfirmBatchDelete(true)}
-            >
-              Delete
-            </button>
-            <button className="t-btn" style={{ height: 28, fontSize: 12 }} onClick={() => setSelected({})}>
-              Clear
-            </button>
+      <div className="reveal-box" data-open={selectedIds.length > 0 ? 'true' : 'false'}>
+        <div className="reveal-box-inner">
+          <div
+            className="rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+            style={{ background: 'var(--ink)', color: 'var(--surface)' }}
+            aria-hidden={selectedIds.length === 0}
+          >
+            <span className="text-xs font-semibold">{displayedSelectedCount} selected</span>
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <button
+                className="t-btn"
+                style={{ height: 28, fontSize: 12 }}
+                disabled={busy || selectedIds.length === 0}
+                onClick={() => runBatch('tag')}
+              >
+                Tag
+              </button>
+              <button
+                className="t-btn"
+                style={{ height: 28, fontSize: 12 }}
+                disabled={busy || selectedIds.length === 0}
+                onClick={() => {
+                  if (otherStacks.length === 0) {
+                    onToast('Create another stack first to move cards');
+                    return;
+                  }
+                  setMoveTargetId(otherStacks[0].id);
+                  setMovingBatch(true);
+                }}
+              >
+                Move
+              </button>
+              <button
+                className="t-btn"
+                style={{ height: 28, fontSize: 12 }}
+                disabled={busy || selectedIds.length === 0}
+                onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
+              >
+                {anySelectedSuspended ? 'Resume' : 'Pause'}
+              </button>
+              <button
+                className="t-btn"
+                style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
+                disabled={busy || selectedIds.length === 0}
+                onClick={() => setConfirmBatchDelete(true)}
+              >
+                Delete
+              </button>
+              <button
+                className="t-btn"
+                style={{ height: 28, fontSize: 12 }}
+                disabled={selectedIds.length === 0}
+                onClick={() => setSelected({})}
+              >
+                Clear
+              </button>
+            </div>
           </div>
         </div>
-      )}
+      </div>
 
       {/* Edit Stack Modal */}
       <SheetModal open={editingStack} onClose={() => setEditingStack(false)} maxWidthClass="max-w-sm">
