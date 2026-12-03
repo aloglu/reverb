@@ -114,6 +114,7 @@ CREATE TABLE IF NOT EXISTS review_logs (
   id TEXT PRIMARY KEY NOT NULL,
   card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_review_id TEXT,
   rating INTEGER NOT NULL,
   mode TEXT NOT NULL DEFAULT 'fsrs',
   recall_mode TEXT NOT NULL DEFAULT 'flip',
@@ -123,6 +124,7 @@ CREATE TABLE IF NOT EXISTS review_logs (
   reviewed_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_review_logs_user_date ON review_logs(user_id, reviewed_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_review_logs_user_client_id ON review_logs(user_id, client_review_id);
 
 CREATE TABLE IF NOT EXISTS ai_keys (
   id TEXT PRIMARY KEY NOT NULL,
@@ -182,51 +184,96 @@ export function pickUniqueSlug(base: string, taken: Set<string>): string {
   return `${base}-${n}`;
 }
 
-function runSafeMigrations(sqlite: DatabaseSync): void {
-  const cardCols = sqlite.prepare('PRAGMA table_info(cards)').all() as { name: string }[];
-  const colNames = new Set(cardCols.map((c) => c.name));
-  if (!colNames.has('front_image_id')) {
-    sqlite.exec('ALTER TABLE cards ADD COLUMN front_image_id TEXT;');
-  }
-  if (!colNames.has('back_image_id')) {
-    sqlite.exec('ALTER TABLE cards ADD COLUMN back_image_id TEXT;');
-  }
-  if (!colNames.has('learning_steps')) {
-    sqlite.exec('ALTER TABLE cards ADD COLUMN learning_steps INTEGER NOT NULL DEFAULT 0;');
-  }
+interface Migration {
+  version: number;
+  up: (sqlite: DatabaseSync) => void;
+}
 
-  const aiUsageCols = sqlite.prepare('PRAGMA table_info(ai_usage_logs)').all() as { name: string }[];
-  const aiUsageColNames = new Set(aiUsageCols.map((c) => c.name));
-  if (!aiUsageColNames.has('scope')) {
-    sqlite.exec("ALTER TABLE ai_usage_logs ADD COLUMN scope TEXT NOT NULL DEFAULT 'server';");
-  }
+const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    up(sqlite) {
+      const cardCols = sqlite.prepare('PRAGMA table_info(cards)').all() as { name: string }[];
+      const colNames = new Set(cardCols.map((c) => c.name));
+      if (!colNames.has('front_image_id')) {
+        sqlite.exec('ALTER TABLE cards ADD COLUMN front_image_id TEXT;');
+      }
+      if (!colNames.has('back_image_id')) {
+        sqlite.exec('ALTER TABLE cards ADD COLUMN back_image_id TEXT;');
+      }
+      if (!colNames.has('learning_steps')) {
+        sqlite.exec('ALTER TABLE cards ADD COLUMN learning_steps INTEGER NOT NULL DEFAULT 0;');
+      }
 
-  const stackCols = sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[];
-  const stackColNames = new Set(stackCols.map((c) => c.name));
-  if (!stackColNames.has('slug')) {
-    sqlite.exec("ALTER TABLE stacks ADD COLUMN slug TEXT NOT NULL DEFAULT '';");
-  }
+      const aiUsageCols = sqlite.prepare('PRAGMA table_info(ai_usage_logs)').all() as { name: string }[];
+      const aiUsageColNames = new Set(aiUsageCols.map((c) => c.name));
+      if (!aiUsageColNames.has('scope')) {
+        sqlite.exec("ALTER TABLE ai_usage_logs ADD COLUMN scope TEXT NOT NULL DEFAULT 'server';");
+      }
 
-  // Backfill readable slugs for any existing stacks with empty slugs
-  const allStacks = sqlite
-    .prepare('SELECT id, user_id, name, slug FROM stacks ORDER BY created_at ASC')
-    .all() as { id: string; user_id: string; name: string; slug: string }[];
-  const takenByUser = new Map<string, Set<string>>();
-  for (const st of allStacks) {
-    if (st.slug) {
-      const set = takenByUser.get(st.user_id) ?? new Set<string>();
-      set.add(st.slug);
-      takenByUser.set(st.user_id, set);
+      const stackCols = sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[];
+      const stackColNames = new Set(stackCols.map((c) => c.name));
+      if (!stackColNames.has('slug')) {
+        sqlite.exec("ALTER TABLE stacks ADD COLUMN slug TEXT NOT NULL DEFAULT '';");
+      }
+
+      // Backfill readable slugs for any existing stacks with empty slugs
+      const allStacks = sqlite
+        .prepare('SELECT id, user_id, name, slug FROM stacks ORDER BY created_at ASC')
+        .all() as { id: string; user_id: string; name: string; slug: string }[];
+      const takenByUser = new Map<string, Set<string>>();
+      for (const st of allStacks) {
+        if (st.slug) {
+          const set = takenByUser.get(st.user_id) ?? new Set<string>();
+          set.add(st.slug);
+          takenByUser.set(st.user_id, set);
+        }
+      }
+      const updateStmt = sqlite.prepare('UPDATE stacks SET slug = ? WHERE id = ?');
+      for (const st of allStacks) {
+        if (st.slug) continue;
+        const set = takenByUser.get(st.user_id) ?? new Set<string>();
+        const slug = pickUniqueSlug(slugifyStackName(st.name), set);
+        set.add(slug);
+        takenByUser.set(st.user_id, set);
+        updateStmt.run(slug, st.id);
+      }
+    },
+  },
+  {
+    version: 2,
+    up(sqlite) {
+      const reviewCols = sqlite.prepare('PRAGMA table_info(review_logs)').all() as { name: string }[];
+      const reviewColNames = new Set(reviewCols.map((c) => c.name));
+      if (!reviewColNames.has('client_review_id')) {
+        sqlite.exec('ALTER TABLE review_logs ADD COLUMN client_review_id TEXT;');
+      }
+      sqlite.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_review_logs_user_client_id ON review_logs(user_id, client_review_id);',
+      );
+    },
+  },
+];
+
+function runMigrations(sqlite: DatabaseSync): void {
+  const row = sqlite.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;
+  const currentVersion = row?.user_version ?? 0;
+
+  for (const migration of MIGRATIONS) {
+    if (migration.version <= currentVersion) continue;
+    sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      migration.up(sqlite);
+      sqlite.exec(`PRAGMA user_version = ${migration.version};`);
+      sqlite.exec('COMMIT');
+    } catch (err) {
+      try {
+        sqlite.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback failure
+      }
+      throw err;
     }
-  }
-  const updateStmt = sqlite.prepare('UPDATE stacks SET slug = ? WHERE id = ?');
-  for (const st of allStacks) {
-    if (st.slug) continue;
-    const set = takenByUser.get(st.user_id) ?? new Set<string>();
-    const slug = pickUniqueSlug(slugifyStackName(st.name), set);
-    set.add(slug);
-    takenByUser.set(st.user_id, set);
-    updateStmt.run(slug, st.id);
   }
 }
 
@@ -240,7 +287,7 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   sqlite.exec('PRAGMA foreign_keys = ON;');
   sqlite.exec('PRAGMA busy_timeout = 5000;');
   sqlite.exec(INIT_SQL);
-  runSafeMigrations(sqlite);
+  runMigrations(sqlite);
 
   const db = drizzle(
     async (sql, params, method) => {

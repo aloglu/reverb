@@ -10,7 +10,7 @@ import {
   type TypedRecallResult,
 } from '@reverb/shared';
 import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } from '../lib/api';
-import { enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
+import { createClientReviewId, enqueueReview, flushPendingReviews } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
@@ -139,6 +139,7 @@ export function StudyScreen({
         recallMode,
         elapsedMs,
         clientReviewedAt: Date.now(),
+        clientReviewId: createClientReviewId(),
       };
 
       setDragOffset((prev) => (prev.dragging ? { ...prev, dragging: false } : prev));

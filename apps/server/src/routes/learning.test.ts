@@ -108,3 +108,84 @@ test('stacks, cards, FSRS review, Free Practice, and batch actions work end-to-e
     handle.close();
   }
 });
+
+test('duplicate review with same clientReviewId is idempotent and migrations set user_version', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    const versionRow = handle.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
+    assert.equal(versionRow.user_version, 2);
+
+    await handle.db.insert(users).values({
+      id: 'usr_dup',
+      displayName: 'Sam',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_dup');
+    const headers = {
+      'content-type': 'application/json',
+      cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}`,
+    };
+    const app = createApp(testConfig, handle);
+
+    // Health endpoint returns status only (no rpId/origin)
+    const healthRes = await app.request('/api/health');
+    assert.equal(healthRes.status, 200);
+    assert.deepEqual(await healthRes.json(), { status: 'ok', db: 'ok' });
+
+    const stkRes = await app.request('/api/stacks', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ name: 'Idempotency', tabColor: 'accent' }),
+    });
+    const { id: stackId } = (await stkRes.json()) as { id: string };
+
+    const cardRes = await app.request('/api/cards', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ stackId, front: 'Q', back: 'A' }),
+    });
+    const { id: cardId } = (await cardRes.json()) as { id: string };
+
+    const reviewPayload = {
+      cardId,
+      rating: 3,
+      mode: 'fsrs',
+      recallMode: 'flip',
+      elapsedMs: 1500,
+      clientReviewedAt: Date.now(),
+      clientReviewId: 'crev_test_retry_1',
+    };
+
+    const first = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(reviewPayload),
+    });
+    assert.equal(first.status, 200);
+    const firstBody = (await first.json()) as { ok: boolean; nextDue: number };
+    const afterFirst = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+
+    // Simulate lost server reply: client retries exact same review payload
+    const second = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(reviewPayload),
+    });
+    assert.equal(second.status, 200);
+    const secondBody = (await second.json()) as { ok: boolean; nextDue: number };
+    const afterSecond = (await handle.db.select().from(cards).where(eq(cards.id, cardId)))[0];
+
+    assert.equal(secondBody.ok, true);
+    assert.equal(secondBody.nextDue, firstBody.nextDue);
+    assert.equal(afterSecond.reps, afterFirst.reps);
+    assert.equal(afterSecond.due, afterFirst.due);
+
+    const logs = await handle.db.select().from(reviewLogs).where(eq(reviewLogs.cardId, cardId));
+    assert.equal(logs.length, 1);
+  } finally {
+    handle.close();
+  }
+});

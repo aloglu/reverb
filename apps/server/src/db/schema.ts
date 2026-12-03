@@ -159,6 +159,7 @@ export const reviewLogs = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    clientReviewId: text('client_review_id'),
     rating: integer('rating').notNull(),
     mode: text('mode', { enum: ['fsrs', 'free'] }).notNull().default('fsrs'),
     recallMode: text('recall_mode', { enum: ['flip', 'type'] }).notNull().default('flip'),
@@ -167,7 +168,10 @@ export const reviewLogs = sqliteTable(
     stateAfter: integer('state_after').notNull(),
     reviewedAt: integer('reviewed_at').notNull(),
   },
-  (t) => [index('idx_review_logs_user_date').on(t.userId, t.reviewedAt)],
+  (t) => [
+    index('idx_review_logs_user_date').on(t.userId, t.reviewedAt),
+    uniqueIndex('idx_review_logs_user_client_id').on(t.userId, t.clientReviewId),
+  ],
 );
 
 export const aiKeys = sqliteTable(

@@ -2,12 +2,20 @@ import type { RatingValue, RecallMode, StudyMode } from '@reverb/shared';
 
 export interface QueuedReview {
   id: string;
+  clientReviewId?: string;
   cardId: string;
   rating: RatingValue;
   mode: StudyMode;
   recallMode: RecallMode;
   elapsedMs: number;
   clientReviewedAt: number;
+}
+
+export function createClientReviewId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `crev_${crypto.randomUUID()}`;
+  }
+  return `crev_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 const STORAGE_KEY = 'reverb:pending-reviews:v1';
@@ -46,7 +54,8 @@ export function clearPendingReviews(): void {
 
 export function enqueueReview(item: Omit<QueuedReview, 'id'>): void {
   const queue = readQueue();
-  queue.push({ ...item, id: `${item.cardId}:${item.clientReviewedAt}:${Math.random().toString(36).slice(2, 6)}` });
+  const clientReviewId = item.clientReviewId || createClientReviewId();
+  queue.push({ ...item, clientReviewId, id: clientReviewId });
   writeQueue(queue);
 }
 
@@ -84,6 +93,7 @@ async function runFlush(): Promise<number> {
           recallMode: item.recallMode,
           elapsedMs: item.elapsedMs,
           clientReviewedAt: item.clientReviewedAt,
+          clientReviewId: item.clientReviewId ?? item.id,
         }),
       });
       if (res.ok) {

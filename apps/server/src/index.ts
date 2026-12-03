@@ -70,8 +70,6 @@ export function createApp(
       return c.json({
         status: 'ok',
         db: 'ok',
-        rpId: config.rpId,
-        origin: config.origin,
       });
     } catch {
       return c.json({ status: 'error', db: 'error' }, 503);
@@ -82,7 +80,7 @@ export function createApp(
   app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
   app.route('/api/stacks', createStackRoutes(dbHandle.db, config));
   app.route('/api/cards', createCardRoutes(dbHandle.db, config));
-  app.route('/api/study', createStudyRoutes(dbHandle.db, config));
+  app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.sqlite));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.sqlite));
