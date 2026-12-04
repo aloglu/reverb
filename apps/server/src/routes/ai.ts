@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
-import { aiAccessModeSchema, aiProviderSchema } from '@reverb/shared';
+import { aiAccessModeSchema, aiProviderSchema, MAX_DRAFT_CARDS } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { aiKeys, aiUsageLogs, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -10,9 +10,11 @@ import { getSessionUser } from '../auth/session.js';
 import { decryptSecret, encryptSecret } from '../services/crypto.js';
 import {
   DEFAULT_MODELS,
+  DraftGenerationError,
   generateFlashcards,
   getMonthlyUsage,
   type DraftGeneratorFn,
+  type DraftUsage,
 } from '../services/ai.js';
 
 const updateAiConfigSchema = z.object({
@@ -25,7 +27,7 @@ const updateAiConfigSchema = z.object({
 const draftRequestSchema = z.object({
   notes: z.string().trim().min(3).max(12000),
   style: z.enum(['mixed', 'basic', 'cloze']).default('mixed'),
-  count: z.number().int().min(1).max(15).default(5),
+  count: z.number().int().min(1).max(MAX_DRAFT_CARDS).default(5),
 });
 
 function formatFriendlyAiError(err: unknown): { message: string; status: 401 | 429 | 502 } {
@@ -67,6 +69,7 @@ export function createAiRoutes(
 
     return c.json({
       aiAccessMode: session.user.aiAccessMode,
+      sharedAllowed: session.user.aiSharedAllowed,
       serverKeyConfigured: serverKeys.length > 0,
       serverProvider: serverKeys[0]?.provider ?? null,
       serverModel: serverKeys[0]?.model ?? null,
@@ -89,7 +92,7 @@ export function createAiRoutes(
     const { aiAccessMode, provider, model, apiKey } = parsed.data;
 
     if (aiAccessMode) {
-      if (aiAccessMode === 'shared' && session.user.role !== 'admin' && session.user.aiAccessMode !== 'shared') {
+      if (aiAccessMode === 'shared' && !session.user.aiSharedAllowed) {
         return c.json({ error: 'Shared server key access must be enabled by the server admin.' }, 403);
       }
       await db.update(users).set({ aiAccessMode }).where(eq(users.id, session.user.id));
@@ -157,17 +160,20 @@ export function createAiRoutes(
 
     // Enforce per-user concurrency guard and monthly spend/token caps for shared key usage
     const isShared = session.user.aiAccessMode === 'shared';
+    if (isShared && !session.user.aiSharedAllowed) {
+      return c.json({ error: 'Shared server key access must be enabled by the server admin.' }, 403);
+    }
     if (isShared) {
       if (inFlightSharedUsers.has(session.user.id)) {
         return c.json({ error: 'An AI draft is already running. Please wait for it to finish.' }, 429);
       }
       const usage = await getMonthlyUsage(db, session.user.id, { scope: 'server' });
       const budgetMicroUsd = session.user.monthlyBudgetCents * 10_000;
-      if (
-        (budgetMicroUsd > 0 && usage.usedMicroUsd >= budgetMicroUsd) ||
-        (session.user.monthlyTokenCap > 0 && usage.usedTokens >= session.user.monthlyTokenCap)
-      ) {
-        return c.json({ error: 'Monthly shared AI usage limit reached.' }, 429);
+      if (budgetMicroUsd > 0 && usage.usedMicroUsd >= budgetMicroUsd) {
+        return c.json({ error: 'Monthly shared AI spend limit reached. Ask your admin to raise it.' }, 429);
+      }
+      if (session.user.monthlyTokenCap > 0 && usage.estimatedTokens >= session.user.monthlyTokenCap) {
+        return c.json({ error: 'Monthly shared AI token cap reached. Ask your admin to raise it.' }, 429);
       }
     }
 
@@ -214,17 +220,39 @@ export function createAiRoutes(
       count: parsed.data.count,
       existingStackNames: userStacks.map((s) => s.name),
     };
+    // Log every attempt that used tokens, also a failed one, so that the
+    // monthly limits count all of the spend.
+    const logUsage = async (usage: DraftUsage) => {
+      await db.insert(aiUsageLogs).values({
+        id: `aiu_${crypto.randomUUID()}`,
+        userId: session.user.id,
+        scope: isShared ? 'server' : 'user',
+        provider: activeKey.provider,
+        model: activeKey.model,
+        inputTokens: usage.inputTokens,
+        outputTokens: usage.outputTokens,
+        costMicroUsd: usage.costMicroUsd,
+        estimated: usage.estimated,
+        createdAt: Date.now(),
+      });
+    };
+    const logFailedAttempt = async (err: unknown) => {
+      if (err instanceof DraftGenerationError && err.usage) await logUsage(err.usage);
+    };
+
     if (isShared) inFlightSharedUsers.add(session.user.id);
     try {
       try {
         draft = await generator(genParams);
       } catch (firstErr) {
+        await logFailedAttempt(firstErr);
         const friendly = formatFriendlyAiError(firstErr);
         // Automatically retry once on transient 502/format/timeout errors
         if (friendly.status === 502) {
           try {
             draft = await generator(genParams);
           } catch (secondErr) {
+            await logFailedAttempt(secondErr);
             const retryErr = formatFriendlyAiError(secondErr);
             return c.json({ error: retryErr.message }, retryErr.status);
           }
@@ -233,18 +261,7 @@ export function createAiRoutes(
         }
       }
 
-      await db.insert(aiUsageLogs).values({
-        id: `aiu_${crypto.randomUUID()}`,
-        userId: session.user.id,
-        scope: isShared ? 'server' : 'user',
-        provider: activeKey.provider,
-        model: activeKey.model,
-        inputTokens: draft.inputTokens,
-        outputTokens: draft.outputTokens,
-        costMicroUsd: draft.costMicroUsd,
-        estimated: draft.estimated,
-        createdAt: Date.now(),
-      });
+      await logUsage(draft);
     } finally {
       if (isShared) inFlightSharedUsers.delete(session.user.id);
     }

@@ -8,6 +8,7 @@ import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { cleanupOrphanedMedia } from './media.js';
+import { loadStudyPlanInput, studyCounts } from '../services/studyPlan.js';
 
 const updateStackSchema = z.object({
   name: z.string().trim().min(1).max(80).optional(),
@@ -29,11 +30,14 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
 
     const userCards = await db.select().from(cards).where(eq(cards.userId, session.user.id));
     const now = Date.now();
+    // Due counts follow the daily limits, so they match what Study will show.
+    const plan = await loadStudyPlanInput(db, session.user.id, session.user.preferences, now);
+    const counts = studyCounts(plan);
 
     const enriched = userStacks.map((st) => {
       const stackCards = userCards.filter((card) => card.stackId === st.id);
       const totalCards = stackCards.length;
-      const dueCount = stackCards.filter((card) => !card.suspended && card.due <= now).length;
+      const dueCount = counts.byStack.get(st.id) ?? 0;
       const matureCount = stackCards.filter((card) => card.state === 2 && card.scheduledDays >= 7).length;
       const reviewedCount = stackCards.filter((card) => card.reps > 0).length;
       const maturityRatio = totalCards > 0 ? (matureCount + reviewedCount * 0.4) / totalCards : 0;
@@ -51,7 +55,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       };
     });
 
-    const totalDue = enriched.reduce((sum, s) => sum + s.dueCount, 0);
+    const totalDue = counts.total;
     return c.json({ stacks: enriched, totalDue });
   });
 

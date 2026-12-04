@@ -14,7 +14,7 @@ import {
   type AuthenticationResponseJSON,
   type AuthenticatorTransportFuture,
 } from '@simplewebauthn/server';
-import { aiAccessModeSchema, aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { aiKeys, aiUsageLogs, cards, media, passkeys, sessions, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -560,6 +560,7 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
           displayName: users.displayName,
           role: users.role,
           aiAccessMode: users.aiAccessMode,
+          aiSharedAllowed: users.aiSharedAllowed,
           monthlyBudgetCents: users.monthlyBudgetCents,
           monthlyTokenCap: users.monthlyTokenCap,
           createdAt: users.createdAt,
@@ -585,6 +586,7 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
     return c.json({
       users: rows.map((u) => ({
         ...u,
+        aiSharedAllowed: u.role === 'admin' || u.aiSharedAllowed,
         cardCount: cardCountByUser.get(u.id) ?? 0,
         monthlyUsedCents: (usedMicroByUser.get(u.id) ?? 0) / 10_000,
       })),
@@ -721,7 +723,7 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
   });
 
   const memberAiSchema = z.object({
-    aiAccessMode: aiAccessModeSchema.optional(),
+    sharedAllowed: z.boolean().optional(),
     monthlyBudgetCents: z.number().int().min(0).max(100000).optional(),
     monthlyTokenCap: z.number().int().min(0).max(100_000_000).optional(),
   });
@@ -733,17 +735,31 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
     const targetId = c.req.param('userId');
     const found = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
     if (found.length === 0) return c.json({ error: 'User not found.' }, 404);
+    const target = found[0];
+
+    // The grant and the member's own source choice are separate fields.
+    // Granting turns AI on for a member who has it off; revoking turns the
+    // shared source off. A member who uses their own key keeps it either way.
+    const nextAllowed = parsed.data.sharedAllowed ?? target.aiSharedAllowed;
+    let nextMode = target.aiAccessMode;
+    if (parsed.data.sharedAllowed === true && !target.aiSharedAllowed && target.aiAccessMode === 'off') {
+      nextMode = 'shared';
+    }
+    if (parsed.data.sharedAllowed === false && target.role !== 'admin' && target.aiAccessMode === 'shared') {
+      nextMode = 'off';
+    }
 
     await db
       .update(users)
       .set({
-        aiAccessMode: parsed.data.aiAccessMode ?? found[0].aiAccessMode,
-        monthlyBudgetCents: parsed.data.monthlyBudgetCents ?? found[0].monthlyBudgetCents,
-        monthlyTokenCap: parsed.data.monthlyTokenCap ?? found[0].monthlyTokenCap,
+        aiSharedAllowed: nextAllowed,
+        aiAccessMode: nextMode,
+        monthlyBudgetCents: parsed.data.monthlyBudgetCents ?? target.monthlyBudgetCents,
+        monthlyTokenCap: parsed.data.monthlyTokenCap ?? target.monthlyTokenCap,
       })
       .where(eq(users.id, targetId));
 
-    return c.json({ ok: true });
+    return c.json({ ok: true, aiAccessMode: nextMode, sharedAllowed: target.role === 'admin' || nextAllowed });
   });
 
   return admin;

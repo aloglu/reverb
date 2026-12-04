@@ -17,8 +17,27 @@ reverb derives a dedicated AES-256-GCM encryption key from `REVERB_SECRET` using
 
 ## Server Shared Key vs. Bring Your Own Key (BYOK)
 
-- **Server Shared Key (Admin):** Configure one encrypted server key in **Settings → Server Admin**. Toggle shared-key access per member. Each shared-key user has a monthly USD spend limit and a monthly token fallback cap.
-- **Bring Your Own Key (BYOK):** Any user can choose **My Own Key (BYOK)** in **Settings → AI Generation** and save their own encrypted provider key.
+- **Server Shared Key (Admin):** In **Settings → AI**, set **Key Source** to **Server Shared Key** and save one encrypted server key. Then open a member in **Settings → Members** and turn on **Shared AI Access**. Each member with access has a monthly USD limit (`0` means no USD limit) and a monthly token cap as a fallback.
+- **Bring Your Own Key (BYOK):** Any user can choose **My Own Key (BYOK)** in **Settings → AI** and save their own encrypted provider key.
+
+Shared AI Access is a permission, not a setting change for the member. A member with access can switch between the shared key, their own key, and Disabled at any time, and keeps access. If you turn access off, a member on the shared key goes to Disabled.
+
+## Default Models
+
+If you leave **Model ID** empty, reverb uses a low-cost current model:
+
+| Provider | Default model |
+|---|---|
+| OpenRouter | `anthropic/claude-haiku-5.5` |
+| OpenAI | `gpt-6-luna` |
+| Anthropic | `claude-haiku-5-5` |
+| Google Gemini | `gemini-3.5-flash-lite` |
+
+## How Spend Is Counted
+
+- **OpenRouter** reports the real cost of each request. reverb records that cost.
+- **OpenAI, Anthropic, and Google** do not report a cost. reverb estimates it from the token counts and the list price of the default models. For any other model, reverb uses a high rate ($3 input / $15 output per million tokens), so the estimate is more likely to be too high than too low.
+- A request that fails after the model answered (for example, an answer in the wrong format) still counts, because the provider charges for it. **Monthly Usage** shows `est.` when some of the month's spend is an estimate.
 
 ## Staging Workflow & Smart Deck Detection
 

@@ -4,7 +4,7 @@ import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { openDatabase } from './client.js';
+import { openDatabase, SCHEMA_VERSION } from './client.js';
 import { users } from './schema.js';
 import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 
@@ -89,13 +89,26 @@ test('openDatabase upgrades a legacy database missing client_review_id cleanly',
         state_after INTEGER NOT NULL,
         reviewed_at INTEGER NOT NULL
       );
+      INSERT INTO users (id, display_name, role, preferences_json, ai_access_mode, created_at) VALUES
+        ('usr_admin', 'Admin', 'admin', '{}', 'off', 1),
+        ('usr_shared', 'Shared', 'member', '{}', 'shared', 1),
+        ('usr_off', 'Off', 'member', '{}', 'off', 1);
     `);
     legacy.close();
 
     const upgraded = openDatabase(dbPath);
     try {
       const ver = upgraded.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-      assert.equal(ver.user_version, 4);
+      assert.equal(ver.user_version, SCHEMA_VERSION);
+
+      // Migration 5 keeps shared-key access for admins and current shared users only.
+      const grants = upgraded.sqlite
+        .prepare('SELECT id, ai_shared_allowed AS allowed FROM users ORDER BY id')
+        .all() as { id: string; allowed: number }[];
+      assert.deepEqual(
+        grants.map((g) => [g.id, g.allowed]),
+        [['usr_admin', 1], ['usr_off', 0], ['usr_shared', 1]],
+      );
 
       const cols = upgraded.sqlite.prepare('PRAGMA table_info(review_logs)').all() as { name: string }[];
       assert.ok(cols.some((c) => c.name === 'client_review_id'));

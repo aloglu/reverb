@@ -6,6 +6,8 @@ export interface PublicUser {
   role: 'admin' | 'member';
   preferences: UserPreferences;
   aiAccessMode: 'shared' | 'byok' | 'off';
+  /** True when the admin lets this user draft with the shared server key. */
+  aiSharedAllowed: boolean;
   monthlyBudgetCents: number;
   monthlyTokenCap: number;
   createdAt: number;
@@ -28,6 +30,7 @@ export interface AdminUserItem {
   displayName: string;
   role: 'admin' | 'member';
   aiAccessMode: 'shared' | 'byok' | 'off';
+  aiSharedAllowed: boolean;
   monthlyBudgetCents: number;
   monthlyTokenCap: number;
   cardCount: number;

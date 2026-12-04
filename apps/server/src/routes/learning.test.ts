@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../env.js';
-import { openDatabase } from '../db/client.js';
+import { openDatabase, SCHEMA_VERSION } from '../db/client.js';
 import { createApp } from '../index.js';
 import { cards, reviewLogs, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
@@ -112,7 +112,7 @@ test('duplicate review with same clientReviewId is idempotent and migrations set
   const handle = openDatabase(':memory:');
   try {
     const versionRow = handle.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-    assert.equal(versionRow.user_version, 4);
+    assert.equal(versionRow.user_version, SCHEMA_VERSION);
 
     await handle.db.insert(users).values({
       id: 'usr_dup',
@@ -291,6 +291,65 @@ test('POST /api/study/undo restores previous FSRS state, removes log, and reject
 
     const remainingLogs = await handle.db.select().from(reviewLogs).where(eq(reviewLogs.cardId, cardId));
     assert.equal(remainingLogs.length, 0);
+  } finally {
+    handle.close();
+  }
+});
+
+test('the study queue and the stack due counts follow the daily new-card limit', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_limits',
+      displayName: 'Sam',
+      role: 'admin',
+      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, newCardsPerDay: 20 }),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_limits');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+    const app = createApp(testConfig, handle);
+
+    const stk = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Imported' }) })
+    ).json()) as { id: string };
+    for (let i = 0; i < 25; i++) {
+      await app.request('/api/cards', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ stackId: stk.id, front: `Q${i}`, back: `A${i}` }),
+      });
+    }
+
+    const counts = async () =>
+      (await (await app.request('/api/stacks', { headers })).json()) as {
+        stacks: { dueCount: number }[];
+        totalDue: number;
+      };
+    const queue = async () =>
+      (await (await app.request(`/api/study/queue?stackId=${stk.id}&limit=100`, { headers })).json()) as {
+        queue: { id: string }[];
+      };
+
+    // 25 new cards, but only 20 are introduced today.
+    assert.equal((await queue()).queue.length, 20);
+    assert.deepEqual([(await counts()).stacks[0].dueCount, (await counts()).totalDue], [20, 20]);
+
+    // Answer one new card: it leaves the new queue, and one fewer new card is left for today.
+    const first = (await queue()).queue[0];
+    const res = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cardId: first.id, rating: 3, mode: 'fsrs' }),
+    });
+    assert.equal(res.status, 200);
+    assert.equal((await queue()).queue.length, 19);
+    assert.equal((await counts()).totalDue, 19);
+
+    // Lowering the limit in Settings applies at once.
+    await app.request('/api/me/preferences', { method: 'PATCH', headers, body: JSON.stringify({ newCardsPerDay: 5 }) });
+    assert.equal((await queue()).queue.length, 4);
   } finally {
     handle.close();
   }

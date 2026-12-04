@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS users (
   role TEXT NOT NULL DEFAULT 'member',
   preferences_json TEXT NOT NULL,
   ai_access_mode TEXT NOT NULL DEFAULT 'off',
+  ai_shared_allowed INTEGER NOT NULL DEFAULT 0,
   monthly_budget_cents INTEGER NOT NULL DEFAULT 200,
   monthly_token_cap INTEGER NOT NULL DEFAULT 250000,
   created_at INTEGER NOT NULL
@@ -257,7 +258,22 @@ const MIGRATIONS: Migration[] = [
       sqlite.exec('DROP TABLE IF EXISTS tags;');
     },
   },
+  {
+    version: 5,
+    up(sqlite) {
+      // Separate the admin's shared-key grant from the user's chosen AI source.
+      const userCols = sqlite.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+      if (!userCols.some((c) => c.name === 'ai_shared_allowed')) {
+        sqlite.exec('ALTER TABLE users ADD COLUMN ai_shared_allowed INTEGER NOT NULL DEFAULT 0;');
+      }
+      // Keep access for everyone who has it today: admins and users now on the shared key.
+      sqlite.exec("UPDATE users SET ai_shared_allowed = 1 WHERE role = 'admin' OR ai_access_mode = 'shared';");
+    },
+  },
 ];
+
+/** The schema version a database has after all migrations run. */
+export const SCHEMA_VERSION = MIGRATIONS[MIGRATIONS.length - 1].version;
 
 function runMigrations(sqlite: DatabaseSync): void {
   const row = sqlite.prepare('PRAGMA user_version').get() as { user_version: number } | undefined;

@@ -1,7 +1,53 @@
 import { fsrs, createEmptyCard, Rating, type Card as FsrsCard, type Grade, type State } from 'ts-fsrs';
 import type { RatingValue } from '@reverb/shared';
 
-const scheduler = fsrs({ enable_fuzz: false });
+export interface SchedulerOptions {
+  /** FSRS target retention, 0.7–0.99. */
+  desiredRetention: number;
+  /** Longest interval in days. */
+  maximumIntervalDays: number;
+}
+
+export const DEFAULT_SCHEDULER_OPTIONS: SchedulerOptions = {
+  desiredRetention: 0.9,
+  maximumIntervalDays: 36500,
+};
+
+const DAY_MS = 86_400_000;
+
+/**
+ * ts-fsrs keeps Hard < Good < Easy by adding a day to the next interval, and
+ * this can go 1–2 days past maximum_interval. Clamp, so the maximum holds.
+ */
+function clampToMaximum(card: FsrsCard, reviewTime: number, opts: SchedulerOptions): FsrsCard {
+  if (card.scheduled_days <= opts.maximumIntervalDays) return card;
+  return {
+    ...card,
+    scheduled_days: opts.maximumIntervalDays,
+    due: new Date(reviewTime + opts.maximumIntervalDays * DAY_MS),
+  };
+}
+
+const schedulers = new Map<string, ReturnType<typeof fsrs>>();
+
+/**
+ * One FSRS scheduler for each set of options. Fuzz is on, as in Anki: a small
+ * random spread on review intervals, so that cards made together do not stay
+ * due on the same days.
+ */
+function getScheduler(opts: SchedulerOptions = DEFAULT_SCHEDULER_OPTIONS) {
+  const key = `${opts.desiredRetention}:${opts.maximumIntervalDays}`;
+  let scheduler = schedulers.get(key);
+  if (!scheduler) {
+    scheduler = fsrs({
+      enable_fuzz: true,
+      request_retention: opts.desiredRetention,
+      maximum_interval: opts.maximumIntervalDays,
+    });
+    schedulers.set(key, scheduler);
+  }
+  return scheduler;
+}
 
 export interface CardFsrsFields {
   due: number;
@@ -85,15 +131,21 @@ export function formatDueShort(dueMs: number, nowMs: number, suspended: boolean)
   return `in ${months}mo`;
 }
 
-export function previewIntervals(fields: CardFsrsFields, now = Date.now()): Record<RatingValue, string> {
+export function previewIntervals(
+  fields: CardFsrsFields,
+  now = Date.now(),
+  opts?: SchedulerOptions,
+): Record<RatingValue, string> {
   const card = toFsrsCard(fields);
   const nowDate = new Date(now);
-  const outcomes = scheduler.repeat(card, nowDate);
+  const options = opts ?? DEFAULT_SCHEDULER_OPTIONS;
+  const outcomes = getScheduler(options).repeat(card, nowDate);
+  const due = (r: Grade) => clampToMaximum(outcomes[r].card, now, options).due.getTime();
   return {
-    1: formatInterval(outcomes[Rating.Again].card.due.getTime(), now),
-    2: formatInterval(outcomes[Rating.Hard].card.due.getTime(), now),
-    3: formatInterval(outcomes[Rating.Good].card.due.getTime(), now),
-    4: formatInterval(outcomes[Rating.Easy].card.due.getTime(), now),
+    1: formatInterval(due(Rating.Again), now),
+    2: formatInterval(due(Rating.Hard), now),
+    3: formatInterval(due(Rating.Good), now),
+    4: formatInterval(due(Rating.Easy), now),
   };
 }
 
@@ -101,12 +153,14 @@ export function scheduleReview(
   fields: CardFsrsFields,
   rating: RatingValue,
   now = Date.now(),
+  opts?: SchedulerOptions,
 ): { next: CardFsrsFields; stateBefore: number; stateAfter: number } {
   const card = toFsrsCard(fields);
   const nowDate = new Date(now);
   const grade = toFsrsGrade(rating);
-  const record = scheduler.next(card, nowDate, grade);
-  const updated = record.card;
+  const options = opts ?? DEFAULT_SCHEDULER_OPTIONS;
+  const record = getScheduler(options).next(card, nowDate, grade);
+  const updated = clampToMaximum(record.card, now, options);
 
   return {
     stateBefore: fields.state,

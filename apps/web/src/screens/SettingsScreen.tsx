@@ -17,6 +17,7 @@ import { SheetModal } from '../components/ModalPortal';
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
+  sharedAllowed: boolean;
   serverKeyConfigured: boolean;
   serverProvider: AiProvider | null;
   serverModel: string | null;
@@ -30,6 +31,8 @@ interface AiConfigState {
     usedCents: number;
     usedTokens: number;
     requestCount: number;
+    /** True when some of this month's cost is an estimate, not a cost the provider reported. */
+    estimated: boolean;
   };
 }
 
@@ -63,6 +66,7 @@ export function SettingsScreen({
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
   const [aiCfg, setAiCfg] = useState<AiConfigState>(() => ({
     aiAccessMode: user.aiAccessMode,
+    sharedAllowed: user.aiSharedAllowed,
     serverKeyConfigured: false,
     serverProvider: null,
     serverModel: null,
@@ -71,7 +75,7 @@ export function SettingsScreen({
     byokModel: '',
     budgetCents: user.monthlyBudgetCents,
     tokenCap: user.monthlyTokenCap,
-    usage: { usedMicroUsd: 0, usedCents: 0, usedTokens: 0, requestCount: 0 },
+    usage: { usedMicroUsd: 0, usedCents: 0, usedTokens: 0, requestCount: 0, estimated: false },
   }));
   const [byokProvider, setByokProvider] = useState<AiProvider>('openrouter');
   const [byokModel, setByokModel] = useState('');
@@ -89,6 +93,8 @@ export function SettingsScreen({
   const [editName, setEditName] = useState('');
   const [editSharedAi, setEditSharedAi] = useState(false);
   const [editBudget, setEditBudget] = useState('2.00');
+  // Token cap in thousands of tokens, for readable numbers.
+  const [editTokenCapK, setEditTokenCapK] = useState('250');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [memberResetLink, setMemberResetLink] = useState<string | null>(null);
   const [versionInfo, setVersionInfo] = useState<{
@@ -258,8 +264,9 @@ export function SettingsScreen({
     setEditingMember(member);
     setMemberModalOpen(true);
     setEditName(member.displayName);
-    setEditSharedAi(member.aiAccessMode === 'shared');
+    setEditSharedAi(member.aiSharedAllowed);
     setEditBudget((member.monthlyBudgetCents / 100).toFixed(2));
+    setEditTokenCapK(String(Math.round(member.monthlyTokenCap / 1000)));
     setConfirmDeleteMember(false);
     setMemberResetLink(null);
   }
@@ -279,11 +286,12 @@ export function SettingsScreen({
       return;
     }
     const nextCents = Math.round(parsedBudget * 100);
-    const nextAiMode: AiAccessMode = editSharedAi
-      ? 'shared'
-      : target.aiAccessMode === 'shared'
-        ? 'off'
-        : target.aiAccessMode;
+    const parsedCapK = Number(editTokenCapK);
+    if (!Number.isFinite(parsedCapK) || parsedCapK < 0 || parsedCapK > 100_000) {
+      onToast('Enter a token cap between 0 and 100000k');
+      return;
+    }
+    const nextTokenCap = Math.round(parsedCapK) * 1000;
 
     setBusyAction('saveMember');
     try {
@@ -293,22 +301,44 @@ export function SettingsScreen({
           body: JSON.stringify({ displayName: nextName }),
         });
       }
-      if (nextAiMode !== target.aiAccessMode || nextCents !== target.monthlyBudgetCents) {
-        await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}/ai`, {
-          method: 'PATCH',
-          body: JSON.stringify({ aiAccessMode: nextAiMode, monthlyBudgetCents: nextCents }),
-        });
+      let nextAiMode: AiAccessMode = target.aiAccessMode;
+      let nextAllowed = target.aiSharedAllowed;
+      if (
+        editSharedAi !== target.aiSharedAllowed ||
+        nextCents !== target.monthlyBudgetCents ||
+        nextTokenCap !== target.monthlyTokenCap
+      ) {
+        const res = await apiFetch<{ aiAccessMode: AiAccessMode; sharedAllowed: boolean }>(
+          `/api/admin/users/${encodeURIComponent(target.id)}/ai`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({
+              sharedAllowed: editSharedAi,
+              monthlyBudgetCents: nextCents,
+              monthlyTokenCap: nextTokenCap,
+            }),
+          },
+        );
+        nextAiMode = res.aiAccessMode;
+        nextAllowed = res.sharedAllowed;
       }
 
       setMembers((prev) =>
         prev.map((m) =>
           m.id === target.id
-            ? { ...m, displayName: nextName, aiAccessMode: nextAiMode, monthlyBudgetCents: nextCents }
+            ? {
+                ...m,
+                displayName: nextName,
+                aiAccessMode: nextAiMode,
+                aiSharedAllowed: nextAllowed,
+                monthlyBudgetCents: nextCents,
+                monthlyTokenCap: nextTokenCap,
+              }
             : m,
         ),
       );
       if (target.id === user.id) {
-        setAiCfg((cur) => ({ ...cur, aiAccessMode: nextAiMode, budgetCents: nextCents }));
+        setAiCfg((cur) => ({ ...cur, aiAccessMode: nextAiMode, sharedAllowed: nextAllowed, budgetCents: nextCents, tokenCap: nextTokenCap }));
       }
       playClick(500);
       setMemberModalOpen(false);
@@ -504,6 +534,58 @@ export function SettingsScreen({
         </div>
       </div>
 
+      {/* Study limits and scheduling */}
+      <div>
+        <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+          Study
+        </div>
+        <div
+          className="rounded-2xl overflow-hidden"
+          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+        >
+          <NumberSetting
+            label="New Cards per Day"
+            value={preferences.newCardsPerDay}
+            min={0}
+            max={9999}
+            onSave={(v) => onUpdatePreferences({ newCardsPerDay: v })}
+          />
+          <NumberSetting
+            label="Maximum Reviews per Day"
+            value={preferences.reviewsPerDay}
+            min={0}
+            max={9999}
+            onSave={(v) => onUpdatePreferences({ reviewsPerDay: v })}
+          />
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">Desired Retention</div>
+            <select
+              className="t-select min-w-[152px]"
+              value={String(preferences.desiredRetention)}
+              onChange={(e) => onUpdatePreferences({ desiredRetention: Number(e.target.value) })}
+            >
+              {[...new Set([0.8, 0.85, 0.9, 0.95, preferences.desiredRetention])]
+                .sort((a, b) => a - b)
+                .map((r) => (
+                  <option key={r} value={String(r)}>
+                    {Math.round(r * 100)}%{r === 0.9 ? ' (default)' : ''}
+                  </option>
+                ))}
+            </select>
+          </div>
+          <NumberSetting
+            label="Maximum Interval (days)"
+            value={preferences.maximumIntervalDays}
+            min={1}
+            max={36500}
+            onSave={(v) => onUpdatePreferences({ maximumIntervalDays: v })}
+          />
+          <p className="px-4 py-3 text-xs" style={{ color: 'var(--ink-3)' }}>
+            Each stack has these daily limits. New cards also count toward the review limit. A new day starts at 4 AM.
+          </p>
+        </div>
+      </div>
+
       {/* 2. AI */}
       {aiCfg && (
         <div>
@@ -525,7 +607,9 @@ export function SettingsScreen({
                 onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
               >
                 <option value="off">Disabled</option>
-                <option value="shared">Server Shared Key</option>
+                <option value="shared" disabled={!aiCfg.sharedAllowed && aiCfg.aiAccessMode !== 'shared'}>
+                  {aiCfg.sharedAllowed ? 'Server Shared Key' : 'Server Shared Key (not enabled)'}
+                </option>
                 <option value="byok">My Own Key (BYOK)</option>
               </select>
             </div>
@@ -645,8 +729,9 @@ export function SettingsScreen({
                   <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>
                     ${(aiCfg.usage.usedCents / 100).toFixed(2)}
                     {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0
-                      ? ` / $${(aiCfg.budgetCents / 100).toFixed(2)} est.`
-                      : ' est.'}
+                      ? ` / $${(aiCfg.budgetCents / 100).toFixed(2)}`
+                      : ''}
+                    {aiCfg.usage.estimated ? ' est.' : ''}
                   </span>
                 </div>
                 {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0 && (
@@ -1008,6 +1093,31 @@ export function SettingsScreen({
                   <span style={{ color: 'var(--ink-3)' }}>/mo</span>
                 </label>
               </div>
+              <div
+                className="flex items-center justify-between gap-3 transition-opacity"
+                style={{ opacity: editSharedAi ? 1 : 0.45 }}
+              >
+                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  Token Cap (0 = unlimited)
+                </span>
+                <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
+                  <input
+                    className="t-input no-spinner w-20 font-semibold tabular-nums text-right"
+                    style={{ background: 'var(--surface)', padding: '0 8px' }}
+                    type="number"
+                    min="0"
+                    max="100000"
+                    step="50"
+                    disabled={!editSharedAi}
+                    value={editTokenCapK}
+                    onChange={(e) => setEditTokenCapK(e.target.value)}
+                  />
+                  <span style={{ color: 'var(--ink-3)' }}>k/mo</span>
+                </label>
+              </div>
+              <p className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                The token cap counts only estimated spend. OpenRouter reports real cost, so only the $ limit applies to it.
+              </p>
             </div>
 
             {/* Account Actions (other members only) */}
@@ -1095,5 +1205,53 @@ export function SettingsScreen({
         )}
       </SheetModal>
     </section>
+  );
+}
+
+function NumberSetting({
+  label,
+  value,
+  min,
+  max,
+  onSave,
+}: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  onSave: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  useEffect(() => setDraft(String(value)), [value]);
+
+  // Save when the field loses focus, so typing "150" does not save 1 and 15 first.
+  function commit() {
+    const parsed = Math.round(Number(draft));
+    if (!Number.isFinite(parsed) || draft.trim() === '') {
+      setDraft(String(value));
+      return;
+    }
+    const clamped = Math.min(max, Math.max(min, parsed));
+    setDraft(String(clamped));
+    if (clamped !== value) onSave(clamped);
+  }
+
+  return (
+    <label className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+      <span className="text-sm font-semibold">{label}</span>
+      <input
+        className="t-input no-spinner w-24 font-semibold tabular-nums text-right"
+        type="number"
+        inputMode="numeric"
+        min={min}
+        max={max}
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={commit}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+        }}
+      />
+    </label>
   );
 }

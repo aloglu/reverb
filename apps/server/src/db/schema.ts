@@ -15,6 +15,10 @@ export const users = sqliteTable('users', {
   aiAccessMode: text('ai_access_mode', { enum: ['shared', 'byok', 'off'] })
     .notNull()
     .default('off'),
+  // Admin grant: may this user draft with the server's shared AI key?
+  // Kept apart from aiAccessMode (the user's own choice) so a user can switch
+  // between sources without losing the grant.
+  aiSharedAllowed: integer('ai_shared_allowed', { mode: 'boolean' }).notNull().default(false),
   monthlyBudgetCents: integer('monthly_budget_cents').notNull().default(200),
   monthlyTokenCap: integer('monthly_token_cap').notNull().default(250000),
   createdAt: integer('created_at').notNull(),

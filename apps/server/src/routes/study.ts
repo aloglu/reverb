@@ -2,13 +2,22 @@ import crypto from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, lte, asc, desc, sql } from 'drizzle-orm';
+import { eq, and, asc, desc, inArray, sql } from 'drizzle-orm';
 import { ratingSchema, recallModeSchema, studyModeSchema } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { previewIntervals, scheduleReview } from '../services/fsrs.js';
+import { previewIntervals, scheduleReview, type SchedulerOptions } from '../services/fsrs.js';
+import { loadStudyPlanInput, planFor } from '../services/studyPlan.js';
+import type { AuthUser } from '../auth/session.js';
+
+function schedulerOptions(user: AuthUser): SchedulerOptions {
+  return {
+    desiredRetention: user.preferences.desiredRetention,
+    maximumIntervalDays: user.preferences.maximumIntervalDays,
+  };
+}
 
 const reviewInputSchema = z.object({
   cardId: z.string().min(1),
@@ -55,20 +64,33 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
     const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 30;
     const now = Date.now();
 
-    const conditions = [eq(cards.userId, session.user.id), eq(cards.suspended, false)];
-    if (stackId) conditions.push(eq(cards.stackId, stackId));
-    if (mode === 'fsrs') conditions.push(lte(cards.due, now));
-
-    const rows = await db
-      .select({
-        card: cards,
-        stackName: stacks.name,
-      })
-      .from(cards)
-      .innerJoin(stacks, eq(cards.stackId, stacks.id))
-      .where(and(...conditions))
-      .orderBy(asc(cards.due), asc(cards.createdAt))
-      .limit(limit);
+    let rows: { card: typeof cards.$inferSelect; stackName: string }[];
+    if (mode === 'fsrs') {
+      // Today's cards under the daily limits. Studying one stack uses that
+      // stack's limits; studying all stacks also caps the total.
+      const plan = await loadStudyPlanInput(db, session.user.id, session.user.preferences, now, stackId || undefined);
+      const ids = planFor(plan, !stackId).slice(0, limit);
+      const found =
+        ids.length === 0
+          ? []
+          : await db
+              .select({ card: cards, stackName: stacks.name })
+              .from(cards)
+              .innerJoin(stacks, eq(cards.stackId, stacks.id))
+              .where(and(eq(cards.userId, session.user.id), inArray(cards.id, ids)));
+      const order = new Map(ids.map((id, i) => [id, i]));
+      rows = found.sort((a, b) => order.get(a.card.id)! - order.get(b.card.id)!);
+    } else {
+      const conditions = [eq(cards.userId, session.user.id), eq(cards.suspended, false)];
+      if (stackId) conditions.push(eq(cards.stackId, stackId));
+      rows = await db
+        .select({ card: cards, stackName: stacks.name })
+        .from(cards)
+        .innerJoin(stacks, eq(cards.stackId, stacks.id))
+        .where(and(...conditions))
+        .orderBy(asc(cards.due), asc(cards.createdAt))
+        .limit(limit);
+    }
 
     const queue = rows.map(({ card, stackName }) => ({
       id: card.id,
@@ -80,7 +102,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
       hint: card.hint,
       frontImageId: card.frontImageId ?? null,
       backImageId: card.backImageId ?? null,
-      intervals: previewIntervals(card, now),
+      intervals: previewIntervals(card, now, schedulerOptions(session.user)),
     }));
 
     return c.json({ mode, queue });
@@ -145,7 +167,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
           state: card.state,
           lastReview: card.lastReview ?? null,
         };
-        const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now);
+        const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now, schedulerOptions(session.user));
         await db
           .update(cards)
           .set({
@@ -280,7 +302,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
       return c.json({
         ok: true,
         cardId: restoredCard.id,
-        intervals: previewIntervals(restoredCard, Date.now()),
+        intervals: previewIntervals(restoredCard, Date.now(), schedulerOptions(session.user)),
       });
     } catch (err) {
       if (sqlite) {

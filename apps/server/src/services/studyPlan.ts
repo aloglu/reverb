@@ -1,0 +1,250 @@
+import { and, count, eq, gte, inArray } from 'drizzle-orm';
+import { STUDY_DAY_START_HOUR, type UserPreferences } from '@reverb/shared';
+import type { ReverbDb } from '../db/client.js';
+import { cards, reviewLogs } from '../db/schema.js';
+
+// FSRS card states (ts-fsrs State enum).
+const STATE_NEW = 0;
+const STATE_LEARNING = 1;
+const STATE_REVIEW = 2;
+const STATE_RELEARNING = 3;
+
+const HOUR_MS = 60 * 60 * 1000;
+
+/** Return the zone if the runtime knows it, otherwise UTC. */
+export function safeTimeZone(timeZone: string | undefined): string {
+  if (!timeZone) return 'UTC';
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone });
+    return timeZone;
+  } catch {
+    return 'UTC';
+  }
+}
+
+/** Offset of the zone from UTC at a given instant, in milliseconds. */
+function zoneOffsetMs(utcMs: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  }).formatToParts(new Date(utcMs));
+  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
+  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+  return asUtc - Math.floor(utcMs / 1000) * 1000;
+}
+
+/** Convert a local wall-clock time (expressed as a UTC timestamp) to the real UTC instant. */
+function localToUtc(localMs: number, timeZone: string): number {
+  const guess = localMs - zoneOffsetMs(localMs, timeZone);
+  return localMs - zoneOffsetMs(guess, timeZone);
+}
+
+/**
+ * The current study day: it starts at 4 AM local time (Anki's default) and
+ * ends at 4 AM on the next day.
+ */
+export function studyDayBounds(
+  nowMs: number,
+  timeZone: string,
+  startHour = STUDY_DAY_START_HOUR,
+): { start: number; end: number } {
+  const zone = safeTimeZone(timeZone);
+  const localNow = nowMs + zoneOffsetMs(nowMs, zone);
+  const day = new Date(localNow - startHour * HOUR_MS);
+  const y = day.getUTCFullYear();
+  const m = day.getUTCMonth();
+  const d = day.getUTCDate();
+  return {
+    start: localToUtc(Date.UTC(y, m, d, startHour), zone),
+    end: localToUtc(Date.UTC(y, m, d + 1, startHour), zone),
+  };
+}
+
+export interface StudyLimits {
+  newCardsPerDay: number;
+  reviewsPerDay: number;
+}
+
+export interface PlanCandidate {
+  id: string;
+  stackId: string;
+  state: number;
+  due: number;
+  createdAt: number;
+}
+
+export interface DoneToday {
+  /** New cards shown for the first time today. */
+  newDone: number;
+  /** Review cards answered today. */
+  reviewsDone: number;
+}
+
+/**
+ * Choose today's cards, with Anki's rules:
+ * - Cards in same-day learning steps are always shown. They do not use a limit.
+ * - Review cards that are due today use the review limit.
+ * - New cards use the new-card limit, and they also count toward the review limit.
+ * - Each stack has its own limits. When `applyTotal` is true (study all stacks),
+ *   the same limits also cap the total, as a parent deck does in Anki.
+ *
+ * Returns card ids in study order: learning, then reviews, then new cards.
+ */
+export function allocateStudyCards(
+  candidates: PlanCandidate[],
+  doneByStack: Map<string, DoneToday>,
+  limits: StudyLimits,
+  applyTotal: boolean,
+  now: number,
+  dayEnd: number,
+): string[] {
+  const done = (stackId: string) => doneByStack.get(stackId) ?? { newDone: 0, reviewsDone: 0 };
+  const newLeft = new Map<string, number>();
+  const reviewLeft = new Map<string, number>();
+  const left = (map: Map<string, number>, stackId: string, initial: () => number) => {
+    if (!map.has(stackId)) map.set(stackId, Math.max(0, initial()));
+    return map.get(stackId)!;
+  };
+
+  let totalNew = Infinity;
+  let totalReview = Infinity;
+  if (applyTotal) {
+    let newSum = 0;
+    let reviewSum = 0;
+    for (const d of doneByStack.values()) {
+      newSum += d.newDone;
+      reviewSum += d.reviewsDone;
+    }
+    totalNew = Math.max(0, limits.newCardsPerDay - newSum);
+    totalReview = Math.max(0, limits.reviewsPerDay - reviewSum - newSum);
+  }
+
+  const learning = candidates
+    .filter((c) => (c.state === STATE_LEARNING || c.state === STATE_RELEARNING) && c.due <= now)
+    .sort((a, b) => a.due - b.due);
+  const reviews = candidates
+    .filter((c) => c.state === STATE_REVIEW && c.due < dayEnd)
+    .sort((a, b) => a.due - b.due);
+  const fresh = candidates
+    .filter((c) => c.state === STATE_NEW)
+    .sort((a, b) => a.createdAt - b.createdAt);
+
+  const picked: string[] = learning.map((c) => c.id);
+
+  for (const card of reviews) {
+    if (totalReview <= 0) break;
+    const rLeft = left(reviewLeft, card.stackId, () => {
+      const d = done(card.stackId);
+      return limits.reviewsPerDay - d.reviewsDone - d.newDone;
+    });
+    if (rLeft <= 0) continue;
+    picked.push(card.id);
+    reviewLeft.set(card.stackId, rLeft - 1);
+    totalReview -= 1;
+  }
+
+  for (const card of fresh) {
+    if (totalNew <= 0 || totalReview <= 0) break;
+    const nLeft = left(newLeft, card.stackId, () => limits.newCardsPerDay - done(card.stackId).newDone);
+    const rLeft = left(reviewLeft, card.stackId, () => {
+      const d = done(card.stackId);
+      return limits.reviewsPerDay - d.reviewsDone - d.newDone;
+    });
+    if (nLeft <= 0 || rLeft <= 0) continue;
+    picked.push(card.id);
+    newLeft.set(card.stackId, nLeft - 1);
+    reviewLeft.set(card.stackId, rLeft - 1);
+    totalNew -= 1;
+    totalReview -= 1;
+  }
+
+  return picked;
+}
+
+export interface StudyPlanInput {
+  candidates: PlanCandidate[];
+  doneByStack: Map<string, DoneToday>;
+  limits: StudyLimits;
+  now: number;
+  dayEnd: number;
+}
+
+/** Load the data that `allocateStudyCards` needs for one user. */
+export async function loadStudyPlanInput(
+  db: ReverbDb,
+  userId: string,
+  prefs: UserPreferences,
+  now: number,
+  stackId?: string,
+): Promise<StudyPlanInput> {
+  const { start, end } = studyDayBounds(now, prefs.timeZone);
+
+  const cardConditions = [eq(cards.userId, userId), eq(cards.suspended, false)];
+  if (stackId) cardConditions.push(eq(cards.stackId, stackId));
+  const candidates = await db
+    .select({
+      id: cards.id,
+      stackId: cards.stackId,
+      state: cards.state,
+      due: cards.due,
+      createdAt: cards.createdAt,
+    })
+    .from(cards)
+    .where(and(...cardConditions));
+
+  // Count today's scheduled answers, by stack and by the card state before the answer.
+  const logConditions = [
+    eq(reviewLogs.userId, userId),
+    eq(reviewLogs.mode, 'fsrs'),
+    gte(reviewLogs.reviewedAt, start),
+    inArray(reviewLogs.stateBefore, [STATE_NEW, STATE_REVIEW]),
+  ];
+  if (stackId) logConditions.push(eq(cards.stackId, stackId));
+  const rows = await db
+    .select({ stackId: cards.stackId, stateBefore: reviewLogs.stateBefore, n: count() })
+    .from(reviewLogs)
+    .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+    .where(and(...logConditions))
+    .groupBy(cards.stackId, reviewLogs.stateBefore);
+
+  const doneByStack = new Map<string, DoneToday>();
+  for (const row of rows) {
+    const d = doneByStack.get(row.stackId) ?? { newDone: 0, reviewsDone: 0 };
+    if (row.stateBefore === STATE_NEW) d.newDone += row.n;
+    else d.reviewsDone += row.n;
+    doneByStack.set(row.stackId, d);
+  }
+
+  return {
+    candidates,
+    doneByStack,
+    limits: { newCardsPerDay: prefs.newCardsPerDay, reviewsPerDay: prefs.reviewsPerDay },
+    now,
+    dayEnd: end,
+  };
+}
+
+/** Card ids to study now, in order. */
+export function planFor(input: StudyPlanInput, applyTotal: boolean): string[] {
+  return allocateStudyCards(input.candidates, input.doneByStack, input.limits, applyTotal, input.now, input.dayEnd);
+}
+
+/** How many cards each stack has to study today, and the total for "study all stacks". */
+export function studyCounts(input: StudyPlanInput): { byStack: Map<string, number>; total: number } {
+  const byStack = new Map<string, number>();
+  const stackIds = new Set(input.candidates.map((c) => c.stackId));
+  for (const stackId of stackIds) {
+    const own = input.candidates.filter((c) => c.stackId === stackId);
+    const done = new Map<string, DoneToday>();
+    const d = input.doneByStack.get(stackId);
+    if (d) done.set(stackId, d);
+    byStack.set(stackId, allocateStudyCards(own, done, input.limits, false, input.now, input.dayEnd).length);
+  }
+  return { byStack, total: planFor(input, true).length };
+}

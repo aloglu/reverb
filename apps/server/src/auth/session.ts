@@ -17,6 +17,8 @@ export interface AuthUser {
   role: 'admin' | 'member';
   preferences: UserPreferences;
   aiAccessMode: 'shared' | 'byok' | 'off';
+  /** True when the admin lets this user draft with the shared server key. Always true for admins. */
+  aiSharedAllowed: boolean;
   monthlyBudgetCents: number;
   monthlyTokenCap: number;
   createdAt: number;
@@ -108,6 +110,7 @@ export async function getSessionUser(
       role: row.user.role,
       preferences: parseUserPreferences(row.user.preferencesJson),
       aiAccessMode: row.user.aiAccessMode,
+      aiSharedAllowed: row.user.role === 'admin' || row.user.aiSharedAllowed,
       monthlyBudgetCents: row.user.monthlyBudgetCents,
       monthlyTokenCap: row.user.monthlyTokenCap,
       createdAt: row.user.createdAt,

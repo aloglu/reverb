@@ -43,7 +43,22 @@ const userPreferencesObjectSchema = z.object({
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
   reducedMotion: reducedMotionSchema.default('system'),
+  // Study limits and FSRS options. The defaults are Anki's defaults
+  // (rslib/src/deckconfig/mod.rs), so the app behaves as Anki users expect.
+  /** New cards introduced each day, for each stack. */
+  newCardsPerDay: z.number().int().min(0).max(9999).default(20),
+  /** Reviews each day, for each stack. New cards count toward this limit too, as in Anki. */
+  reviewsPerDay: z.number().int().min(0).max(9999).default(200),
+  /** FSRS target: the chance to remember a card when it is due. */
+  desiredRetention: z.number().min(0.7).max(0.99).default(0.9),
+  /** The longest interval between two reviews, in days. */
+  maximumIntervalDays: z.number().int().min(1).max(36500).default(36500),
+  /** IANA time zone of the user's device. The study day starts at 4 AM in this zone. */
+  timeZone: z.string().trim().min(1).max(64).default('UTC'),
 });
+
+/** The hour (local time) when a new study day starts. Anki uses 4 AM by default. */
+export const STUDY_DAY_START_HOUR = 4;
 
 export const userPreferencesSchema = z.preprocess((raw) => {
   if (raw && typeof raw === 'object') {
@@ -84,7 +99,10 @@ export const generatedCardSchema = z.object({
   imageQuery: z.string().trim().max(120).optional(),
 });
 
+/** The most cards one AI draft request can return. */
+export const MAX_DRAFT_CARDS = 25;
+
 export const generatedCardsBatchSchema = z.object({
   suggestedStackName: z.string().trim().min(1).max(80).optional(),
-  cards: z.array(generatedCardSchema).min(1).max(25),
+  cards: z.array(generatedCardSchema).min(1).max(MAX_DRAFT_CARDS),
 });

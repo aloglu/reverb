@@ -232,6 +232,16 @@ export function App() {
         setRoute({ screen: 'box', stackSlug: null });
       }
       setPreferences(data.user.preferences);
+      // The study day starts at 4 AM local time, so the server needs this device's time zone.
+      const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (deviceZone && deviceZone !== data.user.preferences.timeZone) {
+        await apiFetch<{ preferences: UserPreferences }>('/api/me/preferences', {
+          method: 'PATCH',
+          body: JSON.stringify({ timeZone: deviceZone }),
+        })
+          .then((res) => setPreferences(res.preferences))
+          .catch(() => {});
+      }
       await flushPendingReviews().catch(() => 0);
       await loadStacks();
       const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
