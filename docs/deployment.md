@@ -10,7 +10,7 @@ reverb runs as a single Docker container (`ghcr.io/aloglu/reverb:latest`). It st
 | `REVERB_SECRET` | Yes | *(none)* | Master secret (at least 32 characters). Generate with `openssl rand -hex 32`. Never written to `/data`. |
 | `PORT` | No | `3000` | Internal HTTP port. |
 | `DATA_DIR` | No | `/data` | Directory for `reverb.db`. |
-| `TRUST_PROXY_HOPS` | No | `1` | Number of reverse proxies in a row in front of reverb. Used to find client addresses for sign-in limits. |
+| `TRUST_PROXY_HOPS` | No | `1` | Number of reverse proxies in a row in front of reverb (`0` to `5`). Set `0` if clients connect to reverb directly, with no proxy. Used to find client addresses for sign-in limits. |
 | `IMPORT_MAX_MB` | No | `1024` | Largest Anki package (`.apkg`/`.colpkg`) that reverb accepts, in megabytes. Your proxy can have a lower limit: see [Large Uploads](#large-uploads-anki-packages). |
 
 > **HTTPS requirement:** Browsers require HTTPS (or `http://localhost`) for WebAuthn Passkeys.
@@ -68,6 +68,10 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
 If you use two proxies in a row (for example, Caddy in front of Nginx), set `TRUST_PROXY_HOPS=2`. If your proxy does not set the header, all clients share one limit.
+
+**No proxy (direct access on your network or Tailscale):** set `TRUST_PROXY_HOPS=0`. Then reverb never reads `X-Forwarded-For`. If you keep the default `1` without a proxy, a client on your private network can write any address in that header and so avoid the sign-in limit.
+
+**Rootless Docker and some port forwarders** show every client with the same private address. Then all clients share one sign-in limit, and one client that makes many requests can block sign-in for everyone for 5 minutes. Put a proxy in front of reverb, or publish the port with normal (rootful) Docker.
 
 ### Large Uploads (Anki Packages)
 

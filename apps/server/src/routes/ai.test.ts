@@ -263,3 +263,31 @@ test('the token cap counts only estimated spend, and the 429 message names the l
     handle.close();
   }
 });
+
+test('a model that stops before any answer is logged once and not retried', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values(memberRow('usr_admin', 'admin', { aiAccessMode: 'shared' }));
+    const ses = await createSession(handle.db, testConfig, 'usr_admin');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` };
+    let calls = 0;
+    const generator: DraftGeneratorFn = async () => {
+      calls += 1;
+      throw new DraftGenerationError(new Error('No output generated.'), {
+        inputTokens: 700, outputTokens: 4000, costMicroUsd: 2070, estimated: true,
+      });
+    };
+    const app = createApp(testConfig, handle, { aiGenerator: generator });
+    await app.request('/api/admin/ai-key', {
+      method: 'PUT', headers, body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-secret-provider-key-999' }),
+    });
+    const res = await app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Long notes' }) });
+    assert.equal(res.status, 502);
+    assert.match(((await res.json()) as { error: string }).error, /stopped before it wrote the cards/);
+    assert.equal(calls, 1);
+    const logs = await handle.db.select().from(aiUsageLogs);
+    assert.deepEqual(logs.map((l) => l.costMicroUsd), [2070]);
+  } finally {
+    handle.close();
+  }
+});

@@ -54,3 +54,8 @@ A preset from Anki keeps Anki's FSRS settings, so your intervals stay the same a
 ## Large Packages
 
 reverb accepts packages up to 1024 MB. Change this limit with `IMPORT_MAX_MB`. A proxy in front of reverb can have a lower limit. For example, Cloudflare allows 100 MB on its Free plan. See [Large Uploads](deployment.md#large-uploads-anki-packages).
+
+- Each user can run one import at a time, and the server runs at most two at a time.
+- The server needs free disk space of about three times the file size. If it does not have it, it refuses the file.
+- reverb saves the cards in parts of 500. Other users can study between the parts. While reverb reads the package, other requests wait: about half a second for 30,000 cards.
+- If an import fails, reverb removes everything that the import saved. If the server stops during an import, some cards can stay. Import the same package again: reverb adds only the missing cards.

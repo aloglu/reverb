@@ -4,8 +4,9 @@ import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../env.js';
 import { openDatabase } from '../db/client.js';
 import { createApp } from '../index.js';
+import { activityBuckets } from './stats.js';
 import { eq } from 'drizzle-orm';
-import { cards, users } from '../db/schema.js';
+import { cards, reviewLogs, stacks as stacksTable, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 
 const testConfig = loadConfig({
@@ -265,4 +266,40 @@ test('stats count days from 4 AM in the user time zone, and match Anki definitio
   } finally {
     handle.close();
   }
+});
+
+test('the activity query groups reviews by 15 minutes (one row per group, not per review)', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'u1', displayName: 'U', role: 'admin', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES), aiAccessMode: 'off', createdAt: 1,
+    });
+    await handle.db.insert(stacksTable).values({ id: 's1', userId: 'u1', name: 'S', createdAt: 1, updatedAt: 1 });
+    await handle.db.insert(cards).values({ id: 'c1', stackId: 's1', userId: 'u1', front: 'f', due: 1, createdAt: 1, updatedAt: 1 });
+    const start = Date.UTC(2026, 11, 1, 10, 0);
+    // 100 reviews in the first 15 minutes, 50 in the next 15 minutes.
+    const times = [...Array.from({ length: 100 }, (_, i) => start + i * 8000), ...Array.from({ length: 50 }, (_, i) => start + 15 * 60_000 + i * 1000)];
+    await handle.db.insert(reviewLogs).values(
+      times.map((t, i) => ({ id: `r${i}`, cardId: 'c1', userId: 'u1', rating: 3, stateBefore: 2, stateAfter: 2, reviewedAt: t })),
+    );
+    const rows = (await activityBuckets(handle.db, 'u1')).sort((a, b) => a.bucket - b.bucket);
+    assert.deepEqual(rows.map((r) => r.n), [100, 50]);
+    assert.equal(rows[0].bucket * 15 * 60_000, start);
+  } finally {
+    handle.close();
+  }
+});
+
+test('a card file with too many entries is refused before validation, quickly and with little memory', async () => {
+  const { jsonTransferAdapter, MAX_IMPORT_CARDS, TooManyCardsError } = await import('../services/transfer/index.js');
+  const before = process.memoryUsage().rss;
+  const started = performance.now();
+  // About 6 MB of wrong entries: Zod would create one error object for each of them.
+  assert.throws(() => jsonTransferAdapter.parse(JSON.stringify({ cards: new Array(3_000_000).fill(1) })), TooManyCardsError);
+  assert.throws(() => jsonTransferAdapter.parse(JSON.stringify(new Array(MAX_IMPORT_CARDS + 1).fill({ front: 'a' }))), TooManyCardsError);
+  const grew = process.memoryUsage().rss - before;
+  assert.ok(grew < 300 * 1024 * 1024, `memory grew by ${Math.round(grew / 1e6)} MB`);
+  assert.ok(performance.now() - started < 2000);
+  // The limit itself still works: 5000 cards are fine.
+  assert.equal(jsonTransferAdapter.parse(JSON.stringify(new Array(MAX_IMPORT_CARDS).fill({ front: 'a' }))).length, MAX_IMPORT_CARDS);
 });

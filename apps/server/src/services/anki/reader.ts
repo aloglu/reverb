@@ -81,7 +81,8 @@ export interface AnkiCollection {
 export interface AnkiPackage {
   collection: AnkiCollection;
   /** Read a media file by its name in the collection (e.g. "photo.jpg"). */
-  readMedia(name: string, maxBytes: number): Promise<Buffer | null>;
+  /** A media file: its bytes, null if the package does not have it, or 'too-large'. */
+  readMedia(name: string, maxBytes: number): Promise<Buffer | null | 'too-large'>;
   close(): void;
 }
 
@@ -110,7 +111,9 @@ export async function openAnkiPackage(filePath: string, workDir: string): Promis
     if (zip.names.has('media')) {
       const raw = await zip.read('media', MAX_MEDIA_INDEX_BYTES);
       if (modern) {
-        const entries = pbMessages(decodeMessage(zlib.zstdDecompressSync(raw)), 1);
+        // Limit the decompressed size too: a small file can expand to many GB.
+        const index = zlib.zstdDecompressSync(raw, { maxOutputLength: MAX_MEDIA_INDEX_BYTES });
+        const entries = pbMessages(decodeMessage(index), 1);
         entries.forEach((e, i) => {
           const name = pbString(e, 1);
           const zipName = pbNumber(e, 255);
@@ -128,9 +131,15 @@ export async function openAnkiPackage(filePath: string, workDir: string): Promis
       async readMedia(name, maxBytes) {
         const zipName = media.get(name);
         if (!zipName || !zip.names.has(zipName)) return null;
-        const raw = await zip.read(zipName, maxBytes * 2 + 1024);
-        const data = modern ? zlib.zstdDecompressSync(raw, { maxOutputLength: maxBytes + 1 }) : raw;
-        return data.length > maxBytes ? null : data;
+        try {
+          // Compressed media can be a little larger than the file itself.
+          const raw = await zip.read(zipName, modern ? maxBytes + 64 * 1024 : maxBytes);
+          const data = modern ? zlib.zstdDecompressSync(raw, { maxOutputLength: maxBytes }) : raw;
+          return data.length > maxBytes ? 'too-large' : data;
+        } catch {
+          // Too large (the size checks throw), or damaged: skip this file only.
+          return 'too-large';
+        }
       },
       close: () => zip.close(),
     };

@@ -9,7 +9,7 @@ import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { AnkiFormatError } from '../services/anki/reader.js';
-import { ImportBusyError, importAnkiPackage, importTempRoot } from '../services/anki/importer.js';
+import { claimImportSlot, importAnkiPackage, importTempRoot } from '../services/anki/importer.js';
 
 class TooLargeError extends Error {}
 
@@ -24,8 +24,21 @@ export function createImportRoutes(db: ReverbDb, config: ServerConfig, transacti
     const maxMb = Math.round(config.importMaxBytes / 1024 / 1024);
     if (declared > config.importMaxBytes) return c.json({ error: `The file is larger than ${maxMb} MB.` }, 413);
     if (!c.req.raw.body) return c.json({ error: 'Choose an Anki package (.apkg or .colpkg).' }, 400);
-
+    // Claim before the upload: parallel uploads must not fill the disk first.
     fs.mkdirSync(importTempRoot(config), { recursive: true });
+    // The upload, the unpacked collection and the images need about three times the file size.
+    if (declared > 0) {
+      const disk = fs.statfsSync(importTempRoot(config));
+      if (disk.bavail * disk.bsize < declared * 3) {
+        return c.json({ error: 'The server does not have enough free disk space for this file.' }, 507);
+      }
+    }
+    const release = claimImportSlot(session.user.id);
+    if (release === 'busy') return c.json({ error: 'An import is already running. Wait until it ends.' }, 409);
+    if (release === 'server-busy') {
+      return c.json({ error: 'Other imports are running on the server. Try again in a few minutes.' }, 409);
+    }
+
     const upload = path.join(importTempRoot(config), `upload-${crypto.randomUUID()}.apkg`);
     try {
       let size = 0;
@@ -41,12 +54,12 @@ export function createImportRoutes(db: ReverbDb, config: ServerConfig, transacti
       return c.json(result);
     } catch (err) {
       if (err instanceof TooLargeError) return c.json({ error: `The file is larger than ${maxMb} MB.` }, 413);
-      if (err instanceof ImportBusyError) return c.json({ error: err.message }, 409);
       if (err instanceof AnkiFormatError) return c.json({ error: err.message }, 400);
       console.error('Anki import failed:', err);
       return c.json({ error: 'The import failed. Nothing was saved.' }, 500);
     } finally {
       fs.rmSync(upload, { force: true });
+      release();
     }
   });
 

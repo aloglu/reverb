@@ -8,7 +8,7 @@ import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../env.js';
 import { openDatabase } from '../db/client.js';
 import { createApp } from '../index.js';
-import { cards, users } from '../db/schema.js';
+import { cards, stacks, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 
 const config = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
@@ -87,9 +87,15 @@ test('"Today only" beats "This stack", which beats the preset', async () => {
     await call('PATCH', `/api/stacks/${a}`, { newLimitToday: 3 });
     assert.equal(await effective(), 3);
     assert.equal((await stackList()).stacks[0].dueCount, 3);
-    // Clearing the levels goes back down to the preset.
-    await call('PATCH', `/api/stacks/${a}`, { newLimitToday: null });
+    const todayDay = async () => (await handle.db.select().from(stacks).where(eq(stacks.id, a)))[0].limitsTodayDay;
+    assert.notEqual(await todayDay(), null);
+    // Clearing the levels goes back down to the preset, and no "Today only" date stays behind.
+    await call('PATCH', `/api/stacks/${a}`, { newLimitToday: null, reviewLimitToday: null });
     assert.equal(await effective(), 8);
+    assert.equal(await todayDay(), null);
+    // A save from the stack editor with empty "Today only" fields sets no date.
+    await call('PATCH', `/api/stacks/${a}`, { name: 'A2', newLimitToday: null, reviewLimitToday: null });
+    assert.equal(await todayDay(), null);
     await call('PATCH', `/api/stacks/${a}`, { newLimit: null });
     assert.equal(await effective(), 20);
   } finally {

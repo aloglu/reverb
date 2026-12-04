@@ -86,8 +86,17 @@ export class DraftGenerationError extends Error {
   }
 }
 
+/**
+ * The list price of a model. OpenRouter names include the vendor and can use
+ * dots ("anthropic/claude-haiku-5.5"); the table uses the vendor's own id.
+ */
+function ratesFor(model: string): TokenRates {
+  const bare = model.includes('/') ? model.slice(model.indexOf('/') + 1) : model;
+  return KNOWN_MODEL_RATES[model] ?? KNOWN_MODEL_RATES[bare] ?? KNOWN_MODEL_RATES[bare.replace(/\./g, '-')] ?? UNKNOWN_MODEL_RATES;
+}
+
 export function estimateCostMicroUsd(model: string, inputTokens: number, outputTokens: number): number {
-  const rate = KNOWN_MODEL_RATES[model] ?? UNKNOWN_MODEL_RATES;
+  const rate = ratesFor(model);
   const usd = (inputTokens / 1_000_000) * rate.input + (outputTokens / 1_000_000) * rate.output;
   return Math.max(1, Math.round(usd * 1_000_000));
 }
@@ -191,7 +200,13 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
   }
 
   const usage = toDraftUsage(params.model, result.usage, result.providerMetadata);
-  const output = result.output;
+  let output;
+  try {
+    // Throws when the model gave no answer (for example, it stopped for length): the tokens were still used.
+    output = result.output;
+  } catch (err) {
+    throw new DraftGenerationError(err, usage);
+  }
 
   return {
     suggestedStackName: output.suggestedStackName?.trim() || undefined,

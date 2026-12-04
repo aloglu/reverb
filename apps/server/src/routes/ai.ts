@@ -31,9 +31,13 @@ const draftRequestSchema = z.object({
   count: z.number().int().min(1).max(MAX_DRAFT_CARDS).default(5),
 });
 
-function formatFriendlyAiError(err: unknown): { message: string; status: 401 | 429 | 502 } {
+function formatFriendlyAiError(err: unknown): { message: string; status: 401 | 429 | 502; retry?: false } {
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
+  // The model stopped before it wrote an answer (usually its output limit). A retry would stop the same way.
+  if (lower.includes('no output generated')) {
+    return { message: 'The AI model stopped before it wrote the cards. Ask for fewer cards or use shorter notes.', status: 502, retry: false };
+  }
   if (lower.includes('401') || lower.includes('unauthorized') || lower.includes('invalid api key') || lower.includes('authentication')) {
     return { message: 'API key rejected by provider — check Settings.', status: 401 };
   }
@@ -153,12 +157,6 @@ export function createAiRoutes(
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
-    const wait = draftLimit.hit(session.user.id);
-    if (wait > 0) {
-      c.header('Retry-After', String(wait));
-      return c.json({ error: `Too many AI drafts in the last hour. Try again in ${Math.ceil(wait / 60)} min.` }, 429);
-    }
-
     if (session.user.aiAccessMode === 'off') {
       return c.json({ error: 'AI drafting is disabled in your Settings.' }, 403);
     }
@@ -250,6 +248,13 @@ export function createAiRoutes(
       if (err instanceof DraftGenerationError && err.usage) await logUsage(err.usage);
     };
 
+    // Count only requests that call the model: a refused request costs nothing.
+    const wait = draftLimit.hit(session.user.id);
+    if (wait > 0) {
+      c.header('Retry-After', String(wait));
+      return c.json({ error: `Too many AI drafts in the last hour. Try again in ${Math.ceil(wait / 60)} min.` }, 429);
+    }
+
     if (isShared) inFlightSharedUsers.add(session.user.id);
     try {
       try {
@@ -258,7 +263,7 @@ export function createAiRoutes(
         await logFailedAttempt(firstErr);
         const friendly = formatFriendlyAiError(firstErr);
         // Automatically retry once on transient 502/format/timeout errors
-        if (friendly.status === 502) {
+        if (friendly.status === 502 && friendly.retry !== false) {
           try {
             draft = await generator(genParams);
           } catch (secondErr) {

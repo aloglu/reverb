@@ -7,14 +7,13 @@ import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields } from '../services/fsrs.js';
-import { getTransferAdapter } from '../services/transfer/index.js';
+import { getTransferAdapter, MAX_IMPORT_CARDS, TooManyCardsError } from '../services/transfer/index.js';
 
 const importBodySchema = z.object({
   format: z.enum(['json', 'csv']),
   content: z.string().min(1).max(5_000_000),
 });
 
-const MAX_IMPORT_CARDS = 5000;
 
 export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const app = new Hono();
@@ -83,7 +82,10 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
     let parsedCards;
     try {
       parsedCards = adapter.parse(parsedBody.data.content);
-    } catch {
+    } catch (err) {
+      if (err instanceof TooManyCardsError) {
+        return c.json({ error: `Imports are limited to ${MAX_IMPORT_CARDS} cards per file.` }, 400);
+      }
       return c.json({ error: `Could not parse ${parsedBody.data.format.toUpperCase()} content.` }, 400);
     }
 

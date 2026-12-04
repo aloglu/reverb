@@ -23,6 +23,11 @@ export interface TransferAdapter {
   parse: (content: string) => TransferCard[];
 }
 
+/** The most cards one JSON or CSV file can import. */
+export const MAX_IMPORT_CARDS = 5000;
+
+export class TooManyCardsError extends Error {}
+
 const jsonPayloadSchema = z.object({
   version: z.number().optional(),
   stackName: z.string().optional(),
@@ -32,9 +37,9 @@ const jsonPayloadSchema = z.object({
       back: z.string().optional().default(''),
       hint: z.string().optional().default(''),
       cardType: cardTypeSchema.optional(),
-      tags: z.union([z.string(), z.array(z.string())]).optional(),
+      tags: z.union([z.string(), z.array(z.string()).max(200)]).optional(),
     }),
-  ),
+  ).max(MAX_IMPORT_CARDS),
 });
 
 export const jsonTransferAdapter: TransferAdapter = {
@@ -56,6 +61,9 @@ export const jsonTransferAdapter: TransferAdapter = {
   },
   parse(content) {
     const raw = JSON.parse(content);
+    // Count before validation: checking a very long list of wrong entries uses a lot of memory.
+    const list = Array.isArray(raw) ? raw : (raw as { cards?: unknown } | null)?.cards;
+    if (Array.isArray(list) && list.length > MAX_IMPORT_CARDS) throw new TooManyCardsError();
     const parsed = Array.isArray(raw)
       ? jsonPayloadSchema.parse({ cards: raw })
       : jsonPayloadSchema.parse(raw);

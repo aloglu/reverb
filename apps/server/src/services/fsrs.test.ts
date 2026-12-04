@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createInitialFsrsFields, previewIntervals, scheduleReview } from './fsrs.js';
+import { createInitialFsrsFields, formatInterval, previewIntervals, scheduleReview } from './fsrs.js';
 
 test('FSRS previewIntervals returns formatted labels for all 4 ratings', () => {
   const now = Date.now();
@@ -45,9 +45,23 @@ test('FSRS fuzz spreads the intervals of identical cards', () => {
   const { fields, at } = matureCard(Date.now());
   const days = new Set<number>();
   for (let i = 0; i < 20; i++) {
-    days.add(scheduleReview(fields, 3, at + i * 1000).next.scheduledDays);
+    days.add(scheduleReview({ ...fields, id: `crd_${i}` }, 3, at).next.scheduledDays);
   }
   assert.ok(days.size > 1, `all 20 intervals were ${[...days][0]} days`);
+});
+
+test('the interval shown before an answer is the interval the answer gives (fuzz seeded by card, as in Anki)', () => {
+  const { fields, at } = matureCard(Date.now());
+  for (let i = 0; i < 50; i++) {
+    const card = { ...fields, id: `crd_${i}` };
+    const shown = previewIntervals(card, at);
+    // The user answers 30 seconds later.
+    const answeredAt = at + 30_000;
+    for (const rating of [2, 3, 4] as const) {
+      const { next } = scheduleReview(card, rating, answeredAt);
+      assert.equal(formatInterval(next.due, answeredAt), shown[rating], `card ${i}, rating ${rating}`);
+    }
+  }
 });
 
 test('a higher desired retention gives shorter intervals', () => {

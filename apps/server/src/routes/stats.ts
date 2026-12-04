@@ -11,6 +11,20 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 const HALF_DAY_MS = DAY_MS / 2;
 /** Reviews are counted in 15-minute groups; every time zone offset is a multiple of 15 minutes. */
 const BUCKET_MS = 15 * 60 * 1000;
+
+/**
+ * Reviews counted in 15-minute groups. Every time zone's offset is a multiple
+ * of 15 minutes, so a group never spans two study days.
+ * The cast matters: node:sqlite sends JS numbers as REAL, and REAL division
+ * would give each review its own group.
+ */
+export function activityBuckets(db: ReverbDb, userId: string) {
+  return db
+    .select({ bucket: sql<number>`cast(${reviewLogs.reviewedAt} / ${BUCKET_MS} as integer)`, n: count() })
+    .from(reviewLogs)
+    .where(eq(reviewLogs.userId, userId))
+    .groupBy(sql`1`);
+}
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const STATE_NEW = 0;
 const STATE_REVIEW = 2;
@@ -44,11 +58,7 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
         .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
         .groupBy(sql`1`),
       // 2. Activity, in 15-minute groups, so that days can follow the user's time zone.
-      db
-        .select({ bucket: sql<number>`${reviewLogs.reviewedAt} / ${BUCKET_MS}`, n: count() })
-        .from(reviewLogs)
-        .where(eq(reviewLogs.userId, userId))
-        .groupBy(sql`1`),
+      activityBuckets(db, userId),
       db
         .select({ n: count(), ms: sum(reviewLogs.elapsedMs) })
         .from(reviewLogs)

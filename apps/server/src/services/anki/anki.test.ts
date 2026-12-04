@@ -9,7 +9,7 @@ import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../../env.js';
 import { openDatabase } from '../../db/client.js';
 import { createApp } from '../../index.js';
-import { cards, reviewLogs, stacks, studyPresets, users } from '../../db/schema.js';
+import { cards, media, reviewLogs, stacks, studyPresets, users } from '../../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../../auth/session.js';
 import { toFsrsCard } from '../fsrs.js';
 import { htmlToText } from './html.js';
@@ -346,4 +346,112 @@ test('the last review time comes from the card when Anki stored one', async () =
   };
   const { fsrs: f } = scheduleFor(col, card, null, now);
   assert.deepEqual([f.lastReview, f.elapsedDays, f.stability], [lrt * 1000, 3, 7]);
+});
+
+test('a package whose media list expands to 300 MB is refused, without using that memory', async () => {
+  const t = await setup();
+  try {
+    const before = process.memoryUsage().rss;
+    const r = await t.upload(fs.readFileSync(fixture('media-bomb.apkg')));
+    const grew = process.memoryUsage().rss - before;
+    assert.equal(r.status, 400, JSON.stringify(r.body));
+    assert.ok(grew < 150 * 1024 * 1024, `memory grew by ${Math.round(grew / 1e6)} MB`);
+    assert.equal((await t.handle.db.select().from(cards)).length, 0);
+  } finally {
+    t.close();
+  }
+});
+
+test('an image that is too large is skipped, not the whole import (both formats)', async () => {
+  for (const name of ['fsrs-modern.apkg', 'fsrs-legacy.apkg']) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-anki-'));
+    const pkg = await openAnkiPackage(fixture(name), dir);
+    try {
+      assert.equal(await pkg.readMedia('pic one.png', 10), 'too-large', name);
+      assert.ok(Buffer.isBuffer(await pkg.readMedia('pic one.png', 5 * 1024 * 1024)), name);
+      assert.equal(await pkg.readMedia('no such file.png', 1024), null, name);
+    } finally {
+      pkg.close();
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('a second upload while one is running is refused at once, before it is written to disk', async () => {
+  const t = await setup();
+  try {
+    // Upload 1 sends part of the file, then waits.
+    const bytes = fs.readFileSync(fixture('fsrs-modern.apkg'));
+    let finish!: () => void;
+    const slow = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        controller.enqueue(bytes.subarray(0, 1000));
+        await new Promise<void>((resolve) => (finish = resolve));
+        controller.enqueue(bytes.subarray(1000));
+        controller.close();
+      },
+    });
+    const first = t.app.request('/api/import/anki', {
+      method: 'POST',
+      headers: { cookie: t.cookie, 'content-type': 'application/octet-stream' },
+      body: slow,
+      duplex: 'half',
+    } as RequestInit);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    const files = () => fs.readdirSync(path.join(t.config.dataDir, 'import-tmp'));
+    const filesDuring = files().length;
+    const second = await t.upload(bytes);
+    assert.equal(second.status, 409);
+    assert.equal(files().length, filesDuring, 'the refused upload wrote no file');
+    finish();
+    assert.equal((await first).status, 200);
+    // When the first one ends, the slot is free again.
+    assert.equal((await t.upload(bytes)).status, 200);
+  } finally {
+    t.close();
+  }
+});
+
+test('a large import saves in small transactions, lets other requests run, and leaves nothing if it fails', async () => {
+  const { setImportTestHooks } = await import('./importer.js');
+  const t = await setup();
+  try {
+    // Fail after the second batch: everything saved so far must go.
+    let batches = 0;
+    setImportTestHooks({
+      batchSize: 5,
+      afterBatch: async () => {
+        batches++;
+        if (batches === 2) throw new Error('disk full (test)');
+      },
+    });
+    const failed = await t.upload(fs.readFileSync(fixture('fsrs-modern.apkg')));
+    assert.equal(failed.status, 500);
+    assert.equal((await t.handle.db.select().from(cards)).length, 0);
+    assert.equal((await t.handle.db.select().from(reviewLogs)).length, 0);
+    assert.equal((await t.handle.db.select().from(stacks)).length, 0);
+    assert.deepEqual((await t.handle.db.select().from(studyPresets)).map((p) => p.name), ['Default']);
+    assert.equal((await t.handle.db.select().from(media)).length, 0);
+    const mediaDir = path.join(t.config.dataDir, 'media');
+    assert.deepEqual(fs.existsSync(mediaDir) ? fs.readdirSync(mediaDir) : [], []);
+
+    // Other requests run between batches.
+    const between: number[] = [];
+    batches = 0;
+    setImportTestHooks({
+      batchSize: 5,
+      afterBatch: async () => {
+        batches++;
+        between.push((await t.get('/api/stacks')).status);
+      },
+    });
+    const ok = await t.upload(fs.readFileSync(fixture('fsrs-modern.apkg')));
+    assert.equal(ok.status, 200);
+    assert.equal(ok.body.cards, 16);
+    assert.equal(batches, 4);
+    assert.deepEqual(between, [200, 200, 200, 200]);
+  } finally {
+    setImportTestHooks();
+    t.close();
+  }
 });

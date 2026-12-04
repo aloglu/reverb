@@ -41,6 +41,8 @@ export function isPrivateAddress(ip: string): boolean {
  *   X-Forwarded-For, so with `proxyHops` proxies in a row, the client is the
  *   entry `proxyHops` places from the right. Entries further left come from
  *   the client and are ignored.
+ * - proxyHops 0: no proxy. X-Forwarded-For is never used, so clients on a
+ *   private network (LAN, Tailscale) cannot set their own address.
  */
 export function clientIp(c: Context, proxyHops = 1): string {
   let socket = '';
@@ -49,6 +51,7 @@ export function clientIp(c: Context, proxyHops = 1): string {
   } catch {
     socket = ''; // In-process test requests have no socket.
   }
+  if (proxyHops === 0) return socket || 'unknown';
   if (socket && !isPrivateAddress(socket)) return socket;
 
   const forwarded = (c.req.header('x-forwarded-for') ?? '')
@@ -56,6 +59,6 @@ export function clientIp(c: Context, proxyHops = 1): string {
     .map(normalize)
     .filter((ip) => ip !== '');
   if (forwarded.length === 0) return socket || 'unknown';
-  const entry = forwarded[Math.max(0, forwarded.length - Math.max(1, proxyHops))];
+  const entry = forwarded[Math.max(0, forwarded.length - proxyHops)];
   return net.isIP(entry) !== 0 ? entry : socket || 'unknown';
 }

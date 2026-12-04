@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { and, eq, isNotNull, like } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, like } from 'drizzle-orm';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb, type TransactionRunner } from '../../db/client.js';
 import { cards, media, reviewLogs, stacks, studyPresets } from '../../db/schema.js';
 import type { ServerConfig } from '../../env.js';
@@ -12,6 +12,34 @@ import { openAnkiPackage, removeWorkDir } from './reader.js';
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const CHUNK = 400;
+/** Cards (with their history) saved in one transaction. Other requests run between them. */
+let cardsPerTransaction = 500;
+
+/** Wait one turn of the event loop, so that waiting requests run. */
+const yieldToOthers = () => new Promise<void>((resolve) => setImmediate(resolve));
+let afterBatch: () => Promise<void> = yieldToOthers;
+
+/** Tests: smaller batches, and a step after each batch (for example, a failure). Call with no argument to reset. */
+export function setImportTestHooks(hooks?: { batchSize?: number; afterBatch?: () => Promise<void> }) {
+  cardsPerTransaction = hooks?.batchSize ?? 500;
+  afterBatch = hooks?.afterBatch ?? yieldToOthers;
+}
+
+/** Delete what a failed import saved: its cards (their history goes with them), new stacks and presets, and images. */
+async function undoImport(
+  db: ReverbDb,
+  transaction: TransactionRunner,
+  config: ServerConfig,
+  saved: { cardIds: string[]; stackIds: string[]; presetIds: string[]; media: { id: string; ext: string }[] },
+) {
+  await transaction(async () => {
+    for (let i = 0; i < saved.cardIds.length; i += CHUNK) await db.delete(cards).where(inArray(cards.id, saved.cardIds.slice(i, i + CHUNK)));
+    for (let i = 0; i < saved.stackIds.length; i += CHUNK) await db.delete(stacks).where(inArray(stacks.id, saved.stackIds.slice(i, i + CHUNK)));
+    for (let i = 0; i < saved.presetIds.length; i += CHUNK) await db.delete(studyPresets).where(inArray(studyPresets.id, saved.presetIds.slice(i, i + CHUNK)));
+    for (let i = 0; i < saved.media.length; i += CHUNK) await db.delete(media).where(inArray(media.id, saved.media.slice(i, i + CHUNK).map((m) => m.id)));
+  });
+  for (const m of saved.media) fs.rmSync(path.join(getMediaDir(config), `${m.id}.${m.ext}`), { force: true });
+}
 
 export interface AnkiImportResult {
   stacks: { id: string; name: string; slug: string; cards: number; created: boolean }[];
@@ -30,8 +58,20 @@ export function importTempRoot(config: ServerConfig) {
 }
 
 const runningImports = new Set<string>();
+const MAX_PARALLEL_IMPORTS = 2;
 
-export class ImportBusyError extends Error {}
+/**
+ * One import at a time for each user, from the start of the upload: claim the
+ * slot before the file is written to disk. Returns the release function, or
+ * why the import cannot start now.
+ */
+export function claimImportSlot(userId: string): (() => void) | 'busy' | 'server-busy' {
+  if (runningImports.has(userId)) return 'busy';
+  // A small server has little memory and disk: at most two imports at a time.
+  if (runningImports.size >= MAX_PARALLEL_IMPORTS) return 'server-busy';
+  runningImports.add(userId);
+  return () => runningImports.delete(userId);
+}
 
 /** Import an Anki package file for one user. */
 export async function importAnkiPackage(
@@ -42,8 +82,6 @@ export async function importAnkiPackage(
   filePath: string,
   now = Date.now(),
 ): Promise<AnkiImportResult> {
-  if (runningImports.has(userId)) throw new ImportBusyError('An import is already running. Wait until it ends.');
-  runningImports.add(userId);
   fs.mkdirSync(importTempRoot(config), { recursive: true });
   const workDir = fs.mkdtempSync(path.join(importTempRoot(config), 'work-'));
   try {
@@ -76,6 +114,10 @@ export async function importAnkiPackage(
           images.missing++;
           continue;
         }
+        if (data === 'too-large') {
+          images.unsupported++;
+          continue;
+        }
         const format = detectImageFormat(data);
         if (!format) {
           images.unsupported++;
@@ -88,7 +130,12 @@ export async function importAnkiPackage(
         images.imported++;
       }
 
-      return await transaction(async () => {
+      // Step 1, one short transaction: presets, stacks and image rows.
+      const createdPresetIds: string[] = [];
+      const removeImageFiles = () => {
+        for (const m of mediaRows) fs.rmSync(path.join(mediaDir, `${m.id}.${m.ext}`), { force: true });
+      };
+      const setup = await transaction(async () => {
         // Presets: reuse one with the same name and options, else make one.
         const defaultPreset = await ensureDefaultPreset(db, userId);
         const ownPresets = await db.select().from(studyPresets).where(eq(studyPresets.userId, userId));
@@ -130,6 +177,7 @@ export async function importAnkiPackage(
           ownPresets.push(row);
           presetIds.set(p.configId, row.id);
           presetReport.push({ name, created: true, customFsrs: row.fsrsWeights != null });
+          createdPresetIds.push(row.id);
         }
 
         // Stacks: add to a stack with the same name (a second import), else make one.
@@ -168,66 +216,91 @@ export async function importAnkiPackage(
 
         for (let i = 0; i < mediaRows.length; i += CHUNK) await db.insert(media).values(mediaRows.slice(i, i + CHUNK));
 
-        let reviewCount = 0;
-        const cardRows: (typeof cards.$inferInsert)[] = [];
-        const logRows: (typeof reviewLogs.$inferInsert)[] = [];
-        for (const c of plan.cards) {
-          const stackId = stackIds.get(c.deckId)!;
-          const id = `crd_${crypto.randomUUID()}`;
-          cardRows.push({
-            id,
-            stackId,
-            userId,
-            cardType: c.cardType,
-            // An image-only front whose image did not import: name the file, so the card is not blank.
-            front: c.front || (c.frontImage && !mediaIds.has(c.frontImage) ? `[image: ${c.frontImage}]` : c.front),
-            back: c.back,
-            // Hint fields are one line in reverb.
-            hint: c.hint.replace(/\s*\n\s*/g, ' '),
-            frontImageId: c.frontImage ? (mediaIds.get(c.frontImage) ?? null) : null,
-            backImageId: c.backImage ? (mediaIds.get(c.backImage) ?? null) : null,
-            suspended: c.suspended,
-            ...c.fsrs,
-            tags: c.tags,
-            sourceKey: c.sourceKey,
-            createdAt: c.createdAt,
-            updatedAt: now,
-          });
-          stackReport.find((s) => s.id === stackId)!.cards++;
-          for (const r of c.reviews) {
-            logRows.push({
-              id: `rev_${crypto.randomUUID()}`,
-              cardId: id,
-              userId,
-              rating: r.rating,
-              mode: 'fsrs',
-              recallMode: 'flip',
-              elapsedMs: r.elapsedMs,
-              stateBefore: r.stateBefore,
-              stateAfter: r.stateAfter,
-              reviewedAt: r.reviewedAt,
-            });
-            reviewCount++;
-          }
-        }
-        for (let i = 0; i < cardRows.length; i += CHUNK) await db.insert(cards).values(cardRows.slice(i, i + CHUNK));
-        for (let i = 0; i < logRows.length; i += CHUNK) await db.insert(reviewLogs).values(logRows.slice(i, i + CHUNK));
-
-        return {
-          stacks: stackReport,
-          cards: cardRows.length,
-          reviews: reviewCount,
-          duplicates: plan.duplicates,
-          presets: presetReport,
-          images,
-          notes: plan.notes,
-        };
+        return { stackIds, stackReport, presetReport };
+      }).catch((err) => {
+        removeImageFiles();
+        throw err;
       });
+      const { stackIds, stackReport, presetReport } = setup;
+
+      // Step 2: cards and their history, in small transactions. Between them,
+      // other users' requests run, so a large import does not stop the server.
+      let reviewCount = 0;
+      const insertedCardIds: string[] = [];
+      try {
+        for (let first = 0; first < plan.cards.length; first += cardsPerTransaction) {
+          const cardRows: (typeof cards.$inferInsert)[] = [];
+          const logRows: (typeof reviewLogs.$inferInsert)[] = [];
+          for (const c of plan.cards.slice(first, first + cardsPerTransaction)) {
+            const stackId = stackIds.get(c.deckId)!;
+            const id = `crd_${crypto.randomUUID()}`;
+            cardRows.push({
+              id,
+              stackId,
+              userId,
+              cardType: c.cardType,
+              // An image-only front whose image did not import: name the file, so the card is not blank.
+              front: c.front || (c.frontImage && !mediaIds.has(c.frontImage) ? `[image: ${c.frontImage}]` : c.front),
+              back: c.back,
+              // Hint fields are one line in reverb.
+              hint: c.hint.replace(/\s*\n\s*/g, ' '),
+              frontImageId: c.frontImage ? (mediaIds.get(c.frontImage) ?? null) : null,
+              backImageId: c.backImage ? (mediaIds.get(c.backImage) ?? null) : null,
+              suspended: c.suspended,
+              ...c.fsrs,
+              tags: c.tags,
+              sourceKey: c.sourceKey,
+              createdAt: c.createdAt,
+              updatedAt: now,
+            });
+            stackReport.find((s) => s.id === stackId)!.cards++;
+            for (const r of c.reviews) {
+              logRows.push({
+                id: `rev_${crypto.randomUUID()}`,
+                cardId: id,
+                userId,
+                rating: r.rating,
+                mode: 'fsrs',
+                recallMode: 'flip',
+                elapsedMs: r.elapsedMs,
+                stateBefore: r.stateBefore,
+                stateAfter: r.stateAfter,
+                reviewedAt: r.reviewedAt,
+              });
+            }
+          }
+          await transaction(async () => {
+            for (let i = 0; i < cardRows.length; i += CHUNK) await db.insert(cards).values(cardRows.slice(i, i + CHUNK));
+            for (let i = 0; i < logRows.length; i += CHUNK) await db.insert(reviewLogs).values(logRows.slice(i, i + CHUNK));
+          });
+          insertedCardIds.push(...cardRows.map((r) => r.id));
+          reviewCount += logRows.length;
+          await afterBatch();
+        }
+      } catch (err) {
+        // Remove what this import saved, so that a failed import leaves nothing behind.
+        await undoImport(db, transaction, config, {
+          cardIds: insertedCardIds,
+          stackIds: stackReport.filter((s) => s.created).map((s) => s.id),
+          presetIds: createdPresetIds,
+          media: mediaRows.map((m) => ({ id: m.id, ext: m.ext })),
+        }).catch((cleanupErr) => console.error('Anki import: clean-up after a failure failed:', cleanupErr));
+        throw err;
+      }
+
+      return {
+        stacks: stackReport,
+        cards: insertedCardIds.length,
+        reviews: reviewCount,
+        duplicates: plan.duplicates,
+        presets: presetReport,
+        images,
+        notes: plan.notes,
+      };
     } finally {
       pkg.close();
     }
   } finally {
     removeWorkDir(workDir);
-    runningImports.delete(userId);
   }
 }

@@ -35,6 +35,17 @@ test('client address: direct clients cannot fake it; proxied clients use the rig
   assert.equal(await ip('127.0.0.1', '1.2.3.4, 198.51.100.7, 10.0.0.5', 2), '198.51.100.7');
   assert.equal(await ip('127.0.0.1', 'not-an-ip'), '127.0.0.1');
   assert.equal(await ip('127.0.0.1'), '127.0.0.1');
+  // No proxy (TRUST_PROXY_HOPS=0): a LAN or Tailscale client cannot set its own address.
+  assert.equal(await ip('192.168.1.20', '198.51.100.7', 0), '192.168.1.20');
+  assert.equal(await ip('100.101.102.103', '1.2.3.4', 0), '100.101.102.103');
+});
+
+test('TRUST_PROXY_HOPS accepts 0 to 5', () => {
+  const load = (v: string) => loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', TRUST_PROXY_HOPS: v });
+  assert.equal(load('0').trustProxyHops, 0);
+  assert.equal(load('5').trustProxyHops, 5);
+  assert.throws(() => load('6'));
+  assert.throws(() => load('-1'));
 });
 
 test('sign-in requests are limited for each client address', async () => {
@@ -111,22 +122,34 @@ test('"sign out others" keeps this device signed in', async () => {
   }
 });
 
-test('AI drafts are limited for each user', async () => {
+test('AI drafts are limited for each user; refused requests do not count', async () => {
   const handle = openDatabase(':memory:');
   try {
     await handle.db.insert(users).values({
-      id: 'u1', displayName: 'U', role: 'member', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES), aiAccessMode: 'off', createdAt: 1,
+      id: 'u1', displayName: 'U', role: 'admin', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'shared', aiSharedAllowed: true, monthlyBudgetCents: 0, monthlyTokenCap: 0, createdAt: 1,
     });
     const s = await createSession(handle.db, config, 'u1');
-    const app = createApp(config, handle, { draftLimit: new RateLimiter(2, 60_000) });
-    const draft = () =>
-      app.request('/api/ai/draft', {
-        method: 'POST',
-        headers: { cookie: `${SESSION_COOKIE_NAME}=${s.rawToken}`, 'content-type': 'application/json' },
-        body: '{}',
-      });
-    const statuses = [(await draft()).status, (await draft()).status, (await draft()).status];
-    assert.deepEqual(statuses, [403, 403, 429]); // 403: AI is off for this user
+    let calls = 0;
+    const app = createApp(config, handle, {
+      draftLimit: new RateLimiter(2, 60_000),
+      aiGenerator: async () => {
+        calls++;
+        return { cards: [{ cardType: 'basic', front: 'f', back: 'b', hint: '' }], inputTokens: 1, outputTokens: 1, costMicroUsd: 1, estimated: true };
+      },
+    });
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${s.rawToken}`, 'content-type': 'application/json' };
+    const put = await app.request('/api/admin/ai-key', {
+      method: 'PUT', headers, body: JSON.stringify({ provider: 'openrouter', model: 'm', apiKey: 'sk-test-key-123456' }),
+    });
+    assert.equal(put.status, 200);
+    const draft = async (body: unknown) =>
+      (await app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify(body) })).status;
+    // Refused requests (bad body) do not use the hourly limit.
+    assert.deepEqual([await draft({}), await draft({}), await draft({})], [400, 400, 400]);
+    const ok = { notes: 'topic', style: 'basic', count: 1 };
+    assert.deepEqual([await draft(ok), await draft(ok), await draft(ok)], [200, 200, 429]);
+    assert.equal(calls, 2);
   } finally {
     handle.close();
   }

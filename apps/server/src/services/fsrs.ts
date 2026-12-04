@@ -1,4 +1,4 @@
-import { fsrs, createEmptyCard, Rating, type Card as FsrsCard, type Grade, type State } from 'ts-fsrs';
+import { fsrs, createEmptyCard, Rating, StrategyMode, type AbstractScheduler, type Card as FsrsCard, type Grade, type State } from 'ts-fsrs';
 import type { RatingValue } from '@reverb/shared';
 
 export interface SchedulerOptions {
@@ -33,6 +33,19 @@ function clampToMaximum(card: FsrsCard, reviewTime: number, opts: SchedulerOptio
 const schedulers = new Map<string, ReturnType<typeof fsrs>>();
 
 /**
+ * The fuzz seed, as in Anki: the card and its review count. The preview
+ * ("Good: in 8d") and the answer then get the same fuzz, and so the same
+ * interval. Without a card id (tests), the default seed (time-based) is used.
+ */
+function cardSeed(this: AbstractScheduler): string {
+  // `current` and `review_time` are protected in the type; the library's own seed strategies read them the same way.
+  const current = Reflect.get(this, 'current') as { reps: number; card_id?: unknown };
+  const reviewTime = Reflect.get(this, 'review_time') as Date;
+  if (typeof current.card_id === 'string' && current.card_id) return `${current.card_id}_${current.reps}`;
+  return `${reviewTime.getTime()}_${current.reps}`;
+}
+
+/**
  * One FSRS scheduler for each set of options. Fuzz is on, as in Anki: a small
  * random spread on review intervals, so that cards made together do not stay
  * due on the same days.
@@ -46,7 +59,7 @@ function getScheduler(opts: SchedulerOptions = DEFAULT_SCHEDULER_OPTIONS) {
       request_retention: opts.desiredRetention,
       maximum_interval: opts.maximumIntervalDays,
       ...(opts.weights ? { w: opts.weights } : {}),
-    });
+    }).useStrategy(StrategyMode.SEED, cardSeed);
     schedulers.set(key, scheduler);
   }
   return scheduler;
@@ -81,8 +94,10 @@ export function createInitialFsrsFields(now = Date.now()): CardFsrsFields {
   };
 }
 
-export function toFsrsCard(fields: CardFsrsFields): FsrsCard {
+export function toFsrsCard(fields: CardFsrsFields & { id?: string }): FsrsCard {
   return {
+    // For the fuzz seed: see cardSeed.
+    ...(fields.id ? { card_id: fields.id } : {}),
     due: new Date(fields.due),
     stability: fields.stability,
     difficulty: fields.difficulty,
@@ -135,7 +150,7 @@ export function formatDueShort(dueMs: number, nowMs: number, suspended: boolean)
 }
 
 export function previewIntervals(
-  fields: CardFsrsFields,
+  fields: CardFsrsFields & { id?: string },
   now = Date.now(),
   opts?: SchedulerOptions,
 ): Record<RatingValue, string> {
@@ -153,7 +168,7 @@ export function previewIntervals(
 }
 
 export function scheduleReview(
-  fields: CardFsrsFields,
+  fields: CardFsrsFields & { id?: string },
   rating: RatingValue,
   now = Date.now(),
   opts?: SchedulerOptions,

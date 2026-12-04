@@ -153,7 +153,9 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       studyOptions.newLimitToday = newLimitToday !== undefined ? newLimitToday : sameDay ? existing[0].newLimitToday : null;
       studyOptions.reviewLimitToday =
         reviewLimitToday !== undefined ? reviewLimitToday : sameDay ? existing[0].reviewLimitToday : null;
-      studyOptions.limitsTodayDay = today;
+      // A date only when a "Today only" limit is set.
+      const anyToday = studyOptions.newLimitToday != null || studyOptions.reviewLimitToday != null;
+      studyOptions.limitsTodayDay = anyToday ? today : null;
     }
 
     await db

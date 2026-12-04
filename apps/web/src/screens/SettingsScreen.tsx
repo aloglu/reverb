@@ -1141,7 +1141,7 @@ export function SettingsScreen({
                 </label>
               </div>
               <p className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                The token cap counts only estimated spend. OpenRouter reports real cost, so only the $ limit applies to it.
+                The token cap counts only spend that reverb must estimate. OpenRouter reports the real cost of a finished draft, so the token cap applies to it only for failed attempts.
               </p>
             </div>
 

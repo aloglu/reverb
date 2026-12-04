@@ -10,7 +10,7 @@ export interface ServerConfig {
   dataDir: string;
   dbPath: string;
   keys: DerivedKeys;
-  /** Reverse proxies in front of reverb (TRUST_PROXY_HOPS, default 1). Used to find client addresses. */
+  /** Reverse proxies in front of reverb (TRUST_PROXY_HOPS, default 1; 0 = no proxy). Used to find client addresses. */
   trustProxyHops: number;
   /** Largest Anki package to import, in bytes (IMPORT_MAX_MB, default 1024). */
   importMaxBytes: number;
@@ -43,8 +43,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
   }
 
   const trustProxyHops = Number(env.TRUST_PROXY_HOPS?.trim() || 1);
-  if (!Number.isInteger(trustProxyHops) || trustProxyHops < 1 || trustProxyHops > 5) {
-    throw new Error(`Invalid TRUST_PROXY_HOPS value: "${env.TRUST_PROXY_HOPS}". Use a whole number from 1 to 5.`);
+  if (!Number.isInteger(trustProxyHops) || trustProxyHops < 0 || trustProxyHops > 5) {
+    throw new Error(`Invalid TRUST_PROXY_HOPS value: "${env.TRUST_PROXY_HOPS}". Use a whole number from 0 to 5.`);
   }
 
   const importMaxMb = Number(env.IMPORT_MAX_MB?.trim() || 1024);
