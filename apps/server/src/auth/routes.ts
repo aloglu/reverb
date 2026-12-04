@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, count, and, isNull, gt, gte } from 'drizzle-orm';
+import { eq, count, and, isNull, gt, gte, ne } from 'drizzle-orm';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -35,6 +35,8 @@ const displayNameSchema = z.object({
 const verifyRegisterSchema = z.object({
   displayName: z.string().trim().min(1).max(60).optional(),
   deviceLabel: z.string().trim().min(1).max(60).optional().default('Passkey Device'),
+  /** Recovery links only: remove the account's other passkeys (for a lost or stolen device). */
+  removeOtherPasskeys: z.boolean().optional().default(false),
   response: z.custom<RegistrationResponseJSON>((v) => typeof v === 'object' && v !== null),
 });
 
@@ -90,12 +92,15 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       },
     });
 
-    issueChallenge(c, config, {
+    const issued = issueChallenge(c, config, {
       challenge: options.challenge,
       purpose: 'setup',
       userId,
       displayName: body.data.displayName,
     });
+    if (!issued) {
+      return c.json({ error: 'Too many sign-in attempts right now. Try again in a few minutes.' }, 503);
+    }
 
     return c.json(options);
   });
@@ -172,10 +177,13 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       userVerification: 'preferred',
     });
 
-    issueChallenge(c, config, {
+    const issued = issueChallenge(c, config, {
       challenge: options.challenge,
       purpose: 'login',
     });
+    if (!issued) {
+      return c.json({ error: 'Too many sign-in attempts right now. Try again in a few minutes.' }, 503);
+    }
 
     return c.json(options);
   });
@@ -286,13 +294,16 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       },
     });
 
-    issueChallenge(c, config, {
+    const issued = issueChallenge(c, config, {
       challenge: options.challenge,
       purpose: validated.type,
       userId,
       displayName,
       tokenHash: validated.tokenHash,
     });
+    if (!issued) {
+      return c.json({ error: 'Too many sign-in attempts right now. Try again in a few minutes.' }, 503);
+    }
 
     return c.json(options);
   });
@@ -348,7 +359,11 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
           createdAt: now,
         });
       } else if (validated.type === 'recovery') {
+        // Recovery always signs out every device.
         await db.delete(sessions).where(eq(sessions.userId, linkUserId));
+        if (parsed.data.removeOtherPasskeys) {
+          await db.delete(passkeys).where(eq(passkeys.userId, linkUserId));
+        }
       }
 
       await db.insert(passkeys).values({
@@ -379,6 +394,17 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
   });
 
   // 6. Authenticated Passkey Device Management
+  // Sign out every other device. This device stays signed in.
+  auth.post('/sessions/sign-out-others', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    const removed = await db
+      .delete(sessions)
+      .where(and(eq(sessions.userId, session.user.id), ne(sessions.id, session.sessionId)))
+      .returning({ id: sessions.id });
+    return c.json({ ok: true, signedOut: removed.length });
+  });
+
   auth.get('/passkeys', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
@@ -418,12 +444,15 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       },
     });
 
-    issueChallenge(c, config, {
+    const issued = issueChallenge(c, config, {
       challenge: options.challenge,
       purpose: 'add-device',
       userId: session.user.id,
       displayName: session.user.displayName,
     });
+    if (!issued) {
+      return c.json({ error: 'Too many sign-in attempts right now. Try again in a few minutes.' }, 503);
+    }
 
     return c.json(options);
   });

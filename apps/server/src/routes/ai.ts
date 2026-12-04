@@ -3,6 +3,7 @@ import { Hono } from 'hono';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import { aiAccessModeSchema, aiProviderSchema, MAX_DRAFT_CARDS } from '@reverb/shared';
+import { RateLimiter } from '../services/rateLimit.js';
 import type { ReverbDb } from '../db/client.js';
 import { aiKeys, aiUsageLogs, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -52,6 +53,9 @@ export function createAiRoutes(
   db: ReverbDb,
   config: ServerConfig,
   generator: DraftGeneratorFn = generateFlashcards,
+  // Each draft calls a paid AI model. 30 an hour for each user also limits own-key use,
+  // which the monthly spend limits do not cover.
+  draftLimit: RateLimiter = new RateLimiter(30, 60 * 60 * 1000),
 ) {
   const app = new Hono();
   const inFlightSharedUsers = new Set<string>();
@@ -148,6 +152,12 @@ export function createAiRoutes(
   app.post('/draft', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const wait = draftLimit.hit(session.user.id);
+    if (wait > 0) {
+      c.header('Retry-After', String(wait));
+      return c.json({ error: `Too many AI drafts in the last hour. Try again in ${Math.ceil(wait / 60)} min.` }, 429);
+    }
 
     if (session.user.aiAccessMode === 'off') {
       return c.json({ error: 'AI drafting is disabled in your Settings.' }, 403);

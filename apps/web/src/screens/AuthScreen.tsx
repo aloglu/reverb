@@ -31,6 +31,7 @@ function defaultDeviceLabel(): string {
 export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('');
   const [deviceLabel, setDeviceLabel] = useState(defaultDeviceLabel);
+  const [removeOtherPasskeys, setRemoveOtherPasskeys] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<TokenInfo | null>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -102,7 +103,12 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
       const response = await startRegistration({ optionsJSON: options });
       await apiFetch(`/api/auth/token/${encodeURIComponent(tokenPath.token)}/verify`, {
         method: 'POST',
-        body: JSON.stringify({ displayName: displayName || undefined, deviceLabel, response }),
+        body: JSON.stringify({
+          displayName: displayName || undefined,
+          deviceLabel,
+          response,
+          removeOtherPasskeys: tokenInfo.type === 'recovery' && removeOtherPasskeys,
+        }),
       });
       window.history.replaceState({}, '', '/');
       onAuthenticated();
@@ -201,6 +207,25 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
                   required
                 />
               </div>
+
+              {tokenInfo.type === 'recovery' && (
+                <label className="flex items-start gap-2.5 text-xs cursor-pointer" style={{ color: 'var(--ink-2)' }}>
+                  <input
+                    type="checkbox"
+                    className="mt-0.5"
+                    style={{ accentColor: 'var(--accent)' }}
+                    checked={removeOtherPasskeys}
+                    onChange={(e) => setRemoveOtherPasskeys(e.target.checked)}
+                  />
+                  <span>
+                    <span className="font-semibold" style={{ color: 'var(--ink)' }}>
+                      Remove my old passkeys
+                    </span>
+                    <br />
+                    Do this if a device was lost or stolen. Only the new passkey will work.
+                  </span>
+                </label>
+              )}
 
               {error && (
                 <div className="text-xs font-medium" style={{ color: 'var(--c-again)' }}>

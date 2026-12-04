@@ -96,6 +96,7 @@ export function SettingsScreen({
   // Token cap in thousands of tokens, for readable numbers.
   const [editTokenCapK, setEditTokenCapK] = useState('250');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
+  const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
   const [memberResetLink, setMemberResetLink] = useState<string | null>(null);
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
@@ -366,6 +367,20 @@ export function SettingsScreen({
       onToast(err instanceof Error ? err.message : 'Could not delete member');
     } finally {
       setBusyAction(null);
+    }
+  }
+
+  async function handleSignOutOthers() {
+    setConfirmSignOutOthers(false);
+    try {
+      const res = await apiFetch<{ signedOut: number }>('/api/auth/sessions/sign-out-others', { method: 'POST' });
+      onToast(
+        res.signedOut === 0
+          ? 'No other devices were signed in'
+          : `Signed out on ${res.signedOut} other device${res.signedOut === 1 ? '' : 's'}`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not sign out other devices');
     }
   }
 
@@ -879,6 +894,24 @@ export function SettingsScreen({
               )}
             </div>
           ))}
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+            <span className="text-sm font-semibold">Other Devices</span>
+            {!confirmSignOutOthers ? (
+              <button className="t-btn" onClick={() => setConfirmSignOutOthers(true)}>
+                Sign Out Others
+              </button>
+            ) : (
+              <div className="flex items-center gap-1.5">
+                <button className="t-btn" onClick={() => setConfirmSignOutOthers(false)}>
+                  Keep
+                </button>
+                <button className="t-btn primary" onClick={handleSignOutOthers}>
+                  Sign Out
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 

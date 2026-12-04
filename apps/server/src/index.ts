@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -20,13 +21,26 @@ import { createAiRoutes } from './routes/ai.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
 import type { DraftGeneratorFn } from './services/ai.js';
+import { RateLimiter } from './services/rateLimit.js';
+import { clientIp } from './auth/clientIp.js';
+
+const webDistDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../web/dist');
+const indexHtmlPath = path.join(webDistDir, 'index.html');
+
+/** SHA-256 hashes of the inline scripts in index.html, so the CSP allows exactly those scripts. */
+function inlineScriptHashes(html: string): string[] {
+  return [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map(
+    (m) => `'sha256-${crypto.createHash('sha256').update(m[1], 'utf8').digest('base64')}'`,
+  );
+}
 
 export function createApp(
   config: ServerConfig,
   dbHandle: DatabaseHandle,
-  opts?: { aiGenerator?: DraftGeneratorFn },
+  opts?: { aiGenerator?: DraftGeneratorFn; signInLimit?: RateLimiter; draftLimit?: RateLimiter },
 ) {
   const app = new Hono();
+  const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
 
   app.use(
     '*',
@@ -36,6 +50,45 @@ export function createApp(
       referrerPolicy: 'same-origin',
     }),
   );
+
+  // The browser runs only scripts from this server (plus the theme script in
+  // index.html, allowed by its hash). Google Fonts is the only outside source.
+  // A response that sets its own, stricter policy (uploaded images) keeps it.
+  const appCsp = [
+    "default-src 'self'",
+    `script-src 'self'${indexHtml ? ' ' + inlineScriptHashes(indexHtml).join(' ') : ''}`,
+    "style-src 'self' https://fonts.googleapis.com",
+    "font-src 'self' https://fonts.gstatic.com",
+    "img-src 'self' data: blob:",
+    "connect-src 'self'",
+    "worker-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join('; ');
+  app.use('*', async (c, next) => {
+    await next();
+    if (!c.res.headers.has('content-security-policy')) {
+      c.res.headers.set('content-security-policy', appCsp);
+    }
+  });
+
+  // Sign-in, setup and invite/recovery links work without a session, so limit
+  // them by client address: 30 requests in 5 minutes is far more than a person needs.
+  const signInLimit = opts?.signInLimit ?? new RateLimiter(30, 5 * 60 * 1000);
+  app.use('/api/auth/*', async (c, next) => {
+    const p = c.req.path;
+    if (p.startsWith('/api/auth/setup/') || p.startsWith('/api/auth/login/') || p.startsWith('/api/auth/token/')) {
+      const wait = signInLimit.hit(clientIp(c));
+      if (wait > 0) {
+        c.header('Retry-After', String(wait));
+        return c.json({ error: `Too many sign-in attempts. Try again in ${Math.ceil(wait / 60)} min.` }, 429);
+      }
+    }
+    return next();
+  });
 
   app.onError((err, c) => {
     console.error('Unhandled server error:', err);
@@ -85,7 +138,7 @@ export function createApp(
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
-  app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator));
+  app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator, opts?.draftLimit));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
 
@@ -93,11 +146,8 @@ export function createApp(
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
 
   // Serve built frontend bundle in production (single-port architecture)
-  const __dirname = path.dirname(fileURLToPath(import.meta.url));
-  const webDistDir = path.resolve(__dirname, '../../web/dist');
-  const indexHtmlPath = path.join(webDistDir, 'index.html');
-  if (fs.existsSync(indexHtmlPath)) {
-    const cachedIndexHtml = fs.readFileSync(indexHtmlPath, 'utf8');
+  if (indexHtml) {
+    const cachedIndexHtml = indexHtml;
     app.use('/*', serveStatic({ root: path.relative(process.cwd(), webDistDir) }));
     app.get('*', (c) => c.html(cachedIndexHtml));
   }

@@ -42,6 +42,23 @@ services:
 
 Proxy HTTPS traffic to `http://reverb:3000` and set `APP_URL` to your exact HTTPS origin. reverb automatically sets `Secure` session cookies when `APP_URL` uses `https://` or when `X-Forwarded-Proto: https` is present.
 
+### Client Addresses and Sign-In Limits
+
+reverb allows 30 sign-in, setup and link requests in 5 minutes from one client address. AI drafts are limited to 30 an hour for each user.
+
+To find the client address, reverb uses these rules:
+
+- A connection from a public address is the client. reverb ignores its `X-Forwarded-For` header.
+- A connection from a private address (loopback, `10.x`, `172.16–31.x`, `192.168.x`, or Tailscale `100.64–127.x`) is a proxy. reverb uses the right-most public address in `X-Forwarded-For`.
+
+Cloudflare Tunnel, Caddy and Traefik add `X-Forwarded-For` for you. For Nginx, add this line to the `location` block:
+
+```nginx
+proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+```
+
+If your proxy does not add the header, all clients share one limit.
+
 ## Backups
 
 Back up the `/data` directory (which contains `reverb.db`). Because `REVERB_SECRET` is kept outside `/data`, a leaked backup of `/data` does not expose stored AI API keys. If you lose `REVERB_SECRET`, your flashcards and study history remain intact; you only need to sign in again and re-enter saved AI keys.
