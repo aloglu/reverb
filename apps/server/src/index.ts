@@ -16,6 +16,7 @@ import { createCardRoutes } from './routes/cards.js';
 import { createStudyRoutes } from './routes/study.js';
 import { createPreferenceRoutes } from './routes/preferences.js';
 import { createStatsRoutes } from './routes/stats.js';
+import { createPresetRoutes } from './routes/presets.js';
 import { createTransferRoutes } from './routes/transfer.js';
 import { createAiRoutes } from './routes/ai.js';
 import { createMediaRoutes } from './routes/media.js';
@@ -137,6 +138,7 @@ export function createApp(
   app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
+  app.route('/api/presets', createPresetRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator, opts?.draftLimit));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));

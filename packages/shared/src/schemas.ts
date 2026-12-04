@@ -43,18 +43,53 @@ const userPreferencesObjectSchema = z.object({
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
   reducedMotion: reducedMotionSchema.default('system'),
-  // Study limits and FSRS options. The defaults are Anki's defaults
-  // (rslib/src/deckconfig/mod.rs), so the app behaves as Anki users expect.
-  /** New cards introduced each day, for each stack. */
-  newCardsPerDay: z.number().int().min(0).max(9999).default(20),
-  /** Reviews each day, for each stack. New cards count toward this limit too, as in Anki. */
-  reviewsPerDay: z.number().int().min(0).max(9999).default(200),
-  /** FSRS target: the chance to remember a card when it is due. */
-  desiredRetention: z.number().min(0.7).max(0.99).default(0.9),
-  /** The longest interval between two reviews, in days. */
-  maximumIntervalDays: z.number().int().min(1).max(36500).default(36500),
   /** IANA time zone of the user's device. The study day starts at 4 AM in this zone. */
   timeZone: z.string().trim().min(1).max(64).default('UTC'),
+});
+
+// Study options presets, as Anki's deck options presets. The defaults are
+// Anki's defaults (rslib/src/deckconfig/mod.rs), so the app behaves as Anki users expect.
+export const DEFAULT_PRESET_OPTIONS = {
+  /** New cards introduced each day, for each stack. */
+  newPerDay: 20,
+  /** Reviews each day, for each stack. New cards count toward this limit too. */
+  reviewsPerDay: 200,
+  /** FSRS target: the chance to remember a card when it is due. */
+  desiredRetention: 0.9,
+  /** The longest interval between two reviews, in days. */
+  maximumIntervalDays: 36500,
+} as const;
+
+const dailyLimit = z.number().int().min(0).max(9999);
+
+export const presetOptionsSchema = z.object({
+  newPerDay: dailyLimit,
+  reviewsPerDay: dailyLimit,
+  desiredRetention: z.number().min(0.7).max(0.99),
+  maximumIntervalDays: z.number().int().min(1).max(36500),
+});
+export type PresetOptions = z.infer<typeof presetOptionsSchema>;
+
+export const presetNameSchema = z.string().trim().min(1).max(40);
+
+export const createPresetSchema = z.object({
+  name: presetNameSchema,
+  /** Copy the options of this preset ("Clone"). Without it, the new preset has the default options. */
+  cloneFrom: z.string().optional(),
+});
+
+export const updatePresetSchema = presetOptionsSchema.partial().extend({ name: presetNameSchema.optional() });
+
+/**
+ * Study options of one stack. presetId null = the Default preset.
+ * Limits: null = not set. "Today only" beats "This stack", which beats the preset.
+ */
+export const stackStudyOptionsSchema = z.object({
+  presetId: z.string().nullable().optional(),
+  newLimit: dailyLimit.nullable().optional(),
+  reviewLimit: dailyLimit.nullable().optional(),
+  newLimitToday: dailyLimit.nullable().optional(),
+  reviewLimitToday: dailyLimit.nullable().optional(),
 });
 
 /**

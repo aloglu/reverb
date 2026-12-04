@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -127,10 +128,31 @@ CREATE TABLE IF NOT EXISTS stacks (
   slug TEXT NOT NULL DEFAULT '',
   tab_color TEXT NOT NULL DEFAULT 'accent',
   sort_order INTEGER NOT NULL DEFAULT 0,
+  preset_id TEXT REFERENCES study_presets(id) ON DELETE SET NULL,
+  new_limit INTEGER,
+  review_limit INTEGER,
+  new_limit_today INTEGER,
+  review_limit_today INTEGER,
+  limits_today_day TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_stacks_user_id ON stacks(user_id);
+
+CREATE TABLE IF NOT EXISTS study_presets (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  is_default INTEGER NOT NULL DEFAULT 0,
+  new_per_day INTEGER NOT NULL DEFAULT 20,
+  reviews_per_day INTEGER NOT NULL DEFAULT 200,
+  desired_retention REAL NOT NULL DEFAULT 0.9,
+  maximum_interval_days INTEGER NOT NULL DEFAULT 36500,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_study_presets_user_id ON study_presets(user_id);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_study_presets_one_default ON study_presets(user_id) WHERE is_default = 1;
 
 CREATE TABLE IF NOT EXISTS cards (
   id TEXT PRIMARY KEY NOT NULL,
@@ -329,6 +351,54 @@ const MIGRATIONS: Migration[] = [
       }
       // Keep access for everyone who has it today: admins and users now on the shared key.
       sqlite.exec("UPDATE users SET ai_shared_allowed = 1 WHERE role = 'admin' OR ai_access_mode = 'shared';");
+    },
+  },
+  {
+    version: 6,
+    up(sqlite) {
+      // Study options presets (as in Anki), and limits for one stack.
+      const stackCols = new Set((sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[]).map((c) => c.name));
+      const add: [string, string][] = [
+        ['preset_id', 'TEXT REFERENCES study_presets(id) ON DELETE SET NULL'],
+        ['new_limit', 'INTEGER'],
+        ['review_limit', 'INTEGER'],
+        ['new_limit_today', 'INTEGER'],
+        ['review_limit_today', 'INTEGER'],
+        ['limits_today_day', 'TEXT'],
+      ];
+      for (const [name, type] of add) {
+        if (!stackCols.has(name)) sqlite.exec(`ALTER TABLE stacks ADD COLUMN ${name} ${type};`);
+      }
+      // Each user gets a Default preset with the values from their old study settings.
+      const now = Date.now();
+      const rows = sqlite.prepare('SELECT id, preferences_json FROM users').all() as { id: string; preferences_json: string }[];
+      const insert = sqlite.prepare(
+        `INSERT OR IGNORE INTO study_presets
+          (id, user_id, name, is_default, new_per_day, reviews_per_day, desired_retention, maximum_interval_days, created_at, updated_at)
+         VALUES (?, ?, 'Default', 1, ?, ?, ?, ?, ?, ?)`,
+      );
+      for (const row of rows) {
+        let prefs: Record<string, unknown> = {};
+        try {
+          prefs = JSON.parse(row.preferences_json) as Record<string, unknown>;
+        } catch {
+          prefs = {};
+        }
+        const num = (key: string, fallback: number, min: number, max: number) => {
+          const v = Number(prefs[key]);
+          return Number.isFinite(v) && v >= min && v <= max ? v : fallback;
+        };
+        insert.run(
+          `prs_${crypto.randomUUID()}`,
+          row.id,
+          Math.round(num('newCardsPerDay', 20, 0, 9999)),
+          Math.round(num('reviewsPerDay', 200, 0, 9999)),
+          num('desiredRetention', 0.9, 0.7, 0.99),
+          Math.round(num('maximumIntervalDays', 36500, 1, 36500)),
+          now,
+          now,
+        );
+      }
     },
   },
 ];

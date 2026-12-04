@@ -7,16 +7,9 @@ import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { previewIntervals, scheduleReview, type SchedulerOptions } from '../services/fsrs.js';
-import { loadStudyPlanInput, planFor } from '../services/studyPlan.js';
-import type { AuthUser } from '../auth/session.js';
-
-function schedulerOptions(user: AuthUser): SchedulerOptions {
-  return {
-    desiredRetention: user.preferences.desiredRetention,
-    maximumIntervalDays: user.preferences.maximumIntervalDays,
-  };
-}
+import { previewIntervals, scheduleReview } from '../services/fsrs.js';
+import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
+import { loadStudyOptions, schedulerForStack } from '../services/presets.js';
 
 const reviewInputSchema = z.object({
   cardId: z.string().min(1),
@@ -91,6 +84,8 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
         .limit(limit);
     }
 
+    // FSRS options come from each card's stack preset, for the interval previews.
+    const options = await loadStudyOptions(db, session.user.id, studyDayKey(now, session.user.preferences.timeZone));
     const queue = rows.map(({ card, stackName }) => ({
       id: card.id,
       stackId: card.stackId,
@@ -101,7 +96,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
       hint: card.hint,
       frontImageId: card.frontImageId ?? null,
       backImageId: card.backImageId ?? null,
-      intervals: previewIntervals(card, now, schedulerOptions(session.user)),
+      intervals: previewIntervals(card, now, options.schedulerFor(card.stackId)),
     }));
 
     return c.json({ mode, queue });
@@ -163,7 +158,12 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
           state: card.state,
           lastReview: card.lastReview ?? null,
         };
-        const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now, schedulerOptions(session.user));
+        const { next, stateBefore, stateAfter } = scheduleReview(
+          card,
+          rating,
+          now,
+          await schedulerForStack(db, session.user.id, card.stackId),
+        );
         await db
           .update(cards)
           .set({
@@ -282,7 +282,11 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
       return c.json({
         ok: true,
         cardId: restoredCard.id,
-        intervals: previewIntervals(restoredCard, Date.now(), schedulerOptions(session.user)),
+        intervals: previewIntervals(
+          restoredCard,
+          Date.now(),
+          await schedulerForStack(db, session.user.id, restoredCard.stackId),
+        ),
       });
     });
   });

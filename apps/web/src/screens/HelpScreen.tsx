@@ -16,6 +16,10 @@ const GUIDE_ITEMS = [
     body: 'A Basic card has a prompt on the front and the answer on the back. A Cloze card hides one or more words inside a sentence—wrap words in double curly braces like {{look after}} (or highlight text and click "Make blank") to turn them into fill-in-the-blank cards.',
   },
   {
+    title: 'Daily limits & study presets',
+    body: 'Each stack shows up to 20 new cards and 200 reviews a day; new cards also count toward the review limit. These options live in presets, as in Anki: every stack uses the Default preset until you choose another in Edit Stack. Edit Stack also sets limits for one stack, or for today only. A new day starts at 4 AM.',
+  },
+  {
     title: 'FSRS vs. Free Practice',
     body: 'FSRS mode shows only cards due today and updates their schedule when you rate them. Free Practice lets you drill any stack whenever you want without changing your FSRS schedule.',
   },

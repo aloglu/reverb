@@ -4,7 +4,7 @@
 
 ## Key Features
 
-- **Spaced repetition (FSRS):** Schedules each card right before you forget it. Includes Free Practice mode for extra drills without changing your schedule.
+- **Spaced repetition (FSRS):** Schedules each card right before you forget it. Includes Free Practice mode for extra drills without changing your schedule. Daily limits and study options presets work as in Anki.
 - **Basic and Cloze cards:** Create front/back cards or fill-in-the-blank cards using `{{word}}` syntax. Study with Flip or Typed recall.
 - **Passkey-only accounts:** No passwords and no email server. First-run setup creates the admin, who invites members with one-time links.
 - **Optional AI drafting:** Draft cards from notes or topics using OpenRouter, OpenAI, Anthropic, or Google Gemini. Every draft lands in a staging queue before saving.

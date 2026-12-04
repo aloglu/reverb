@@ -47,6 +47,30 @@ export interface StackSummary {
   dueCount: number;
   ticks: number;
   createdAt: number;
+  study: StackStudyOptions;
+}
+
+/** A stack's study options. Limits: null = not set (the level below applies). */
+export interface StackStudyOptions {
+  presetId: string;
+  newLimit: number | null;
+  reviewLimit: number | null;
+  newLimitToday: number | null;
+  reviewLimitToday: number | null;
+  /** The limits that apply today. */
+  effective: { newPerDay: number; reviewsPerDay: number };
+}
+
+/** Study options shared by stacks, as Anki's deck options presets. */
+export interface StudyPreset {
+  id: string;
+  name: string;
+  isDefault: boolean;
+  newPerDay: number;
+  reviewsPerDay: number;
+  desiredRetention: number;
+  maximumIntervalDays: number;
+  stackCount: number;
 }
 
 export interface CardItem {

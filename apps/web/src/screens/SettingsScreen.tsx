@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { StudyPresetsSection } from '../components/StudyPresetsSection';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import type {
@@ -549,57 +550,8 @@ export function SettingsScreen({
         </div>
       </div>
 
-      {/* Study limits and scheduling */}
-      <div>
-        <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
-          Study
-        </div>
-        <div
-          className="rounded-2xl overflow-hidden"
-          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-        >
-          <NumberSetting
-            label="New Cards per Day"
-            value={preferences.newCardsPerDay}
-            min={0}
-            max={9999}
-            onSave={(v) => onUpdatePreferences({ newCardsPerDay: v })}
-          />
-          <NumberSetting
-            label="Maximum Reviews per Day"
-            value={preferences.reviewsPerDay}
-            min={0}
-            max={9999}
-            onSave={(v) => onUpdatePreferences({ reviewsPerDay: v })}
-          />
-          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="text-sm font-semibold">Desired Retention</div>
-            <select
-              className="t-select min-w-[152px]"
-              value={String(preferences.desiredRetention)}
-              onChange={(e) => onUpdatePreferences({ desiredRetention: Number(e.target.value) })}
-            >
-              {[...new Set([0.8, 0.85, 0.9, 0.95, preferences.desiredRetention])]
-                .sort((a, b) => a - b)
-                .map((r) => (
-                  <option key={r} value={String(r)}>
-                    {Math.round(r * 100)}%{r === 0.9 ? ' (default)' : ''}
-                  </option>
-                ))}
-            </select>
-          </div>
-          <NumberSetting
-            label="Maximum Interval (days)"
-            value={preferences.maximumIntervalDays}
-            min={1}
-            max={36500}
-            onSave={(v) => onUpdatePreferences({ maximumIntervalDays: v })}
-          />
-          <p className="px-4 py-3 text-xs" style={{ color: 'var(--ink-3)' }}>
-            Each stack has these daily limits. New cards also count toward the review limit. A new day starts at 4 AM.
-          </p>
-        </div>
-      </div>
+      {/* Study options presets */}
+      <StudyPresetsSection onToast={onToast} />
 
       {/* 2. AI */}
       {aiCfg && (
@@ -1241,50 +1193,3 @@ export function SettingsScreen({
   );
 }
 
-function NumberSetting({
-  label,
-  value,
-  min,
-  max,
-  onSave,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  onSave: (value: number) => void;
-}) {
-  const [draft, setDraft] = useState(String(value));
-  useEffect(() => setDraft(String(value)), [value]);
-
-  // Save when the field loses focus, so typing "150" does not save 1 and 15 first.
-  function commit() {
-    const parsed = Math.round(Number(draft));
-    if (!Number.isFinite(parsed) || draft.trim() === '') {
-      setDraft(String(value));
-      return;
-    }
-    const clamped = Math.min(max, Math.max(min, parsed));
-    setDraft(String(clamped));
-    if (clamped !== value) onSave(clamped);
-  }
-
-  return (
-    <label className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-      <span className="text-sm font-semibold">{label}</span>
-      <input
-        className="t-input no-spinner w-24 font-semibold tabular-nums text-right"
-        type="number"
-        inputMode="numeric"
-        min={min}
-        max={max}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-        }}
-      />
-    </label>
-  );
-}

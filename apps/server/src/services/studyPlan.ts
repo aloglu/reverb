@@ -1,5 +1,6 @@
 import { and, count, eq, gte, inArray } from 'drizzle-orm';
 import { STUDY_DAY_START_HOUR, type UserPreferences } from '@reverb/shared';
+import { loadStudyOptions, type StudyLimits, type StudyOptions } from './presets.js';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs } from '../db/schema.js';
 
@@ -83,11 +84,6 @@ export function studyDayKey(utcMs: number, timeZone: string, startHour = STUDY_D
   return new Date(local).toISOString().slice(0, 10);
 }
 
-export interface StudyLimits {
-  newCardsPerDay: number;
-  reviewsPerDay: number;
-}
-
 export interface PlanCandidate {
   id: string;
   stackId: string;
@@ -108,16 +104,16 @@ export interface DoneToday {
  * - Cards in same-day learning steps are always shown. They do not use a limit.
  * - Review cards that are due today use the review limit.
  * - New cards use the new-card limit, and they also count toward the review limit.
- * - Each stack has its own limits. When `applyTotal` is true (study all stacks),
- *   the same limits also cap the total, as a parent deck does in Anki.
+ * - Each stack has its own limits (`limitsFor`). When `total` is given (study
+ *   all stacks), those limits also cap the total, as a parent deck does in Anki.
  *
  * Returns card ids in study order: learning, then reviews, then new cards.
  */
 export function allocateStudyCards(
   candidates: PlanCandidate[],
   doneByStack: Map<string, DoneToday>,
-  limits: StudyLimits,
-  applyTotal: boolean,
+  limitsFor: (stackId: string) => StudyLimits,
+  total: StudyLimits | null,
   now: number,
   dayEnd: number,
 ): string[] {
@@ -131,15 +127,15 @@ export function allocateStudyCards(
 
   let totalNew = Infinity;
   let totalReview = Infinity;
-  if (applyTotal) {
+  if (total) {
     let newSum = 0;
     let reviewSum = 0;
     for (const d of doneByStack.values()) {
       newSum += d.newDone;
       reviewSum += d.reviewsDone;
     }
-    totalNew = Math.max(0, limits.newCardsPerDay - newSum);
-    totalReview = Math.max(0, limits.reviewsPerDay - reviewSum - newSum);
+    totalNew = Math.max(0, total.newPerDay - newSum);
+    totalReview = Math.max(0, total.reviewsPerDay - reviewSum - newSum);
   }
 
   const learning = candidates
@@ -158,7 +154,7 @@ export function allocateStudyCards(
     if (totalReview <= 0) break;
     const rLeft = left(reviewLeft, card.stackId, () => {
       const d = done(card.stackId);
-      return limits.reviewsPerDay - d.reviewsDone - d.newDone;
+      return limitsFor(card.stackId).reviewsPerDay - d.reviewsDone - d.newDone;
     });
     if (rLeft <= 0) continue;
     picked.push(card.id);
@@ -168,10 +164,10 @@ export function allocateStudyCards(
 
   for (const card of fresh) {
     if (totalNew <= 0 || totalReview <= 0) break;
-    const nLeft = left(newLeft, card.stackId, () => limits.newCardsPerDay - done(card.stackId).newDone);
+    const nLeft = left(newLeft, card.stackId, () => limitsFor(card.stackId).newPerDay - done(card.stackId).newDone);
     const rLeft = left(reviewLeft, card.stackId, () => {
       const d = done(card.stackId);
-      return limits.reviewsPerDay - d.reviewsDone - d.newDone;
+      return limitsFor(card.stackId).reviewsPerDay - d.reviewsDone - d.newDone;
     });
     if (nLeft <= 0 || rLeft <= 0) continue;
     picked.push(card.id);
@@ -187,7 +183,7 @@ export function allocateStudyCards(
 export interface StudyPlanInput {
   candidates: PlanCandidate[];
   doneByStack: Map<string, DoneToday>;
-  limits: StudyLimits;
+  options: StudyOptions;
   now: number;
   dayEnd: number;
 }
@@ -201,6 +197,7 @@ export async function loadStudyPlanInput(
   stackId?: string,
 ): Promise<StudyPlanInput> {
   const { start, end } = studyDayBounds(now, prefs.timeZone);
+  const options = await loadStudyOptions(db, userId, studyDayKey(now, prefs.timeZone));
 
   const cardConditions = [eq(cards.userId, userId), eq(cards.suspended, false)];
   if (stackId) cardConditions.push(eq(cards.stackId, stackId));
@@ -241,15 +238,18 @@ export async function loadStudyPlanInput(
   return {
     candidates,
     doneByStack,
-    limits: { newCardsPerDay: prefs.newCardsPerDay, reviewsPerDay: prefs.reviewsPerDay },
+    options,
     now,
     dayEnd: end,
   };
 }
 
 /** Card ids to study now, in order. */
-export function planFor(input: StudyPlanInput, applyTotal: boolean): string[] {
-  return allocateStudyCards(input.candidates, input.doneByStack, input.limits, applyTotal, input.now, input.dayEnd);
+/** Card ids to study now, in order. Studying all stacks caps the total with the Default preset's limits. */
+export function planFor(input: StudyPlanInput, allStacks: boolean): string[] {
+  const { options } = input;
+  const total = allStacks ? options.limitsFor('') : null; // '' = no stack: the Default preset
+  return allocateStudyCards(input.candidates, input.doneByStack, options.limitsFor, total, input.now, input.dayEnd);
 }
 
 /** How many cards each stack has to study today, and the total for "study all stacks". */
@@ -261,7 +261,7 @@ export function studyCounts(input: StudyPlanInput): { byStack: Map<string, numbe
     const done = new Map<string, DoneToday>();
     const d = input.doneByStack.get(stackId);
     if (d) done.set(stackId, d);
-    byStack.set(stackId, allocateStudyCards(own, done, input.limits, false, input.now, input.dayEnd).length);
+    byStack.set(stackId, allocateStudyCards(own, done, input.options.limitsFor, null, input.now, input.dayEnd).length);
   }
   return { byStack, total: planFor(input, true).length };
 }

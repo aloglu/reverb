@@ -303,7 +303,7 @@ test('the study queue and the stack due counts follow the daily new-card limit',
       id: 'usr_limits',
       displayName: 'Sam',
       role: 'admin',
-      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, newCardsPerDay: 20 }),
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
       aiAccessMode: 'off',
       createdAt: Date.now(),
     });
@@ -347,8 +347,9 @@ test('the study queue and the stack due counts follow the daily new-card limit',
     assert.equal((await queue()).queue.length, 19);
     assert.equal((await counts()).totalDue, 19);
 
-    // Lowering the limit in Settings applies at once.
-    await app.request('/api/me/preferences', { method: 'PATCH', headers, body: JSON.stringify({ newCardsPerDay: 5 }) });
+    // Lowering the Default preset's limit applies at once.
+    const { presets } = (await (await app.request('/api/presets', { headers })).json()) as { presets: { id: string }[] };
+    await app.request(`/api/presets/${presets[0].id}`, { method: 'PATCH', headers, body: JSON.stringify({ newPerDay: 5 }) });
     assert.equal((await queue()).queue.length, 4);
   } finally {
     handle.close();

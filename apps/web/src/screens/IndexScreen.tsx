@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { apiFetch, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary } from '../lib/api';
+import { apiFetch, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
@@ -22,6 +22,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [editingStack, setEditingStack] = useState(false);
+  const [presets, setPresets] = useState<StudyPreset[]>([]);
+  const [stackPresetId, setStackPresetId] = useState('');
+  // Limit fields hold text, so an empty field means "not set".
+  const [limitFields, setLimitFields] = useState({ newLimit: '', reviewLimit: '', newLimitToday: '', reviewLimitToday: '' });
   const [stackName, setStackName] = useState(stack.name);
   const [stackColor, setStackColor] = useState(stack.tabColor);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -106,7 +110,18 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
   function openRenameModal() {
     setStackName(stack.name);
     setStackColor(stack.tabColor);
+    setStackPresetId(stack.study.presetId);
+    const text = (v: number | null) => (v === null ? '' : String(v));
+    setLimitFields({
+      newLimit: text(stack.study.newLimit),
+      reviewLimit: text(stack.study.reviewLimit),
+      newLimitToday: text(stack.study.newLimitToday),
+      reviewLimitToday: text(stack.study.reviewLimitToday),
+    });
     setEditingStack(true);
+    apiFetch<{ presets: StudyPreset[] }>('/api/presets')
+      .then((res) => setPresets(res.presets))
+      .catch(() => setPresets([]));
   }
 
   async function handleSaveStack(e: React.FormEvent) {
@@ -116,7 +131,12 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
     try {
       const res = await apiFetch<{ ok: boolean; slug?: string }>(`/api/stacks/${encodeURIComponent(stack.id)}`, {
         method: 'PATCH',
-        body: JSON.stringify({ name: stackName.trim(), tabColor: stackColor }),
+        body: JSON.stringify({
+          name: stackName.trim(),
+          tabColor: stackColor,
+          ...(presets.length > 0 ? { presetId: stackPresetId } : {}),
+          ...limitValues(limitFields),
+        }),
       });
       playClick(480);
       setEditingStack(false);
@@ -211,8 +231,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
             className="t-btn icon-only shrink-0"
             style={{ height: 28, width: 28, minWidth: 28 }}
             onClick={openRenameModal}
-            title="Rename stack"
-            aria-label="Rename stack"
+            title="Edit stack"
+            aria-label="Edit stack"
           >
             <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 20h9" />
@@ -546,6 +566,15 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
               </label>
             </div>
           </div>
+          {presets.length > 0 && (
+            <StackStudyFields
+              presets={presets}
+              presetId={stackPresetId}
+              onPresetChange={setStackPresetId}
+              fields={limitFields}
+              onFieldsChange={setLimitFields}
+            />
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
               Cancel
@@ -633,5 +662,107 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
         </div>
       </SheetModal>
     </section>
+  );
+}
+
+type LimitFields = { newLimit: string; reviewLimit: string; newLimitToday: string; reviewLimitToday: string };
+
+/** Empty field = null (not set). Other values are whole numbers from 0 to 9999. */
+function limitValues(fields: LimitFields) {
+  const parse = (v: string) => {
+    if (v.trim() === '') return null;
+    const n = Math.round(Number(v));
+    return Number.isFinite(n) ? Math.min(9999, Math.max(0, n)) : null;
+  };
+  return {
+    newLimit: parse(fields.newLimit),
+    reviewLimit: parse(fields.reviewLimit),
+    newLimitToday: parse(fields.newLimitToday),
+    reviewLimitToday: parse(fields.reviewLimitToday),
+  };
+}
+
+/**
+ * The stack's preset and its daily limits at Anki's three levels. A filled-in
+ * level beats the levels above it in this table: Today only > This stack > Preset.
+ */
+function StackStudyFields({
+  presets,
+  presetId,
+  onPresetChange,
+  fields,
+  onFieldsChange,
+}: {
+  presets: StudyPreset[];
+  presetId: string;
+  onPresetChange: (id: string) => void;
+  fields: LimitFields;
+  onFieldsChange: (f: LimitFields) => void;
+}) {
+  const preset = presets.find((p) => p.id === presetId) ?? presets[0];
+  const cell = (key: keyof LimitFields, placeholder: number, label: string) => (
+    <input
+      className="t-input no-spinner w-full text-right tabular-nums"
+      type="number"
+      inputMode="numeric"
+      min={0}
+      max={9999}
+      value={fields[key]}
+      placeholder={String(placeholder)}
+      aria-label={label}
+      onChange={(e) => onFieldsChange({ ...fields, [key]: e.target.value })}
+    />
+  );
+  const newThisStack = fields.newLimit.trim() === '' ? preset.newPerDay : Number(fields.newLimit);
+  const reviewThisStack = fields.reviewLimit.trim() === '' ? preset.reviewsPerDay : Number(fields.reviewLimit);
+
+  return (
+    <div className="flex flex-col gap-2.5">
+      <div className="flex flex-col gap-1">
+        <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }} htmlFor="stack-preset">
+          Study Options Preset
+        </label>
+        <select id="stack-preset" className="t-select w-full" value={preset.id} onChange={(e) => onPresetChange(e.target.value)}>
+          {presets.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.name}
+            </option>
+          ))}
+        </select>
+      </div>
+      <div
+        className="grid items-center gap-x-2 gap-y-1.5 text-sm"
+        style={{ gridTemplateColumns: 'minmax(0, 1fr) 5.5rem 5.5rem' }}
+      >
+        <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+          Daily Limits
+        </span>
+        <span className="text-xs font-semibold text-right" style={{ color: 'var(--ink-2)' }}>
+          New
+        </span>
+        <span className="text-xs font-semibold text-right" style={{ color: 'var(--ink-2)' }}>
+          Reviews
+        </span>
+
+        <span style={{ color: 'var(--ink-2)' }}>Preset</span>
+        <span className="text-right tabular-nums px-3" style={{ color: 'var(--ink-2)' }}>
+          {preset.newPerDay}
+        </span>
+        <span className="text-right tabular-nums px-3" style={{ color: 'var(--ink-2)' }}>
+          {preset.reviewsPerDay}
+        </span>
+
+        <span>This stack</span>
+        {cell('newLimit', preset.newPerDay, 'New cards per day for this stack')}
+        {cell('reviewLimit', preset.reviewsPerDay, 'Reviews per day for this stack')}
+
+        <span>Today only</span>
+        {cell('newLimitToday', newThisStack, 'New cards today only')}
+        {cell('reviewLimitToday', reviewThisStack, 'Reviews today only')}
+      </div>
+      <p className="text-xs" style={{ color: 'var(--ink-3)' }}>
+        A filled-in row beats the rows above it. Today only ends at 4 AM.
+      </p>
+    </div>
   );
 }

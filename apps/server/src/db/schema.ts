@@ -5,7 +5,9 @@ import {
   real,
   index,
   uniqueIndex,
+  type AnySQLiteColumn,
 } from 'drizzle-orm/sqlite-core';
+import { sql } from 'drizzle-orm';
 
 export const users = sqliteTable('users', {
   id: text('id').primaryKey(),
@@ -84,10 +86,42 @@ export const stacks = sqliteTable(
     slug: text('slug').notNull().default(''),
     tabColor: text('tab_color').notNull().default('accent'),
     sortOrder: integer('sort_order').notNull().default(0),
+    /** Study options preset. Null means the user's Default preset. */
+    presetId: text('preset_id').references((): AnySQLiteColumn => studyPresets.id, { onDelete: 'set null' }),
+    /** "This stack" daily limits. Null means the preset's limit. */
+    newLimit: integer('new_limit'),
+    reviewLimit: integer('review_limit'),
+    /** "Today only" daily limits, valid on the study day in limitsTodayDay (YYYY-MM-DD). */
+    newLimitToday: integer('new_limit_today'),
+    reviewLimitToday: integer('review_limit_today'),
+    limitsTodayDay: text('limits_today_day'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
   (t) => [index('idx_stacks_user_id').on(t.userId)],
+);
+
+/** Study options shared by stacks, as Anki's deck options presets. */
+export const studyPresets = sqliteTable(
+  'study_presets',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    isDefault: integer('is_default', { mode: 'boolean' }).notNull().default(false),
+    newPerDay: integer('new_per_day').notNull().default(20),
+    reviewsPerDay: integer('reviews_per_day').notNull().default(200),
+    desiredRetention: real('desired_retention').notNull().default(0.9),
+    maximumIntervalDays: integer('maximum_interval_days').notNull().default(36500),
+    createdAt: integer('created_at').notNull(),
+    updatedAt: integer('updated_at').notNull(),
+  },
+  (t) => [
+    index('idx_study_presets_user_id').on(t.userId),
+    uniqueIndex('idx_study_presets_one_default').on(t.userId).where(sql`is_default = 1`),
+  ],
 );
 
 export const cards = sqliteTable(
