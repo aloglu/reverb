@@ -45,7 +45,8 @@ export interface StackSummary {
   tabColor: string;
   totalCards: number;
   dueCount: number;
-  ticks: number;
+  /** Cards in review with an interval of 21 days or more (as in Anki). */
+  matureCount: number;
   createdAt: number;
   study: StackStudyOptions;
 }

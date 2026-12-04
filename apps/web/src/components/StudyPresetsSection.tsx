@@ -126,7 +126,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
   const retentionChoices = [...new Set([0.8, 0.85, 0.9, 0.95, selected.desiredRetention])].sort((a, b) => a - b);
 
   return (
-    <div>
+    <div id="settings-study" className="settings-section">
       <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
         Study
       </div>
@@ -140,7 +140,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           </label>
           <select
             id="preset-select"
-            className="t-select min-w-[152px] max-w-[60%]"
+            className="t-select setting-select"
             value={selected.id}
             onChange={(e) => {
               setSelectedId(e.target.value);
@@ -246,7 +246,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           </label>
           <select
             id="preset-retention"
-            className="t-select min-w-[152px]"
+            className="t-select setting-select"
             value={String(selected.desiredRetention)}
             onChange={(e) => saveOption({ desiredRetention: Number(e.target.value) })}
           >

@@ -323,9 +323,10 @@ test('phone: at the end of a long page, the last control is above the bar', asyn
   await page.goto('/settings');
   const last = page.locator('main button:visible').last();
   await expect(last).toBeVisible();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  // Parts of Settings load later and make the page longer: scroll to the end on each try.
   await expect
     .poll(async () => {
+      await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
       const b = (await last.boundingBox())!;
       return b.y + b.height <= (await mainNav(page).boundingBox())!.y;
     })

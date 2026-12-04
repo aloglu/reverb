@@ -1,0 +1,199 @@
+import { expect, test, type Page } from '@playwright/test';
+import { cardFront, makeStack } from './helpers';
+
+const isPhone = (info: { project: { name: string } }) => info.project.name === 'phone';
+
+async function cssVar(page: Page, name: string) {
+  return page.evaluate((n) => {
+    const probe = document.createElement('div');
+    probe.style.color = `var(${n})`;
+    document.body.appendChild(probe);
+    const c = getComputedStyle(probe).color;
+    probe.remove();
+    return c;
+  }, name);
+}
+
+// ---------- Stats ----------
+
+test('Stats: no filler captions; Retention says when it shows', async ({ page }) => {
+  await makeStack(page, [{ front: 'Stats tile card', back: 'x' }]);
+  // A new user: no answers yet, so no retention.
+  await page.route('**/api/stats', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), retentionRate: null } });
+  });
+  await page.goto('/stats');
+  await expect(page.getByText('After your first answers')).toBeVisible();
+  await expect(page.getByText('FSRS recall')).toHaveCount(0);
+  await expect(page.getByText('Daily habit')).toHaveCount(0);
+  await expect(page.getByText('Day streak')).toBeVisible();
+});
+
+test('Stats: the heatmap names the weekdays and the row dates, and marks today', async ({ page }) => {
+  await page.goto('/stats');
+  const map = page.getByRole('group', { name: 'Answers per day, last 4 weeks' });
+  await expect(map).toBeVisible();
+  await expect(map.locator('.heatmap-weekday')).toHaveCount(7);
+  await expect(map.locator('.heatmap-date')).toHaveCount(4);
+  const cells = map.getByRole('img');
+  await expect(cells).toHaveCount(28);
+  // Today is the last cell, with a ring.
+  await expect(cells.last()).toHaveAttribute('aria-label', /^Today, /);
+  await expect(cells.last()).toHaveClass(/is-today/);
+  await expect(map.locator('.is-today')).toHaveCount(1);
+  // The last weekday letter is today's.
+  const todayLetter = await page.evaluate(() => new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(new Date()));
+  await expect(map.locator('.heatmap-weekday').last()).toHaveText(todayLetter);
+});
+
+test('Stats: Stack Health says what the bar is, and "N due" stays on one line', async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 700 });
+  const name = `Stack health ${Date.now().toString(36)} with a long name ${'word '.repeat(5)}`.trim();
+  await makeStack(page, [{ front: 'Health card', back: 'x' }], name);
+  await page.goto('/stats');
+  await expect(page.getByText('Retention per stack')).toBeVisible();
+  const row = page.getByRole('button', { name: new RegExp(name) });
+  const right = row.getByText(/No answers yet, 1 due|% retention, 1 due/);
+  await expect(right).toBeVisible();
+  const box = (await right.boundingBox())!;
+  const lineHeight = await right.evaluate((el) => parseFloat(getComputedStyle(el).lineHeight));
+  expect(box.height).toBeLessThan(lineHeight * 1.5);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
+});
+
+// ---------- Settings ----------
+
+test('Settings: the theme picker shows swatches and works with arrows', async ({ page }) => {
+  await page.goto('/settings');
+  const group = page.getByRole('radiogroup', { name: 'Theme' });
+  await expect(group.getByRole('radio')).toHaveCount(5);
+  await expect(group.getByRole('radio', { name: 'Warm Paper' })).toHaveAttribute('aria-checked', 'true');
+  // Each swatch is drawn with its own theme's colours.
+  const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundColor);
+  expect(await desk('sage')).not.toBe(await desk('ocean'));
+  try {
+    await group.getByRole('radio', { name: 'Sage Desk' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'sage');
+    await expect(group.getByRole('radio', { name: 'Sage Desk' })).toHaveAttribute('aria-checked', 'true');
+    await page.keyboard.press('ArrowRight');
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'ocean');
+    await expect(group.getByRole('radio', { name: 'Ocean Blue' })).toBeFocused();
+  } finally {
+    // Wait for the app's own saves first, so this one is the last.
+    await page.waitForLoadState('networkidle');
+    await page.request.patch('/api/me/preferences', { data: { theme: 'paper' } });
+  }
+});
+
+test('Settings: all setting dropdowns have one width', async ({ page }) => {
+  await page.goto('/settings');
+  const widths = await page.locator('select.setting-select').evaluateAll((els) =>
+    els.filter((e) => e.getClientRects().length > 0).map((e) => Math.round(e.getBoundingClientRect().width)),
+  );
+  expect(widths.length).toBeGreaterThan(4);
+  expect(new Set(widths).size).toBe(1);
+});
+
+test('desktop: Settings has a section menu that follows the scroll', async ({ page }, info) => {
+  test.skip(isPhone(info), 'Wide screens only');
+  await page.goto('/settings');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(nav).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Preferences' })).toHaveAttribute('aria-current', 'location');
+  await nav.getByRole('link', { name: 'Account' }).click();
+  await expect(nav.getByRole('link', { name: 'Account' })).toHaveAttribute('aria-current', 'location');
+  // The section comes to the top, or the page ends first (Account is near the end).
+  await expect
+    .poll(() =>
+      page.evaluate(() => {
+        const top = document.getElementById('settings-account')!.getBoundingClientRect().top;
+        const atEnd = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 2;
+        return window.scrollY > 0 && (top < 80 || (atEnd && top < window.innerHeight));
+      }),
+    )
+    .toBe(true);
+  // A scroll by hand moves the mark too.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(nav.getByRole('link', { name: 'Preferences' })).toHaveAttribute('aria-current', 'location');
+});
+
+test('phone: Settings has no section menu', async ({ page }, info) => {
+  test.skip(!isPhone(info), 'Phones only');
+  await page.goto('/settings');
+  await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeHidden();
+});
+
+// ---------- Study ----------
+
+test('rating keys show 1-4 where there is a keyboard, not on touch screens', async ({ page }, info) => {
+  const stack = await makeStack(page, [{ front: 'Key numbers', back: 'x' }]);
+  await page.goto(`/study/${stack.slug}`);
+  await expect(cardFront(page)).toBeVisible();
+  await page.keyboard.press('Space');
+  const good = page.locator('.r-key', { hasText: 'Good' });
+  await expect(good).toHaveAttribute('aria-keyshortcuts', '3');
+  if (isPhone(info)) await expect(good.locator('.r-key-num')).toBeHidden();
+  else await expect(good.locator('.r-key-num')).toHaveText('3');
+});
+
+test('the study progress bar keeps the accent colour (green means mature or done)', async ({ page }) => {
+  const stack = await makeStack(page, [
+    { front: 'Progress one', back: 'x' },
+    { front: 'Progress two', back: 'y' },
+  ]);
+  await page.goto(`/study/${stack.slug}`);
+  await expect(cardFront(page)).toBeVisible();
+  await page.keyboard.press('Space');
+  await expect(page.locator('.card-flipper.flipped')).toBeVisible();
+  await page.keyboard.press('4');
+  await expect(page.getByText('1 / 2')).toBeVisible();
+  const bar = page.locator('[style*="width: 50%"]').first();
+  await expect(bar).toHaveCSS('background-color', await cssVar(page, '--accent'));
+});
+
+// ---------- Stacks ----------
+
+test('stack cards show the mature count, not unexplained ticks', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Mature count', back: 'x' }]);
+  await page.goto('/');
+  const card = page.locator('.folder', { hasText: stack.name });
+  await expect(card.getByText('0 mature')).toBeVisible();
+  await expect(card.locator('.mature-meter')).toBeVisible();
+});
+
+test('phone: no tray around the stacks', async ({ page }, info) => {
+  test.skip(!isPhone(info), 'Phones only');
+  await makeStack(page, [{ front: 'Tray', back: 'x' }]);
+  await page.goto('/');
+  const tray = page.locator('.box-tray');
+  await expect(tray).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
+  await expect(tray).toHaveCSS('padding-left', '0px');
+});
+
+test('stack page: hidden words show marked, without {{ }}', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Mitochondria are the {{powerhouse}} of the cell', cardType: 'cloze' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  const row = page.getByRole('button', { name: /Mitochondria are the/ });
+  await expect(row).toContainText('Mitochondria are the powerhouse of the cell');
+  await expect(row).not.toContainText('{{');
+  await expect(row.locator('.cloze-mark')).toHaveText('powerhouse');
+});
+
+test('stack page: the selection bar is on the theme surface, not dark', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Dock colour', back: 'x' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  await page.getByRole('checkbox', { name: 'Select Dock colour' }).check();
+  const dock = page.locator('.floating-dock');
+  await expect(dock).toHaveAttribute('data-open', 'true');
+  await expect(dock).toHaveCSS('background-color', await cssVar(page, '--surface'));
+});
+
+test('desktop: the Study tab shows the due count as a badge', async ({ page }, info) => {
+  test.skip(isPhone(info), 'The header is for wide screens');
+  await makeStack(page, [{ front: 'Header badge', back: 'x' }]);
+  await page.goto('/');
+  const badge = page.locator('header .count-badge');
+  await expect(badge).toBeVisible();
+  await expect(badge).toHaveCSS('background-color', await cssVar(page, '--accent'));
+});

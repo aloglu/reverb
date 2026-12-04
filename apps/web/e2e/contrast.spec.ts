@@ -1,0 +1,202 @@
+import { expect, test, type Page } from '@playwright/test';
+import { cardFront, makeStack } from './helpers';
+
+/*
+ * WCAG AA text contrast, measured in the browser: for every visible text, the
+ * text colour against the real background under it (all see-through layers
+ * mixed in). Small text needs 4.5:1, large text (24px, or 18.66px bold) 3:1.
+ * Every screen below is checked in all 5 themes, light and dark.
+ */
+
+const THEMES = ['paper', 'studio', 'sage', 'ocean', 'plum'] as const;
+const MODES = ['light', 'dark'] as const;
+
+interface Failure {
+  text: string;
+  ratio: number;
+  need: number;
+  fg: string;
+  bg: string;
+  where: string;
+}
+
+/** Runs in the page: returns the texts that fail. */
+function auditInPage(): Failure[] {
+  type RGBA = [number, number, number, number];
+  const parse = (c: string): RGBA => {
+    const m = c.match(/rgba?\(([^)]+)\)/);
+    if (!m) return [0, 0, 0, 0];
+    const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
+    return [p[0], p[1], p[2], p.length > 3 ? p[3] : 1];
+  };
+  const over = (top: RGBA, under: RGBA): RGBA => {
+    const a = top[3] + under[3] * (1 - top[3]);
+    if (a === 0) return [0, 0, 0, 0];
+    const mix = (i: number) => (top[i] * top[3] + under[i] * under[3] * (1 - top[3])) / a;
+    return [mix(0), mix(1), mix(2), a];
+  };
+  const lum = (c: RGBA) => {
+    const f = (v: number) => {
+      const s = v / 255;
+      return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4;
+    };
+    return 0.2126 * f(c[0]) + 0.7152 * f(c[1]) + 0.0722 * f(c[2]);
+  };
+  const ratio = (a: RGBA, b: RGBA) => {
+    const [x, y] = [lum(a), lum(b)];
+    return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+  };
+  const background = (el: Element): RGBA | null => {
+    const layers: RGBA[] = [];
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      // Text on a picture or a gradient: this check cannot measure it.
+      if (cs.backgroundImage !== 'none' && !cs.backgroundImage.startsWith('linear-gradient(rgba(0, 0, 0, 0)')) return null;
+      const c = parse(cs.backgroundColor);
+      if (c[3] > 0) layers.push(c);
+      if (c[3] >= 1) break;
+    }
+    let bg: RGBA = [255, 255, 255, 1];
+    for (let i = layers.length - 1; i >= 0; i--) bg = over(layers[i], bg);
+    return bg;
+  };
+  const visible = (el: Element) => {
+    const r = el.getBoundingClientRect();
+    if (r.width === 0 || r.height === 0) return false;
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const cs = getComputedStyle(e);
+      if (cs.visibility === 'hidden' || cs.display === 'none') return false;
+      // A card face turned away, or text behind a closed layer.
+      if (cs.backfaceVisibility === 'hidden' && e.closest('.card-flipper') && (e.closest('.card-flipper')!.classList.contains('flipped') ? e.classList.contains('card-front') : e.classList.contains('card-back'))) return false;
+      if (e.getAttribute('aria-hidden') === 'true') return false;
+    }
+    return true;
+  };
+  // Inactive controls are not held to the contrast rule (WCAG 1.4.3).
+  const inactive = (el: Element) => !!el.closest('[disabled], [aria-disabled="true"]');
+
+  const out: Failure[] = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  const seen = new Set<Element>();
+  for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+    const el = n.parentElement;
+    if (!el || seen.has(el) || !n.textContent?.trim()) continue;
+    seen.add(el);
+    if (el.closest('script, style, option, svg') || !visible(el) || inactive(el)) continue;
+    const cs = getComputedStyle(el);
+    const bg = background(el);
+    if (!bg) continue;
+    let fg = parse(cs.color);
+    let opacity = 1;
+    for (let e: Element | null = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
+    fg = [fg[0], fg[1], fg[2], fg[3] * opacity];
+    const shown = over(fg, bg);
+    const size = parseFloat(cs.fontSize);
+    const bold = Number(cs.fontWeight) >= 700;
+    const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
+    const r = ratio(shown, bg);
+    if (r < need - 0.01) {
+      out.push({
+        text: n.textContent.trim().slice(0, 40),
+        ratio: Math.round(r * 100) / 100,
+        need,
+        fg: cs.color,
+        bg: `rgb(${bg.slice(0, 3).map(Math.round).join(', ')})`,
+        where: `${el.tagName.toLowerCase()}.${String(el.className).split(' ').slice(0, 3).join('.')}`,
+      });
+    }
+  }
+  return out;
+}
+
+async function auditAllThemes(page: Page, screen: string) {
+  const failures: string[] = [];
+  for (const theme of THEMES) {
+    for (const mode of MODES) {
+      // The app applies the saved theme again when its data loads: if that happened
+      // during a measurement, measure again.
+      let measured = false;
+      for (let attempt = 0; attempt < 3 && !measured; attempt++) {
+        await page.evaluate(
+          ([t, m]) => {
+            const root = document.documentElement;
+            root.dataset.surface = t;
+            root.dataset.theme = m;
+            // No colour transitions: measure the final colours.
+            root.dataset.motion = 'reduced';
+          },
+          [theme, mode],
+        );
+        await page.waitForTimeout(30);
+        // Colour transitions from the theme change can still run (a headless browser draws
+        // few frames): end them, so the check reads the final colours, as a user sees them.
+        await page.evaluate(() => {
+          for (const anim of document.getAnimations()) {
+            try {
+              anim.finish();
+            } catch {
+              // An endless animation cannot finish; it does not change colours here.
+            }
+          }
+        });
+        const found = await page.evaluate(auditInPage);
+        const still = await page.evaluate(
+          ([t, m]) => document.documentElement.dataset.surface === t && document.documentElement.dataset.theme === m && document.documentElement.dataset.motion === 'reduced',
+          [theme, mode],
+        );
+        if (!still) continue;
+        measured = true;
+        for (const f of found) {
+          failures.push(`${screen} ${theme}/${mode}: "${f.text}" ${f.ratio} < ${f.need} (${f.fg} on ${f.bg}, ${f.where})`);
+        }
+      }
+      if (!measured) failures.push(`${screen} ${theme}/${mode}: not measured, the app kept changing the theme`);
+    }
+  }
+  return failures;
+}
+
+test('text contrast meets WCAG AA on every screen, in every theme', async ({ page }) => {
+  test.setTimeout(120_000);
+  const stack = await makeStack(page, [
+    { front: 'Contrast {{check}} card', back: 'Back side', hint: 'A hint' },
+    { front: 'Second card', back: 'Answer' },
+  ]);
+  // Tags in every colour a user can choose, and a stack with nothing due (green "clear" tag).
+  for (const tabColor of ['easy', 'good', 'hard', 'plum', 'teal', 'rose', 'slate']) {
+    const tagged = await makeStack(page, [{ front: `Tag ${tabColor}`, back: 'x' }]);
+    expect((await page.request.patch(`/api/stacks/${tagged.id}`, { data: { tabColor } })).ok()).toBe(true);
+  }
+  const clear = await makeStack(page, [{ front: 'Clear card', back: 'x' }]);
+  const cards = (await (await page.request.get(`/api/cards?stackId=${clear.id}`)).json()) as { cards: { id: string }[] };
+  expect((await page.request.post('/api/study/review', { data: { cardId: cards.cards[0].id, rating: 4 } })).ok()).toBe(true);
+
+  const failures: string[] = [];
+  const screens: [string, string, ((p: Page) => Promise<void>)?][] = [
+    ['home', '/'],
+    ['stack page', `/stacks/${stack.slug}/edit`, async (p) => {
+      await p.getByText('Second card').click();
+    }],
+    ['stats', '/stats'],
+    ['settings', '/settings'],
+    ['help', '/help'],
+    ['create', '/create'],
+    ['study front', `/study/${stack.slug}`, async (p) => {
+      await expect(cardFront(p)).toBeVisible();
+    }],
+    ['study back', `/study/${stack.slug}`, async (p) => {
+      await expect(cardFront(p)).toBeVisible();
+      await p.keyboard.press('Space');
+      await expect(p.locator('.card-flipper.flipped')).toBeVisible();
+    }],
+  ];
+  for (const [name, path, prepare] of screens) {
+    await page.goto(path);
+    await page.locator('main').waitFor();
+    await page.waitForLoadState('networkidle');
+    if (prepare) await prepare(page);
+    await page.waitForTimeout(700); // entrance animations end
+    failures.push(...(await auditAllThemes(page, name)));
+  }
+  expect(failures).toEqual([]);
+});

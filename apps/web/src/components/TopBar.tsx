@@ -82,12 +82,16 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBa
         >
           Study
           {totalCards > 0 && (
-            <span
-              className="text-[11.5px] font-bold tabular-nums"
-              style={{ color: dueCount > 0 ? 'var(--accent)' : 'var(--c-good)' }}
-            >
-              {dueCount > 0 ? dueCount : '✓'}
-            </span>
+            dueCount > 0 ? (
+              // The same badge as the phone tab bar. Accent text on the grey rail was below 4.5:1.
+              <span className="count-badge tabular-nums" aria-label={`${dueCount} due`}>
+                {dueCount > 999 ? '999+' : dueCount}
+              </span>
+            ) : (
+              <span className="text-[11.5px] font-bold" style={{ color: 'var(--ink-2)' }} aria-label="nothing due">
+                ✓
+              </span>
+            )
           )}
         </button>
         <button

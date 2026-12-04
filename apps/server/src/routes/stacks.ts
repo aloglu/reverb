@@ -40,7 +40,6 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         stackId: cards.stackId,
         total: count(),
         mature: sql<number>`sum(case when ${cards.state} = 2 and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 1 else 0 end)`,
-        reviewed: sql<number>`sum(case when ${cards.reps} > 0 then 1 else 0 end)`,
       })
       .from(cards)
       .where(eq(cards.userId, session.user.id))
@@ -50,10 +49,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       const row = perStack.find((r) => r.stackId === st.id);
       const totalCards = row?.total ?? 0;
       const matureCount = Number(row?.mature ?? 0);
-      const reviewedCount = Number(row?.reviewed ?? 0);
       const dueCount = counts.byStack.get(st.id) ?? 0;
-      const maturityRatio = totalCards > 0 ? (matureCount + reviewedCount * 0.4) / totalCards : 0;
-      const ticks = Math.min(7, Math.max(0, Math.round(maturityRatio * 7)));
 
       return {
         id: st.id,
@@ -62,7 +58,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         tabColor: st.tabColor,
         totalCards,
         dueCount,
-        ticks,
+        matureCount,
         study: {
           presetId: st.presetId && plan.options.presets.has(st.presetId) ? st.presetId : plan.options.defaultPreset.id,
           newLimit: st.newLimit,

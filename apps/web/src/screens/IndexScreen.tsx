@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiFetch, exportStackFile, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
 import { MenuButton } from '../components/MenuButton';
+import { ClozeText } from '../components/CardFace';
 import { useMediaQuery } from '../lib/useMediaQuery';
 import { playClick } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
@@ -485,7 +486,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
               className="flex items-center justify-between gap-3 px-4 py-2.5 border-b"
               style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
             >
-              <label className="flex items-center gap-3 min-h-[44px] -my-2.5 cursor-pointer select-none">
+              <label className="flex items-center gap-3 min-h-[44px] -my-2.5 -ml-3 pl-3 cursor-pointer select-none">
                 <input
                   type="checkbox"
                   className="t-check"
@@ -530,12 +531,14 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
                 </label>
                 <button
                   type="button"
-                  className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer bg-transparent border-0 p-0"
+                  className="flex-1 min-w-0 min-h-[44px] flex items-center justify-between gap-3 text-left cursor-pointer bg-transparent border-0 p-0"
                   style={{ color: 'inherit' }}
                   onClick={() => openEditCard(card)}
                 >
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{card.front || (card.frontImageId ? 'Image' : '')}</div>
+                    <div className="text-sm font-semibold truncate">
+                      {card.front ? <ClozeText text={card.front} /> : card.frontImageId ? 'Image' : ''}
+                    </div>
                     <div className="text-xs truncate" style={{ color: 'var(--ink-2)' }}>
                       {card.back || 'Cloze card'}
                     </div>
@@ -579,9 +582,11 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
               className="floating-dock w-full max-w-[720px] mx-auto rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
               data-open={selectedIds.length > 0 ? 'true' : 'false'}
               style={{
-                background: 'var(--ink)',
-                color: 'var(--surface)',
-                boxShadow: '0 10px 30px rgba(0, 0, 0, 0.22)',
+                // A tray of keys on the theme surface, raised above the list (it floats).
+                background: 'var(--surface)',
+                color: 'var(--ink)',
+                border: '1px solid var(--line-strong)',
+                boxShadow: 'var(--card-shadow-air)',
               }}
               aria-hidden={selectedIds.length === 0}
             >

@@ -111,3 +111,20 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
     </div>
   );
 }
+
+/** One line of card text: hidden words show marked, without the {{ }} of the editor. */
+export function ClozeText({ text }: { text: string }) {
+  return (
+    <>
+      {parseCloze(text).map((seg, i) =>
+        seg.type === 'text' ? (
+          <span key={i}>{seg.value}</span>
+        ) : (
+          <span key={i} className="cloze-mark">
+            {seg.value}
+          </span>
+        ),
+      )}
+    </>
+  );
+}

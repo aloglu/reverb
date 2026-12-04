@@ -8,6 +8,18 @@
   --spring-flip: cubic-bezier(0.25, 0.9, 0.3, 1);
 }
 
+/*
+ * Colour rules: each colour has one meaning in every theme.
+ *   --accent    actions, "due", and where you are (tabs, progress).
+ *   --c-again   red: forgotten, errors, delete.
+ *   --c-hard    amber: cards in learning.
+ *   --c-good    green: mature cards, done, success.
+ *   --c-easy    blue: new cards.
+ * The rating keys use the same four colours. Text colours (--ink-2, --ink-3,
+ * --accent and --c-*) have at least 4.5:1 contrast on --desk, --surface and
+ * --surface-2; e2e/contrast.spec.ts checks this on every screen.
+ */
+
 /* ---------- WARM PAPER · LIGHT (DEFAULT) ---------- */
 [data-surface="paper"][data-theme="light"] {
   --desk: #ECE7DC;
@@ -16,17 +28,17 @@
   --surface-2: #F3EFE6;
   --folder-body: #F7F4EC;
   --ink: #1D1A16;
-  --ink-2: #625A50;
-  --ink-3: #968D80;
+  --ink-2: #504941;
+  --ink-3: #6D655A;
   --line: rgba(29, 26, 22, 0.09);
   --line-strong: rgba(29, 26, 22, 0.17);
-  --accent: #C4512C;
+  --accent: #AB4726;
   --accent-soft: rgba(196, 81, 44, 0.11);
   --accent-ink: #FFFDF9;
 
-  --c-again: #C44332;
-  --c-hard: #B6761B;
-  --c-good: #2B7A52;
+  --c-again: #B43D2E;
+  --c-hard: #8E5C15;
+  --c-good: #28724D;
   --c-easy: #2D678C;
 
   --key-face: #FAF8F3;
@@ -45,12 +57,12 @@
   --surface-2: #2A2621;
   --folder-body: #24201C;
   --ink: #F2ECE1;
-  --ink-2: #A69C8E;
-  --ink-3: #70675B;
+  --ink-2: #B8B0A5;
+  --ink-3: #988D80;
   --line: rgba(242, 236, 225, 0.08);
   --line-strong: rgba(242, 236, 225, 0.16);
-  --accent: #E2744E;
-  --accent-soft: rgba(226, 116, 78, 0.16);
+  --accent: #E5805D;
+  --accent-soft: rgba(229, 128, 93, 0.16);
   --accent-ink: #171310;
 
   --c-again: #E66F5E;
@@ -75,16 +87,16 @@
   --folder-body: #FFFFFF;
   --ink: #0A0B0E;
   --ink-2: #4B5260;
-  --ink-3: #8790A0;
+  --ink-3: #656F80;
   --line: rgba(10, 11, 14, 0.08);
   --line-strong: rgba(10, 11, 14, 0.16);
   --accent: #181B22;
   --accent-soft: rgba(24, 27, 34, 0.09);
   --accent-ink: #FFFFFF;
 
-  --c-again: #D9383A;
-  --c-hard: #C97D0C;
-  --c-good: #188657;
+  --c-again: #D4292B;
+  --c-hard: #9B6109;
+  --c-good: #167D51;
   --c-easy: #2563EB;
 
   --key-face: #FFFFFF;
@@ -103,8 +115,8 @@
   --surface-2: #1B1E24;
   --folder-body: #15171C;
   --ink: #F5F6F8;
-  --ink-2: #98A0AE;
-  --ink-3: #636B78;
+  --ink-2: #A2A9B6;
+  --ink-3: #7E8795;
   --line: rgba(245, 246, 248, 0.08);
   --line-strong: rgba(245, 246, 248, 0.17);
   --accent: #ECEEF2;
@@ -132,18 +144,18 @@
   --surface-2: #ECF2EA;
   --folder-body: #F3F7F1;
   --ink: #16211B;
-  --ink-2: #4C5E53;
-  --ink-3: #7E9185;
+  --ink-2: #3E4D44;
+  --ink-3: #58685E;
   --line: rgba(22, 33, 27, 0.09);
   --line-strong: rgba(22, 33, 27, 0.17);
   --accent: #2E6F52;
   --accent-soft: rgba(46, 111, 82, 0.12);
   --accent-ink: #F7FBF8;
 
-  --c-again: #C4453A;
-  --c-hard: #B57A1A;
-  --c-good: #257A52;
-  --c-easy: #2A6E82;
+  --c-again: #B03E34;
+  --c-hard: #865A13;
+  --c-good: #23724D;
+  --c-easy: #296C80;
 
   --key-face: #F6F9F4;
   --key-edge: #BCC9BA;
@@ -161,8 +173,8 @@
   --surface-2: #222F27;
   --folder-body: #1D2821;
   --ink: #EAF2EC;
-  --ink-2: #99ADA0;
-  --ink-3: #667A6E;
+  --ink-2: #ABBCB1;
+  --ink-3: #85998D;
   --line: rgba(234, 242, 236, 0.08);
   --line-strong: rgba(234, 242, 236, 0.16);
   --accent: #5EC295;
@@ -190,18 +202,18 @@
   --surface-2: #E6F0FC;
   --folder-body: #EEF5FE;
   --ink: #0E1D34;
-  --ink-2: #3F577A;
-  --ink-3: #7189AB;
+  --ink-2: #344764;
+  --ink-3: #4C6281;
   --line: rgba(14, 29, 52, 0.1);
   --line-strong: rgba(14, 29, 52, 0.18);
-  --accent: #1D5FD6;
+  --accent: #1B5ACB;
   --accent-soft: rgba(29, 95, 214, 0.13);
   --accent-ink: #F8FBFF;
 
-  --c-again: #D13D4B;
-  --c-hard: #C47D12;
-  --c-good: #18825E;
-  --c-easy: #1D5FD6;
+  --c-again: #B52B38;
+  --c-hard: #87560C;
+  --c-good: #146C4E;
+  --c-easy: #1B5ACB;
 
   --key-face: #F3F8FF;
   --key-edge: #A9C0DF;
@@ -219,8 +231,8 @@
   --surface-2: #192E4F;
   --folder-body: #142744;
   --ink: #EBF3FF;
-  --ink-2: #92AFD8;
-  --ink-3: #5D7BA6;
+  --ink-2: #A5BDDF;
+  --ink-3: #8199BA;
   --line: rgba(235, 243, 255, 0.1);
   --line-strong: rgba(235, 243, 255, 0.18);
   --accent: #63A8FF;
@@ -248,17 +260,17 @@
   --surface-2: #F5EBEF;
   --folder-body: #F9F0F3;
   --ink: #29141E;
-  --ink-2: #6E4A5A;
-  --ink-3: #9E7989;
+  --ink-2: #5C3E4B;
+  --ink-3: #7A5867;
   --line: rgba(41, 20, 30, 0.1);
   --line-strong: rgba(41, 20, 30, 0.18);
   --accent: #9E2F59;
   --accent-soft: rgba(158, 47, 89, 0.12);
   --accent-ink: #FFF8FA;
 
-  --c-again: #C23645;
-  --c-hard: #B87416;
-  --c-good: #2A7D56;
+  --c-again: #B2323F;
+  --c-hard: #8A5711;
+  --c-good: #256E4B;
   --c-easy: #366494;
 
   --key-face: #FCF6F8;
@@ -277,8 +289,8 @@
   --surface-2: #35232E;
   --folder-body: #2D1D27;
   --ink: #F9EDF2;
-  --ink-2: #C29EB0;
-  --ink-3: #8C697A;
+  --ink-2: #CAABBA;
+  --ink-3: #A78997;
   --line: rgba(249, 237, 242, 0.1);
   --line-strong: rgba(249, 237, 242, 0.18);
   --accent: #E87CA6;
@@ -438,6 +450,17 @@ body::before {
   display: grid;
   grid-template-columns: 1fr;
   gap: 20px;
+}
+
+/* Phones: no tray around the stacks. Its inset cost about 32px of a narrow screen. */
+@media (max-width: 639px) {
+  .box-tray {
+    background: none;
+    border: 0;
+    box-shadow: none;
+    padding: 4px 0 0;
+    border-radius: 0;
+  }
 }
 
 @media (min-width: 720px) {
@@ -873,6 +896,20 @@ body::before {
   .r-key:hover { background: var(--surface-2); }
 }
 .r-key:active, .r-key.pressed { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
+.r-key { position: relative; }
+.r-key-num {
+  position: absolute;
+  top: 5px;
+  left: 8px;
+  display: none;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--ink-3);
+}
+@media (hover: hover) and (pointer: fine) {
+  .r-key-num { display: block; }
+}
 .r-key[data-rate="1"] { --r-color: var(--c-again); }
 .r-key[data-rate="2"] { --r-color: var(--c-hard); }
 .r-key[data-rate="3"] { --r-color: var(--c-good); }
@@ -1080,6 +1117,175 @@ body::before {
 }
 @media (min-width: 640px) {
   .review-key { max-width: 420px; }
+}
+
+/* A due count in the desktop header tab: same look as the phone badge, but inline. */
+.count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+
+/* ---------- Stats: activity heatmap ---------- */
+.heatmap {
+  display: grid;
+  grid-template-columns: auto repeat(7, minmax(0, 1fr));
+  gap: 6px;
+  align-items: center;
+}
+.heatmap-weekday { font-size: 11px; font-weight: 600; text-align: center; color: var(--ink-3); }
+.heatmap-date { font-size: 11px; font-weight: 600; color: var(--ink-3); padding-right: 4px; white-space: nowrap; }
+.heatmap-cell {
+  aspect-ratio: 1;
+  border-radius: 6px;
+  animation: heatIn 0.4s var(--spring-pop) both;
+}
+.heatmap-cell.is-today { outline: 2px solid var(--accent); outline-offset: 2px; }
+@keyframes heatIn {
+  from { opacity: 0; transform: scale(0.6); }
+  to { opacity: 1; transform: none; }
+}
+
+/* ---------- Settings: theme swatches ---------- */
+.theme-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.theme-swatch {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink-2);
+  font: inherit;
+  cursor: pointer;
+}
+.theme-swatch-desk {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 1.15;
+  border-radius: 12px;
+  background: var(--desk);
+  border: 1px solid var(--line-strong);
+  overflow: hidden;
+  transition: transform 0.32s var(--spring-pop), box-shadow 0.2s ease;
+}
+.theme-swatch-card {
+  position: absolute;
+  left: 18%;
+  top: 18%;
+  right: 18%;
+  bottom: 34%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 14%;
+  border-radius: 6px;
+  background: var(--surface);
+  box-shadow: 0 1px 0 var(--line-strong);
+}
+.theme-swatch-line { display: block; height: 3px; border-radius: 2px; background: var(--ink-2); }
+.theme-swatch-line.short { width: 60%; background: var(--ink-3); }
+.theme-swatch-key {
+  position: absolute;
+  left: 32%;
+  right: 32%;
+  bottom: 11%;
+  height: 14%;
+  border-radius: 4px;
+  background: var(--accent);
+  box-shadow: 0 2px 0 color-mix(in srgb, var(--accent) 72%, #000);
+}
+.theme-swatch-name { font-size: 11.5px; font-weight: 600; line-height: 1.2; text-align: center; }
+.theme-swatch.on .theme-swatch-name { color: var(--ink); }
+.theme-swatch.on .theme-swatch-desk {
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
+  transform: scale(1.04);
+}
+.theme-swatch:active .theme-swatch-desk { transform: scale(0.96); }
+.theme-swatch:focus-visible { outline: none; }
+.theme-swatch:focus-visible .theme-swatch-desk { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+
+/* ---------- Settings: one control width, and the section menu on wide screens ---------- */
+.t-select.setting-select { width: 184px; max-width: 58%; flex-shrink: 0; }
+.settings-layout { display: block; }
+.settings-body { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.settings-section { scroll-margin-top: 24px; }
+.settings-nav { display: none; }
+@media (min-width: 1024px) {
+  .settings-layout { display: grid; grid-template-columns: 176px minmax(0, 680px); gap: 32px; align-items: start; }
+  .settings-nav {
+    position: sticky;
+    top: 24px;
+    display: flex;
+    flex-direction: column;
+    padding-top: 26px;
+  }
+}
+.settings-nav-thumb {
+  position: absolute;
+  top: 26px;
+  left: 0;
+  right: 0;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: 0 2px 0 var(--key-edge);
+  transition: transform 0.42s var(--spring-pop);
+}
+.settings-nav-link {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 40px;
+  padding: 0 14px;
+  border-radius: 10px;
+  color: var(--ink-2);
+  font-size: 14px;
+  font-weight: 600;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+.settings-nav-link:hover { color: var(--ink); }
+.settings-nav-link.active { color: var(--ink); }
+.settings-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Stack card: the share of mature cards (green = mature, see the colour rules). */
+.mature-meter {
+  display: block;
+  width: 44px;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--well);
+  overflow: hidden;
+}
+.mature-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--c-good);
+  transition: width 0.5s var(--spring);
+}
+
+/* A hidden word in a one-line card text (stack list). */
+.cloze-mark {
+  color: var(--accent);
+  background: var(--accent-soft);
+  border-radius: 4px;
+  padding: 0 3px;
 }
 
 /* ---------- Menus ("⋯") ---------- */
@@ -1316,6 +1522,23 @@ body::before {
   box-shadow: 0 3px 0 var(--btn-lip);
 }
 .t-btn.bottom-bar-add:active { transform: translateY(3px); box-shadow: 0 0 0 var(--btn-lip); }
+
+/* ---------- Touch screens: every control has a 44px tap area ----------
+   Buttons keep their look; an invisible layer makes the area at least 44px.
+   Text fields and dropdowns cannot have such a layer, so they grow to 44px. */
+@media (pointer: coarse) {
+  .t-btn, .index-link, .tap-44 { position: relative; }
+  .t-btn::after, .index-link::after, .tap-44::after, .switch::before {
+    content: '';
+    position: absolute;
+    left: 50%;
+    top: 50%;
+    width: max(100%, 44px);
+    height: max(100%, 44px);
+    transform: translate(-50%, -50%);
+  }
+  .t-input, .t-select { min-height: 44px; }
+}
 
 /* Tactile checkbox: a small key with a crisp edge; the check mark springs in. */
 .t-check {

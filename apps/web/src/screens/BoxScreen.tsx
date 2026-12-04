@@ -116,15 +116,21 @@ export function BoxScreen({ stacks, totalDue, onReviewAll, onStudyStack, onOpenI
                     className="flex items-center justify-between pt-3 border-t"
                     style={{ borderColor: 'var(--line)' }}
                   >
-                    <div className="flex gap-[3px]" title="Card maturity">
-                      {Array.from({ length: 7 }).map((_, i) => (
-                        <span
-                          key={i}
-                          className="w-[5px] h-[10px] rounded-[2px]"
-                          style={{ background: i < stack.ticks ? 'var(--c-good)' : 'var(--line-strong)' }}
-                        />
-                      ))}
-                    </div>
+                    {stack.totalCards > 0 ? (
+                      <div
+                        className="flex items-center gap-2 min-w-0"
+                        title="Mature: the next review is 21 days or more away"
+                      >
+                        <span className="mature-meter" aria-hidden="true">
+                          <span style={{ width: `${(stack.matureCount / stack.totalCards) * 100}%` }} />
+                        </span>
+                        <span className="text-xs font-medium tabular-nums whitespace-nowrap" style={{ color: 'var(--ink-3)' }}>
+                          {stack.matureCount} mature
+                        </span>
+                      </div>
+                    ) : (
+                      <span />
+                    )}
                     <button
                       className="index-link"
                       onClick={(e) => {

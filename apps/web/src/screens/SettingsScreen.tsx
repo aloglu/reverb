@@ -16,6 +16,8 @@ import type {
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
+import { ThemePicker } from '../components/ThemePicker';
+import { SettingsNav } from '../components/SettingsNav';
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
@@ -407,8 +409,18 @@ export function SettingsScreen({
     }
   }
 
+  const navSections = [
+    { id: 'settings-preferences', label: 'Preferences' },
+    { id: 'settings-study', label: 'Study' },
+    ...(aiCfg ? [{ id: 'settings-ai', label: 'AI' }] : []),
+    { id: 'settings-data', label: 'Data' },
+    { id: 'settings-account', label: 'Account' },
+    ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
+    ...(versionInfo ? [{ id: 'settings-about', label: 'About' }] : []),
+  ];
+
   return (
-    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
+    <section className="screen-in w-full max-w-[680px] lg:max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-lg font-bold tracking-tight">Settings</h1>
         <button className="t-btn" onClick={onOpenHelp}>
@@ -416,8 +428,11 @@ export function SettingsScreen({
         </button>
       </div>
 
+      <div className="settings-layout">
+      <SettingsNav sections={navSections} />
+      <div className="settings-body">
       {/* 1. Preferences */}
-      <div>
+      <div id="settings-preferences" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
           Preferences
         </div>
@@ -425,25 +440,24 @@ export function SettingsScreen({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="text-sm font-semibold">Theme</div>
-            <select
-              className="t-select min-w-[152px]"
+          <div className="flex flex-col gap-3 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div id="theme-picker-label" className="text-sm font-semibold">
+              Theme
+            </div>
+            <ThemePicker
               value={preferences.theme}
-              onChange={(e) => onUpdatePreferences({ theme: e.target.value as ThemeId })}
-            >
-              <option value="paper">Warm Paper</option>
-              <option value="studio">Crisp Studio</option>
-              <option value="sage">Sage Desk</option>
-              <option value="ocean">Ocean Blue</option>
-              <option value="plum">Soft Plum</option>
-            </select>
+              appearance={preferences.appearance}
+              onChange={(theme) => {
+                if (theme !== preferences.theme) playClick(420);
+                onUpdatePreferences({ theme });
+              }}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Appearance</div>
             <select
-              className="t-select min-w-[152px]"
+              className="t-select setting-select"
               value={preferences.appearance}
               onChange={(e) => onUpdatePreferences({ appearance: e.target.value as Appearance })}
             >
@@ -456,7 +470,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Sound Pack</div>
             <select
-              className="t-select min-w-[152px]"
+              className="t-select setting-select"
               value={preferences.soundPack}
               onChange={(e) => {
                 const pack = e.target.value as SoundPack;
@@ -476,7 +490,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Default Recall Mode</div>
             <select
-              className="t-select min-w-[152px]"
+              className="t-select setting-select"
               value={preferences.defaultRecall}
               onChange={(e) => onUpdatePreferences({ defaultRecall: e.target.value as RecallMode })}
             >
@@ -506,7 +520,7 @@ export function SettingsScreen({
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <div className="text-sm font-semibold">Reduced Motion</div>
             <select
-              className="t-select min-w-[152px]"
+              className="t-select setting-select"
               value={preferences.reducedMotion}
               onChange={(e) => onUpdatePreferences({ reducedMotion: e.target.value as ReducedMotion })}
             >
@@ -524,7 +538,7 @@ export function SettingsScreen({
 
       {/* 2. AI */}
       {aiCfg && (
-        <div>
+        <div id="settings-ai" className="settings-section">
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
             AI
           </div>
@@ -538,7 +552,7 @@ export function SettingsScreen({
             >
               <div className="text-sm font-semibold">Key Source</div>
               <select
-                className="t-select min-w-[152px]"
+                className="t-select setting-select"
                 value={aiCfg.aiAccessMode}
                 onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
               >
@@ -688,7 +702,7 @@ export function SettingsScreen({
       )}
 
       {/* 3. Data */}
-      <div>
+      <div id="settings-data" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
           Data
         </div>
@@ -704,7 +718,7 @@ export function SettingsScreen({
       </div>
 
       {/* 4. Account */}
-      <div>
+      <div id="settings-account" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
           Account
         </div>
@@ -817,7 +831,7 @@ export function SettingsScreen({
 
       {/* 5. Members (Admin only) */}
       {user.role === 'admin' && (
-        <div>
+        <div id="settings-members" className="settings-section">
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
             Members
           </div>
@@ -891,7 +905,7 @@ export function SettingsScreen({
 
       {/* 6. About */}
       {versionInfo && (
-        <div>
+        <div id="settings-about" className="settings-section">
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
             About
           </div>
@@ -905,7 +919,7 @@ export function SettingsScreen({
                   href="https://github.com/aloglu/reverb"
                   target="_blank"
                   rel="noreferrer"
-                  className="hover:underline"
+                  className="tap-44 inline-block hover:underline"
                   style={{ color: 'var(--ink)' }}
                 >
                   reverb{versionInfo.currentVersion ? ` v${versionInfo.currentVersion}` : ''}
@@ -934,6 +948,9 @@ export function SettingsScreen({
           </div>
         </div>
       )}
+
+      </div>
+      </div>
 
       {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
       <SheetModal open={memberModalOpen && !!editingMember} ariaLabel="Edit Member" onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">

@@ -86,7 +86,11 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
             {stats.retentionRate !== null ? `${stats.retentionRate}%` : '—'}
           </div>
           <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>Retention</div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>FSRS recall</div>
+          {stats.retentionRate === null && (
+            <div className="text-[11px] leading-snug" style={{ color: 'var(--ink-3)' }}>
+              After your first answers
+            </div>
+          )}
         </div>
 
         <div
@@ -97,7 +101,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
             {stats.todayCount}
           </div>
           <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>Today</div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>{stats.todayMinutes}m focus</div>
+          <div className="text-[11px] tabular-nums" style={{ color: 'var(--ink-3)' }}>{stats.todayMinutes} min</div>
         </div>
 
         <div
@@ -105,10 +109,11 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="text-[22px] font-bold tracking-tight tabular-nums leading-tight">
-            {stats.streakDays}d
+            {stats.streakDays}
           </div>
-          <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>Streak</div>
-          <div className="text-[11px]" style={{ color: 'var(--ink-3)' }}>Daily habit</div>
+          <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            Day streak
+          </div>
         </div>
       </div>
 
@@ -165,29 +170,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
             <div className="text-xs" style={{ color: 'var(--ink-3)' }}>Last 4 weeks</div>
           </div>
 
-          <div className="grid grid-cols-7 gap-1.5">
-            {stats.heatmap.map((cell) => {
-              const bg =
-                cell.level === 3
-                  ? 'var(--accent)'
-                  : cell.level === 2
-                    ? 'color-mix(in srgb, var(--accent) 52%, var(--surface))'
-                    : cell.level === 1
-                      ? 'color-mix(in srgb, var(--accent) 24%, var(--surface))'
-                      : 'var(--well)';
-              return (
-                <div
-                  key={cell.date}
-                  className="aspect-square rounded-[6px]"
-                  style={{
-                    background: bg,
-                    border: cell.level === 0 ? '1px solid var(--line)' : '1px solid transparent',
-                  }}
-                  title={`${cell.date}: ${cell.count} review${cell.count === 1 ? '' : 's'}`}
-                />
-              );
-            })}
-          </div>
+          <Heatmap cells={stats.heatmap} />
 
           <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
             <span>Less</span>
@@ -249,7 +232,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
       >
         <div className="flex items-baseline justify-between gap-2">
           <div className="text-sm font-bold">Stack Health</div>
-          <div className="text-xs" style={{ color: 'var(--ink-3)' }}>Tap to study</div>
+          <div className="text-xs" style={{ color: 'var(--ink-3)' }}>Retention per stack</div>
         </div>
 
         {stats.stackHealth.length === 0 ? (
@@ -261,14 +244,16 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
             {stats.stackHealth.map((s) => (
               <button
                 key={s.id}
-                className="flex flex-col gap-1.5 text-left border-0 bg-transparent cursor-pointer p-0"
+                className="tap-44 flex flex-col gap-1.5 text-left border-0 bg-transparent cursor-pointer p-0 min-w-0 w-full"
                 onClick={() => onStudyStack(s.id)}
               >
-                <div className="flex items-baseline justify-between gap-2 text-[13.5px]">
-                  <span className="font-semibold" style={{ color: 'var(--ink)' }}>{s.name}</span>
-                  <span className="text-xs tabular-nums" style={{ color: 'var(--ink-2)' }}>
-                    {s.retentionRate !== null ? `${s.retentionRate}% · ` : ''}
-                    {s.totalCards === 0 ? 'empty' : s.dueCount > 0 ? `${s.dueCount} due` : 'clear'}
+                <div className="flex items-baseline justify-between gap-3 text-[13.5px] min-w-0">
+                  <span className="font-semibold truncate min-w-0" style={{ color: 'var(--ink)' }}>
+                    {s.name}
+                  </span>
+                  <span className="text-xs tabular-nums whitespace-nowrap shrink-0" style={{ color: 'var(--ink-2)' }}>
+                    {s.retentionRate !== null ? `${s.retentionRate}% retention` : 'No answers yet'}
+                    {s.totalCards === 0 ? ', empty' : s.dueCount > 0 ? `, ${s.dueCount} due` : ''}
                   </span>
                 </div>
                 <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
@@ -286,5 +271,66 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
         )}
       </div>
     </section>
+  );
+}
+
+/** The day key "YYYY-MM-DD" as a local date (noon, so no time zone moves the day). */
+function dayDate(key: string) {
+  const [y, m, d] = key.split('-').map(Number);
+  return new Date(y, m - 1, d, 12);
+}
+
+function cellColor(level: 0 | 1 | 2 | 3) {
+  if (level === 3) return 'var(--accent)';
+  if (level === 2) return 'color-mix(in srgb, var(--accent) 52%, var(--surface))';
+  if (level === 1) return 'color-mix(in srgb, var(--accent) 24%, var(--surface))';
+  return 'var(--well)';
+}
+
+/**
+ * 4 weeks of answers, one row per week, oldest at the top. Each column is one
+ * weekday (named above), each row starts with its first date, and today has a ring.
+ */
+function Heatmap({ cells }: { cells: { date: string; count: number; level: 0 | 1 | 2 | 3 }[] }) {
+  const weekday = new Intl.DateTimeFormat(undefined, { weekday: 'narrow' });
+  const weekdayLong = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
+  const short = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric' });
+  const rows = Array.from({ length: Math.ceil(cells.length / 7) }, (_, r) => cells.slice(r * 7, r * 7 + 7));
+  const lastIndex = cells.length - 1;
+
+  return (
+    <div className="heatmap" role="group" aria-label="Answers per day, last 4 weeks">
+      <span aria-hidden="true" />
+      {rows[0]?.map((c) => (
+        <span key={`h-${c.date}`} className="heatmap-weekday" aria-hidden="true">
+          {weekday.format(dayDate(c.date))}
+        </span>
+      ))}
+      {rows.map((row, r) => (
+        <div key={row[0].date} className="contents">
+          <span className="heatmap-date tabular-nums" aria-hidden="true">
+            {short.format(dayDate(row[0].date))}
+          </span>
+          {row.map((cell, i) => {
+            const today = r * 7 + i === lastIndex;
+            const label = `${today ? 'Today, ' : ''}${weekdayLong.format(dayDate(cell.date))}: ${cell.count} answer${cell.count === 1 ? '' : 's'}`;
+            return (
+              <div
+                key={cell.date}
+                role="img"
+                aria-label={label}
+                title={label}
+                className={`heatmap-cell ${today ? 'is-today' : ''}`}
+                style={{
+                  background: cellColor(cell.level),
+                  border: cell.level === 0 ? '1px solid var(--line)' : '1px solid transparent',
+                  animationDelay: `${(r * 7 + i) * 12}ms`,
+                }}
+              />
+            );
+          })}
+        </div>
+      ))}
+    </div>
   );
 }

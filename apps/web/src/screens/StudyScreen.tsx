@@ -535,8 +535,9 @@ export function StudyScreen({
                       className="h-full rounded-full"
                       style={{
                         width: `${pct}%`,
-                        background: `color-mix(in srgb, var(--c-good) ${pct}%, var(--accent))`,
-                        transition: 'width 0.32s var(--spring), background-color 0.32s ease',
+                        // Accent: progress is "where you are", not a status (see the colour rules in theme.css).
+                        background: 'var(--accent)',
+                        transition: 'width 0.32s var(--spring)',
                       }}
                     />
                   );
@@ -549,7 +550,8 @@ export function StudyScreen({
           )}
         </div>
 
-        <div className="flex items-center gap-1.5 shrink-0">
+        {/* gap-2: the 44px tap areas of these small buttons must not overlap. */}
+        <div className="flex items-center gap-2 shrink-0">
           {undoStack.length > 0 && (
             <button
               className="t-btn icon-only"
@@ -833,8 +835,13 @@ export function StudyScreen({
                       className={`r-key ${pressedKey === r.value ? 'pressed' : ''}`}
                       data-rate={r.value}
                       tabIndex={flipped ? 0 : -1}
+                      aria-keyshortcuts={String(r.value)}
                       onClick={() => commitRating(r.value)}
                     >
+                      {/* The keyboard key, as on a real keycap. Shown only where a keyboard is likely. */}
+                      <span className="r-key-num" aria-hidden="true">
+                        {r.value}
+                      </span>
                       <span className="text-[13.5px] font-bold leading-tight" style={{ color: 'var(--r-color)' }}>
                         {r.label}
                       </span>

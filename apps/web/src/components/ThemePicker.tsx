@@ -1,0 +1,69 @@
+import { useRef } from 'react';
+import type { Appearance, ThemeId } from '@reverb/shared';
+import { useMediaQuery } from '../lib/useMediaQuery';
+
+const THEMES: { id: ThemeId; name: string }[] = [
+  { id: 'paper', name: 'Warm Paper' },
+  { id: 'studio', name: 'Crisp Studio' },
+  { id: 'sage', name: 'Sage Desk' },
+  { id: 'ocean', name: 'Ocean Blue' },
+  { id: 'plum', name: 'Soft Plum' },
+];
+
+interface ThemePickerProps {
+  value: ThemeId;
+  appearance: Appearance;
+  onChange: (theme: ThemeId) => void;
+}
+
+/**
+ * Five small desks, each drawn with its own theme's colours (the swatch carries
+ * data-surface and data-theme, so the theme's tokens apply inside it). Arrow keys
+ * move the choice, as in any radio group.
+ */
+export function ThemePicker({ value, appearance, onChange }: ThemePickerProps) {
+  const systemDark = useMediaQuery('(prefers-color-scheme: dark)');
+  const mode = appearance === 'system' ? (systemDark ? 'dark' : 'light') : appearance;
+  const refs = useRef<(HTMLButtonElement | null)[]>([]);
+
+  function onKey(e: React.KeyboardEvent, i: number) {
+    const step = e.key === 'ArrowRight' || e.key === 'ArrowDown' ? 1 : e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? -1 : 0;
+    if (!step) return;
+    e.preventDefault();
+    const next = (i + step + THEMES.length) % THEMES.length;
+    onChange(THEMES[next].id);
+    refs.current[next]?.focus();
+  }
+
+  return (
+    <div role="radiogroup" aria-labelledby="theme-picker-label" className="theme-picker">
+      {THEMES.map((t, i) => {
+        const on = t.id === value;
+        return (
+          <button
+            key={t.id}
+            ref={(el) => {
+              refs.current[i] = el;
+            }}
+            type="button"
+            role="radio"
+            aria-checked={on}
+            tabIndex={on ? 0 : -1}
+            className={`theme-swatch ${on ? 'on' : ''}`}
+            onClick={() => onChange(t.id)}
+            onKeyDown={(e) => onKey(e, i)}
+          >
+            <span className="theme-swatch-desk" data-surface={t.id} data-theme={mode} aria-hidden="true">
+              <span className="theme-swatch-card">
+                <span className="theme-swatch-line" />
+                <span className="theme-swatch-line short" />
+              </span>
+              <span className="theme-swatch-key" />
+            </span>
+            <span className="theme-swatch-name">{t.name}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
