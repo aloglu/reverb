@@ -128,7 +128,7 @@ test('Keep Going: after one stack, study the cards due in the other stacks', asy
 
 test('Settings: the learn ahead limit is saved', async ({ page }) => {
   await page.goto('/settings');
-  const field = page.getByLabel('Learn Ahead Limit (minutes)');
+  const field = page.getByLabel('Learn Ahead Limit');
   await expect(field).toHaveValue('20');
   try {
     await field.fill('5');

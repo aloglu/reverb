@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, count, and, isNull, gt, gte, ne } from 'drizzle-orm';
+import { eq, count, and, isNull, gt, gte, ne, sql } from 'drizzle-orm';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -15,7 +15,7 @@ import {
 } from '@simplewebauthn/server';
 import { aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
-import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, sessions, users } from '../db/schema.js';
+import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, reviewLogs, sessions, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { encryptSecret } from '../services/crypto.js';
 import { DEFAULT_MODELS } from '../services/ai.js';
@@ -538,7 +538,7 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
     const d = new Date(now);
     const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
 
-    const [rows, cardRows, usageRows] = await Promise.all([
+    const [rows, cardRows, usageRows, stackRows, lastRows] = await Promise.all([
       db
         .select({
           id: users.id,
@@ -551,17 +551,22 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
           createdAt: users.createdAt,
         })
         .from(users),
-      db.select({ userId: cards.userId }).from(cards),
+      // Counted in SQL: one row for each user, not one for each card.
+      db.select({ userId: cards.userId, n: sql<number>`count(*)` }).from(cards).groupBy(cards.userId),
       db
         .select({ userId: aiUsageLogs.userId, costMicroUsd: aiUsageLogs.costMicroUsd })
         .from(aiUsageLogs)
         .where(and(eq(aiUsageLogs.scope, 'server'), gte(aiUsageLogs.createdAt, monthStart))),
+      db.select({ userId: stacks.userId, n: sql<number>`count(*)` }).from(stacks).groupBy(stacks.userId),
+      db
+        .select({ userId: reviewLogs.userId, last: sql<number>`max(${reviewLogs.reviewedAt})` })
+        .from(reviewLogs)
+        .groupBy(reviewLogs.userId),
     ]);
 
-    const cardCountByUser = new Map<string, number>();
-    for (const r of cardRows) {
-      cardCountByUser.set(r.userId, (cardCountByUser.get(r.userId) ?? 0) + 1);
-    }
+    const cardCountByUser = new Map(cardRows.map((r) => [r.userId, Number(r.n)]));
+    const stackCountByUser = new Map(stackRows.map((r) => [r.userId, Number(r.n)]));
+    const lastReviewByUser = new Map(lastRows.map((r) => [r.userId, Number(r.last)]));
 
     const usedMicroByUser = new Map<string, number>();
     for (const u of usageRows) {
@@ -573,6 +578,9 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
         ...u,
         aiSharedAllowed: u.role === 'admin' || u.aiSharedAllowed,
         cardCount: cardCountByUser.get(u.id) ?? 0,
+        stackCount: stackCountByUser.get(u.id) ?? 0,
+        /** The time of the last review answer, or null. */
+        lastReviewAt: lastReviewByUser.get(u.id) ?? null,
         monthlyUsedCents: (usedMicroByUser.get(u.id) ?? 0) / 10_000,
       })),
     });

@@ -167,8 +167,7 @@ export function BoxScreen({ stacks, totalDue, onReviewAll, onStudyStack, onOpenI
             <input
               id="new-stack-name"
               ref={nameInputRef}
-              className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+              className="t-input w-full"
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
               placeholder="Phrasal Verbs, Networking, History…"

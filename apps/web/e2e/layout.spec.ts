@@ -131,34 +131,27 @@ test('stack page: Study starts this stack, Add Card opens Create for it', async 
   await expect(page.getByLabel('Stack', { exact: true })).toHaveValue(stack.id);
 });
 
-test('stack page: Delete Card asks once more, then deletes', async ({ page }) => {
+test('stack page: Delete Card asks first, as the other edit windows do', async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Keep this card', back: 'x' },
     { front: 'Delete this card', back: 'y' },
   ]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   await page.getByText('Delete this card').click();
-  const del = page.getByRole('button', { name: 'Delete Card' });
-  await del.click();
-  // The first tap only asks.
-  await expect(page.getByRole('button', { name: 'Tap again to delete' })).toBeVisible();
+  await page.getByRole('button', { name: 'Delete Card' }).click();
+  // The first click only asks, in place of the Save row.
+  await expect(page.getByText('Delete this card?')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Save Changes' })).toHaveCount(0);
   expect((await serverCards(page, stack.id)).length).toBe(2);
-  await page.getByRole('button', { name: 'Tap again to delete' }).click();
+  // Keep goes back without a change.
+  await page.getByRole('button', { name: 'Keep', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+  expect((await serverCards(page, stack.id)).length).toBe(2);
+  await page.getByRole('button', { name: 'Delete Card' }).click();
+  await page.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByText('Card deleted')).toBeVisible();
   await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Keep this card']);
-  await expect(page.getByText('Delete this card')).toHaveCount(0);
-});
-
-test('stack page: the question to delete goes away by itself', async ({ page }) => {
-  await page.clock.install();
-  const stack = await makeStack(page, [{ front: 'Timeout card', back: 'x' }]);
-  await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByText('Timeout card').click();
-  await page.getByRole('button', { name: 'Delete Card' }).click();
-  await expect(page.getByRole('button', { name: 'Tap again to delete' })).toBeVisible();
-  await page.clock.fastForward(4500);
-  await expect(page.getByRole('button', { name: 'Delete Card' })).toBeVisible();
-  expect((await serverCards(page, stack.id)).length).toBe(1);
+  await expect(page.getByText('Delete this card', { exact: true })).toHaveCount(0);
 });
 
 test('stack page: the ⋯ menu works with the keyboard', async ({ page }) => {

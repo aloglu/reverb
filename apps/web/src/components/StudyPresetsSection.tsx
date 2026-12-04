@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type StudyPreset } from '../lib/api';
 import { MenuButton } from './MenuButton';
+import { NumberField, Reveal } from './Field';
 
 type NameMode = 'add' | 'clone' | 'rename' | null;
 
@@ -14,6 +15,14 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
   const [nameMode, setNameMode] = useState<NameMode>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
+  // The panel below the preset row keeps its last content while it closes.
+  const lastMode = useRef<NameMode>(null);
+  if (nameMode) lastMode.current = nameMode;
+  const shownMode = confirmDelete ? null : (nameMode ?? lastMode.current);
+  const nameInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (nameMode) nameInput.current?.focus({ preventScroll: true });
+  }, [nameMode]);
   const [busy, setBusy] = useState(false);
 
   const load = useCallback(async (select?: string) => {
@@ -166,25 +175,25 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           </div>
         </div>
 
-        {(nameMode || confirmDelete) && (
+        <Reveal open={!!nameMode || confirmDelete}>
         <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)', background: 'var(--well)' }}>
-          {nameMode ? (
+          {shownMode ? (
             <form className="flex items-center gap-2" onSubmit={submitName}>
               <input
                 className="t-input flex-1 min-w-0"
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 maxLength={40}
-                placeholder={nameMode === 'add' ? 'Name of the new preset' : 'Preset name'}
-                aria-label={nameMode === 'add' ? 'Name of the new preset' : nameMode === 'clone' ? 'Name of the copy' : 'New name'}
-                autoFocus
+                ref={nameInput}
+                placeholder={shownMode === 'add' ? 'Name of the new preset' : 'Preset name'}
+                aria-label={shownMode === 'add' ? 'Name of the new preset' : shownMode === 'clone' ? 'Name of the copy' : 'New name'}
                 required
               />
               <button type="button" className="t-btn" onClick={() => setNameMode(null)}>
                 Cancel
               </button>
               <button type="submit" className="t-btn primary" disabled={busy || !nameDraft.trim()}>
-                {nameMode === 'rename' ? 'Rename' : nameMode === 'clone' ? 'Copy' : 'Add Preset'}
+                {shownMode === 'rename' ? 'Rename' : shownMode === 'clone' ? 'Copy' : 'Add Preset'}
               </button>
             </form>
           ) : (
@@ -217,7 +226,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
             </div>
           )}
         </div>
-        )}
+        </Reveal>
 
         <NumberSetting
           key={`${selected.id}-new`}
@@ -254,7 +263,8 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
         </div>
         <NumberSetting
           key={`${selected.id}-interval`}
-          label="Maximum Interval (days)"
+          label="Maximum Interval"
+          suffix="days"
           value={selected.maximumIntervalDays}
           min={1}
           max={36500}
@@ -274,12 +284,15 @@ export function NumberSetting({
   value,
   min,
   max,
+  suffix,
   onSave,
 }: {
   label: string;
   value: number;
   min: number;
   max: number;
+  /** The unit, shown inside the field: "min", "days". */
+  suffix?: string;
   onSave: (value: number) => void;
 }) {
   const [draft, setDraft] = useState(String(value));
@@ -298,21 +311,18 @@ export function NumberSetting({
   }
 
   return (
-    <label className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+    <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
       <span className="text-sm font-semibold">{label}</span>
-      <input
-        className="t-input no-spinner w-24 font-semibold tabular-nums text-right"
-        type="number"
-        inputMode="numeric"
+      <NumberField
+        ariaLabel={label}
+        value={draft}
         min={min}
         max={max}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
+        suffix={suffix}
+        onChange={setDraft}
         onBlur={commit}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
-        }}
+        onEnter={() => (document.activeElement as HTMLElement | null)?.blur()}
       />
-    </label>
+    </div>
   );
 }

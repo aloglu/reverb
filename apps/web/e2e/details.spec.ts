@@ -44,7 +44,7 @@ test('Settings: the preset actions are in a menu with clear names', async ({ pag
   await menu.getByRole('menuitem', { name: 'New Preset…' }).click();
   await expect(page.getByLabel('Name of the new preset')).toBeFocused();
   await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByLabel('Name of the new preset')).toHaveCount(0);
+  await expect(page.getByLabel('Name of the new preset')).toBeHidden();
 });
 
 test('Stats: the heatmap names the weekdays and the row dates, and marks today', async ({ page }) => {
@@ -103,12 +103,13 @@ test('Settings: the theme picker shows swatches and works with arrows', async ({
   }
 });
 
-test('Settings: all setting dropdowns have one width', async ({ page }) => {
+test('Settings: all row controls (dropdowns and number fields) have one width', async ({ page }) => {
   await page.goto('/settings');
-  const widths = await page.locator('select.setting-select').evaluateAll((els) =>
+  await expect(page.getByLabel('Maximum Interval')).toBeVisible();
+  const widths = await page.locator('select.setting-select, .t-field.setting-control').evaluateAll((els) =>
     els.filter((e) => e.getClientRects().length > 0).map((e) => Math.round(e.getBoundingClientRect().width)),
   );
-  expect(widths.length).toBeGreaterThan(4);
+  expect(widths.length).toBeGreaterThan(8);
   expect(new Set(widths).size).toBe(1);
 });
 
@@ -240,4 +241,93 @@ test('desktop: the Study tab shows the due count as a badge', async ({ page }, i
   const badge = page.locator('header .count-badge');
   await expect(badge).toBeVisible();
   await expect(badge).toHaveCSS('background-color', await cssVar(page, '--accent'));
+});
+
+test('Settings: Edit Member is one clear form, with limits only when the shared key is on', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'desktop', 'One run is enough: the window is the same on a phone.');
+  // Invite a member and join with a virtual passkey in a fresh browser.
+  const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const gp = await guest.newPage();
+  const cdp = await guest.newCDPSession(gp);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const name = `Guest ${Date.now().toString(36)}`;
+  await gp.goto(url);
+  await gp.getByLabel('Display Name').fill(name);
+  const joined = gp.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
+  await gp.getByRole('button', { name: 'Register Passkey' }).click();
+  await joined;
+  await guest.close();
+
+  await page.goto('/settings');
+  const row = page.locator('#settings-members div').filter({ hasText: name }).filter({ has: page.getByRole('button', { name: 'Edit' }) }).last();
+  await row.getByRole('button', { name: 'Edit' }).click();
+  const dialog = page.getByRole('dialog', { name: 'Edit Member' });
+  await expect(dialog).toBeVisible();
+  // One way to close, one main action, and no repeated facts.
+  await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  // The member's figures lead the window.
+  const stats = dialog.locator('.member-stats');
+  await expect(stats.locator('dd')).toHaveText(['0', '0', 'Never']);
+  await expect(dialog.getByText(/^Member since /)).toBeVisible();
+  await expect(dialog.getByText(/token cap counts/i)).toHaveCount(0);
+
+  const shared = dialog.getByRole('switch', { name: 'Server Shared Key' });
+  if ((await shared.getAttribute('aria-checked')) === 'true') await shared.click();
+  await expect(dialog.getByLabel('Monthly Spend Limit')).toBeHidden();
+  await shared.click();
+  await expect(dialog.getByLabel('Monthly Spend Limit')).toBeVisible();
+  await expect(dialog.getByLabel('Monthly Token Limit')).toBeVisible();
+  // The unit is inside the field, and the meter follows the limit before Save.
+  const spend = dialog.getByLabel('Monthly Spend Limit');
+  await expect(dialog.locator('.t-field', { has: page.locator('#member-budget') })).toContainText('$');
+  await expect(dialog.locator('.t-field', { has: page.locator('#member-tokens') })).toContainText('tokens');
+  // Tokens show in full, with commas, after the field is left.
+  const tokens = dialog.getByLabel('Monthly Token Limit');
+  await expect(tokens).toHaveValue('250,000');
+  await tokens.fill('1500000');
+  await tokens.blur();
+  await expect(tokens).toHaveValue('1,500,000');
+  await spend.fill('4');
+  await expect(dialog.getByText('$0.00 of $4.00')).toBeVisible();
+  await expect(dialog.getByRole('meter', { name: 'Monthly usage' })).toBeVisible();
+  // An empty field, or 0, means no limit.
+  await spend.fill('0');
+  await expect(dialog.getByText('$0.00, no limit')).toBeVisible();
+  await spend.blur();
+  await expect(spend).toHaveValue('');
+  await expect(spend).toHaveAttribute('placeholder', 'No limit');
+  await spend.fill('3');
+  await spend.blur();
+  await expect(spend).toHaveValue('3.00');
+
+  // Save stores the full numbers.
+  await dialog.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(dialog).toBeHidden();
+  const saved = ((await (await page.request.get('/api/admin/users')).json()) as {
+    users: { displayName: string; monthlyBudgetCents: number; monthlyTokenCap: number }[];
+  }).users.find((u) => u.displayName === name)!;
+  expect([saved.monthlyBudgetCents, saved.monthlyTokenCap]).toEqual([300, 1_500_000]);
+  await row.getByRole('button', { name: 'Edit' }).click();
+  await expect(dialog.getByLabel('Monthly Token Limit')).toHaveValue('1,500,000');
+
+  // The passkey reset link shows in the window.
+  await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
+  const link = dialog.getByLabel('Passkey reset link');
+  await expect(link).toBeVisible();
+  await expect(link).toHaveText(/^http.*\/recover\//);
+  await expect(dialog.getByText(/It works once, until .+, and signs them out on all devices\./)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Make New Link' })).toBeVisible();
+
+  // Delete asks first, in place of the Save row, and says what goes.
+  await dialog.getByRole('button', { name: 'Delete Member' }).click();
+  await expect(dialog.getByText(`Delete ${name}?`)).toBeVisible();
+  await expect(dialog.getByRole('button', { name: 'Save Changes' })).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(dialog).toBeHidden();
+  await expect(page.locator('#settings-members')).not.toContainText(name);
 });

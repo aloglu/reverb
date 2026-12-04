@@ -327,6 +327,23 @@ test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origi
     };
     assert.equal(listBody.users[0]?.cardCount, 0);
     assert.equal(listBody.users[0]?.monthlyUsedCents, 0);
+    assert.equal((listBody.users[0] as unknown as { lastReviewAt: number | null }).lastReviewAt, null);
+
+    // With a stack, two cards and one review: the counts and the last review time.
+    handle.sqlite.exec(`
+      INSERT INTO stacks (id, user_id, name, created_at, updated_at) VALUES ('stk_sec', 'usr_sec', 'S', 1, 1);
+      INSERT INTO cards (id, stack_id, user_id, front, due, created_at, updated_at) VALUES
+        ('crd_1', 'stk_sec', 'usr_sec', 'a', 1, 1, 1), ('crd_2', 'stk_sec', 'usr_sec', 'b', 1, 1, 1);
+      INSERT INTO review_logs (id, card_id, user_id, rating, state_before, state_after, reviewed_at) VALUES
+        ('rl_1', 'crd_1', 'usr_sec', 3, 0, 1, 1000), ('rl_2', 'crd_2', 'usr_sec', 3, 0, 1, 5000);
+    `);
+    const counted = ((await (await app.request('/api/admin/users', {
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` },
+    })).json()) as { users: { id: string; cardCount: number; stackCount: number; lastReviewAt: number | null }[] }).users.find(
+      (u) => u.id === 'usr_sec',
+    )!;
+    assert.deepEqual([counted.cardCount, counted.stackCount, counted.lastReviewAt], [2, 1, 5000]);
+    handle.sqlite.exec("DELETE FROM review_logs; DELETE FROM cards; DELETE FROM stacks WHERE id = 'stk_sec';");
 
     // Admin cannot delete own account
     const selfDel = await app.request('/api/admin/users/usr_sec', {

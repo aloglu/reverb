@@ -88,19 +88,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
     playClick(420);
   }
 
-  // Two taps: the first asks, the second deletes. The question goes away after 4 s.
-  useEffect(() => {
-    if (!confirmCardDelete) return;
-    const timer = window.setTimeout(() => setConfirmCardDelete(false), 4000);
-    return () => window.clearTimeout(timer);
-  }, [confirmCardDelete]);
-
   async function handleDeleteCard() {
     if (!editingCard || savingCard) return;
-    if (!confirmCardDelete) {
-      setConfirmCardDelete(true);
-      return;
-    }
     setSavingCard(true);
     try {
       await apiFetch(`/api/cards/${encodeURIComponent(editingCard.id)}`, { method: 'DELETE' });
@@ -337,18 +326,45 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
             />
           </div>
           <div className="flex items-center justify-between gap-2 pt-1">
-            <button
-              type="button"
-              className="t-btn"
-              style={{ color: 'var(--c-again)' }}
-              disabled={savingCard}
-              onClick={handleDeleteCard}
-            >
-              {confirmCardDelete ? 'Tap again to delete' : 'Delete Card'}
-            </button>
-            <button type="submit" className="t-btn primary" disabled={savingCard}>
-              {savingCard ? 'Saving…' : 'Save Changes'}
-            </button>
+            {confirmCardDelete ? (
+              <div className="panel-in flex items-center justify-between gap-2 w-full">
+                <span className="text-sm font-semibold min-w-0" style={{ color: 'var(--c-again)' }}>
+                  Delete this card?
+                </span>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button type="button" className="t-btn" onClick={() => setConfirmCardDelete(false)}>
+                    Keep
+                  </button>
+                  <button
+                    type="button"
+                    className="t-btn primary"
+                    disabled={savingCard}
+                    style={{
+                      background: 'var(--c-again)',
+                      '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
+                    } as React.CSSProperties}
+                    onClick={handleDeleteCard}
+                  >
+                    Delete
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="t-btn"
+                  style={{ color: 'var(--c-again)' }}
+                  disabled={savingCard}
+                  onClick={() => setConfirmCardDelete(true)}
+                >
+                  Delete Card
+                </button>
+                <button type="submit" className="t-btn primary" disabled={savingCard}>
+                  {savingCard ? 'Saving…' : 'Save Changes'}
+                </button>
+              </>
+            )}
           </div>
         </form>
     );
@@ -649,7 +665,22 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
       {/* Edit Stack Modal */}
       <SheetModal open={editingStack} ariaLabel="Edit Stack" onClose={() => setEditingStack(false)} maxWidthClass="max-w-sm">
         <form className="flex flex-col gap-4" onSubmit={handleSaveStack}>
-          <div className="text-base font-bold">Edit Stack</div>
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-base font-bold">Edit Stack</div>
+            <button
+              type="button"
+              className="t-btn icon-only"
+              style={{ height: 30, width: 30, minWidth: 30 }}
+              onClick={() => setEditingStack(false)}
+              title="Close"
+              aria-label="Close"
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M18 6 6 18" />
+                <path d="m6 6 12 12" />
+              </svg>
+            </button>
+          </div>
           <div className="flex flex-col gap-1">
             <label htmlFor="index-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Name
@@ -715,11 +746,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
             />
           )}
           <div className="flex justify-end gap-2">
-            <button type="button" className="t-btn" onClick={() => setEditingStack(false)}>
-              Cancel
-            </button>
             <button type="submit" className="t-btn primary" disabled={busy}>
-              {busy ? 'Saving…' : 'Save'}
+              {busy ? 'Saving…' : 'Save Changes'}
             </button>
           </div>
         </form>

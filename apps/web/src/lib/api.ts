@@ -34,6 +34,8 @@ export interface AdminUserItem {
   monthlyBudgetCents: number;
   monthlyTokenCap: number;
   cardCount: number;
+  stackCount: number;
+  lastReviewAt: number | null;
   monthlyUsedCents: number;
   createdAt: number;
 }

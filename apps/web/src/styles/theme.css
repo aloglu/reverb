@@ -752,7 +752,9 @@ body::before {
   transition:
     grid-template-rows 0.24s var(--spring),
     opacity 0.18s ease,
-    transform 0.24s var(--spring);
+    transform 0.24s var(--spring),
+    visibility 0s linear 0.24s;
+  visibility: hidden;
 }
 
 .reveal-box[data-open="true"] {
@@ -760,6 +762,8 @@ body::before {
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
+  visibility: visible;
+  transition-delay: 0s;
 }
 
 .reveal-box-inner {
@@ -1058,6 +1062,7 @@ body::before {
 
 /* Unified 34px Controls (matches .t-btn height and radius) */
 .t-input,
+.t-field,
 .t-select {
   height: 34px;
   border-radius: 10px;
@@ -1071,6 +1076,41 @@ body::before {
   transition: border-color 0.14s ease;
 }
 
+/* A field with its unit inside: "$ 2.00", "20 min". The input fills the whole
+   box, so every tap lands on it; the units sit on top and let taps through. */
+.t-field {
+  position: relative;
+  display: inline-flex;
+  padding: 0;
+}
+.t-field > input {
+  /* Cover the 1px border too, so the tap area is the full box. The border shows through. */
+  margin: -1px;
+  width: calc(100% + 2px);
+  min-width: 0;
+  border: 0;
+  border-radius: inherit;
+  padding: 0 11px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  outline: none;
+}
+.t-field-affix {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--ink-3);
+  font-weight: 500;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.t-field-affix.pre { left: 10px; }
+.t-field-affix.post { right: 10px; }
+
 .t-select {
   font-weight: 600;
   padding-right: 10px;
@@ -1078,6 +1118,7 @@ body::before {
 }
 
 .t-input:focus,
+.t-field:focus-within,
 .t-select:focus {
   border-color: var(--line-strong);
 }
@@ -1219,6 +1260,8 @@ body::before {
 .theme-swatch:focus-visible .theme-swatch-desk { outline-color: var(--ink); }
 
 /* ---------- Settings: one control width, and the section menu on wide screens ---------- */
+/* Every control on the right of a Settings row has one width. */
+.setting-control,
 .t-select.setting-select { width: 184px; max-width: 58%; flex-shrink: 0; }
 .settings-layout { display: block; }
 .settings-body { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
@@ -1264,6 +1307,23 @@ body::before {
 .settings-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Stack card: the share of mature cards (green = mature, see the colour rules). */
+.meter {
+  display: block;
+  width: 100%;
+  height: 6px;
+  border-radius: 3px;
+  background: var(--well);
+  overflow: hidden;
+}
+.meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--accent);
+  transition: width 0.5s var(--spring);
+}
+.meter[data-full="true"] > span { background: var(--c-again); }
+
 .mature-meter {
   display: block;
   width: 44px;
@@ -1537,7 +1597,7 @@ body::before {
     height: max(100%, 44px);
     transform: translate(-50%, -50%);
   }
-  .t-input, .t-select { min-height: 44px; }
+  .t-input, .t-field, .t-select { min-height: 44px; }
 }
 
 /* Tactile checkbox: a small key with a crisp edge; the check mark springs in. */
@@ -1591,6 +1651,63 @@ body::before {
   flex-shrink: 0;
 }
 
+/* Edit Member window: flat rows with hairlines, as the Settings lists. */
+.member-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.member-sub { padding: 4px 0 16px; display: flex; flex-direction: column; gap: 14px; }
+
+/* What a member has: three figures in a row, with hairlines between them. */
+.member-stats {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 16px 0 18px;
+  padding: 12px 0;
+  border-block: 1px solid var(--line);
+}
+.member-stats > div { padding: 0 14px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
+.member-stats > div:first-child { padding-left: 0; }
+.member-stats > div + div { border-left: 1px solid var(--line); }
+.member-stats dt { font-size: 12px; font-weight: 600; color: var(--ink-3); }
+.member-stats dd {
+  margin: 2px 0 0;
+  font-size: 22px;
+  font-weight: 700;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A reset link: the address on one line, a Copy key, and what the link does. */
+.member-link {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 14px;
+  padding: 10px 10px 10px 12px;
+  border-radius: 12px;
+  background: var(--well);
+}
+.member-link-url {
+  flex: 1;
+  min-width: 0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  user-select: all;
+}
+.member-copy { min-width: 76px; justify-content: center; }
+
 /* Prevent iOS Safari auto-zoom on form controls (< 16px triggers zoom).
    Keep this block LAST: a later rule with a smaller size would win (for example .t-input). */
 @media (max-width: 639px), (hover: none) and (pointer: coarse) {
@@ -1598,6 +1715,7 @@ body::before {
   textarea,
   select,
   .t-input,
+  .t-field,
   .t-select {
     font-size: 16px;
   }

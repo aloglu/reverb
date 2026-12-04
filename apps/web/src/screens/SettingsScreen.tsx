@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
+import { formatGrouped, NumberField, parseGrouped, Reveal, UsageMeter } from '../components/Field';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import type {
@@ -52,6 +53,20 @@ interface SettingsScreenProps {
   onToast: (msg: string) => void;
 }
 
+/** "Today", "Yesterday", "3 days ago", or a date; "Never" before the first review. */
+function lastReviewText(at: number | null): string {
+  if (at == null) return 'Never';
+  const day = (t: number) => {
+    const d = new Date(t);
+    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  };
+  const days = Math.round((day(Date.now()) - day(at)) / 86_400_000);
+  if (days <= 0) return 'Today';
+  if (days === 1) return 'Yesterday';
+  if (days < 7) return `${days} days ago`;
+  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
+}
+
 export function SettingsScreen({
   user,
   preferences,
@@ -93,11 +108,12 @@ export function SettingsScreen({
   const [editSharedAi, setEditSharedAi] = useState(false);
   const [editBudget, setEditBudget] = useState('2.00');
   // Token cap in thousands of tokens, for readable numbers.
-  const [editTokenCapK, setEditTokenCapK] = useState('250');
+  const [editTokenCap, setEditTokenCap] = useState('250,000');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
   const [unsentOnLogout, setUnsentOnLogout] = useState(0);
-  const [memberResetLink, setMemberResetLink] = useState<string | null>(null);
+  const [memberResetLink, setMemberResetLink] = useState<{ url: string; expiresAt: number } | null>(null);
+  const [resetCopied, setResetCopied] = useState(false);
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
     latestVersion?: string;
@@ -224,11 +240,16 @@ export function SettingsScreen({
     setMemberModalOpen(true);
     setEditName(member.displayName);
     setEditSharedAi(member.aiSharedAllowed);
-    setEditBudget((member.monthlyBudgetCents / 100).toFixed(2));
-    setEditTokenCapK(String(Math.round(member.monthlyTokenCap / 1000)));
+    // A limit of 0 shows as an empty field with "No limit" in it.
+    setEditBudget(member.monthlyBudgetCents > 0 ? (member.monthlyBudgetCents / 100).toFixed(2) : '');
+    setEditTokenCap(member.monthlyTokenCap > 0 ? formatGrouped(member.monthlyTokenCap) : '');
     setConfirmDeleteMember(false);
     setMemberResetLink(null);
+    setResetCopied(false);
   }
+
+  // The meter follows the limit in the field, before Save.
+  const editBudgetCents = Number.isFinite(Number(editBudget)) ? Math.max(0, Math.round(Number(editBudget) * 100)) : 0;
 
   async function handleSaveMemberModal(e: React.FormEvent) {
     e.preventDefault();
@@ -245,12 +266,11 @@ export function SettingsScreen({
       return;
     }
     const nextCents = Math.round(parsedBudget * 100);
-    const parsedCapK = Number(editTokenCapK);
-    if (!Number.isFinite(parsedCapK) || parsedCapK < 0 || parsedCapK > 100_000) {
-      onToast('Enter a token cap between 0 and 100000k');
+    const nextTokenCap = editTokenCap.trim() === '' ? 0 : parseGrouped(editTokenCap);
+    if (!Number.isFinite(nextTokenCap) || nextTokenCap > 100_000_000) {
+      onToast('Enter a token limit from 0 to 100,000,000');
       return;
     }
-    const nextTokenCap = Math.round(parsedCapK) * 1000;
 
     setBusyAction('saveMember');
     try {
@@ -387,23 +407,38 @@ export function SettingsScreen({
     }
   }
 
+  async function copyResetLink(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setResetCopied(true);
+      window.setTimeout(() => setResetCopied(false), 2000);
+    } catch {
+      // No clipboard (for example, an http address): the link stays on screen to copy by hand.
+      setResetCopied(false);
+    }
+  }
+
   async function handleMintRecovery(userId: string) {
     if (busyAction) return;
     setBusyAction(`recover:${userId}`);
     try {
-      const res = await apiFetch<{ url: string }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
+      const res = await apiFetch<{ url: string; expiresAt: number }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
         method: 'POST',
       });
-      setMemberResetLink(res.url);
-      navigator.clipboard?.writeText(res.url).catch(() => {});
+      setMemberResetLink({ url: res.url, expiresAt: res.expiresAt });
       playClick(480);
-      onToast('Reset link copied');
+      await copyResetLink(res.url);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not create reset link');
     } finally {
       setBusyAction(null);
     }
   }
+
+  // The link row keeps its last link while it closes.
+  const lastLink = useRef(generatedLink);
+  if (generatedLink) lastLink.current = generatedLink;
+  const shownLink = generatedLink ?? lastLink.current ?? { kind: 'invite' as const, url: '' };
 
   const navSections = [
     { id: 'settings-preferences', label: 'Preferences' },
@@ -506,7 +541,8 @@ export function SettingsScreen({
 
           {/* Learn ahead limit: when nothing else is left, learning cards due this soon are shown early. */}
           <NumberSetting
-            label="Learn Ahead Limit (minutes)"
+            label="Learn Ahead Limit"
+            suffix="min"
             value={preferences.learnAheadMinutes}
             min={0}
             max={1440}
@@ -560,7 +596,7 @@ export function SettingsScreen({
               </select>
             </div>
 
-            {aiCfg.aiAccessMode === 'byok' && (
+            <Reveal open={aiCfg.aiAccessMode === 'byok'}>
               <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                   <select
@@ -604,9 +640,9 @@ export function SettingsScreen({
                   </button>
                 </div>
               </div>
-            )}
+            </Reveal>
 
-            {aiCfg.aiAccessMode === 'shared' && (
+            <Reveal open={aiCfg.aiAccessMode === 'shared'}>
               <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
                 <div className="flex items-baseline justify-between gap-2">
                   <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
@@ -666,33 +702,17 @@ export function SettingsScreen({
                   </>
                 )}
               </div>
-            )}
+            </Reveal>
 
-            {aiCfg.aiAccessMode !== 'off' && (
-              <div className="flex flex-col gap-2 px-4 py-3.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="text-sm font-semibold">Monthly Usage</div>
-                  <span className="text-xs font-bold tabular-nums" style={{ color: 'var(--ink-2)' }}>
-                    ${(aiCfg.usage.usedCents / 100).toFixed(2)}
-                    {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0
-                      ? ` / $${(aiCfg.budgetCents / 100).toFixed(2)}`
-                      : ''}
-                    {aiCfg.usage.estimated ? ' est.' : ''}
-                  </span>
-                </div>
-                {aiCfg.aiAccessMode === 'shared' && aiCfg.budgetCents > 0 && (
-                  <div className="h-2 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${Math.min(100, Math.round((aiCfg.usage.usedCents / Math.max(1, aiCfg.budgetCents)) * 100))}%`,
-                        background: 'var(--accent)',
-                      }}
-                    />
-                  </div>
-                )}
+            <Reveal open={aiCfg.aiAccessMode !== 'off'}>
+              <div className="px-4 py-3.5">
+                <UsageMeter
+                  usedCents={aiCfg.usage.usedCents}
+                  budgetCents={aiCfg.aiAccessMode === 'shared' ? aiCfg.budgetCents : 0}
+                  estimated={aiCfg.usage.estimated}
+                />
               </div>
-            )}
+            </Reveal>
           </div>
         </div>
       )}
@@ -811,7 +831,7 @@ export function SettingsScreen({
                 Sign Out Others
               </button>
             ) : (
-              <div className="flex items-center gap-1.5">
+              <div key="confirm" className="panel-in flex items-center gap-1.5">
                 <button className="t-btn" onClick={() => setConfirmSignOutOthers(false)}>
                   Keep
                 </button>
@@ -841,20 +861,20 @@ export function SettingsScreen({
               </button>
             </div>
 
-            {generatedLink && (
+            <Reveal open={!!generatedLink}>
               <div className="flex items-center gap-2 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
                 <input
                   readOnly
                   className="t-input flex-1 min-w-0 font-mono text-xs"
-                  value={generatedLink.url}
+                  value={shownLink.url}
                   onFocus={(e) => e.currentTarget.select()}
-                  aria-label={generatedLink.kind === 'invite' ? 'Invite link' : 'Passkey reset link'}
+                  aria-label={shownLink.kind === 'invite' ? 'Invite link' : 'Passkey reset link'}
                 />
                 <button
                   type="button"
                   className="t-btn"
                   onClick={() => {
-                    navigator.clipboard?.writeText(generatedLink.url).catch(() => {});
+                    navigator.clipboard?.writeText(shownLink.url).catch(() => {});
                     playClick(460);
                     onToast('Link copied');
                   }}
@@ -871,7 +891,7 @@ export function SettingsScreen({
                   ×
                 </button>
               </div>
-            )}
+            </Reveal>
 
             {members.map((m) => (
               <div
@@ -950,42 +970,47 @@ export function SettingsScreen({
       {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
       <SheetModal open={memberModalOpen && !!editingMember} ariaLabel="Edit Member" onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
         {editingMember && (
-          <form className="flex flex-col gap-4" onSubmit={handleSaveMemberModal}>
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="text-base font-bold">Edit Member</div>
-              <span className="text-xs font-semibold" style={{ color: 'var(--ink-3)' }}>
-                {editingMember.role}
-              </span>
-            </div>
-
-            {/* Private Stats Summary */}
-            <div className="grid grid-cols-2 gap-2.5">
-              <div
-                className="rounded-xl px-3 py-2.5"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
-              >
-                <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
-                  Total Cards
-                </div>
-                <div className="text-base font-bold tabular-nums mt-0.5">
-                  {editingMember.cardCount}
+          <form className="flex flex-col" onSubmit={handleSaveMemberModal}>
+            <div className="flex items-start justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-base font-bold">Edit Member</div>
+                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
+                  {editingMember.role === 'admin' ? 'Admin' : 'Member'} since{' '}
+                  {new Date(editingMember.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
                 </div>
               </div>
-              <div
-                className="rounded-xl px-3 py-2.5"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
+              <button
+                type="button"
+                className="t-btn icon-only"
+                style={{ height: 30, width: 30, minWidth: 30 }}
+                onClick={() => setMemberModalOpen(false)}
+                title="Close"
+                aria-label="Close"
               >
-                <div className="text-[11px] font-semibold" style={{ color: 'var(--ink-3)' }}>
-                  Shared AI This Month
-                </div>
-                <div className="text-base font-bold tabular-nums mt-0.5">
-                  ${(editingMember.monthlyUsedCents / 100).toFixed(2)}
-                </div>
-              </div>
+                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M18 6 6 18" />
+                  <path d="m6 6 12 12" />
+                </svg>
+              </button>
             </div>
 
-            {/* Name */}
-            <div className="flex flex-col gap-1">
+            {/* What this member has: the numbers lead, the words follow. */}
+            <dl className="member-stats">
+              <div>
+                <dt>Cards</dt>
+                <dd>{editingMember.cardCount.toLocaleString()}</dd>
+              </div>
+              <div>
+                <dt>Stacks</dt>
+                <dd>{editingMember.stackCount.toLocaleString()}</dd>
+              </div>
+              <div>
+                <dt>Last Review</dt>
+                <dd>{lastReviewText(editingMember.lastReviewAt)}</dd>
+              </div>
+            </dl>
+
+            <div className="flex flex-col gap-1.5 pb-4">
               <label htmlFor="member-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Name
               </label>
@@ -999,87 +1024,133 @@ export function SettingsScreen({
               />
             </div>
 
-            {/* Shared AI & Monthly Limit */}
-            <div
-              className="rounded-xl p-3 flex flex-col gap-3"
-              style={{ background: 'var(--surface-2)', border: '1px solid var(--line)' }}
-            >
-              <div className="flex items-center justify-between gap-3">
-                <span className="text-sm font-semibold">Shared AI Access</span>
-                <button
-                  type="button"
-                  className={`switch ${editSharedAi ? 'on' : ''}`}
-                  onClick={() => {
-                    playClick(380);
-                    setEditSharedAi((v) => !v);
-                  }}
-                  aria-label="Toggle Shared AI access"
-                />
-              </div>
-              <div
-                className="flex items-center justify-between gap-3 transition-opacity"
-                style={{ opacity: editSharedAi ? 1 : 0.45 }}
-              >
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Monthly Limit (0 = unlimited)
-                </span>
-                <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
-                  <span>$</span>
-                  <input
-                    className="t-input no-spinner w-20 font-semibold tabular-nums text-right"
-                    style={{ background: 'var(--surface)', padding: '0 8px' }}
-                    type="number"
-                    min="0"
-                    max="1000"
-                    step="0.50"
-                    disabled={!editSharedAi}
-                    value={editBudget}
-                    onChange={(e) => setEditBudget(e.target.value)}
-                  />
-                  <span style={{ color: 'var(--ink-3)' }}>/mo</span>
-                </label>
-              </div>
-              <div
-                className="flex items-center justify-between gap-3 transition-opacity"
-                style={{ opacity: editSharedAi ? 1 : 0.45 }}
-              >
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Token Cap (0 = unlimited)
-                </span>
-                <label className="flex items-center gap-1 text-xs" style={{ color: 'var(--ink-2)' }}>
-                  <input
-                    className="t-input no-spinner w-20 font-semibold tabular-nums text-right"
-                    style={{ background: 'var(--surface)', padding: '0 8px' }}
-                    type="number"
-                    min="0"
-                    max="100000"
-                    step="50"
-                    disabled={!editSharedAi}
-                    value={editTokenCapK}
-                    onChange={(e) => setEditTokenCapK(e.target.value)}
-                  />
-                  <span style={{ color: 'var(--ink-3)' }}>k/mo</span>
-                </label>
-              </div>
-              <p className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                The token cap counts only spend that reverb must estimate. OpenRouter reports the real cost of a finished draft, so the token cap applies to it only for failed attempts.
-              </p>
+            <div className="member-row">
+              <span className="text-sm font-semibold">Server Shared Key</span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={editSharedAi}
+                className={`switch ${editSharedAi ? 'on' : ''}`}
+                onClick={() => {
+                  playClick(380);
+                  setEditSharedAi((v) => !v);
+                }}
+                aria-label="Server Shared Key"
+              />
             </div>
+            <Reveal open={editSharedAi}>
+              <div className="member-sub">
+                <UsageMeter usedCents={editingMember.monthlyUsedCents} budgetCents={editBudgetCents} />
+                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
+                  <div className="flex flex-col gap-1.5 min-w-0">
+                    <label htmlFor="member-budget" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                      Monthly Spend Limit
+                    </label>
+                    <NumberField
+                      id="member-budget"
+                      className="w-full"
+                      prefix={editBudget.trim() === '' ? undefined : '$'}
+                      placeholder="No limit"
+                      decimal
+                      min={0}
+                      max={1000}
+                      step="0.50"
+                      value={editBudget}
+                      onChange={setEditBudget}
+                      onBlur={() => {
+                        const n = Number(editBudget);
+                        if (editBudget.trim() === '' || !Number.isFinite(n) || n < 0) return;
+                        setEditBudget(n === 0 ? '' : n.toFixed(2));
+                      }}
+                    />
+                  </div>
+                  <div className="flex flex-col gap-1.5 min-w-0">
+                    <label htmlFor="member-tokens" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                      Monthly Token Limit
+                    </label>
+                    <NumberField
+                      id="member-tokens"
+                      className="w-full"
+                      suffix={editTokenCap.trim() === '' ? undefined : 'tokens'}
+                      placeholder="No limit"
+                      grouped
+                      value={editTokenCap}
+                      onChange={(v) => setEditTokenCap(parseGrouped(v) === 0 ? '' : v)}
+                    />
+                  </div>
+                </div>
+              </div>
+            </Reveal>
 
-            {/* Account Actions (other members only) */}
             {editingMember.id !== user.id && (
-              <div className="flex flex-col gap-2.5 pt-1 border-t" style={{ borderColor: 'var(--line)' }}>
-                <div className="flex items-center justify-between gap-2 pt-2 flex-wrap">
+              <>
+                <div className="member-row">
+                  <span className="text-sm font-semibold">Passkey</span>
                   <button
                     type="button"
                     className="t-btn"
                     disabled={busyAction !== null}
                     onClick={() => handleMintRecovery(editingMember.id)}
                   >
-                    Reset Passkey
+                    {memberResetLink ? 'Make New Link' : 'Make Reset Link'}
                   </button>
+                </div>
+                <Reveal open={!!memberResetLink}>
+                  <div className="member-link">
+                    <div className="flex items-center gap-2">
+                      <span className="member-link-url" aria-label="Passkey reset link">
+                        {memberResetLink?.url ?? ''}
+                      </span>
+                      <button
+                        type="button"
+                        className="t-btn member-copy"
+                        onClick={() => memberResetLink && copyResetLink(memberResetLink.url).then(() => playClick(460))}
+                      >
+                        {resetCopied ? 'Copied' : 'Copy'}
+                      </button>
+                    </div>
+                    <p className="text-xs" style={{ color: 'var(--ink-3)' }}>
+                      Send it to {editingMember.displayName}. It works once, until{' '}
+                      {memberResetLink
+                        ? new Date(memberResetLink.expiresAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
+                        : ''}
+                      , and signs them out on all devices.
+                    </p>
+                  </div>
+                </Reveal>
+              </>
+            )}
 
-                  {!confirmDeleteMember ? (
+            <div
+              className="flex items-center justify-between gap-2 pt-4 border-t"
+              style={{ borderColor: 'var(--line)' }}
+            >
+              {editingMember.id !== user.id && confirmDeleteMember ? (
+                <div className="panel-in flex items-center justify-between gap-2 w-full">
+                  <span className="text-sm font-semibold min-w-0" style={{ color: 'var(--c-again)' }}>
+                    Delete {editingMember.displayName}{editingMember.cardCount === 0 ? '' : editingMember.cardCount === 1 ? ' and one card' : ` and all ${editingMember.cardCount.toLocaleString()} cards`}?
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button type="button" className="t-btn" onClick={() => setConfirmDeleteMember(false)}>
+                      Keep
+                    </button>
+                    <button
+                      type="button"
+                      className="t-btn primary"
+                      disabled={busyAction === 'deleteMember'}
+                      style={{
+                        background: 'var(--c-again)',
+                        '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
+                      } as React.CSSProperties}
+                      onClick={() => handleDeleteMember(editingMember)}
+                    >
+                      {busyAction === 'deleteMember' ? 'Deleting…' : 'Delete'}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {editingMember.id !== user.id ? (
                     <button
                       type="button"
                       className="t-btn"
@@ -1087,65 +1158,16 @@ export function SettingsScreen({
                       disabled={busyAction !== null}
                       onClick={() => setConfirmDeleteMember(true)}
                     >
-                      Delete Account
+                      Delete Member
                     </button>
                   ) : (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        className="t-btn"
-                        onClick={() => setConfirmDeleteMember(false)}
-                      >
-                        Keep
-                      </button>
-                      <button
-                        type="button"
-                        className="t-btn primary"
-                        disabled={busyAction === 'deleteMember'}
-                        style={{
-                          background: 'var(--c-again)',
-                          '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
-                        } as React.CSSProperties}
-                        onClick={() => handleDeleteMember(editingMember)}
-                      >
-                        {busyAction === 'deleteMember' ? 'Deleting…' : 'Confirm Delete'}
-                      </button>
-                    </div>
+                    <span />
                   )}
-                </div>
-
-                {memberResetLink && (
-                  <div className="flex items-center gap-2">
-                    <input
-                      readOnly
-                      className="t-input flex-1 min-w-0 font-mono text-xs"
-                      value={memberResetLink}
-                      onFocus={(e) => e.currentTarget.select()}
-                      aria-label="Passkey reset link"
-                    />
-                    <button
-                      type="button"
-                      className="t-btn"
-                      onClick={() => {
-                        navigator.clipboard?.writeText(memberResetLink).catch(() => {});
-                        playClick(460);
-                        onToast('Reset link copied');
-                      }}
-                    >
-                      Copy
-                    </button>
-                  </div>
-                )}
-              </div>
-            )}
-
-            <div className="flex justify-end gap-2 pt-1">
-              <button type="button" className="t-btn" onClick={() => setMemberModalOpen(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
-                {busyAction === 'saveMember' ? 'Saving…' : 'Save'}
-              </button>
+                  <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
+                    {busyAction === 'saveMember' ? 'Saving…' : 'Save Changes'}
+                  </button>
+                </>
+              )}
             </div>
           </form>
         )}
