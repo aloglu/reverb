@@ -107,7 +107,10 @@ export interface DoneToday {
  * - Each stack has its own limits (`limitsFor`). When `total` is given (study
  *   all stacks), those limits also cap the total, as a parent deck does in Anki.
  *
- * Returns card ids in study order: learning, then reviews, then new cards.
+ * - Cards in learning that are due within the learn ahead limit (`learnAheadMs`)
+ *   come last: Anki shows them early when nothing else is left.
+ *
+ * Returns card ids in study order: learning, then reviews, then new cards, then learning ahead.
  */
 export function allocateStudyCards(
   candidates: PlanCandidate[],
@@ -116,6 +119,7 @@ export function allocateStudyCards(
   total: StudyLimits | null,
   now: number,
   dayEnd: number,
+  learnAheadMs = 0,
 ): string[] {
   const done = (stackId: string) => doneByStack.get(stackId) ?? { newDone: 0, reviewsDone: 0 };
   const newLeft = new Map<string, number>();
@@ -177,6 +181,13 @@ export function allocateStudyCards(
     totalReview -= 1;
   }
 
+  const ahead = candidates
+    .filter(
+      (c) => (c.state === STATE_LEARNING || c.state === STATE_RELEARNING) && c.due > now && c.due <= now + learnAheadMs,
+    )
+    .sort((a, b) => a.due - b.due);
+  for (const card of ahead) picked.push(card.id);
+
   return picked;
 }
 
@@ -186,6 +197,8 @@ export interface StudyPlanInput {
   options: StudyOptions;
   now: number;
   dayEnd: number;
+  /** The user's learn ahead limit, in milliseconds. */
+  learnAheadMs: number;
 }
 
 /** Load the data that `allocateStudyCards` needs for one user. */
@@ -241,6 +254,7 @@ export async function loadStudyPlanInput(
     options,
     now,
     dayEnd: end,
+    learnAheadMs: prefs.learnAheadMinutes * 60_000,
   };
 }
 
@@ -249,7 +263,15 @@ export async function loadStudyPlanInput(
 export function planFor(input: StudyPlanInput, allStacks: boolean): string[] {
   const { options } = input;
   const total = allStacks ? options.limitsFor('') : null; // '' = no stack: the Default preset
-  return allocateStudyCards(input.candidates, input.doneByStack, options.limitsFor, total, input.now, input.dayEnd);
+  return allocateStudyCards(
+    input.candidates,
+    input.doneByStack,
+    options.limitsFor,
+    total,
+    input.now,
+    input.dayEnd,
+    input.learnAheadMs,
+  );
 }
 
 /** How many cards each stack has to study today, and the total for "study all stacks". */
@@ -261,7 +283,10 @@ export function studyCounts(input: StudyPlanInput): { byStack: Map<string, numbe
     const done = new Map<string, DoneToday>();
     const d = input.doneByStack.get(stackId);
     if (d) done.set(stackId, d);
-    byStack.set(stackId, allocateStudyCards(own, done, input.options.limitsFor, null, input.now, input.dayEnd).length);
+    byStack.set(
+      stackId,
+      allocateStudyCards(own, done, input.options.limitsFor, null, input.now, input.dayEnd, input.learnAheadMs).length,
+    );
   }
   return { byStack, total: planFor(input, true).length };
 }

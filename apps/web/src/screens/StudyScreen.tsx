@@ -11,6 +11,7 @@ import {
 import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } from '../lib/api';
 import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
+import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
 
@@ -20,10 +21,25 @@ interface StudyScreenProps {
   defaultRecall: RecallMode;
   showIntervals: boolean;
   reducedMotion: boolean;
+  /** Anki's learn ahead limit, in minutes. */
+  learnAheadMinutes: number;
+  /** Cards due now in this session's scope (this stack, or all stacks). */
+  dueHere: number;
+  /** Cards due now in all stacks. */
+  totalDue: number;
+  onStudyAll: () => void;
   onDone: () => void;
   onReviewed: () => void;
   onToast: (msg: string) => void;
 }
+
+/** One showing of a card. A card answered "Again" is shown again as a new entry. */
+type QueueItem = StudyCardItem & {
+  /** Unique for each showing; the card id for the first one. */
+  entryKey?: string;
+  /** For a repeat: the queue position of the answer that sent the card back. */
+  fromIdx?: number;
+};
 
 interface UndoEntry {
   idx: number;
@@ -46,13 +62,26 @@ export function StudyScreen({
   defaultRecall,
   showIntervals,
   reducedMotion,
+  learnAheadMinutes,
+  dueHere,
+  totalDue,
+  onStudyAll,
   onDone,
   onReviewed,
   onToast,
 }: StudyScreenProps) {
   const [studyMode, setStudyMode] = useState<StudyMode>('fsrs');
   const [recallMode, setRecallMode] = useState<RecallMode>(defaultRecall);
-  const [queue, setQueue] = useState<StudyCardItem[]>([]);
+  const [queue, setQueue] = useState<QueueItem[]>([]);
+  const queueRef = useRef<QueueItem[]>([]);
+  queueRef.current = queue;
+  // Cards answered with a short learning step, until they come back (see lib/sessionQueue).
+  const waitingRef = useRef<WaitingCard<QueueItem>[]>([]);
+  const [waitingCount, setWaitingCount] = useState(0);
+  const [waitTick, setWaitTick] = useState(0);
+  const entrySeqRef = useRef(0);
+  const sessionStartRef = useRef(Date.now());
+  const learnAheadMs = learnAheadMinutes * 60_000;
   const [initialLoading, setInitialLoading] = useState(true);
   const [dealEpoch, setDealEpoch] = useState(0);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -96,7 +125,8 @@ export function StudyScreen({
 
   useEffect(() => clearTimers, [clearTimers]);
 
-  const loadQueue = useCallback(async () => {
+  /** Load the queue. `keepWaiting`: "Keep going" keeps the cards that wait to come back. */
+  const loadQueue = useCallback(async (keepWaiting = false) => {
     clearTimers();
     const seq = ++reqSeqRef.current;
     setLoadError(null);
@@ -108,6 +138,15 @@ export function StudyScreen({
       if (seq !== reqSeqRef.current) return;
       setQueue(data.queue);
       setResults(new Array(data.queue.length).fill(null));
+      const loaded = new Set(data.queue.map((c) => c.id));
+      // The undo history starts again, so a kept card is no longer linked to an answer (fromIdx -1).
+      waitingRef.current = keepWaiting
+        ? waitingRef.current
+            .filter((w) => !loaded.has(w.card.id))
+            .map((w) => ({ ...w, fromIdx: -1, card: { ...w.card, fromIdx: -1 } }))
+        : [];
+      setWaitingCount(waitingRef.current.length);
+      sessionStartRef.current = Date.now();
       setUndoStack([]);
       setIdx(0);
       setFlipped(false);
@@ -130,6 +169,37 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
+
+  /** Put a waiting card at queue position `at`, if one is due (or may be shown early there). */
+  const insertWaitingAt = useCallback(
+    (at: number, queueLength: number) => {
+      const k = pickWaiting(waitingRef.current, at, queueLength, Date.now(), learnAheadMs);
+      if (k < 0) return false;
+      const [item] = waitingRef.current.splice(k, 1);
+      setWaitingCount(waitingRef.current.length);
+      setQueue((prev) => [...prev.slice(0, at), item.card, ...prev.slice(at)]);
+      setResults((prev) => [...prev.slice(0, at), null, ...prev.slice(at)]);
+      return true;
+    },
+    [learnAheadMs],
+  );
+
+  // At the end of the queue, a waiting card comes back when it is within the learn ahead limit.
+  useEffect(() => {
+    if (current || queue.length === 0 || waitingCount === 0 || exitingDir !== null) return;
+    const wait = msUntilShowable(waitingRef.current, Date.now(), learnAheadMs);
+    if (wait === null) return;
+    if (wait === 0) {
+      if (insertWaitingAt(idx, queue.length)) {
+        setFlipped(false);
+        cardShownAtRef.current = Date.now();
+      }
+      return;
+    }
+    // Wake up when the card may be shown, and every 30 s to keep "comes back in …" current.
+    const timer = window.setTimeout(() => setWaitTick((n) => n + 1), Math.min(wait + 50, 30_000));
+    return () => window.clearTimeout(timer);
+  }, [current, exitingDir, idx, insertWaitingAt, learnAheadMs, queue.length, waitTick, waitingCount]);
 
   const flipCard = useCallback(() => {
     if (!current || exitingDir !== null) return;
@@ -157,6 +227,7 @@ export function StudyScreen({
       };
 
       const advanceCard = () => {
+        insertWaitingAt(currentIdx + 1, queueRef.current.length);
         setIdx((i) => i + 1);
         setFlipped(false);
         setExitingDir(null);
@@ -194,11 +265,28 @@ export function StudyScreen({
 
       entry.pendingPromise = (async () => {
         try {
-          const res = await apiFetch<{ ok: boolean; reviewLogId?: string; leech?: boolean; lapses?: number }>('/api/study/review', {
+          const res = await apiFetch<{
+            ok: boolean;
+            reviewLogId?: string;
+            leech?: boolean;
+            lapses?: number;
+            requeue?: { due: number; intervals: Record<RatingValue, string> } | null;
+          }>('/api/study/review', {
             method: 'POST',
             body: JSON.stringify(payload),
           });
           if (res.reviewLogId) entry.reviewLogId = res.reviewLogId;
+          if (res.requeue) {
+            // The card is in a learning step that ends today: it comes back in this session.
+            const repeat: QueueItem = {
+              ...current,
+              intervals: res.requeue.intervals,
+              entryKey: `${current.id}#${++entrySeqRef.current}`,
+              fromIdx: currentIdx,
+            };
+            waitingRef.current.push({ card: repeat, due: res.requeue.due, fromIdx: currentIdx });
+            setWaitingCount(waitingRef.current.length);
+          }
           if (res.leech) {
             onToast(`Leech: you forgot this card ${res.lapses} times. Rewrite it or pause it.`);
           }
@@ -212,7 +300,7 @@ export function StudyScreen({
       setUndoStack((prev) => [...prev.slice(-19), entry]);
       await entry.pendingPromise;
     },
-    [current, exitingDir, idx, onReviewed, onToast, recallMode, reducedMotion, studyMode, undoing],
+    [current, exitingDir, idx, insertWaitingAt, onReviewed, onToast, recallMode, reducedMotion, studyMode, undoing],
   );
 
   const handleUndo = useCallback(async () => {
@@ -235,13 +323,22 @@ export function StudyScreen({
         restoredIntervals = res.intervals;
       }
 
-      if (restoredIntervals) {
-        setQueue((prev) =>
-          prev.map((c, i) => (i === entry.idx && c.id === entry.cardId ? { ...c, intervals: restoredIntervals! } : c)),
-        );
-      }
+      // The undone answer no longer sends the card back: drop its repeat, waiting or already in the queue.
+      // A repeat is always after entry.idx, and nothing after entry.idx is answered yet.
+      waitingRef.current = waitingRef.current.filter((w) => w.fromIdx !== entry.idx);
+      setWaitingCount(waitingRef.current.length);
+      const dropped = new Set(
+        queueRef.current.flatMap((c, i) => (i > entry.idx && c.fromIdx === entry.idx ? [i] : [])),
+      );
+      setQueue((prev) =>
+        prev
+          .filter((_, i) => !dropped.has(i))
+          .map((c, i) =>
+            restoredIntervals && i === entry.idx && c.id === entry.cardId ? { ...c, intervals: restoredIntervals } : c,
+          ),
+      );
       setUndoStack((prev) => prev.slice(0, -1));
-      setResults((prev) => prev.map((r, i) => (i === entry.idx ? null : r)));
+      setResults((prev) => prev.filter((_, i) => !dropped.has(i)).map((r, i) => (i === entry.idx ? null : r)));
       setIdx(entry.idx);
       setFlipped(true);
       setExitingDir(null);
@@ -486,7 +583,7 @@ export function StudyScreen({
         <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>
           {loadError}
         </div>
-        <button className="t-btn" onClick={loadQueue}>
+        <button className="t-btn" onClick={() => loadQueue()}>
           Retry
         </button>
       </div>
@@ -533,7 +630,7 @@ export function StudyScreen({
               >
                 {(() => {
                   const completed = results.filter((r) => r !== null).length;
-                  const pct = Math.round((completed / queue.length) * 100);
+                  const pct = Math.round((completed / (queue.length + waitingCount)) * 100);
                   return (
                     <div
                       className="h-full rounded-full"
@@ -547,7 +644,7 @@ export function StudyScreen({
                 })()}
               </div>
               <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-3)' }}>
-                {results.filter((r) => r !== null).length} / {queue.length}
+                {results.filter((r) => r !== null).length} / {queue.length + waitingCount}
               </span>
             </div>
           )}
@@ -624,13 +721,50 @@ export function StudyScreen({
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
-          <div className="flex items-center gap-2">
+          {(() => {
+            const answered = results.filter((r) => r !== null).length;
+            if (answered === 0) return null;
+            const minutes = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60_000));
+            return (
+              <p className="text-sm m-0" style={{ color: 'var(--ink-2)' }}>
+                {answered} {answered === 1 ? 'answer' : 'answers'} in {minutes} min
+              </p>
+            );
+          })()}
+          {waitingCount > 0 && (
+            <p className="text-sm m-0 max-w-xs" style={{ color: 'var(--ink-2)' }} data-testid="waiting-note">
+              {waitingCount === 1 ? '1 card comes back' : `${waitingCount} cards come back`}{' '}
+              {formatWait(msUntilShowable(waitingRef.current, Date.now(), learnAheadMs) ?? 0)}. Stay here to see{' '}
+              {waitingCount === 1 ? 'it' : 'them'}, or study {waitingCount === 1 ? 'it' : 'them'} later.
+            </p>
+          )}
+          <div className="flex items-center justify-center gap-2 flex-wrap">
+            {(() => {
+              // "Keep going": more cards in this session's scope (the queue loads 30 at a time),
+              // else the cards due in other stacks.
+              if (studyMode !== 'fsrs') return null;
+              if (dueHere > 0) {
+                return (
+                  <button className="t-btn primary" onClick={() => loadQueue(true)}>
+                    Keep Going · {dueHere} due
+                  </button>
+                );
+              }
+              if (stackId && totalDue > 0) {
+                return (
+                  <button className="t-btn primary" onClick={onStudyAll}>
+                    Keep Going · {totalDue} due in all stacks
+                  </button>
+                );
+              }
+              return null;
+            })()}
             {studyMode === 'fsrs' && (
               <button className="t-btn" onClick={() => setStudyMode('free')}>
                 Free Practice
               </button>
             )}
-            <button className="t-btn primary" onClick={onDone}>
+            <button className={`t-btn ${studyMode === 'fsrs' && (dueHere > 0 || (stackId && totalDue > 0)) ? '' : 'primary'}`} onClick={onDone}>
               Back to Stacks
             </button>
           </div>
@@ -639,7 +773,7 @@ export function StudyScreen({
         <>
           <div className="flex flex-col">
             <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
-            <div key={`${dealEpoch}:${current.id}`} className="card-deal-wrap">
+            <div key={`${dealEpoch}:${current.entryKey ?? current.id}`} className="card-deal-wrap">
               <div
                 className={`card-mover ${exitingDir !== null ? 'exiting' : ''}`}
                 style={{

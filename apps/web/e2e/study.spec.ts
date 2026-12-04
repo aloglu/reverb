@@ -33,7 +33,8 @@ test('flip with Space, rate with a key, and the server saves the answer', async 
   await expect(page.getByText('0 / 1')).toBeVisible();
   await page.keyboard.press('Space');
   await expect(cardBack(page)).toContainText('Lima');
-  await page.keyboard.press('3');
+  // Easy: the card leaves the learning steps, so it does not come back in this session.
+  await page.keyboard.press('4');
 
   await expect(page.getByText('Session complete')).toBeVisible();
   await expect.poll(async () => (await serverCard(page, stack.id, 'Capital of Peru')).isDue).toBe(false);
@@ -73,7 +74,8 @@ test('tap the card to flip it, then swipe right for Easy and left for Again', as
     await expect(page.locator('.card-flipper.flipped')).toBeVisible();
     await swipe(page, front === 'Swipe easy' ? 170 : -150);
   }
-  await expect(page.getByText('Session complete')).toBeVisible();
+  // Again: the card comes back in the same session (see requeue.spec.ts).
+  await expect(cardFront(page)).toContainText('Swipe again');
 
   const easy = await serverCard(page, stack.id, 'Swipe easy');
   const again = await serverCard(page, stack.id, 'Swipe again');
@@ -102,7 +104,8 @@ test('undo with Z brings the card back and removes the answer on the server', as
   const front = (await cardFront(page).textContent())!.includes('Undo me') ? 'Undo me' : 'Second';
 
   await page.keyboard.press('Space');
-  await page.keyboard.press('3');
+  // Easy, so the card does not come back in this session and the count stays at 2.
+  await page.keyboard.press('4');
   await expect(page.getByText('1 / 2')).toBeVisible();
   await expect.poll(async () => (await serverCard(page, stack.id, front)).isDue).toBe(false);
 
@@ -133,7 +136,7 @@ test('Typed recall: a wrong answer shows a diff, a right one shows Matched; the 
   await expect(cardBack(page)).toContainText('Photosynthesis');
   await expect(cardBack(page)).toContainText(/fotosynthesis|otosynthesis/i);
   await expect(cardBack(page)).not.toContainText('Matched');
-  await page.keyboard.press('2');
+  await page.keyboard.press('4');
   await expect(page.getByText('1 / 2')).toBeVisible();
 
   // Case and punctuation do not matter.
@@ -141,7 +144,7 @@ test('Typed recall: a wrong answer shows a diff, a right one shows Matched; the 
   await input.press('Enter');
   await expect(flipped).toBeVisible();
   await expect(cardBack(page)).toContainText('✓ Matched');
-  await page.keyboard.press('3');
+  await page.keyboard.press('4');
   await expect(page.getByText('Session complete')).toBeVisible();
 });
 

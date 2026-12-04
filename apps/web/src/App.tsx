@@ -416,6 +416,10 @@ export function App() {
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
             reducedMotion={reducedMotionActive}
+            learnAheadMinutes={preferences.learnAheadMinutes}
+            dueHere={matchedStack ? matchedStack.dueCount : totalDue}
+            totalDue={totalDue}
+            onStudyAll={() => navigateTo('study')}
             onDone={() => {
               loadStacks();
               navigateTo('box');

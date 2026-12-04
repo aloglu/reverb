@@ -12,6 +12,10 @@ const GUIDE_ITEMS = [
     body: 'After flipping a card, rate how well you remembered it: Again (forgot), Hard (struggled), Good (remembered cleanly), or Easy (instant). The small label like "in 3d" shows when that card will next appear if you choose that button. You can hide these labels anytime in Settings.',
   },
   {
+    title: 'Cards you forget come back',
+    body: 'A new card, or a card you answer with Again, goes through short learning steps, as in Anki: 1 minute and 10 minutes for new cards, 10 minutes for forgotten cards. When a step ends, the card comes back in the same session. If no other cards are left, it comes back early when its step ends within the learn ahead limit (20 minutes; change it in Settings). Set the limit to 0 to always wait.',
+  },
+  {
     title: 'Basic vs. Cloze cards',
     body: 'A Basic card has a prompt on the front and the answer on the back. A Cloze card hides one or more words inside a sentence—wrap words in double curly braces like {{look after}} (or highlight text and click "Make blank") to turn them into fill-in-the-blank cards.',
   },

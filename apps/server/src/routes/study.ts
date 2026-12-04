@@ -8,8 +8,12 @@ import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { previewIntervals, scheduleReview } from '../services/fsrs.js';
-import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
+import { loadStudyPlanInput, planFor, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 import { loadStudyOptions, schedulerForStack } from '../services/presets.js';
+
+// FSRS card states (ts-fsrs State enum).
+const STATE_LEARNING = 1;
+const STATE_RELEARNING = 3;
 
 const reviewInputSchema = z.object({
   cardId: z.string().min(1),
@@ -158,12 +162,8 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
           state: card.state,
           lastReview: card.lastReview ?? null,
         };
-        const { next, stateBefore, stateAfter } = scheduleReview(
-          card,
-          rating,
-          now,
-          await schedulerForStack(db, session.user.id, card.stackId),
-        );
+        const scheduler = await schedulerForStack(db, session.user.id, card.stackId);
+        const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now, scheduler);
         await db
           .update(cards)
           .set({
@@ -190,7 +190,15 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
 
         // Tell the client when this answer made the card a leech (Anki shows the same notice).
         const leech = next.lapses > card.lapses && isLeechWarning(next.lapses);
-        return c.json({ ok: true, nextDue: next.due, reviewLogId, leech, lapses: next.lapses });
+
+        // A card in a learning step that ends today comes back in this session, as in Anki.
+        // The app shows it when it is due (or early, within the learn ahead limit).
+        const inLearning = next.state === STATE_LEARNING || next.state === STATE_RELEARNING;
+        const requeue =
+          inLearning && next.due < studyDayBounds(now, session.user.preferences.timeZone).end
+            ? { due: next.due, intervals: previewIntervals({ ...next, id: card.id }, next.due, scheduler) }
+            : null;
+        return c.json({ ok: true, nextDue: next.due, reviewLogId, leech, lapses: next.lapses, requeue });
       }
 
       // Free Practice mode: log activity without modifying FSRS state

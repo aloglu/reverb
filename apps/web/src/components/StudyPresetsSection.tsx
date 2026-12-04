@@ -288,7 +288,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
   );
 }
 
-function NumberSetting({
+export function NumberSetting({
   label,
   value,
   min,

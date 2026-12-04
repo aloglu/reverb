@@ -344,13 +344,22 @@ test('the study queue and the stack due counts follow the daily new-card limit',
       body: JSON.stringify({ cardId: first.id, rating: 3, mode: 'fsrs' }),
     });
     assert.equal(res.status, 200);
-    assert.equal((await queue()).queue.length, 19);
-    assert.equal((await counts()).totalDue, 19);
+    // 19 new cards are left. The answered card is in its 10-minute learning step: within the
+    // learn ahead limit (20 min), so it is still in the queue, last, as in Anki.
+    const after = (await queue()).queue;
+    assert.equal(after.length, 20);
+    assert.equal(after.at(-1)!.id, first.id);
+    assert.equal((await counts()).totalDue, 20);
 
-    // Lowering the Default preset's limit applies at once.
+    // Lowering the Default preset's limit applies at once: 4 new cards, and the card in learning.
     const { presets } = (await (await app.request('/api/presets', { headers })).json()) as { presets: { id: string }[] };
     await app.request(`/api/presets/${presets[0].id}`, { method: 'PATCH', headers, body: JSON.stringify({ newPerDay: 5 }) });
+    assert.equal((await queue()).queue.length, 5);
+
+    // With the limit at 0, the card in learning waits: only the new cards are left.
+    await app.request('/api/me/preferences', { method: 'PATCH', headers, body: JSON.stringify({ learnAheadMinutes: 0 }) });
     assert.equal((await queue()).queue.length, 4);
+    assert.equal((await counts()).totalDue, 4);
   } finally {
     handle.close();
   }

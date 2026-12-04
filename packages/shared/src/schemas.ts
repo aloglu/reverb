@@ -42,6 +42,11 @@ const userPreferencesObjectSchema = z.object({
   soundPack: soundPackSchema.default('paper'),
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
+  /**
+   * Anki's "learn ahead limit": when nothing else is left to study, cards in learning
+   * that are due within this many minutes are shown early. 0 = always wait.
+   */
+  learnAheadMinutes: z.number().int().min(0).max(1440).default(20),
   reducedMotion: reducedMotionSchema.default('system'),
   /** IANA time zone of the user's device. The study day starts at 4 AM in this zone. */
   timeZone: z.string().trim().min(1).max(64).default('UTC'),

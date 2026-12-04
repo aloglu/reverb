@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { AnkiImportRow } from '../components/AnkiImportRow';
-import { StudyPresetsSection } from '../components/StudyPresetsSection';
+import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import type {
@@ -537,6 +537,15 @@ export function SettingsScreen({
               aria-label="Toggle next interval labels"
             />
           </div>
+
+          {/* Anki's "learn ahead limit": when nothing else is left, learning cards due this soon are shown early. */}
+          <NumberSetting
+            label="Learn Ahead Limit (minutes)"
+            value={preferences.learnAheadMinutes}
+            min={0}
+            max={1440}
+            onSave={(learnAheadMinutes) => onUpdatePreferences({ learnAheadMinutes })}
+          />
 
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <div className="text-sm font-semibold">Reduced Motion</div>
