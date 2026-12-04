@@ -27,6 +27,27 @@ interface StagedCard {
   kept: boolean;
 }
 
+const LAST_STACK_KEY = 'reverb.lastStack';
+
+function rememberStack(id: string) {
+  try {
+    localStorage.setItem(LAST_STACK_KEY, id);
+  } catch {
+    // Private mode or full storage: the picker then starts at the first stack.
+  }
+}
+
+/** The stack the user saved to last, if it still exists; else the first stack. */
+function defaultStackId(stacks: { id: string }[]): string | undefined {
+  let last: string | null = null;
+  try {
+    last = localStorage.getItem(LAST_STACK_KEY);
+  } catch {
+    last = null;
+  }
+  return stacks.find((s) => s.id === last)?.id ?? stacks[0]?.id;
+}
+
 export function CreateScreen({
   stacks,
   initialStackId,
@@ -37,20 +58,29 @@ export function CreateScreen({
   onToast,
 }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
-  const [stackId, setStackId] = useState(initialStackId || stacks[0]?.id || (stacks.length === 0 ? NEW_STACK_VALUE : ''));
+  const [stackId, setStackId] = useState(
+    initialStackId || defaultStackId(stacks) || (stacks.length === 0 ? NEW_STACK_VALUE : ''),
+  );
   const [newStackName, setNewStackName] = useState('');
   const lastInitialStackRef = useRef<string | null | undefined>(initialStackId);
+  // True once the stack comes from the user, the route or an AI suggestion. Until then, the picker
+  // follows the stack list: on a fresh page load the list is empty at first, and "+ New Stack…"
+  // must not stay selected when the stacks arrive.
+  const stackChosenRef = useRef(Boolean(initialStackId));
 
   useEffect(() => {
     if (initialStackId && initialStackId !== lastInitialStackRef.current) {
       setStackId(initialStackId);
+      stackChosenRef.current = true;
       lastInitialStackRef.current = initialStackId;
     }
   }, [initialStackId]);
 
   useEffect(() => {
-    if (!stackId && stacks[0]?.id) {
-      setStackId(stacks[0].id);
+    if (stackChosenRef.current) return;
+    const fallback = defaultStackId(stacks);
+    if (fallback && stackId !== fallback && !stacks.some((s) => s.id === stackId)) {
+      setStackId(fallback);
     }
   }, [stackId, stacks]);
   const [front, setFront] = useState('');
@@ -116,15 +146,24 @@ export function CreateScreen({
     playClick(460);
   }
 
+  function chooseStack(id: string) {
+    stackChosenRef.current = true;
+    setStackId(id);
+  }
+
   async function ensureTargetStack(): Promise<string> {
-    if (stackId && stackId !== NEW_STACK_VALUE) return stackId;
+    if (stackId && stackId !== NEW_STACK_VALUE) {
+      rememberStack(stackId);
+      return stackId;
+    }
     const name = newStackName.trim() || 'General';
     const created = await apiFetch<{ id: string }>('/api/stacks', {
       method: 'POST',
       body: JSON.stringify({ name, tabColor: 'accent' }),
     });
-    setStackId(created.id);
+    chooseStack(created.id);
     setNewStackName('');
+    rememberStack(created.id);
     return created.id;
   }
 
@@ -201,10 +240,10 @@ export function CreateScreen({
         const needle = res.suggestedStackName.trim().toLowerCase();
         const match = stacks.find((s) => s.name.trim().toLowerCase() === needle);
         if (match) {
-          setStackId(match.id);
+          chooseStack(match.id);
           setNewStackName('');
         } else {
-          setStackId(NEW_STACK_VALUE);
+          chooseStack(NEW_STACK_VALUE);
           setNewStackName(res.suggestedStackName.trim());
         }
       }
@@ -261,11 +300,12 @@ export function CreateScreen({
 
   function renderStackPicker() {
     return (
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
         <select
-          className="t-select"
+          className="t-select min-w-0 max-w-full sm:max-w-[16rem]"
+          aria-label="Stack"
           value={stackId}
-          onChange={(e) => setStackId(e.target.value)}
+          onChange={(e) => chooseStack(e.target.value)}
         >
           {stacks.map((s) => (
             <option key={s.id} value={s.id}>
@@ -277,7 +317,8 @@ export function CreateScreen({
 
         {stackId === NEW_STACK_VALUE && (
           <input
-            className="t-input w-44"
+            className="t-input w-44 max-w-full"
+            aria-label="New stack name"
             value={newStackName}
             onChange={(e) => setNewStackName(e.target.value)}
             placeholder="New stack name…"
@@ -344,7 +385,7 @@ export function CreateScreen({
         >
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="create-front" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Front
               </label>
               <div className="flex items-center gap-2">
@@ -361,6 +402,7 @@ export function CreateScreen({
               </div>
             </div>
             <textarea
+              id="create-front"
               ref={frontRef}
               className="t-input w-full resize-none"
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
@@ -386,12 +428,13 @@ export function CreateScreen({
 
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="create-back" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Back
               </label>
               <ImageSlot imageId={backImageId} label="Image" compact onChange={setBackImageId} onError={onToast} />
             </div>
             <textarea
+              id="create-back"
               className="t-input w-full resize-none"
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={4}
@@ -415,10 +458,11 @@ export function CreateScreen({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <label htmlFor="create-hint" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Hint (optional)
             </label>
             <input
+              id="create-hint"
               className="t-input w-full"
               value={hint}
               onChange={(e) => setHint(e.target.value)}
@@ -447,10 +491,11 @@ export function CreateScreen({
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
             <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="create-notes-or-topic" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Notes or Topic
               </label>
               <textarea
+                id="create-notes-or-topic"
                 className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                 rows={4}

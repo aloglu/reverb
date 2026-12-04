@@ -1,7 +1,16 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 
 const SHEET_EXIT_MS = 240;
+
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+function focusableIn(root: HTMLElement): HTMLElement[] {
+  return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
+    (el) => !el.closest('[inert]') && el.getClientRects().length > 0,
+  );
+}
 
 interface SheetModalProps {
   open: boolean;
@@ -9,6 +18,8 @@ interface SheetModalProps {
   children: ReactNode;
   maxWidthClass?: string;
   panelClassName?: string;
+  /** The dialog's name for screen readers, for example "Edit Card". */
+  ariaLabel: string;
 }
 
 export function SheetModal({
@@ -17,10 +28,47 @@ export function SheetModal({
   children,
   maxWidthClass = 'max-w-sm',
   panelClassName = '',
+  ariaLabel,
 }: SheetModalProps) {
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
   const [vp, setVp] = useState<{ top: number; height: number } | null>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // A dialog keeps the keyboard focus inside it: focus moves in when it opens,
+  // Tab and Shift+Tab cycle inside it, and focus goes back when it closes.
+  useEffect(() => {
+    if (!open || !mounted) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    // The panel itself takes focus, not its first field: on a phone a focused field opens the keyboard.
+    panel.focus({ preventScroll: true });
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Tab') return;
+      const items = focusableIn(panel);
+      if (items.length === 0) {
+        e.preventDefault();
+        panel.focus();
+        return;
+      }
+      const head = items[0];
+      const tail = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === head || active === panel || !panel.contains(active))) {
+        e.preventDefault();
+        tail.focus();
+      } else if (!e.shiftKey && (active === tail || !panel.contains(active))) {
+        e.preventDefault();
+        head.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [open, mounted]);
 
   useEffect(() => {
     if (open) {
@@ -90,7 +138,12 @@ export function SheetModal({
       onClick={onClose}
     >
       <div
-        className={`sheet-panel w-full ${maxWidthClass} rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-5 max-h-[90%] overflow-y-auto ${panelClassName}`}
+        ref={panelRef}
+        role="dialog"
+        aria-modal="true"
+        aria-label={ariaLabel}
+        tabIndex={-1}
+        className={`sheet-panel outline-none w-full ${maxWidthClass} rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-5 max-h-[90%] overflow-y-auto ${panelClassName}`}
         data-state={state}
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         onClick={(e) => e.stopPropagation()}

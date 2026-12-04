@@ -137,14 +137,15 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
         </div>
       )}
 
-      <SheetModal open={creating} onClose={() => setCreating(false)} maxWidthClass="max-w-sm">
+      <SheetModal open={creating} ariaLabel="New Stack" onClose={() => setCreating(false)} maxWidthClass="max-w-sm">
         <form className="flex flex-col gap-4" onSubmit={handleCreateStack}>
           <div className="text-base font-bold">New Stack</div>
           <div className="flex flex-col gap-1">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <label htmlFor="new-stack-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Name
             </label>
             <input
+              id="new-stack-name"
               ref={nameInputRef}
               className="w-full rounded-xl px-3 py-2 text-sm outline-none"
               style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
@@ -155,10 +156,10 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <span id="new-stack-tag-color" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Tag Color
-            </label>
-            <div className="flex items-center gap-2 flex-wrap">
+            </span>
+            <div className="flex items-center gap-2 flex-wrap" role="group" aria-labelledby="new-stack-tag-color">
               {TAG_COLOR_PRESETS.map((preset) => (
                 <button
                   key={preset.key}
@@ -172,6 +173,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                   onClick={() => setNewColor(preset.key)}
                   title={preset.label}
                   aria-label={`Tag color ${preset.label}`}
+                  aria-pressed={newColor === preset.key}
                 />
               ))}
               <label
@@ -191,6 +193,7 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                   className="sr-only"
                   value={isHexColor(newColor) ? newColor : '#C4512C'}
                   onChange={(e) => setNewColor(e.target.value)}
+                  aria-label="Custom tag color"
                 />
               </label>
             </div>

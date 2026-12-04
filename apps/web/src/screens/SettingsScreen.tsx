@@ -804,9 +804,9 @@ export function SettingsScreen({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="flex items-baseline gap-2">
-              <span className="text-sm font-semibold">{user.displayName}</span>
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="flex items-baseline gap-2 min-w-0">
+              <span className="text-sm font-semibold truncate">{user.displayName}</span>
               <span className="text-xs" style={{ color: 'var(--ink-3)' }}>
                 {user.role}
               </span>
@@ -1028,7 +1028,7 @@ export function SettingsScreen({
       )}
 
       {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
-      <SheetModal open={memberModalOpen && !!editingMember} onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
+      <SheetModal open={memberModalOpen && !!editingMember} ariaLabel="Edit Member" onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
         {editingMember && (
           <form className="flex flex-col gap-4" onSubmit={handleSaveMemberModal}>
             <div className="flex items-baseline justify-between gap-2">
@@ -1066,10 +1066,11 @@ export function SettingsScreen({
 
             {/* Name */}
             <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="member-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Name
               </label>
               <input
+                id="member-name"
                 className="t-input w-full"
                 value={editName}
                 onChange={(e) => setEditName(e.target.value)}

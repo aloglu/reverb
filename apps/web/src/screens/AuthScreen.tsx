@@ -181,10 +181,11 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
 
               {tokenInfo.type === 'invite' && (
                 <div className="flex flex-col gap-1">
-                  <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  <label htmlFor="auth-display-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                     Display Name
                   </label>
                   <input
+                    id="auth-display-name"
                     className="w-full rounded-xl px-3 py-2 text-sm outline-none"
                     style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                     value={displayName}
@@ -196,10 +197,11 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
               )}
 
               <div className="flex flex-col gap-1">
-                <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                <label htmlFor="auth-device-label" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                   Device Label
                 </label>
                 <input
+                  id="auth-device-label"
                   className="w-full rounded-xl px-3 py-2 text-sm outline-none"
                   style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                   value={deviceLabel}
@@ -209,11 +211,10 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
               </div>
 
               {tokenInfo.type === 'recovery' && (
-                <label className="flex items-start gap-2.5 text-xs cursor-pointer" style={{ color: 'var(--ink-2)' }}>
+                <label className="flex items-start gap-3 py-1.5 text-xs cursor-pointer" style={{ color: 'var(--ink-2)' }}>
                   <input
                     type="checkbox"
-                    className="mt-0.5"
-                    style={{ accentColor: 'var(--accent)' }}
+                    className="t-check"
                     checked={removeOtherPasskeys}
                     onChange={(e) => setRemoveOtherPasskeys(e.target.checked)}
                   />
@@ -248,10 +249,11 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="auth-display-name-2" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Display Name
               </label>
               <input
+                id="auth-display-name-2"
                 className="w-full rounded-xl px-3 py-2 text-sm outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                 value={displayName}
@@ -262,10 +264,11 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
             </div>
 
             <div className="flex flex-col gap-1">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="auth-device-label-2" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Device Label
               </label>
               <input
+                id="auth-device-label-2"
                 className="w-full rounded-xl px-3 py-2 text-sm outline-none"
                 style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                 value={deviceLabel}

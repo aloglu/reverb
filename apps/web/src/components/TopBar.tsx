@@ -44,7 +44,7 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate }: TopBa
   }, [tabTarget, dueCount, totalCards]);
 
   return (
-    <header className="w-full max-w-[960px] mx-auto flex items-center justify-between gap-2 px-4 sm:px-9 pt-4 sm:pt-6 pb-3 shrink-0">
+    <header className="w-full max-w-[960px] mx-auto flex items-center justify-between gap-1.5 min-[360px]:gap-2 px-3 min-[360px]:px-4 sm:px-9 pt-4 sm:pt-6 pb-3 shrink-0">
       <button
         className="flex items-center gap-2 font-bold text-[17px] tracking-tight border-0 bg-transparent cursor-pointer"
         style={{ color: 'var(--ink)' }}

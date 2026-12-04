@@ -271,9 +271,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
               className="flex items-center justify-between gap-3 px-4 py-2.5 border-b"
               style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
             >
-              <label className="flex items-center gap-3 cursor-pointer select-none">
+              <label className="flex items-center gap-3 min-h-[44px] -my-2.5 cursor-pointer select-none">
                 <input
                   type="checkbox"
+                  className="t-check"
                   checked={allSelected}
                   aria-label="Select all cards"
                   onChange={() => {
@@ -300,15 +301,18 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                   opacity: card.suspended ? 0.55 : 1,
                 }}
               >
-                <input
-                  type="checkbox"
-                  checked={!!selected[card.id]}
-                  aria-label={`Select ${card.front}`}
-                  onChange={() => {
-                    playClick(360, 0.02);
-                    setSelected((prev) => ({ ...prev, [card.id]: !prev[card.id] }));
-                  }}
-                />
+                <label className="t-check-hit">
+                  <input
+                    type="checkbox"
+                    className="t-check"
+                    checked={!!selected[card.id]}
+                    aria-label={`Select ${card.front}`}
+                    onChange={() => {
+                      playClick(360, 0.02);
+                      setSelected((prev) => ({ ...prev, [card.id]: !prev[card.id] }));
+                    }}
+                  />
+                </label>
                 <button
                   type="button"
                   className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer bg-transparent border-0 p-0"
@@ -409,7 +413,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
         )}
 
       {/* Edit Card Modal */}
-      <SheetModal open={editingCard !== null} onClose={() => setEditingCard(null)} maxWidthClass="max-w-md">
+      <SheetModal open={editingCard !== null} ariaLabel="Edit Card" onClose={() => setEditingCard(null)} maxWidthClass="max-w-md">
         <form className="flex flex-col gap-4" onSubmit={handleSaveCard}>
           <div className="flex items-center justify-between gap-2">
             <div className="text-base font-bold">Edit Card</div>
@@ -429,12 +433,13 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="index-front" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Front
               </label>
               <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
             </div>
             <textarea
+              id="index-front"
               className="t-input w-full resize-none"
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={2}
@@ -457,12 +462,13 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="index-back" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Back
               </label>
               <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
             </div>
             <textarea
+              id="index-back"
               className="t-input w-full resize-none"
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={4}
@@ -483,10 +489,11 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <label htmlFor="index-hint" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Hint
             </label>
             <input
+              id="index-hint"
               className="t-input w-full"
               value={editHint}
               onChange={(e) => setEditHint(e.target.value)}
@@ -513,14 +520,15 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       </SheetModal>
 
       {/* Edit Stack Modal */}
-      <SheetModal open={editingStack} onClose={() => setEditingStack(false)} maxWidthClass="max-w-sm">
+      <SheetModal open={editingStack} ariaLabel="Edit Stack" onClose={() => setEditingStack(false)} maxWidthClass="max-w-sm">
         <form className="flex flex-col gap-4" onSubmit={handleSaveStack}>
           <div className="text-base font-bold">Edit Stack</div>
           <div className="flex flex-col gap-1">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <label htmlFor="index-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Name
             </label>
             <input
+              id="index-name"
               className="t-input w-full"
               value={stackName}
               onChange={(e) => setStackName(e.target.value)}
@@ -528,10 +536,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <span id="index-tag-color" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Tag Color
-            </label>
-            <div className="flex items-center gap-2 flex-wrap">
+            </span>
+            <div className="flex items-center gap-2 flex-wrap" role="group" aria-labelledby="index-tag-color">
               {TAG_COLOR_PRESETS.map((preset) => (
                 <button
                   key={preset.key}
@@ -545,6 +553,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                   onClick={() => setStackColor(preset.key)}
                   title={preset.label}
                   aria-label={`Tag color ${preset.label}`}
+                  aria-pressed={stackColor === preset.key}
                 />
               ))}
               <label
@@ -564,6 +573,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                   className="sr-only"
                   value={isHexColor(stackColor) ? stackColor : '#C4512C'}
                   onChange={(e) => setStackColor(e.target.value)}
+                  aria-label="Custom tag color"
                 />
               </label>
             </div>
@@ -589,7 +599,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       </SheetModal>
 
       {/* Move Cards Modal */}
-      <SheetModal open={movingBatch} onClose={() => setMovingBatch(false)} maxWidthClass="max-w-sm">
+      <SheetModal open={movingBatch} ariaLabel="Move Cards" onClose={() => setMovingBatch(false)} maxWidthClass="max-w-sm">
         <div className="flex flex-col gap-4">
           <div className="text-base font-bold">
             Move {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}
@@ -617,7 +627,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       </SheetModal>
 
       {/* Batch Delete Confirmation Modal */}
-      <SheetModal open={confirmBatchDelete} onClose={() => setConfirmBatchDelete(false)} maxWidthClass="max-w-sm">
+      <SheetModal open={confirmBatchDelete} ariaLabel="Delete Cards" onClose={() => setConfirmBatchDelete(false)} maxWidthClass="max-w-sm">
         <div className="flex flex-col gap-4">
           <div className="text-base font-bold">
             Delete {selectedIds.length} card{selectedIds.length === 1 ? '' : 's'}?
@@ -642,7 +652,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
       </SheetModal>
 
       {/* Delete Stack Confirmation Modal */}
-      <SheetModal open={confirmDelete} onClose={() => setConfirmDelete(false)} maxWidthClass="max-w-sm">
+      <SheetModal open={confirmDelete} ariaLabel="Delete Stack" onClose={() => setConfirmDelete(false)} maxWidthClass="max-w-sm">
         <div className="flex flex-col gap-4">
           <div className="text-base font-bold">Delete “{stack.name}”?</div>
           <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>

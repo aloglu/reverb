@@ -1,0 +1,153 @@
+import { expect, test, type Page } from '@playwright/test';
+import { makeStack } from './helpers';
+
+/** The elements whose right edge is past the screen edge. */
+async function overflowing(page: Page, selector: string) {
+  return page.locator(selector).evaluateAll((els) =>
+    els
+      .filter((el) => el.getBoundingClientRect().right > document.documentElement.clientWidth + 0.5)
+      .map((el) => el.outerHTML.slice(0, 80)),
+  );
+}
+
+test('phone: form fields are at least 16px, so iPhone Safari does not zoom in', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'The rule applies to phone widths');
+  await makeStack(page, [{ front: 'Zoom check', back: 'b' }]);
+  await page.goto('/create');
+  await expect(page.locator('#create-front')).toBeVisible();
+  const sizes = await page
+    .locator('input:not([type=checkbox]):not([type=color]):not([type=file]), textarea, select')
+    .evaluateAll((els) =>
+      els
+        .filter((el) => el.getClientRects().length > 0)
+        .map((el) => ({ el: el.id || el.className, size: parseFloat(getComputedStyle(el).fontSize) })),
+    );
+  expect(sizes.length).toBeGreaterThan(3);
+  expect(sizes.filter((s) => s.size < 16)).toEqual([]);
+});
+
+test('Create: a long stack name stays inside the screen', async ({ page }) => {
+  const long = `A very long stack name for the picker ${'x'.repeat(40)}`;
+  await makeStack(page, [{ front: 'f', back: 'b' }], long);
+  await page.goto('/create');
+  await expect(page.getByRole('combobox', { name: 'Stack' })).toBeVisible();
+  expect(await overflowing(page, 'select, input, textarea, button')).toEqual([]);
+});
+
+test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…"', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'f', back: 'b' }]);
+  await page.goto('/create');
+  const picker = page.getByRole('combobox', { name: 'Stack' });
+  await expect(picker).not.toHaveValue('__new__');
+  await expect(page.getByLabel('New stack name')).toHaveCount(0);
+
+  // After a save to a stack, the next visit starts at that stack.
+  await picker.selectOption(stack.id);
+  await page.locator('#create-front').fill('Remember me');
+  await page.locator('#create-back').fill('b');
+  await page.getByRole('button', { name: 'Add & New' }).click();
+  await expect(page.locator('#create-front')).toHaveValue('');
+  await page.goto('/create');
+  await expect(page.getByRole('combobox', { name: 'Stack' })).toHaveValue(stack.id);
+});
+
+test('edit sheet: a named dialog, labels linked to fields, focus kept inside', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Sheet card', back: 'Sheet back', hint: 'Sheet hint' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  const opener = page.getByRole('button', { name: /Sheet card/ });
+  await opener.click();
+
+  const dialog = page.getByRole('dialog', { name: 'Edit Card' });
+  await expect(dialog).toBeVisible();
+  await expect(dialog).toHaveAttribute('aria-modal', 'true');
+  await expect(dialog.getByLabel('Front')).toHaveValue('Sheet card');
+  await expect(dialog.getByLabel('Back')).toHaveValue('Sheet back');
+  await expect(dialog.getByLabel('Hint')).toHaveValue('Sheet hint');
+
+  // Focus moves into the dialog and Tab does not leave it.
+  await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  for (let i = 0; i < 25; i++) {
+    await page.keyboard.press(i % 3 === 0 ? 'Shift+Tab' : 'Tab');
+    expect(await dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);
+  }
+
+  // Escape closes it, and focus goes back to the button that opened it.
+  await page.keyboard.press('Escape');
+  await expect(dialog).toHaveCount(0);
+  await expect(opener).toBeFocused();
+});
+
+test('checkboxes: theme colour when checked, and a 44px tap area', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Check one', back: 'b' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  const box = page.getByRole('checkbox', { name: 'Select Check one' });
+  const hit = box.locator('xpath=..');
+  const area = (await hit.boundingBox())!;
+  expect(area.width).toBeGreaterThanOrEqual(43.9); // 43.9: the phone's pixel ratio rounds the size
+  expect(area.height).toBeGreaterThanOrEqual(43.9);
+
+  // A tap near the box, inside the tap area, checks it.
+  await page.mouse.click(area.x + 3, area.y + 3);
+  await expect(box).toBeChecked();
+  const accent = await page.evaluate(() => {
+    const probe = document.createElement('div');
+    probe.style.color = 'var(--accent)';
+    document.body.append(probe);
+    const color = getComputedStyle(probe).color;
+    probe.remove();
+    return color;
+  });
+  // The colour changes with a short transition: wait for it to end.
+  await expect.poll(() => box.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(accent);
+});
+
+test.describe('small phone, 320px wide', () => {
+  test.use({ viewport: { width: 320, height: 640 } });
+
+  test('header: every button is inside the screen', async ({ page }) => {
+    // A four-digit due count, as after a large Anki import: it makes the Study tab wider.
+    // The daily limit for new cards keeps a test stack at 20 due, so the test sets the count.
+    await makeStack(page, [{ front: 'f', back: 'b' }]);
+    await page.route('**/api/stacks', async (route) => {
+      const res = await route.fetch();
+      await route.fulfill({ response: res, json: { ...(await res.json()), totalDue: 9999 } });
+    });
+    await page.goto('/');
+    await expect(page.getByRole('button', { name: 'Add cards' })).toBeVisible();
+    await expect(page.locator('header')).toContainText('9999');
+    expect(await overflowing(page, 'header button, header a')).toEqual([]);
+  });
+
+  test('Settings: the Account row shows Sign Out in full', async ({ page }) => {
+    // A longer name, as real users have: with "Tester" the row fits by chance.
+    const status = (await (await page.request.get('/api/auth/status')).json()) as { user: { id: string; displayName: string } };
+    const rename = (displayName: string) =>
+      page.request.patch(`/api/admin/users/${status.user.id}`, { data: { displayName } });
+    expect((await rename('Alexandra Montgomery-Whitfield')).ok()).toBe(true);
+    try {
+      await checkSignOut(page);
+    } finally {
+      await rename(status.user.displayName);
+    }
+  });
+});
+
+/** Sign Out is not cut off, and the user name does not run into the buttons. */
+async function checkSignOut(page: Page) {
+  await page.goto('/settings');
+  const signOut = page.getByRole('button', { name: 'Sign Out', exact: true }).first();
+  await expect(signOut).toBeVisible();
+  const clipped = await signOut.evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+      const p = parent.getBoundingClientRect();
+      if (getComputedStyle(parent).overflow !== 'visible' && (r.left < p.left - 0.5 || r.right > p.right + 0.5)) return true;
+    }
+    return r.right > document.documentElement.clientWidth + 0.5;
+  });
+  expect(clipped).toBe(false);
+  const name = (await page.getByText('Alexandra Montgomery-Whitfield').first().boundingBox())!;
+  const add = (await page.getByRole('button', { name: '+ Add Passkey' }).boundingBox())!;
+  const overlap = name.x < add.x + add.width && add.x < name.x + name.width && name.y < add.y + add.height && add.y < name.y + name.height;
+  expect(overlap).toBe(false);
+}

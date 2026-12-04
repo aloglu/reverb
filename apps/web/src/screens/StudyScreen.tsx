@@ -823,7 +823,7 @@ export function StudyScreen({
       )}
 
       {/* Study Options Sheet */}
-      <SheetModal open={optionsOpen} onClose={() => setOptionsOpen(false)} maxWidthClass="max-w-sm">
+      <SheetModal open={optionsOpen} ariaLabel="Study Options" onClose={() => setOptionsOpen(false)} maxWidthClass="max-w-sm">
         <div className="flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2">
             <div className="text-base font-bold">Study Options</div>
@@ -901,7 +901,7 @@ export function StudyScreen({
       </SheetModal>
 
       {/* Slide-Up Quick Inline Edit Sheet */}
-      <SheetModal open={editing} onClose={() => setEditing(false)} maxWidthClass="max-w-md">
+      <SheetModal open={editing} ariaLabel="Edit Card" onClose={() => setEditing(false)} maxWidthClass="max-w-md">
         <form className="flex flex-col gap-4" onSubmit={saveQuickEdit}>
           <div className="flex items-center justify-between gap-2">
             <div className="text-base font-bold">Edit Card</div>
@@ -921,12 +921,13 @@ export function StudyScreen({
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="study-edit-front" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Front
               </label>
               <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
             </div>
             <textarea
+              id="study-edit-front"
               className="t-input w-full resize-none"
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={2}
@@ -949,12 +950,13 @@ export function StudyScreen({
           </div>
           <div className="flex flex-col gap-1.5">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              <label htmlFor="study-edit-back" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
                 Back
               </label>
               <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
             </div>
             <textarea
+              id="study-edit-back"
               className="t-input w-full resize-none"
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={4}
@@ -975,10 +977,11 @@ export function StudyScreen({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <label className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            <label htmlFor="study-edit-hint" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
               Hint
             </label>
             <input
+              id="study-edit-hint"
               className="t-input w-full"
               value={editHint}
               onChange={(e) => setEditHint(e.target.value)}
