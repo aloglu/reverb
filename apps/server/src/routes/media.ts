@@ -10,7 +10,7 @@ import { getSessionUser } from '../auth/session.js';
 
 const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB
 
-function getMediaDir(config: ServerConfig): string {
+export function getMediaDir(config: ServerConfig): string {
   return path.join(config.dataDir, 'media');
 }
 

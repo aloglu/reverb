@@ -11,6 +11,7 @@ reverb runs as a single Docker container (`ghcr.io/aloglu/reverb:latest`). It st
 | `PORT` | No | `3000` | Internal HTTP port. |
 | `DATA_DIR` | No | `/data` | Directory for `reverb.db`. |
 | `TRUST_PROXY_HOPS` | No | `1` | Number of reverse proxies in a row in front of reverb. Used to find client addresses for sign-in limits. |
+| `IMPORT_MAX_MB` | No | `1024` | Largest Anki package (`.apkg`/`.colpkg`) that reverb accepts, in megabytes. Your proxy can have a lower limit: see [Large Uploads](#large-uploads-anki-packages). |
 
 > **HTTPS requirement:** Browsers require HTTPS (or `http://localhost`) for WebAuthn Passkeys.
 
@@ -67,6 +68,14 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 ```
 
 If you use two proxies in a row (for example, Caddy in front of Nginx), set `TRUST_PROXY_HOPS=2`. If your proxy does not set the header, all clients share one limit.
+
+### Large Uploads (Anki Packages)
+
+An Anki package with images can be hundreds of megabytes. reverb writes the upload to `/data/import-tmp` while it imports, so the data volume needs free space of about twice the file size. A proxy in front of reverb can refuse a large file before reverb sees it:
+
+- **Cloudflare (Tunnel or proxy):** the largest upload is 100 MB on the Free and Pro plans and 200 MB on Business. You cannot change this on Free or Pro. For a larger package, import it once on your local network (for example, `http://<server-ip>:3000` with `APP_URL` set to match), or export a smaller package from Anki (one deck, or without media).
+- **Nginx:** the default limit is 1 MB. Set `client_max_body_size 1024m;` in the reverb `server` block.
+- **Caddy and Traefik:** no upload limit unless you set one (Caddy's `request_body` `max_size`, or Traefik's buffering middleware `maxRequestBodyBytes`).
 
 ## Backups
 

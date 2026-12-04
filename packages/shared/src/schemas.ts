@@ -78,7 +78,11 @@ export const createPresetSchema = z.object({
   cloneFrom: z.string().optional(),
 });
 
-export const updatePresetSchema = presetOptionsSchema.partial().extend({ name: presetNameSchema.optional() });
+export const updatePresetSchema = presetOptionsSchema.partial().extend({
+  name: presetNameSchema.optional(),
+  /** Only null: go back to the default FSRS parameters. Custom ones come from an Anki import. */
+  fsrsWeights: z.null().optional(),
+});
 
 /**
  * Study options of one stack. presetId null = the Default preset.
@@ -134,7 +138,8 @@ export const createStackSchema = z.object({
 export const createCardSchema = z.object({
   stackId: z.string().min(1),
   cardType: cardTypeSchema.default('basic'),
-  front: z.string().trim().min(1).max(4000),
+  // Empty only when the card has a front image (as Anki image cards); the route checks this.
+  front: z.string().trim().max(4000),
   back: z.string().trim().max(4000).default(''),
   hint: z.string().trim().max(500).default(''),
   frontImageId: z.string().min(1).max(120).nullable().optional(),

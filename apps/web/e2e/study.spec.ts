@@ -188,7 +188,7 @@ test('edit a card during review: the change shows at once and is saved', async (
   await page.goto(`/study/${stack.slug}`);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
   const sheet = page.locator('.sheet-backdrop');
-  await sheet.locator('input.t-input').first().fill('Capital of France');
+  await sheet.getByRole('textbox').first().fill('Capital of France');
   await sheet.getByRole('button', { name: 'Save Changes' }).click();
   await expect(sheet).toHaveCount(0);
 
@@ -237,4 +237,25 @@ test('a stack with nothing due says so and offers Free Practice', async ({ page 
   await expect(page.getByText('Nothing due right now')).toBeVisible();
   await page.getByRole('button', { name: 'Free Practice' }).click();
   await expect(cardFront(page)).toContainText('Done soon');
+});
+
+test('line breaks show on the card, and an edit keeps them (Anki imports have them)', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'line one\nline two', back: 'answer' }]);
+  await page.goto(`/study/${stack.slug}`);
+  // Two lines: the second line is lower than the first.
+  const box = cardFront(page).getByText('line one');
+  await expect(box).toBeVisible();
+  const text = await box.evaluate((el) => (el as HTMLElement).innerText);
+  expect(text).toBe('line one\nline two');
+
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const sheet = page.locator('.sheet-backdrop');
+  // Type in the field: a one-line field would drop the line break here.
+  const field = sheet.getByRole('textbox').first();
+  await field.click();
+  await field.press('ControlOrMeta+End');
+  await field.pressSequentially('!');
+  await sheet.getByRole('button', { name: 'Save Changes' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect.poll(async () => (await serverCard(page, stack.id, 'line one\nline two!')).back).toBe('answer');
 });

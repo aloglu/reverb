@@ -81,7 +81,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
 
   async function handleSaveCard(e: React.FormEvent) {
     e.preventDefault();
-    if (!editingCard || !editFront.trim() || savingCard) return;
+    if (!editingCard || (!editFront.trim() && !editFrontImageId) || savingCard) return;
     setSavingCard(true);
     try {
       await apiFetch(`/api/cards/${encodeURIComponent(editingCard.id)}`, {
@@ -316,7 +316,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                   onClick={() => openEditCard(card)}
                 >
                   <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{card.front}</div>
+                    <div className="text-sm font-semibold truncate">{card.front || (card.frontImageId ? 'Image' : '')}</div>
                     <div className="text-xs truncate" style={{ color: 'var(--ink-2)' }}>
                       {card.back || 'Cloze card'}
                     </div>
@@ -434,8 +434,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
               </label>
               <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
             </div>
-            <input
-              className="t-input w-full"
+            <textarea
+              className="t-input w-full resize-none"
+              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
+              rows={2}
               value={editFront}
               onChange={(e) => setEditFront(e.target.value)}
               onPaste={async (e) => {
@@ -450,7 +452,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                   onToast(err instanceof Error ? err.message : 'Could not paste image');
                 }
               }}
-              required
+              required={!editFrontImageId}
             />
           </div>
           <div className="flex flex-col gap-1.5">

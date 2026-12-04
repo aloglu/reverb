@@ -70,6 +70,8 @@ export interface StudyPreset {
   reviewsPerDay: number;
   desiredRetention: number;
   maximumIntervalDays: number;
+  /** True when the preset has its own FSRS settings (from an Anki import). */
+  customFsrs: boolean;
   stackCount: number;
 }
 

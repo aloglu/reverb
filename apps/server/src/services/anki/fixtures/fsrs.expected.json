@@ -1,0 +1,1702 @@
+{
+ "crt": 1788580800,
+ "revlog_rows": [
+  [
+   1796367806210,
+   1796367806190,
+   3,
+   -600,
+   0,
+   555,
+   0,
+   0
+  ],
+  [
+   1796367806211,
+   1796367806191,
+   4,
+   29,
+   0,
+   310,
+   0,
+   0
+  ],
+  [
+   1796367806212,
+   1796367806193,
+   4,
+   30,
+   0,
+   310,
+   0,
+   0
+  ],
+  [
+   1796367806214,
+   1796367806194,
+   2,
+   -330,
+   0,
+   696,
+   0,
+   0
+  ],
+  [
+   1796367806215,
+   1796367806201,
+   4,
+   31,
+   0,
+   310,
+   0,
+   0
+  ],
+  [
+   1796367806217,
+   1796367806201,
+   0,
+   0,
+   31,
+   310,
+   0,
+   4
+  ],
+  [
+   1796367806218,
+   1796367806201,
+   1,
+   -600,
+   0,
+   588,
+   0,
+   1
+  ],
+  [
+   1796367806220,
+   1796367806199,
+   4,
+   7,
+   0,
+   100,
+   0,
+   0
+  ],
+  [
+   1796367806221,
+   1796367806199,
+   0,
+   0,
+   7,
+   100,
+   0,
+   4
+  ],
+  [
+   1796367806223,
+   1796367806199,
+   1,
+   -600,
+   0,
+   770,
+   0,
+   1
+  ],
+  [
+   1796367806224,
+   1796367806199,
+   3,
+   2,
+   -600,
+   768,
+   0,
+   2
+  ],
+  [
+   1796367806226,
+   1796367806199,
+   0,
+   0,
+   2,
+   768,
+   0,
+   4
+  ],
+  [
+   1796367806228,
+   1796367806199,
+   1,
+   -600,
+   0,
+   989,
+   0,
+   1
+  ],
+  [
+   1796367806229,
+   1796367806199,
+   3,
+   1,
+   -600,
+   988,
+   0,
+   2
+  ],
+  [
+   1796367806230,
+   1796367806199,
+   0,
+   0,
+   1,
+   987,
+   0,
+   4
+  ],
+  [
+   1796367806232,
+   1796367806199,
+   1,
+   -600,
+   0,
+   1061,
+   0,
+   1
+  ],
+  [
+   1796367806233,
+   1796367806199,
+   3,
+   1,
+   -600,
+   1060,
+   0,
+   2
+  ],
+  [
+   1796367806235,
+   1796367806199,
+   0,
+   0,
+   1,
+   1059,
+   0,
+   4
+  ],
+  [
+   1796367806236,
+   1796367806199,
+   1,
+   -600,
+   0,
+   1085,
+   0,
+   1
+  ],
+  [
+   1796367806238,
+   1796367806199,
+   3,
+   1,
+   -600,
+   1084,
+   0,
+   2
+  ],
+  [
+   1796367806239,
+   1796367806199,
+   0,
+   0,
+   1,
+   1083,
+   0,
+   4
+  ],
+  [
+   1796367806241,
+   1796367806199,
+   1,
+   -600,
+   0,
+   1093,
+   0,
+   1
+  ],
+  [
+   1796367806242,
+   1796367806199,
+   3,
+   1,
+   -600,
+   1091,
+   0,
+   2
+  ],
+  [
+   1796367806244,
+   1796367806199,
+   0,
+   0,
+   1,
+   1091,
+   0,
+   4
+  ],
+  [
+   1796367806245,
+   1796367806199,
+   1,
+   -600,
+   0,
+   1096,
+   0,
+   1
+  ],
+  [
+   1796367806246,
+   1796367806199,
+   3,
+   1,
+   -600,
+   1094,
+   0,
+   2
+  ],
+  [
+   1796367806248,
+   1796367806199,
+   0,
+   0,
+   1,
+   1093,
+   0,
+   4
+  ],
+  [
+   1796367806249,
+   1796367806199,
+   1,
+   -600,
+   0,
+   1096,
+   0,
+   1
+  ],
+  [
+   1796367806251,
+   1796367806199,
+   3,
+   1,
+   -600,
+   1095,
+   0,
+   2
+  ],
+  [
+   1796367806252,
+   1796367806199,
+   0,
+   0,
+   1,
+   1094,
+   0,
+   4
+  ],
+  [
+   1796367806253,
+   1796367806199,
+   1,
+   -600,
+   0,
+   1097,
+   0,
+   1
+  ],
+  [
+   1796367806255,
+   1796367806199,
+   3,
+   1,
+   -600,
+   1095,
+   0,
+   2
+  ]
+ ],
+ "today": 90,
+ "cards": [
+  {
+   "id": 1796367806188,
+   "nid": 1796367806188,
+   "guid": "Qs]If%mg[2",
+   "ord": 0,
+   "deck": "Languages::Spanish",
+   "notetype": "Basic",
+   "tags": [
+    "spanish",
+    "vocab::greetings"
+   ],
+   "fields": {
+    "Front": "<b>Hola</b>&nbsp;amigo",
+    "Back": "Hello<br>friend [sound:hola.mp3]"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style><b>Hola</b>&nbsp;amigo",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style><b>Hola</b>&nbsp;amigo\n\n<hr id=answer>\n\nHello<br>friend [anki:play:a:0]",
+   "type": 0,
+   "queue": 0,
+   "due": 1,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.3,
+        "difficulty": 7.1
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.1,
+        "difficulty": 6.366747
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.9,
+        "difficulty": 5.095834
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 37,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 2.8930197
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806190,
+   "nid": 1796367806190,
+   "guid": "G_FzWdh;|H",
+   "ord": 0,
+   "deck": "Languages::Spanish",
+   "notetype": "Basic (and reversed card)",
+   "tags": [
+    "spanish"
+   ],
+   "fields": {
+    "Front": "perro",
+    "Back": "dog"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>perro",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>perro\n\n<hr id=answer>\n\ndog",
+   "type": 1,
+   "queue": 1,
+   "due": 1796368447,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 1,
+   "lapses": 0,
+   "flags": 0,
+   "stability": 2.9000000953674316,
+   "difficulty": 5.0960001945495605,
+   "last_review_time": 1796367806,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 1.0254643,
+        "difficulty": 6.792285
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.9,
+        "difficulty": 5.930925
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "review": {
+       "scheduled_days": 4,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 2.9,
+        "difficulty": 5.0695643
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 7,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 4.200256,
+        "difficulty": 4.208204
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806191,
+   "nid": 1796367806190,
+   "guid": "G_FzWdh;|H",
+   "ord": 1,
+   "deck": "Languages::Spanish",
+   "notetype": "Basic (and reversed card)",
+   "tags": [
+    "spanish"
+   ],
+   "fields": {
+    "Front": "perro",
+    "Back": "dog"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>dog",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>dog\n\n<hr id=answer>\n\nperro",
+   "type": 2,
+   "queue": 2,
+   "due": 119,
+   "ivl": 29,
+   "factor": 2500,
+   "reps": 1,
+   "lapses": 0,
+   "flags": 0,
+   "stability": 15.0,
+   "difficulty": 2.8929998874664307,
+   "last_review_time": 1796367806,
+   "next_states": {
+    "again": {
+     "normal": {
+      "relearning": {
+       "review": {
+        "scheduled_days": 10,
+        "ease_factor": 2.3,
+        "lapses": 1,
+        "memory_state": {
+         "stability": 4.354824,
+         "difficulty": 5.3896103
+        }
+       },
+       "learning": {
+        "remaining_steps": 1,
+        "scheduled_secs": 600,
+        "memory_state": {
+         "stability": 4.354824,
+         "difficulty": 5.3896103
+        }
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "review": {
+       "scheduled_days": 34,
+       "ease_factor": 2.35,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 4.141305
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "review": {
+       "scheduled_days": 37,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 2.8930001
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 41,
+       "ease_factor": 2.65,
+       "memory_state": {
+        "stability": 17.837164,
+        "difficulty": 1.644695
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806192,
+   "nid": 1796367806191,
+   "guid": "E_UYl@x50b",
+   "ord": 0,
+   "deck": "Languages::Spanish",
+   "notetype": "Basic (optional reversed card)",
+   "tags": [],
+   "fields": {
+    "Front": "gato",
+    "Back": "cat",
+    "Add Reverse": ""
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>gato",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>gato\n\n<hr id=answer>\n\ncat",
+   "type": 0,
+   "queue": -1,
+   "due": 3,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null
+  },
+  {
+   "id": 1796367806193,
+   "nid": 1796367806192,
+   "guid": "f!9:x!8bjK",
+   "ord": 0,
+   "deck": "Languages::Spanish",
+   "notetype": "Basic (optional reversed card)",
+   "tags": [],
+   "fields": {
+    "Front": "casa",
+    "Back": "house",
+    "Add Reverse": "y"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>casa",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>casa\n\n<hr id=answer>\n\nhouse",
+   "type": 2,
+   "queue": 2,
+   "due": 120,
+   "ivl": 30,
+   "factor": 2500,
+   "reps": 1,
+   "lapses": 0,
+   "flags": 1,
+   "stability": 15.0,
+   "difficulty": 2.8929998874664307,
+   "last_review_time": 1796367806,
+   "next_states": {
+    "again": {
+     "normal": {
+      "relearning": {
+       "review": {
+        "scheduled_days": 10,
+        "ease_factor": 2.3,
+        "lapses": 1,
+        "memory_state": {
+         "stability": 4.354824,
+         "difficulty": 5.3896103
+        }
+       },
+       "learning": {
+        "remaining_steps": 1,
+        "scheduled_secs": 600,
+        "memory_state": {
+         "stability": 4.354824,
+         "difficulty": 5.3896103
+        }
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "review": {
+       "scheduled_days": 31,
+       "ease_factor": 2.35,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 4.141305
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "review": {
+       "scheduled_days": 32,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 2.8930001
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 35,
+       "ease_factor": 2.65,
+       "memory_state": {
+        "stability": 17.837164,
+        "difficulty": 1.644695
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806194,
+   "nid": 1796367806192,
+   "guid": "f!9:x!8bjK",
+   "ord": 1,
+   "deck": "Languages::Spanish",
+   "notetype": "Basic (optional reversed card)",
+   "tags": [],
+   "fields": {
+    "Front": "casa",
+    "Back": "house",
+    "Add Reverse": "y"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>house",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>house\n\n<hr id=answer>\n\ncasa",
+   "type": 1,
+   "queue": 1,
+   "due": 1796368137,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 1,
+   "lapses": 0,
+   "flags": 0,
+   "stability": 1.100000023841858,
+   "difficulty": 6.367000102996826,
+   "last_review_time": 1796367806,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.4369541,
+        "difficulty": 7.601545
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.1,
+        "difficulty": 6.963429
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 1.1185945,
+        "difficulty": 6.325312
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 5,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 1.7897446,
+        "difficulty": 5.687196
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806195,
+   "nid": 1796367806194,
+   "guid": "qOPh3t0_B7",
+   "ord": 0,
+   "deck": "Geology",
+   "notetype": "Basic (type in the answer)",
+   "tags": [],
+   "fields": {
+    "Front": "Capital of Peru",
+    "Back": "Lima"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>Capital of Peru\n\n[[type:Back]]",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>Capital of Peru\n\n<hr id=answer>\n\n[[type:Back]]",
+   "type": 0,
+   "queue": 0,
+   "due": 5,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.212,
+        "difficulty": 6.4133
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.2931,
+        "difficulty": 5.1121707
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.3065,
+        "difficulty": 2.118104
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 10,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 8.2956,
+        "difficulty": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806196,
+   "nid": 1796367806195,
+   "guid": "Kv>]Q_4qm]",
+   "ord": 0,
+   "deck": "Geology",
+   "notetype": "Cloze",
+   "tags": [
+    "geo"
+   ],
+   "fields": {
+    "Text": "{{c1::Ottawa::city}} is the capital of {{c2::Canada}}.",
+    "Back Extra": "Since 1857"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n</style><span class=\"cloze\" data-cloze=\"Ottawa\" data-ordinal=\"1\">[city]</span> is the capital of <span class=\"cloze-inactive\" data-ordinal=\"2\">Canada</span>.",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n</style><span class=\"cloze\" data-ordinal=\"1\">Ottawa</span> is the capital of <span class=\"cloze-inactive\" data-ordinal=\"2\">Canada</span>.<br>\nSince 1857",
+   "type": 0,
+   "queue": 0,
+   "due": 6,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.212,
+        "difficulty": 6.4133
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.2931,
+        "difficulty": 5.1121707
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.3065,
+        "difficulty": 2.118104
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 7,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 8.2956,
+        "difficulty": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806197,
+   "nid": 1796367806195,
+   "guid": "Kv>]Q_4qm]",
+   "ord": 1,
+   "deck": "Geology",
+   "notetype": "Cloze",
+   "tags": [
+    "geo"
+   ],
+   "fields": {
+    "Text": "{{c1::Ottawa::city}} is the capital of {{c2::Canada}}.",
+    "Back Extra": "Since 1857"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n</style><span class=\"cloze-inactive\" data-ordinal=\"1\">Ottawa</span> is the capital of <span class=\"cloze\" data-cloze=\"Canada\" data-ordinal=\"2\">[...]</span>.",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n</style><span class=\"cloze-inactive\" data-ordinal=\"1\">Ottawa</span> is the capital of <span class=\"cloze\" data-ordinal=\"2\">Canada</span>.<br>\nSince 1857",
+   "type": 0,
+   "queue": 0,
+   "due": 6,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.212,
+        "difficulty": 6.4133
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.2931,
+        "difficulty": 5.1121707
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.3065,
+        "difficulty": 2.118104
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 6,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 8.2956,
+        "difficulty": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806198,
+   "nid": 1796367806196,
+   "guid": "MX?~oGv}Nw",
+   "ord": 0,
+   "deck": "Geology",
+   "notetype": "Cloze",
+   "tags": [],
+   "fields": {
+    "Text": "Water is {{c1::H}}<sub>2</sub>{{c1::O}}",
+    "Back Extra": ""
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n</style>Water is <span class=\"cloze\" data-cloze=\"H\" data-ordinal=\"1\">[...]</span><sub>2</sub><span class=\"cloze\" data-cloze=\"O\" data-ordinal=\"1\">[...]</span>",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n.cloze {\n    font-weight: bold;\n    color: blue;\n}\n.nightMode .cloze {\n    color: lightblue;\n}\n</style>Water is <span class=\"cloze\" data-ordinal=\"1\">H</span><sub>2</sub><span class=\"cloze\" data-ordinal=\"1\">O</span><br>\n",
+   "type": 0,
+   "queue": 0,
+   "due": 7,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.212,
+        "difficulty": 6.4133
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.2931,
+        "difficulty": 5.1121707
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.3065,
+        "difficulty": 2.118104
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 7,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 8.2956,
+        "difficulty": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806199,
+   "nid": 1796367806198,
+   "guid": "DD!FeS:J1q",
+   "ord": 0,
+   "deck": "Geology",
+   "notetype": "Basic",
+   "tags": [
+    "leech",
+    "leech-candidate",
+    "rocks"
+   ],
+   "fields": {
+    "Front": "Basalt <img src=\"pic one.png\">",
+    "Back": "Volcanic <img src=\"pic2.png\"><img src=\"pic3.png\">"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>Basalt <img src=\"pic one.png\">",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>Basalt <img src=\"pic one.png\">\n\n<hr id=answer>\n\nVolcanic <img src=\"pic2.png\"><img src=\"pic3.png\">",
+   "type": 2,
+   "queue": 2,
+   "due": 91,
+   "ivl": 1,
+   "factor": 1300,
+   "reps": 17,
+   "lapses": 8,
+   "flags": 0,
+   "stability": 0.017100000753998756,
+   "difficulty": 9.954000473022461,
+   "last_review_time": 1796367806,
+   "next_states": {
+    "again": {
+     "normal": {
+      "relearning": {
+       "review": {
+        "scheduled_days": 1,
+        "ease_factor": 1.3,
+        "lapses": 9,
+        "memory_state": {
+         "stability": 0.007934921,
+         "difficulty": 9.970109
+        }
+       },
+       "learning": {
+        "remaining_steps": 1,
+        "scheduled_secs": 600,
+        "memory_state": {
+         "stability": 0.007934921,
+         "difficulty": 9.970109
+        }
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "review": {
+       "scheduled_days": 1,
+       "ease_factor": 1.3,
+       "lapses": 8,
+       "memory_state": {
+        "stability": 0.0171,
+        "difficulty": 9.954692
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "review": {
+       "scheduled_days": 2,
+       "ease_factor": 1.3,
+       "lapses": 8,
+       "memory_state": {
+        "stability": 0.023482922,
+        "difficulty": 9.939275
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 4,
+       "ease_factor": 1.4499999,
+       "lapses": 8,
+       "memory_state": {
+        "stability": 0.040397726,
+        "difficulty": 9.923858
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806200,
+   "nid": 1796367806199,
+   "guid": "Qw?W/phWYC",
+   "ord": 0,
+   "deck": "Geology",
+   "notetype": "Basic",
+   "tags": [],
+   "fields": {
+    "Front": "<ul><li>quartz</li><li>mica</li></ul>",
+    "Back": "5 &lt; 7 &amp; 8 &gt; 6<div>second line</div>"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style><ul><li>quartz</li><li>mica</li></ul>",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style><ul><li>quartz</li><li>mica</li></ul>\n\n<hr id=answer>\n\n5 &lt; 7 &amp; 8 &gt; 6<div>second line</div>",
+   "type": 0,
+   "queue": 0,
+   "due": 9,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.212,
+        "difficulty": 6.4133
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.2931,
+        "difficulty": 5.1121707
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.3065,
+        "difficulty": 2.118104
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 6,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 8.2956,
+        "difficulty": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806201,
+   "nid": 1796367806201,
+   "guid": "Es19G-Fd.v",
+   "ord": 0,
+   "deck": "Languages::Spanish::Verbs",
+   "notetype": "Basic",
+   "tags": [],
+   "fields": {
+    "Front": "hablar",
+    "Back": "to speak"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>hablar",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>hablar\n\n<hr id=answer>\n\nto speak",
+   "type": 3,
+   "queue": 1,
+   "due": 1796368464,
+   "ivl": 10,
+   "factor": 2300,
+   "reps": 2,
+   "lapses": 1,
+   "flags": 0,
+   "stability": 4.354800224304199,
+   "difficulty": 5.389999866485596,
+   "last_review_time": 1796367806,
+   "next_states": {
+    "again": {
+     "normal": {
+      "relearning": {
+       "review": {
+        "scheduled_days": 3,
+        "ease_factor": 2.3,
+        "lapses": 1,
+        "memory_state": {
+         "stability": 1.4665684,
+         "difficulty": 6.979478
+        }
+       },
+       "learning": {
+        "remaining_steps": 1,
+        "scheduled_secs": 600,
+        "memory_state": {
+         "stability": 1.4665684,
+         "difficulty": 6.979478
+        }
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "relearning": {
+       "review": {
+        "scheduled_days": 10,
+        "ease_factor": 2.3,
+        "lapses": 1,
+        "memory_state": {
+         "stability": 4.3548,
+         "difficulty": 6.1697574
+        }
+       },
+       "learning": {
+        "remaining_steps": 1,
+        "scheduled_secs": 900,
+        "memory_state": {
+         "stability": 4.3548,
+         "difficulty": 6.1697574
+        }
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "review": {
+       "scheduled_days": 11,
+       "elapsed_days": 10,
+       "ease_factor": 2.3,
+       "lapses": 1,
+       "memory_state": {
+        "stability": 4.3548,
+        "difficulty": 5.360036
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 14,
+       "ease_factor": 2.3,
+       "lapses": 1,
+       "memory_state": {
+        "stability": 6.006999,
+        "difficulty": 4.550315
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806202,
+   "nid": 1796367806202,
+   "guid": "A]d/3:35)h",
+   "ord": 0,
+   "deck": "Default",
+   "notetype": "Basic",
+   "tags": [],
+   "fields": {
+    "Front": "Default deck card",
+    "Back": "x"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>Default deck card",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>Default deck card\n\n<hr id=answer>\n\nx",
+   "type": 0,
+   "queue": -3,
+   "due": 11,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null
+  },
+  {
+   "id": 1796367806203,
+   "nid": 1796367806203,
+   "guid": "n+}g5cbB{L",
+   "ord": 0,
+   "deck": "Geology",
+   "notetype": "Image Occlusion",
+   "tags": [],
+   "fields": {
+    "Occlusion": "{{c1::image-occlusion:rect:left=.1:top=.1:width=.3:height=.2:oi=1}}",
+    "Image": "<img src=\"pic one.png\">",
+    "Header": "Label the rock",
+    "Back Extra": "",
+    "Comments": ""
+   },
+   "question": "<style>#image-occlusion-canvas {\n    --inactive-shape-color: #ffeba2;\n    --active-shape-color: #ff8e8e;\n    --inactive-shape-border: 1px #212121;\n    --active-shape-border: 1px #212121;\n    --highlight-shape-color: #ff8e8e00;\n    --highlight-shape-border: 1px #ff8e8e;\n}\n\n.card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style><div>Label the rock</div>\n<div style=\"display: none\"><div class=\"cloze\" data-ordinal=\"1\" data-shape=\"rect\" data-left=\".1\" data-top=\".1\" data-width=\".3\" data-height=\".2\" data-occludeInactive=\"1\" ></div></div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    <img src=\"pic one.png\">\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry {\n    anki.imageOcclusion.setup();\n} catch (exc) {\n    document.getElementById(\"err\").innerHTML = `Error loading image occlusion. Is your Anki version up to date?<br><br>${exc}`;\n}\n</script>\n",
+   "answer": "<style>#image-occlusion-canvas {\n    --inactive-shape-color: #ffeba2;\n    --active-shape-color: #ff8e8e;\n    --inactive-shape-border: 1px #212121;\n    --active-shape-border: 1px #212121;\n    --highlight-shape-color: #ff8e8e00;\n    --highlight-shape-border: 1px #ff8e8e;\n}\n\n.card {\n    font-family: arial;\n    font-size: 20px;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style><div>Label the rock</div>\n<div style=\"display: none\"><div class=\"cloze-highlight\" data-ordinal=\"1\" data-shape=\"rect\" data-left=\".1\" data-top=\".1\" data-width=\".3\" data-height=\".2\" data-occludeInactive=\"1\" ></div></div>\n<div id=\"err\"></div>\n<div id=\"image-occlusion-container\">\n    <img src=\"pic one.png\">\n    <canvas id=\"image-occlusion-canvas\"></canvas>\n</div>\n<script>\ntry {\n    anki.imageOcclusion.setup();\n} catch (exc) {\n    document.getElementById(\"err\").innerHTML = `Error loading image occlusion. Is your Anki version up to date?<br><br>${exc}`;\n}\n</script>\n\n<div><button id=\"toggle\">Toggle Masks</button></div>\n\n",
+   "type": 0,
+   "queue": 0,
+   "due": 12,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.212,
+        "difficulty": 6.4133
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.2931,
+        "difficulty": 5.1121707
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.3065,
+        "difficulty": 2.118104
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 9,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 8.2956,
+        "difficulty": 1.0
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806207,
+   "nid": 1796367806207,
+   "guid": "v::PqdM#,s",
+   "ord": 0,
+   "deck": "Languages::Spanish",
+   "notetype": "Vocab",
+   "tags": [],
+   "fields": {
+    "Word": "comer",
+    "Meaning": "to eat",
+    "Example": "Yo como pan",
+    "Audio": "[sound:hola.mp3]"
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>comer<br><i>Yo como pan</i>",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>comer<br><i>Yo como pan</i><hr id=answer>to eat<br>[anki:play:a:0]",
+   "type": 0,
+   "queue": 0,
+   "due": 13,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.3,
+        "difficulty": 7.1
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.1,
+        "difficulty": 6.366747
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.9,
+        "difficulty": 5.095834
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 34,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 2.8930197
+       }
+      }
+     }
+    }
+   }
+  },
+  {
+   "id": 1796367806208,
+   "nid": 1796367806208,
+   "guid": "OQLmfe&$MK",
+   "ord": 0,
+   "deck": "Languages::Spanish",
+   "notetype": "Vocab",
+   "tags": [],
+   "fields": {
+    "Word": "beber",
+    "Meaning": "to drink",
+    "Example": "",
+    "Audio": ""
+   },
+   "question": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>beber<br>(no example)",
+   "answer": "<style>.card {\n    font-family: arial;\n    font-size: 20px;\n    line-height: 1.5;\n    text-align: center;\n    color: black;\n    background-color: white;\n}\n</style>beber<br>(no example)<hr id=answer>to drink<br>",
+   "type": 0,
+   "queue": 0,
+   "due": 14,
+   "ivl": 0,
+   "factor": 0,
+   "reps": 0,
+   "lapses": 0,
+   "flags": 0,
+   "stability": null,
+   "difficulty": null,
+   "last_review_time": null,
+   "next_states": {
+    "again": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 60,
+       "memory_state": {
+        "stability": 0.3,
+        "difficulty": 7.1
+       }
+      }
+     }
+    },
+    "hard": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 2,
+       "scheduled_secs": 330,
+       "memory_state": {
+        "stability": 1.1,
+        "difficulty": 6.366747
+       }
+      }
+     }
+    },
+    "good": {
+     "normal": {
+      "learning": {
+       "remaining_steps": 1,
+       "scheduled_secs": 600,
+       "memory_state": {
+        "stability": 2.9,
+        "difficulty": 5.095834
+       }
+      }
+     }
+    },
+    "easy": {
+     "normal": {
+      "review": {
+       "scheduled_days": 37,
+       "ease_factor": 2.5,
+       "memory_state": {
+        "stability": 15.0,
+        "difficulty": 2.8930197
+       }
+      }
+     }
+    }
+   }
+  }
+ ],
+ "decks": [
+  {
+   "id": 1,
+   "name": "Default",
+   "conf": 1,
+   "reviewLimit": null,
+   "newLimit": null,
+   "newLimitToday": null,
+   "reviewLimitToday": null
+  },
+  {
+   "id": 1796367806175,
+   "name": "Geology",
+   "conf": 1,
+   "reviewLimit": null,
+   "newLimit": null,
+   "newLimitToday": null,
+   "reviewLimitToday": null
+  },
+  {
+   "id": 1796367806171,
+   "name": "Languages",
+   "conf": 1796367806177,
+   "reviewLimit": null,
+   "newLimit": null,
+   "newLimitToday": null,
+   "reviewLimitToday": null
+  },
+  {
+   "id": 1796367806173,
+   "name": "Languages::Spanish",
+   "conf": 1796367806177,
+   "reviewLimit": 100,
+   "newLimit": null,
+   "newLimitToday": {
+    "limit": 5,
+    "today": 90
+   },
+   "reviewLimitToday": null
+  },
+  {
+   "id": 1796367806174,
+   "name": "Languages::Spanish::Verbs",
+   "conf": 1796367806177,
+   "reviewLimit": null,
+   "newLimit": null,
+   "newLimitToday": null,
+   "reviewLimitToday": null
+  }
+ ],
+ "configs": [
+  {
+   "id": 1,
+   "name": "Default",
+   "newPerDay": 20,
+   "revPerDay": 200,
+   "maxIvl": 36500,
+   "desiredRetention": 0.9,
+   "fsrsParams6": [],
+   "fsrsParams5": []
+  },
+  {
+   "id": 1796367806177,
+   "name": "Languages",
+   "newPerDay": 15,
+   "revPerDay": 150,
+   "maxIvl": 3650,
+   "desiredRetention": 0.85,
+   "fsrsParams6": [
+    0.3,
+    1.1,
+    2.9,
+    15.0,
+    7.1,
+    0.55,
+    1.6,
+    0.012,
+    1.45,
+    0.14,
+    0.92,
+    1.9,
+    0.11,
+    0.29,
+    2.25,
+    0.23,
+    2.9,
+    0.47,
+    0.06,
+    0.12,
+    0.1
+   ],
+   "fsrsParams5": []
+  }
+ ],
+ "revlog": 32,
+ "now": 1796367806260
+}

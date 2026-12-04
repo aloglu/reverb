@@ -6,6 +6,8 @@ export interface SchedulerOptions {
   desiredRetention: number;
   /** Longest interval in days. */
   maximumIntervalDays: number;
+  /** FSRS parameters (from an Anki preset), or null/undefined for the defaults. */
+  weights?: number[] | null;
 }
 
 export const DEFAULT_SCHEDULER_OPTIONS: SchedulerOptions = {
@@ -36,13 +38,14 @@ const schedulers = new Map<string, ReturnType<typeof fsrs>>();
  * due on the same days.
  */
 function getScheduler(opts: SchedulerOptions = DEFAULT_SCHEDULER_OPTIONS) {
-  const key = `${opts.desiredRetention}:${opts.maximumIntervalDays}`;
+  const key = `${opts.desiredRetention}:${opts.maximumIntervalDays}:${opts.weights?.join(',') ?? ''}`;
   let scheduler = schedulers.get(key);
   if (!scheduler) {
     scheduler = fsrs({
       enable_fuzz: true,
       request_retention: opts.desiredRetention,
       maximum_interval: opts.maximumIntervalDays,
+      ...(opts.weights ? { w: opts.weights } : {}),
     });
     schedulers.set(key, scheduler);
   }

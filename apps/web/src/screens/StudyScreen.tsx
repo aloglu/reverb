@@ -384,7 +384,7 @@ export function StudyScreen({
       return (
         <div className="w-full flex flex-col items-center gap-3">
           {img}
-          <div className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug">
+          <div className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug whitespace-pre-line">
             {card.front}
           </div>
         </div>
@@ -394,7 +394,7 @@ export function StudyScreen({
     return (
       <div className="w-full flex flex-col items-center gap-3">
         {img}
-        <div className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed">
+        <div className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed whitespace-pre-line">
           {segs.map((seg, i) =>
             seg.type === 'text' ? (
               <span key={i}>{seg.value}</span>
@@ -422,7 +422,7 @@ export function StudyScreen({
       const segs = parseCloze(card.front);
       return (
         <div className="w-full flex flex-col items-center gap-3.5">
-          <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+          <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed whitespace-pre-line" style={{ color: 'var(--ink-2)' }}>
             {segs.map((seg, i) =>
               seg.type === 'text' ? (
                 <span key={i}>{seg.value}</span>
@@ -442,7 +442,7 @@ export function StudyScreen({
               <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
               {backImg}
               {card.back && (
-                <div className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug" style={{ color: 'var(--ink)' }}>
+                <div className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug whitespace-pre-line" style={{ color: 'var(--ink)' }}>
                   {card.back}
                 </div>
               )}
@@ -454,13 +454,13 @@ export function StudyScreen({
 
     return (
       <div className="w-full flex flex-col items-center gap-3.5">
-        <div className="max-w-[42ch] text-sm font-medium leading-snug" style={{ color: 'var(--ink-3)' }}>
+        <div className="max-w-[42ch] text-sm font-medium leading-snug whitespace-pre-line" style={{ color: 'var(--ink-3)' }}>
           {card.front}
         </div>
         <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
         {backImg}
         {card.back && (
-          <div className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" style={{ color: 'var(--ink)' }}>
+          <div className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug whitespace-pre-line" style={{ color: 'var(--ink)' }}>
             {card.back}
           </div>
         )}
@@ -926,8 +926,10 @@ export function StudyScreen({
               </label>
               <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
             </div>
-            <input
-              className="t-input w-full"
+            <textarea
+              className="t-input w-full resize-none"
+              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
+              rows={2}
               value={editFront}
               onChange={(e) => setEditFront(e.target.value)}
               onPaste={async (e) => {
@@ -942,7 +944,7 @@ export function StudyScreen({
                   onToast(err instanceof Error ? err.message : 'Could not paste image');
                 }
               }}
-              required
+              required={!editFrontImageId}
             />
           </div>
           <div className="flex flex-col gap-1.5">

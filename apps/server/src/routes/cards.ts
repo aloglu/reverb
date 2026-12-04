@@ -13,7 +13,7 @@ import { cleanupOrphanedMedia, collectCardMediaIds } from './media.js';
 const updateCardSchema = z.object({
   stackId: z.string().min(1).optional(),
   cardType: cardTypeSchema.optional(),
-  front: z.string().trim().min(1).max(4000).optional(),
+  front: z.string().trim().max(4000).optional(),
   back: z.string().trim().max(4000).optional(),
   hint: z.string().trim().max(500).optional(),
   frontImageId: z.string().min(1).max(120).nullable().optional(),
@@ -84,7 +84,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const parsed = createCardSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) {
+    if (!parsed.success || (!parsed.data.front && !parsed.data.frontImageId)) {
       return c.json({ error: 'Please fill in the card front and choose a stack.' }, 400);
     }
 
@@ -164,6 +164,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
 
     const nextFrontImageId = parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId;
     const nextBackImageId = parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId;
+    if (!nextFront && !nextFrontImageId) return c.json({ error: 'A card needs front text or a front image.' }, 400);
 
     await db
       .update(cards)

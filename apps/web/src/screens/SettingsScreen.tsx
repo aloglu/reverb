@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { AnkiImportRow } from '../components/AnkiImportRow';
 import { StudyPresetsSection } from '../components/StudyPresetsSection';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
@@ -553,7 +554,8 @@ export function SettingsScreen({
       </div>
 
       {/* Study options presets */}
-      <StudyPresetsSection onToast={onToast} />
+      {/* Load the presets again when stacks change (an Anki import adds presets). */}
+      <StudyPresetsSection onToast={onToast} stacksVersion={stacks} />
 
       {/* 2. AI */}
       {aiCfg && (
@@ -729,9 +731,10 @@ export function SettingsScreen({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
+          <AnkiImportRow onImported={onStacksChanged} onToast={onToast} />
           {stacks.length === 0 ? (
             <div className="px-4 py-4 text-sm" style={{ color: 'var(--ink-2)' }}>
-              Create a stack first to import or export cards.
+              Create a stack first to import or export JSON and CSV files.
             </div>
           ) : (
             <>

@@ -148,6 +148,7 @@ CREATE TABLE IF NOT EXISTS study_presets (
   reviews_per_day INTEGER NOT NULL DEFAULT 200,
   desired_retention REAL NOT NULL DEFAULT 0.9,
   maximum_interval_days INTEGER NOT NULL DEFAULT 36500,
+  fsrs_weights TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -175,6 +176,8 @@ CREATE TABLE IF NOT EXISTS cards (
   lapses INTEGER NOT NULL DEFAULT 0,
   state INTEGER NOT NULL DEFAULT 0,
   last_review INTEGER,
+  tags TEXT NOT NULL DEFAULT '',
+  source_key TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -399,6 +402,22 @@ const MIGRATIONS: Migration[] = [
           now,
         );
       }
+    },
+  },
+  {
+    version: 7,
+    up(sqlite) {
+      // Anki import: tags on cards, the source of an imported card (so a second
+      // import does not make copies), and FSRS parameters on presets.
+      const has = (table: string) =>
+        new Set((sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+      const cardCols = has('cards');
+      if (!cardCols.has('tags')) sqlite.exec("ALTER TABLE cards ADD COLUMN tags TEXT NOT NULL DEFAULT '';");
+      if (!cardCols.has('source_key')) sqlite.exec('ALTER TABLE cards ADD COLUMN source_key TEXT;');
+      if (!has('study_presets').has('fsrs_weights')) sqlite.exec('ALTER TABLE study_presets ADD COLUMN fsrs_weights TEXT;');
+      sqlite.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_user_source_key ON cards(user_id, source_key) WHERE source_key IS NOT NULL;',
+      );
     },
   },
 ];

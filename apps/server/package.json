@@ -9,7 +9,7 @@
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "start": "node dist/index.js",
     "cli": "node dist/cli.js",
-    "test": "node --test dist/**/*.test.js"
+    "test": "node --test 'dist/**/*.test.js'"
   },
   "dependencies": {
     "@ai-sdk/anthropic": "^4.0.114",
@@ -23,10 +23,12 @@
     "drizzle-orm": "^0.44.0",
     "hono": "^4.7.0",
     "ts-fsrs": "^5.1.0",
+    "yauzl": "^3.4.0",
     "zod": "^3.24.0"
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
+    "@types/yauzl": "^3.4.0",
     "tsx": "^4.19.0"
   }
 }

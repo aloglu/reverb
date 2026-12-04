@@ -33,7 +33,7 @@
   - Optional **Show Next Interval** toggle in Settings (`in 1m`, `in 12h`, `in 3d`, `in 8d`).
 - **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), quick slide-up inline edit sheet during review and in Stack Index, and clean batch editing in Stack Index (multi-select, move, suspend, delete).
 - **Stats:** Learning stats view backed by an append-only `review_logs` table (retention rate, daily reviews/streak, 7-day forecast, card maturity breakdown, 4-week activity heatmap, and per-stack health).
-- **Data portability:** JSON and CSV import/export per stack behind a clean adapter boundary (so Anki `.apkg` can plug in later).
+- **Data portability:** JSON and CSV import/export per stack behind a clean adapter boundary. Anki `.apkg`/`.colpkg` import keeps schedules, history, presets (with FSRS parameters), tags and the first image per side; see `docs/anki-import.md`.
 
 ### Multi-User & Auth
 - **Passkey-only (WebAuthn):** No usernames/passwords and no SMTP/email requirement. HTTPS (or `localhost`) is a documented prerequisite.

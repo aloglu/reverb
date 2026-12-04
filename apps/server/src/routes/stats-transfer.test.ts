@@ -4,7 +4,8 @@ import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../env.js';
 import { openDatabase } from '../db/client.js';
 import { createApp } from '../index.js';
-import { users } from '../db/schema.js';
+import { eq } from 'drizzle-orm';
+import { cards, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 
 const testConfig = loadConfig({
@@ -153,6 +154,23 @@ test('JSON and CSV transfer adapters round-trip cards with commas and quotes', a
     assert.equal(dstCards.cards.length, 2);
     assert.equal(dstCards.cards[0].front, 'What is "WAL", and why use it?');
     assert.equal(dstCards.cards[0].hint, 'SQLite journal mode');
+
+    // Tags (from an Anki import) go out in JSON and come back; no tags means no field.
+    const plain = JSON.parse(jsonText).cards[0];
+    assert.equal('tags' in plain, false);
+    await handle.db.update(cards).set({ tags: 'sqlite db' }).where(eq(cards.stackId, src.id));
+    const tagged = await (await app.request(`/api/transfer/stacks/${src.id}/export?format=json`, { headers })).text();
+    assert.equal(JSON.parse(tagged).cards[0].tags, 'sqlite db');
+    const third = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Third' }) })
+    ).json()) as { id: string };
+    await app.request(`/api/transfer/stacks/${third.id}/import`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ format: 'json', content: tagged }),
+    });
+    const thirdRows = await handle.db.select().from(cards).where(eq(cards.stackId, third.id));
+    assert.deepEqual(thirdRows.map((r) => r.tags), ['sqlite db']);
   } finally {
     handle.close();
   }

@@ -67,7 +67,7 @@ export function CreateScreen({
   const [staged, setStaged] = useState<StagedCard[]>([]);
   const [committing, setCommitting] = useState(false);
 
-  const frontRef = useRef<HTMLInputElement>(null);
+  const frontRef = useRef<HTMLTextAreaElement>(null);
   const modeRailRef = useRef<HTMLDivElement>(null);
   const modeThumbRef = useRef<HTMLDivElement>(null);
   const hasModePositionedRef = useRef(false);
@@ -129,7 +129,7 @@ export function CreateScreen({
   }
 
   async function saveCard(keepOpen: boolean) {
-    if (!front.trim()) {
+    if (!front.trim() && !frontImageId) {
       onToast('Enter the front of the card first');
       return;
     }
@@ -360,9 +360,11 @@ export function CreateScreen({
                 </button>
               </div>
             </div>
-            <input
+            <textarea
               ref={frontRef}
-              className="t-input w-full"
+              className="t-input w-full resize-none"
+              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
+              rows={2}
               value={front}
               onChange={(e) => setFront(e.target.value)}
               onPaste={async (e) => {

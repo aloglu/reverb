@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type StudyPreset } from '../lib/api';
 
 type NameMode = 'add' | 'clone' | 'rename' | null;
@@ -7,7 +7,7 @@ type NameMode = 'add' | 'clone' | 'rename' | null;
  * Study options presets, as in Anki: each stack uses one preset, and a change
  * here changes every stack that uses it. The Default preset cannot be deleted.
  */
-export function StudyPresetsSection({ onToast }: { onToast: (msg: string) => void }) {
+export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg: string) => void; stacksVersion?: unknown }) {
   const [presets, setPresets] = useState<StudyPreset[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [nameMode, setNameMode] = useState<NameMode>(null);
@@ -31,6 +31,14 @@ export function StudyPresetsSection({ onToast }: { onToast: (msg: string) => voi
     window.addEventListener('online', retry);
     return () => window.removeEventListener('online', retry);
   }, [load, onToast]);
+
+  // Stack counts per preset change when stacks change; an Anki import also adds presets.
+  const firstStacks = useRef(stacksVersion);
+  useEffect(() => {
+    if (firstStacks.current === stacksVersion) return;
+    firstStacks.current = stacksVersion;
+    load().catch(() => {});
+  }, [load, stacksVersion]);
 
   const selected = presets.find((p) => p.id === selectedId);
   if (!selected) return null;
@@ -93,6 +101,23 @@ export function StudyPresetsSection({ onToast }: { onToast: (msg: string) => voi
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not delete the preset');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function resetFsrsSettings() {
+    if (!selected || busy) return;
+    setBusy(true);
+    try {
+      await apiFetch(`/api/presets/${encodeURIComponent(selected.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ fsrsWeights: null }),
+      });
+      setPresets((list) => list.map((p) => (p.id === selected.id ? { ...p, customFsrs: false } : p)));
+      onToast('The preset now uses the default FSRS settings');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not save the preset');
     } finally {
       setBusy(false);
     }
@@ -240,6 +265,19 @@ export function StudyPresetsSection({ onToast }: { onToast: (msg: string) => voi
           max={36500}
           onSave={(v) => saveOption({ maximumIntervalDays: v })}
         />
+        {selected.customFsrs && (
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="min-w-0">
+              <div className="text-sm font-semibold">FSRS Settings</div>
+              <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
+                From Anki. They keep your imported intervals as Anki had them.
+              </div>
+            </div>
+            <button type="button" className="t-btn shrink-0" disabled={busy} onClick={resetFsrsSettings}>
+              Use Defaults
+            </button>
+          </div>
+        )}
         <p className="px-4 py-3 text-xs" style={{ color: 'var(--ink-3)' }}>
           Every stack that uses this preset gets these options. Choose a stack&rsquo;s preset, or set limits for one
           stack, in Edit Stack. New cards also count toward the review limit. Study All uses the Default limits for

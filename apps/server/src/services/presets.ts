@@ -7,6 +7,20 @@ import type { SchedulerOptions } from './fsrs.js';
 
 export type PresetRow = typeof studyPresets.$inferSelect;
 
+/** The FSRS options of a preset row. */
+export function schedulerOptionsOf(p: Pick<PresetRow, 'desiredRetention' | 'maximumIntervalDays' | 'fsrsWeights'>): SchedulerOptions {
+  let weights: number[] | null = null;
+  if (p.fsrsWeights) {
+    try {
+      const parsed = JSON.parse(p.fsrsWeights);
+      if (Array.isArray(parsed) && parsed.every((n) => typeof n === 'number' && Number.isFinite(n))) weights = parsed;
+    } catch {
+      weights = null;
+    }
+  }
+  return { desiredRetention: p.desiredRetention, maximumIntervalDays: p.maximumIntervalDays, weights };
+}
+
 export interface StudyLimits {
   newPerDay: number;
   reviewsPerDay: number;
@@ -80,8 +94,7 @@ export async function loadStudyOptions(db: ReverbDb, userId: string, todayKey: s
       };
     },
     schedulerFor(stackId) {
-      const preset = presetOf(stackId);
-      return { desiredRetention: preset.desiredRetention, maximumIntervalDays: preset.maximumIntervalDays };
+      return schedulerOptionsOf(presetOf(stackId));
     },
   };
 }
@@ -89,11 +102,14 @@ export async function loadStudyOptions(db: ReverbDb, userId: string, todayKey: s
 /** FSRS options for one stack, with one small query (used for each review). */
 export async function schedulerForStack(db: ReverbDb, userId: string, stackId: string): Promise<SchedulerOptions> {
   const rows = await db
-    .select({ desiredRetention: studyPresets.desiredRetention, maximumIntervalDays: studyPresets.maximumIntervalDays })
+    .select({
+      desiredRetention: studyPresets.desiredRetention,
+      maximumIntervalDays: studyPresets.maximumIntervalDays,
+      fsrsWeights: studyPresets.fsrsWeights,
+    })
     .from(stacks)
     .innerJoin(studyPresets, eq(stacks.presetId, studyPresets.id))
     .where(and(eq(stacks.id, stackId), eq(stacks.userId, userId)))
     .limit(1);
-  const preset = rows[0] ?? (await ensureDefaultPreset(db, userId));
-  return { desiredRetention: preset.desiredRetention, maximumIntervalDays: preset.maximumIntervalDays };
+  return schedulerOptionsOf(rows[0] ?? (await ensureDefaultPreset(db, userId)));
 }

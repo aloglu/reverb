@@ -48,6 +48,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
         back: card.back,
         hint: card.hint,
         cardType: card.cardType,
+        tags: card.tags,
       })),
     );
 
@@ -107,6 +108,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
           front: item.front,
           back: item.back,
           hint: item.hint,
+          tags: item.tags ?? '',
           suspended: false,
           ...fsrsInit,
           createdAt: now,
