@@ -47,7 +47,8 @@ interface SettingsScreenProps {
   onStacksChanged: () => Promise<void>;
   onRefreshAccount: () => Promise<void>;
   onOpenHelp: () => void;
-  onLogout: () => Promise<void>;
+  /** 0: signed out. More than 0: unsent answers, not signed out. -1: no connection. */
+  onLogout: (force?: boolean) => Promise<number>;
   onToast: (msg: string) => void;
 }
 
@@ -98,6 +99,7 @@ export function SettingsScreen({
   const [editTokenCapK, setEditTokenCapK] = useState('250');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
+  const [unsentOnLogout, setUnsentOnLogout] = useState(0);
   const [memberResetLink, setMemberResetLink] = useState<string | null>(null);
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
@@ -810,11 +812,46 @@ export function SettingsScreen({
               <button className="t-btn" onClick={handleAddDevice}>
                 + Add Passkey
               </button>
-              <button className="t-btn" onClick={onLogout}>
+              <button
+                className="t-btn"
+                onClick={async () => {
+                  const unsent = await onLogout();
+                  if (unsent > 0) setUnsentOnLogout(unsent);
+                }}
+              >
                 Sign Out
               </button>
             </div>
           </div>
+
+          {unsentOnLogout > 0 && (
+            <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
+              <span className="text-sm min-w-0">
+                {unsentOnLogout === 1 ? '1 answer is' : `${unsentOnLogout} answers are`} not saved yet.
+                <span style={{ color: 'var(--ink-2)' }}>
+                  {' '}
+                  If you sign out now, {unsentOnLogout === 1 ? 'it is' : 'they are'} lost.
+                </span>
+              </span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button className="t-btn" onClick={() => setUnsentOnLogout(0)}>
+                  Keep
+                </button>
+                <button
+                  className="t-btn primary"
+                  style={
+                    {
+                      background: 'var(--c-again)',
+                      '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
+                    } as React.CSSProperties
+                  }
+                  onClick={() => onLogout(true)}
+                >
+                  Sign Out
+                </button>
+              </div>
+            </div>
+          )}
 
           {passkeys.map((pk) => (
             <div

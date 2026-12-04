@@ -22,6 +22,7 @@
    docker compose up -d
    ```
 4. Open your HTTPS `APP_URL` in a browser right away to register the first admin Passkey. *(The first person to open an empty instance becomes the admin—complete setup immediately before sharing your URL publicly.)*
+5. Back up your data with `docker exec reverb reverb backup`. See [Backups](docs/deployment.md#backups).
 
 ## Documentation
 

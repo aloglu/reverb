@@ -13,7 +13,7 @@ import {
   type PasskeyItem,
   type StackSummary,
 } from './lib/api';
-import { clearPendingReviews, flushPendingReviews } from './lib/offlineQueue';
+import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { TopBar, type ScreenName } from './components/TopBar';
@@ -326,11 +326,25 @@ export function App() {
     }
   }
 
-  async function handleLogout() {
+  /**
+   * Sign out. Queued offline answers are sent first. If some cannot be sent,
+   * nothing happens and their count is returned, so the user can choose;
+   * `force` signs out anyway and drops them. Returns -1 when the server cannot
+   * be reached: only the server can end the session, so the user stays signed in.
+   */
+  async function handleLogout(force = false): Promise<number> {
+    await flushPendingReviews().catch(() => 0);
+    const pending = getPendingReviewCount();
+    if (pending > 0 && !force) return pending;
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
-    } catch {
-      // Proceed with local cleanup even if session already expired
+    } catch (err) {
+      // fetch() throws TypeError when there is no connection. An HTTP error
+      // (for example an expired session) still means that we can sign out here.
+      if (err instanceof TypeError) {
+        showToast('Could not sign out. Connect to the internet and try again.', 'error');
+        return -1;
+      }
     }
     clearPendingReviews();
     setStacks([]);
@@ -338,6 +352,7 @@ export function App() {
     setTotalDue(0);
     navigateTo('box', null, true);
     await loadAccount().catch(() => setStatus({ initialized: true, user: null }));
+    return 0;
   }
 
   const matchedStack = route.stackSlug

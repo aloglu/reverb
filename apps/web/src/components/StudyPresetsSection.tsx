@@ -26,6 +26,10 @@ export function StudyPresetsSection({ onToast }: { onToast: (msg: string) => voi
 
   useEffect(() => {
     load().catch(() => onToast('Could not load study options'));
+    // If Settings opened offline, load again when the connection comes back.
+    const retry = () => load().catch(() => {});
+    window.addEventListener('online', retry);
+    return () => window.removeEventListener('online', retry);
   }, [load, onToast]);
 
   const selected = presets.find((p) => p.id === selectedId);

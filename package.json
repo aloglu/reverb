@@ -12,7 +12,7 @@
     "dev:server": "npm run dev --workspace=@reverb/server",
     "dev:web": "npm run dev --workspace=@reverb/web",
     "build": "npm run build --workspace=@reverb/shared && npm run build --workspace=@reverb/web && npm run build --workspace=@reverb/server",
-    "typecheck": "npm run typecheck --workspace=@reverb/shared && npm run typecheck --workspace=@reverb/server && npm run typecheck --workspace=@reverb/web",
+    "typecheck": "npm run build --workspace=@reverb/shared && npm run typecheck --workspace=@reverb/shared && npm run typecheck --workspace=@reverb/server && npm run typecheck --workspace=@reverb/web",
     "test": "npm run test --workspace=@reverb/shared && npm run test --workspace=@reverb/server && npm run test --workspace=@reverb/web"
   },
   "devDependencies": {

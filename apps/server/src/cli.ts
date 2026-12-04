@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { eq } from 'drizzle-orm';
@@ -6,6 +7,7 @@ import { loadConfig, type ServerConfig } from './env.js';
 import { openDatabase, type ReverbDb } from './db/client.js';
 import { users } from './db/schema.js';
 import { mintAuthToken } from './auth/tokens.js';
+import { createBackup } from './services/backup.js';
 
 export async function mintAdminRecoveryLink(db: ReverbDb, config: ServerConfig) {
   const admins = await db.select().from(users).where(eq(users.role, 'admin')).limit(1);
@@ -20,19 +22,55 @@ export async function mintAdminRecoveryLink(db: ReverbDb, config: ServerConfig) 
   });
 }
 
-async function main() {
-  const cmd = process.argv[2];
-  if (cmd !== 'recover-admin') {
-    console.log('Usage: reverb recover-admin');
-    process.exit(1);
-  }
+const USAGE = `Usage:
+  reverb recover-admin                 Print a one-time sign-in link for the admin.
+  reverb backup [folder] [--keep N]    Back up the database and images.
+                                       Default folder: <DATA_DIR>/backups.
+                                       --keep N removes older backups so N stay.`;
 
+async function main() {
+  const [cmd, ...args] = process.argv.slice(2);
+  if (cmd === 'recover-admin') return recoverAdmin();
+  if (cmd === 'backup') return backup(args);
+  console.log(USAGE);
+  process.exit(cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 1);
+}
+
+async function recoverAdmin() {
   const config = loadConfig();
   const handle = openDatabase(config.dbPath);
   try {
     const minted = await mintAdminRecoveryLink(handle.db, config);
     console.log('One-time admin recovery link (valid for 1 hour):');
     console.log(minted.url);
+  } finally {
+    handle.close();
+  }
+}
+
+function backup(args: string[]) {
+  let folder: string | undefined;
+  let keep: number | undefined;
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--keep') {
+      keep = Number(args[++i]);
+      if (!Number.isInteger(keep) || keep < 1) throw new Error('--keep needs a whole number of 1 or more.');
+    } else if (!folder) {
+      folder = args[i];
+    } else {
+      throw new Error(USAGE);
+    }
+  }
+  const config = loadConfig();
+  if (!fs.existsSync(config.dbPath)) throw new Error(`No database at ${config.dbPath}. Check DATA_DIR.`);
+  const handle = openDatabase(config.dbPath);
+  try {
+    const result = createBackup(handle.sqlite, config.dataDir, folder ?? path.join(config.dataDir, 'backups'), { keep });
+    console.log(`Backup saved: ${result.dir}`);
+    console.log(`  database: ${(result.databaseBytes / 1024).toFixed(0)} KB, images: ${result.mediaFiles}`);
+    if (result.missingMedia > 0) console.log(`  warning: ${result.missingMedia} images were missing from the media folder`);
+    if (result.removedOld.length > 0) console.log(`  removed older backups: ${result.removedOld.join(', ')}`);
+    console.log('REVERB_SECRET is not in the backup. Keep it somewhere safe too: saved AI keys need it.');
   } finally {
     handle.close();
   }

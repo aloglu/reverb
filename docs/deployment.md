@@ -23,13 +23,21 @@ services:
     container_name: reverb
     restart: unless-stopped
     ports:
-      - "3000:3000"
+      # Only this machine can reach the port (for a reverse proxy or tunnel on the same host).
+      # Remove "127.0.0.1:" only if other devices on your network must reach reverb directly.
+      - "127.0.0.1:3000:3000"
     environment:
       APP_URL: https://reverb.example.com
       REVERB_SECRET: <paste-your-64-char-hex-secret>
     volumes:
       - ./data:/data
 ```
+
+### The Data Folder
+
+reverb runs as the `node` user (uid 1000) inside the container. If Docker makes `./data` for you, the folder belongs to root. At start, the container gives the data folder to uid 1000, and then runs reverb as that user. You do not need to change folder rights by hand.
+
+If you set `user:` in your compose file, reverb runs as that user and does not change the folder. That user must be able to write to the folder. On storage where the container cannot change owners (for example some network shares), run `chown -R 1000:1000 ./data` on the host.
 
 ## Hosting Behind Cloudflare Tunnel (No Open Ports)
 
@@ -62,4 +70,32 @@ If you use two proxies in a row (for example, Caddy in front of Nginx), set `TRU
 
 ## Backups
 
-Back up the `/data` directory (which contains `reverb.db`). Because `REVERB_SECRET` is kept outside `/data`, a leaked backup of `/data` does not expose stored AI API keys. If you lose `REVERB_SECRET`, your flashcards and study history remain intact; you only need to sign in again and re-enter saved AI keys.
+Use the `reverb backup` command. It is safe while reverb runs: it writes a complete copy of the database as it is at one moment, and copies the images that the database uses. Do not copy `reverb.db` by hand while reverb runs, because the copy can be incomplete.
+
+```sh
+docker exec reverb reverb backup
+```
+
+This makes a folder such as `./data/backups/reverb-backup-20261204-031500/` with `reverb.db` and `media/`. Then copy that folder to another disk or machine. A backup on the same disk does not protect you from a disk failure.
+
+Options:
+
+- `reverb backup /path/in/container`: save the backup to another folder, for example a second mounted volume.
+- `--keep 7`: after the backup, remove older backups so only the 7 newest stay.
+
+To make a backup every night, add this line to the host's crontab (`crontab -e`):
+
+```sh
+15 3 * * * docker exec reverb reverb backup --keep 7
+```
+
+`REVERB_SECRET` is not in the backup. Keep it in a password manager. Without it, your cards and study history are safe, but you must enter saved AI keys again.
+
+### Restore a Backup
+
+1. Stop reverb: `docker compose stop reverb`
+2. Move the current data out of the way: `mv data data-old`
+3. Copy the backup folder in as the new data folder: `cp -r data-old/backups/reverb-backup-20261204-031500 data`
+4. Start reverb: `docker compose start reverb`
+
+Use the same `REVERB_SECRET` as before. When everything works, you can delete `data-old`.
