@@ -52,13 +52,13 @@ export function createApp(
   );
 
   // The browser runs only scripts from this server (plus the theme script in
-  // index.html, allowed by its hash). Google Fonts is the only outside source.
+  // index.html, allowed by its hash). Nothing is loaded from other servers.
   // A response that sets its own, stricter policy (uploaded images) keeps it.
   const appCsp = [
     "default-src 'self'",
     `script-src 'self'${indexHtml ? ' ' + inlineScriptHashes(indexHtml).join(' ') : ''}`,
-    "style-src 'self' https://fonts.googleapis.com",
-    "font-src 'self' https://fonts.gstatic.com",
+    "style-src 'self'",
+    "font-src 'self'",
     "img-src 'self' data: blob:",
     "connect-src 'self'",
     "worker-src 'self'",
