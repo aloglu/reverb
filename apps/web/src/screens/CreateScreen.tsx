@@ -3,6 +3,8 @@ import { hasClozeBlanks, type CardType } from '@reverb/shared';
 import { apiFetch, extractPastedImage, uploadMediaFile, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { ImageSlot } from '../components/ImageSlot';
+import { CardPreview } from '../components/CardPreview';
+import { useMediaQuery } from '../lib/useMediaQuery';
 
 const NEW_STACK_VALUE = '__new__';
 
@@ -58,6 +60,9 @@ export function CreateScreen({
   onToast,
 }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
+  // Wide screens show a live preview of the card beside the form.
+  const wide = useMediaQuery('(min-width: 1024px)');
+  const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
   const [stackId, setStackId] = useState(
     initialStackId || defaultStackId(stacks) || (stacks.length === 0 ? NEW_STACK_VALUE : ''),
   );
@@ -330,7 +335,7 @@ export function CreateScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           <button
@@ -378,9 +383,9 @@ export function CreateScreen({
       </div>
 
       {mode === 'manual' || !aiEnabled ? (
+        <div key="manual" className="create-split panel-in">
         <div
-          key="manual"
-          className="panel-in rounded-2xl p-5 flex flex-col gap-4"
+          className="rounded-2xl p-5 flex flex-col gap-4"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="flex flex-col gap-1.5">
@@ -408,6 +413,7 @@ export function CreateScreen({
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={2}
               value={front}
+              onFocus={() => setPreviewSide('front')}
               onChange={(e) => setFront(e.target.value)}
               onPaste={async (e) => {
                 const img = extractPastedImage(e);
@@ -439,6 +445,7 @@ export function CreateScreen({
               style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
               rows={4}
               value={back}
+              onFocus={() => setPreviewSide('back')}
               onChange={(e) => setBack(e.target.value)}
               onPaste={async (e) => {
                 const img = extractPastedImage(e);
@@ -482,6 +489,20 @@ export function CreateScreen({
               </button>
             </div>
           </div>
+        </div>
+        {wide && (
+          <CardPreview
+            card={{
+              cardType: hasClozeBlanks(front) ? 'cloze' : 'basic',
+              front,
+              back,
+              frontImageId,
+              backImageId,
+            }}
+            side={previewSide}
+            onSideChange={setPreviewSide}
+          />
+        )}
         </div>
       ) : (
         <div key="ai" className="panel-in flex flex-col gap-4">

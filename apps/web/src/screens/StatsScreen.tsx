@@ -73,7 +73,9 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
   const mTotal = Math.max(1, stats.maturity.total);
 
   return (
-    <section className="screen-in w-full max-w-[720px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+      {/* Phones have no header: the screen names itself. */}
+      <h1 className="sm:hidden text-[26px] font-bold tracking-tight leading-none pt-1">Stats</h1>
       {/* KPI Strip */}
       <div className="grid grid-cols-3 gap-2.5">
         <div

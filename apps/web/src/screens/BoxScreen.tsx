@@ -11,6 +11,9 @@ import {
 
 interface BoxScreenProps {
   stacks: StackSummary[];
+  /** Cards due now in all stacks. */
+  totalDue: number;
+  onReviewAll: () => void;
   onStudyStack: (stackId: string) => void;
   onOpenIndex: (stack: StackSummary) => void;
   onOpenHelp: () => void;
@@ -18,7 +21,7 @@ interface BoxScreenProps {
   onToast: (msg: string) => void;
 }
 
-export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onStacksChanged, onToast }: BoxScreenProps) {
+export function BoxScreen({ stacks, totalDue, onReviewAll, onStudyStack, onOpenIndex, onOpenHelp, onStacksChanged, onToast }: BoxScreenProps) {
   const [creating, setCreating] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [newName, setNewName] = useState('');
@@ -56,6 +59,16 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
 
   return (
     <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10 flex flex-col gap-5">
+      {/* Phones have no header: the screen names itself. */}
+      <h1 className="sm:hidden text-[26px] font-bold tracking-tight leading-none pt-1">Stacks</h1>
+
+      {/* The main thing to do here: review what is due. */}
+      {totalDue > 0 && (
+        <button type="button" className="review-key" onClick={onReviewAll}>
+          <span>Review</span>
+          <span className="review-key-count tabular-nums">{totalDue} due</span>
+        </button>
+      )}
       {stacks.length === 0 ? (
         <div
           className="rounded-3xl p-8 text-center flex flex-col items-center gap-4"
@@ -92,8 +105,9 @@ export function BoxScreen({ stacks, onStudyStack, onOpenIndex, onOpenHelp, onSta
                 </div>
                 <div className="folder-sheet" />
                 <div className="folder-front">
-                  <div className="flex flex-col gap-1">
-                    <div className="text-[19px] font-bold tracking-tight leading-snug">{stack.name}</div>
+                  <div className="flex flex-col gap-1 min-w-0">
+                    {/* Long names without spaces wrap instead of making the page wider. */}
+                    <div className="text-[19px] font-bold tracking-tight leading-snug [overflow-wrap:anywhere]">{stack.name}</div>
                     <div className="text-xs font-medium tabular-nums" style={{ color: 'var(--ink-3)' }}>
                       {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
                     </div>

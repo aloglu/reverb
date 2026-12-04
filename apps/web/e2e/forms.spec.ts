@@ -52,6 +52,8 @@ test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…
 });
 
 test('edit sheet: a named dialog, labels linked to fields, focus kept inside', async ({ page }) => {
+  // From 1024px the card opens in a side panel (see layout.spec.ts); below, in this sheet.
+  if ((page.viewportSize()?.width ?? 0) >= 1024) await page.setViewportSize({ width: 900, height: 800 });
   const stack = await makeStack(page, [{ front: 'Sheet card', back: 'Sheet back', hint: 'Sheet hint' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   const opener = page.getByRole('button', { name: /Sheet card/ });
@@ -104,8 +106,8 @@ test('checkboxes: theme colour when checked, and a 44px tap area', async ({ page
 test.describe('small phone, 320px wide', () => {
   test.use({ viewport: { width: 320, height: 640 } });
 
-  test('header: every button is inside the screen', async ({ page }) => {
-    // A four-digit due count, as after a large Anki import: it makes the Study tab wider.
+  test('navigation: every button is inside the screen, also with a 4-digit due count', async ({ page }) => {
+    // A four-digit due count, as after a large Anki import: it makes the badge wider.
     // The daily limit for new cards keeps a test stack at 20 due, so the test sets the count.
     await makeStack(page, [{ front: 'f', back: 'b' }]);
     await page.route('**/api/stacks', async (route) => {
@@ -113,9 +115,21 @@ test.describe('small phone, 320px wide', () => {
       await route.fulfill({ response: res, json: { ...(await res.json()), totalDue: 9999 } });
     });
     await page.goto('/');
-    await expect(page.getByRole('button', { name: 'Add cards' })).toBeVisible();
-    await expect(page.locator('header')).toContainText('9999');
-    expect(await overflowing(page, 'header button, header a')).toEqual([]);
+    const nav = page.getByRole('navigation', { name: 'Main' });
+    await expect(nav.getByRole('button', { name: 'Add cards' })).toBeVisible();
+    await expect(nav).toContainText('999+');
+    expect(await overflowing(page, 'nav button, nav span, main button')).toEqual([]);
+  });
+
+  test('a long stack name stays inside the screen on the home and stack pages', async ({ page }) => {
+    const long = `A very long stack name ${'x'.repeat(50)}`;
+    const stack = await makeStack(page, [{ front: 'f', back: 'b' }], long);
+    for (const path of ['/', `/stacks/${stack.slug}/edit`]) {
+      await page.goto(path);
+      await expect(page.getByText(long).first()).toBeVisible();
+      expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(320);
+      expect(await overflowing(page, 'main button, main h1, nav button'), path).toEqual([]);
+    }
   });
 
   test('Settings: the Account row shows Sign Out in full', async ({ page }) => {

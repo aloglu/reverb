@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   diffTypedRecall,
   extractClozeAnswers,
-  parseCloze,
   type RatingValue,
   type RecallMode,
   type StudyMode,
@@ -14,6 +13,7 @@ import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
+import { CardBackContent, CardFrontContent } from '../components/CardFace';
 
 interface StudyScreenProps {
   stackId: string | null;
@@ -466,105 +466,6 @@ export function StudyScreen({
     }
   }
 
-  function renderFrontContent(card: StudyCardItem) {
-    const img = card.frontImageId ? (
-      <img
-        src={`/api/media/${encodeURIComponent(card.frontImageId)}`}
-        alt=""
-        className="max-h-[160px] sm:max-h-[210px] max-w-full rounded-xl object-contain"
-        style={{ border: '1px solid var(--line)' }}
-        draggable={false}
-      />
-    ) : null;
-
-    if (card.cardType !== 'cloze') {
-      return (
-        <div className="w-full flex flex-col items-center gap-3">
-          {img}
-          <div className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug whitespace-pre-line">
-            {card.front}
-          </div>
-        </div>
-      );
-    }
-    const segs = parseCloze(card.front);
-    return (
-      <div className="w-full flex flex-col items-center gap-3">
-        {img}
-        <div className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed whitespace-pre-line">
-          {segs.map((seg, i) =>
-            seg.type === 'text' ? (
-              <span key={i}>{seg.value}</span>
-            ) : (
-              <span key={i} className="cloze-slot" aria-label="blank" />
-            ),
-          )}
-        </div>
-      </div>
-    );
-  }
-
-  function renderBackContent(card: StudyCardItem) {
-    const backImg = card.backImageId ? (
-      <img
-        src={`/api/media/${encodeURIComponent(card.backImageId)}`}
-        alt=""
-        className="max-h-[155px] sm:max-h-[200px] max-w-full rounded-xl object-contain"
-        style={{ border: '1px solid var(--line)' }}
-        draggable={false}
-      />
-    ) : null;
-
-    if (card.cardType === 'cloze') {
-      const segs = parseCloze(card.front);
-      return (
-        <div className="w-full flex flex-col items-center gap-3.5">
-          <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed whitespace-pre-line" style={{ color: 'var(--ink-2)' }}>
-            {segs.map((seg, i) =>
-              seg.type === 'text' ? (
-                <span key={i}>{seg.value}</span>
-              ) : (
-                <span
-                  key={i}
-                  className="font-bold px-1.5 py-0.5 rounded-md mx-0.5"
-                  style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}
-                >
-                  {seg.value}
-                </span>
-              ),
-            )}
-          </div>
-          {(card.back || backImg) && (
-            <>
-              <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
-              {backImg}
-              {card.back && (
-                <div className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug whitespace-pre-line" style={{ color: 'var(--ink)' }}>
-                  {card.back}
-                </div>
-              )}
-            </>
-          )}
-        </div>
-      );
-    }
-
-    return (
-      <div className="w-full flex flex-col items-center gap-3.5">
-        <div className="max-w-[42ch] text-sm font-medium leading-snug whitespace-pre-line" style={{ color: 'var(--ink-3)' }}>
-          {card.front}
-        </div>
-        <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
-        {backImg}
-        {card.back && (
-          <div className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug whitespace-pre-line" style={{ color: 'var(--ink)' }}>
-            {card.back}
-          </div>
-        )}
-      </div>
-    );
-  }
-
   // Swipe stamp calculation
   const showStamp = flipped && dragOffset.dragging && Math.abs(dragOffset.x) > 36;
   const stampOpacity = showStamp ? Math.min(1, (Math.abs(dragOffset.x) - 36) / 55) : 0;
@@ -599,20 +500,18 @@ export function StudyScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[620px] mx-auto px-4 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
+    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
-        <div className="flex flex-col gap-1.5 min-w-0">
+        {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
+        <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Stacks" aria-label="Back to Stacks">
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
           <div className="flex items-center gap-2 text-sm font-bold truncate">
             <span className="truncate">{current?.stackName ?? stackName ?? 'Study Desk'}</span>
-            {current && (
-              <span
-                className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0"
-                style={{ background: 'var(--well)', color: 'var(--ink-2)' }}
-              >
-                {current.cardType === 'cloze' ? 'Cloze' : 'Basic'}
-              </span>
-            )}
             {studyMode === 'free' && (
               <span
                 className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0"
@@ -839,7 +738,7 @@ export function StudyScreen({
 
                 <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
                 <div className="card-face card-front">
-                  {renderFrontContent(current)}
+                  <CardFrontContent card={current} />
                   {recallMode === 'type' && !flipped && (
                     <form
                       className="w-full max-w-xs mt-2 flex flex-col gap-2"
@@ -859,7 +758,7 @@ export function StudyScreen({
                 </div>
 
                 <div className="card-face card-back">
-                  {renderBackContent(current)}
+                  <CardBackContent card={current} />
 
                   {/* Quiet, understated typed-recall feedback on the flipped card */}
                   {diffResult && (

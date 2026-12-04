@@ -17,6 +17,7 @@ import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from 
 import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { TopBar, type ScreenName } from './components/TopBar';
+import { BottomBar } from './components/BottomBar';
 import { AuthScreen } from './screens/AuthScreen';
 import { BoxScreen } from './screens/BoxScreen';
 import { StudyScreen } from './screens/StudyScreen';
@@ -270,6 +271,13 @@ export function App() {
     return () => window.removeEventListener('online', onOnline);
   }, [loadStacks, showToast]);
 
+  // Phones: the bottom tab bar, except where the screen has its own Back (study and Create).
+  const showBottomBar = Boolean(status?.user) && !tokenPath && activeScreen !== 'study' && activeScreen !== 'create';
+  useEffect(() => {
+    document.body.classList.toggle('has-bottom-bar', showBottomBar);
+    return () => document.body.classList.remove('has-bottom-bar');
+  }, [showBottomBar]);
+
   function handleNavigate(next: ScreenName) {
     if (next === activeScreen && !route.stackSlug) return;
     if (next === 'study' && totalCards === 0) {
@@ -383,11 +391,16 @@ export function App() {
   return (
     <div className="min-h-dvh flex flex-col">
       <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} />
+      {showBottomBar && (
+        <BottomBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} />
+      )}
 
-      <main className="flex-1 flex flex-col">
+      <main className="flex-1 flex flex-col pt-3 sm:pt-0">
         {activeScreen === 'box' && (
           <BoxScreen
             stacks={stacks}
+            totalDue={totalDue}
+            onReviewAll={() => handleNavigate('study')}
             onStudyStack={(id) => {
               const target = stacks.find((s) => s.id === id);
               if (!target) return;
@@ -438,6 +451,7 @@ export function App() {
             allStacks={stacks}
             onBack={() => navigateTo('box')}
             onAddCards={() => openCreateForStack(matchedStack.slug, 'manual', 'index')}
+            onStudy={() => navigateTo('study', matchedStack.slug)}
             onSlugChanged={(nextSlug) => navigateTo('index', nextSlug, true)}
             onChanged={loadStacks}
             onToast={showToast}
@@ -502,7 +516,7 @@ export function App() {
 
       {toast && (
         <div
-          className="toast-pill fixed bottom-[max(1.5rem,env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-50 min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
+          className="toast-pill fixed bottom-[calc(var(--bottom-bar-space,0px)+max(1.5rem,env(safe-area-inset-bottom)))] left-1/2 -translate-x-1/2 z-50 min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
           data-state={toastVisible ? 'open' : 'closed'}
           style={
             toast.tone === 'success'

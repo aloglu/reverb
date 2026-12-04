@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { AnkiImportRow } from '../components/AnkiImportRow';
 import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
 import { startRegistration } from '@simplewebauthn/browser';
@@ -13,7 +13,7 @@ import type {
   ThemeId,
   UserPreferences,
 } from '@reverb/shared';
-import { apiFetch, exportStackFile, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
+import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 
@@ -87,8 +87,6 @@ export function SettingsScreen({
   const [srvModel, setSrvModel] = useState('');
   const [srvKey, setSrvKey] = useState('');
 
-  const [dataStackId, setDataStackId] = useState(stacks[0]?.id ?? '');
-  const importInputRef = useRef<HTMLInputElement>(null);
 
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
@@ -110,16 +108,6 @@ export function SettingsScreen({
   }>({ currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (stacks.length === 0) {
-      if (dataStackId) setDataStackId('');
-      return;
-    }
-    if (!stacks.some((s) => s.id === dataStackId)) {
-      setDataStackId(stacks[0].id);
-    }
-  }, [dataStackId, stacks]);
 
   useEffect(() => {
     setMembers(adminUsers);
@@ -227,38 +215,6 @@ export function SettingsScreen({
       onToast('Server AI key encrypted and saved');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save server key');
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    e.target.value = '';
-    if (!file || !dataStackId) return;
-    const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
-    const content = await file.text();
-    try {
-      const res = await apiFetch<{ imported: number }>(
-        `/api/transfer/stacks/${encodeURIComponent(dataStackId)}/import`,
-        { method: 'POST', body: JSON.stringify({ format, content }) },
-      );
-      playClick(520);
-      await onStacksChanged();
-      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Import failed');
-    }
-  }
-
-  async function handleExport(format: 'json' | 'csv') {
-    if (!dataStackId || busyAction) return;
-    setBusyAction(`export:${format}`);
-    try {
-      const outcome = await exportStackFile(dataStackId, format);
-      if (outcome !== 'cancelled') playClick(460);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Export failed');
     } finally {
       setBusyAction(null);
     }
@@ -452,7 +408,7 @@ export function SettingsScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[640px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
+    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
       <div className="flex items-center justify-between gap-3">
         <h1 className="text-lg font-bold tracking-tight">Settings</h1>
         <button className="t-btn" onClick={onOpenHelp}>
@@ -741,66 +697,9 @@ export function SettingsScreen({
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <AnkiImportRow onImported={onStacksChanged} onToast={onToast} />
-          {stacks.length === 0 ? (
-            <div className="px-4 py-4 text-sm" style={{ color: 'var(--ink-2)' }}>
-              Create a stack first to import or export JSON and CSV files.
-            </div>
-          ) : (
-            <>
-              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Stack</div>
-                <select
-                  className="t-select min-w-[152px]"
-                  value={dataStackId}
-                  onChange={(e) => setDataStackId(e.target.value)}
-                >
-                  {stacks.map((s) => (
-                    <option key={s.id} value={s.id}>
-                      {s.name}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Import Cards</div>
-                <div>
-                  <input
-                    ref={importInputRef}
-                    type="file"
-                    accept=".json,.csv,application/json,text/csv"
-                    className="hidden"
-                    onChange={handleImportFile}
-                  />
-                  <button className="t-btn" onClick={() => importInputRef.current?.click()}>
-                    Choose JSON / CSV
-                  </button>
-                </div>
-              </div>
-
-              <div className="flex items-center justify-between gap-4 px-4 py-3">
-                <div className="text-sm font-semibold">Export Cards</div>
-                <div className="flex items-center gap-2">
-                  <button
-                    type="button"
-                    className="t-btn"
-                    disabled={busyAction !== null}
-                    onClick={() => handleExport('json')}
-                  >
-                    {busyAction === 'export:json' ? 'Exporting…' : 'JSON'}
-                  </button>
-                  <button
-                    type="button"
-                    className="t-btn"
-                    disabled={busyAction !== null}
-                    onClick={() => handleExport('csv')}
-                  >
-                    {busyAction === 'export:csv' ? 'Exporting…' : 'CSV'}
-                  </button>
-                </div>
-              </div>
-            </>
-          )}
+          <div className="px-4 py-3 text-sm border-t" style={{ color: 'var(--ink-2)', borderColor: 'var(--line)' }}>
+            To import or export one stack as JSON or CSV, open the stack and use its ⋯ menu.
+          </div>
         </div>
       </div>
 

@@ -39,7 +39,7 @@ const GUIDE_ITEMS = [
 
 export function HelpScreen({ onBack }: HelpScreenProps) {
   return (
-    <section className="screen-in w-full max-w-[640px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center gap-2.5">
         <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">

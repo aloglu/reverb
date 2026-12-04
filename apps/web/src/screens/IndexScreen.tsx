@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { apiFetch, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
+import { apiFetch, exportStackFile, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
+import { MenuButton } from '../components/MenuButton';
+import { useMediaQuery } from '../lib/useMediaQuery';
 import { playClick } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
@@ -11,12 +13,13 @@ interface IndexScreenProps {
   allStacks: StackSummary[];
   onBack: () => void;
   onAddCards: () => void;
+  onStudy: () => void;
   onSlugChanged?: (nextSlug: string) => void;
   onChanged: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
+export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -41,6 +44,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
   const [editSuspended, setEditSuspended] = useState(false);
   const [savingCard, setSavingCard] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [confirmCardDelete, setConfirmCardDelete] = useState(false);
+  const importInputRef = useRef<HTMLInputElement>(null);
+  // Wide screens edit a card in a panel beside the list; smaller ones in a sheet.
+  const wide = useMediaQuery('(min-width: 1024px)');
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -75,8 +82,67 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
     setEditFrontImageId(card.frontImageId);
     setEditBackImageId(card.backImageId);
     setEditSuspended(card.suspended);
+    setConfirmCardDelete(false);
     setEditingCard(card);
     playClick(420);
+  }
+
+  // Two taps: the first asks, the second deletes. The question goes away after 4 s.
+  useEffect(() => {
+    if (!confirmCardDelete) return;
+    const timer = window.setTimeout(() => setConfirmCardDelete(false), 4000);
+    return () => window.clearTimeout(timer);
+  }, [confirmCardDelete]);
+
+  async function handleDeleteCard() {
+    if (!editingCard || savingCard) return;
+    if (!confirmCardDelete) {
+      setConfirmCardDelete(true);
+      return;
+    }
+    setSavingCard(true);
+    try {
+      await apiFetch(`/api/cards/${encodeURIComponent(editingCard.id)}`, { method: 'DELETE' });
+      playClick(260);
+      setEditingCard(null);
+      setConfirmCardDelete(false);
+      await loadCards();
+      await onChanged();
+      onToast('Card deleted');
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not delete card');
+    } finally {
+      setSavingCard(false);
+    }
+  }
+
+  async function handleImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
+    try {
+      const content = await file.text();
+      const res = await apiFetch<{ imported: number }>(`/api/transfer/stacks/${encodeURIComponent(stack.id)}/import`, {
+        method: 'POST',
+        body: JSON.stringify({ format, content }),
+      });
+      playClick(520);
+      await loadCards();
+      await onChanged();
+      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Import failed');
+    }
+  }
+
+  async function handleExport(format: 'json' | 'csv') {
+    try {
+      const outcome = await exportStackFile(stack.id, format);
+      if (outcome !== 'cancelled') playClick(460);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Export failed');
+    }
   }
 
   async function handleSaveCard(e: React.FormEvent) {
@@ -169,251 +235,9 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
     }
   }
 
-  const selectedIds = Object.entries(selected)
-    .filter(([, v]) => v)
-    .map(([k]) => k);
-  const [displayedSelectedCount, setDisplayedSelectedCount] = useState(0);
-  useEffect(() => {
-    if (selectedIds.length > 0) setDisplayedSelectedCount(selectedIds.length);
-  }, [selectedIds.length]);
-  const selectedCards = cards.filter((c) => selected[c.id]);
-  const allSelected = cards.length > 0 && cards.every((c) => Boolean(selected[c.id]));
-  const anySelectedSuspended = selectedCards.some((c) => c.suspended);
-  const otherStacks = allStacks.filter((s) => s.id !== stack.id);
 
-  async function runBatch(action: 'suspend' | 'unsuspend' | 'delete' | 'move', targetStackId?: string) {
-    if (selectedIds.length === 0 || busy) return;
-    const body: Record<string, unknown> = { cardIds: selectedIds, action };
-    if (action === 'move') {
-      if (!targetStackId) return;
-      body.stackId = targetStackId;
-    }
-
-    setBusy(true);
-    try {
-      await apiFetch('/api/cards/batch', { method: 'POST', body: JSON.stringify(body) });
-      playClick(460);
-      setSelected({});
-      setConfirmBatchDelete(false);
-      setMovingBatch(false);
-      await loadCards();
-      await onChanged();
-      onToast(`Updated ${selectedIds.length} card${selectedIds.length === 1 ? '' : 's'}`);
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not update cards');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <section className="screen-in w-full max-w-[760px] mx-auto px-4 sm:px-9 pt-2 pb-24 flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </button>
-        <input
-          className="t-input flex-1"
-          style={{ background: 'var(--surface)' }}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${stack.name}…`}
-          type="search"
-        />
-      </div>
-
-      <div className="flex items-center justify-between gap-2 flex-wrap">
-        <div className="flex items-center gap-2 min-w-0">
-          <div className="text-base font-bold truncate">{stack.name}</div>
-          <button
-            className="t-btn icon-only shrink-0"
-            style={{ height: 28, width: 28, minWidth: 28 }}
-            onClick={openRenameModal}
-            title="Edit stack"
-            aria-label="Edit stack"
-          >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M12 20h9" />
-              <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-            </svg>
-          </button>
-        </div>
-
-        <button
-          className="t-btn"
-          style={{ height: 30, fontSize: 12, padding: '0 10px', color: 'var(--c-again)' }}
-          onClick={() => setConfirmDelete(true)}
-        >
-          Delete
-        </button>
-      </div>
-
-      <div
-        className="rounded-2xl overflow-hidden"
-        style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-      >
-        {cards.length === 0 ? (
-          <div className="p-8 text-center flex flex-col items-center gap-3">
-            <div className="text-sm" style={{ color: 'var(--ink-2)' }}>
-              {debouncedQuery ? 'No matching cards.' : 'No cards in this stack yet.'}
-            </div>
-            {!debouncedQuery && (
-              <button className="t-btn primary" onClick={onAddCards}>
-                + Add Cards
-              </button>
-            )}
-          </div>
-        ) : (
-          <>
-            <div
-              className="flex items-center justify-between gap-3 px-4 py-2.5 border-b"
-              style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
-            >
-              <label className="flex items-center gap-3 min-h-[44px] -my-2.5 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  className="t-check"
-                  checked={allSelected}
-                  aria-label="Select all cards"
-                  onChange={() => {
-                    playClick(360, 0.02);
-                    const next: Record<string, boolean> = {};
-                    if (!allSelected) cards.forEach((c) => (next[c.id] = true));
-                    setSelected(next);
-                  }}
-                />
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  {selectedIds.length > 0
-                    ? `${selectedIds.length} of ${cards.length} selected`
-                    : `${cards.length} card${cards.length === 1 ? '' : 's'}`}
-                </span>
-              </label>
-            </div>
-            {cards.map((card) => (
-              <div
-                key={card.id}
-                className="flex items-center gap-3 px-4 py-3 border-b last:border-b-0"
-                style={{
-                  borderColor: 'var(--line)',
-                  background: selected[card.id] ? 'var(--accent-soft)' : 'transparent',
-                  opacity: card.suspended ? 0.55 : 1,
-                }}
-              >
-                <label className="t-check-hit">
-                  <input
-                    type="checkbox"
-                    className="t-check"
-                    checked={!!selected[card.id]}
-                    aria-label={`Select ${card.front}`}
-                    onChange={() => {
-                      playClick(360, 0.02);
-                      setSelected((prev) => ({ ...prev, [card.id]: !prev[card.id] }));
-                    }}
-                  />
-                </label>
-                <button
-                  type="button"
-                  className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer bg-transparent border-0 p-0"
-                  style={{ color: 'inherit' }}
-                  onClick={() => openEditCard(card)}
-                >
-                  <div className="flex-1 min-w-0">
-                    <div className="text-sm font-semibold truncate">{card.front || (card.frontImageId ? 'Image' : '')}</div>
-                    <div className="text-xs truncate" style={{ color: 'var(--ink-2)' }}>
-                      {card.back || 'Cloze card'}
-                    </div>
-                  </div>
-                  {card.isLeech && (
-                    <span
-                      className="text-xs font-semibold shrink-0"
-                      style={{ color: 'var(--c-again)' }}
-                      title="Forgotten 8 or more times. Rewrite it or pause it."
-                    >
-                      leech
-                    </span>
-                  )}
-                  <span
-                    className="text-xs font-semibold tabular-nums shrink-0"
-                    style={{ color: card.isDue ? 'var(--accent)' : 'var(--ink-3)' }}
-                  >
-                    {card.dueLabel}
-                  </span>
-                </button>
-              </div>
-            ))}
-          </>
-        )}
-      </div>
-
-      {/* Floating bottom batch dock portaled to body so transform on .screen-in never traps position:fixed */}
-      {typeof document !== 'undefined' &&
-        createPortal(
-          <div className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
-            <div
-              className="floating-dock w-full max-w-[720px] mx-auto rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
-              data-open={selectedIds.length > 0 ? 'true' : 'false'}
-              style={{
-                background: 'var(--ink)',
-                color: 'var(--surface)',
-                boxShadow: '0 10px 30px rgba(0, 0, 0, 0.22)',
-              }}
-              aria-hidden={selectedIds.length === 0}
-            >
-              <span className="text-xs font-semibold">{displayedSelectedCount} selected</span>
-              <div className="flex items-center gap-1.5 flex-wrap">
-                <button
-                  className="t-btn"
-                  style={{ height: 28, fontSize: 12 }}
-                  disabled={busy || selectedIds.length === 0}
-                  tabIndex={selectedIds.length > 0 ? 0 : -1}
-                  onClick={() => {
-                    if (otherStacks.length === 0) {
-                      onToast('Create another stack first to move cards');
-                      return;
-                    }
-                    setMoveTargetId(otherStacks[0].id);
-                    setMovingBatch(true);
-                  }}
-                >
-                  Move
-                </button>
-                <button
-                  className="t-btn"
-                  style={{ height: 28, fontSize: 12 }}
-                  disabled={busy || selectedIds.length === 0}
-                  tabIndex={selectedIds.length > 0 ? 0 : -1}
-                  onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
-                >
-                  {anySelectedSuspended ? 'Resume' : 'Pause'}
-                </button>
-                <button
-                  className="t-btn"
-                  style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
-                  disabled={busy || selectedIds.length === 0}
-                  tabIndex={selectedIds.length > 0 ? 0 : -1}
-                  onClick={() => setConfirmBatchDelete(true)}
-                >
-                  Delete
-                </button>
-                <button
-                  className="t-btn"
-                  style={{ height: 28, fontSize: 12 }}
-                  disabled={selectedIds.length === 0}
-                  tabIndex={selectedIds.length > 0 ? 0 : -1}
-                  onClick={() => setSelected({})}
-                >
-                  Close
-                </button>
-              </div>
-            </div>
-          </div>,
-          document.body,
-        )}
-
-      {/* Edit Card Modal */}
-      <SheetModal open={editingCard !== null} ariaLabel="Edit Card" onClose={() => setEditingCard(null)} maxWidthClass="max-w-md">
+  function renderCardForm() {
+    return (
         <form className="flex flex-col gap-4" onSubmit={handleSaveCard}>
           <div className="flex items-center justify-between gap-2">
             <div className="text-base font-bold">Edit Card</div>
@@ -511,12 +335,310 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
               aria-label="Toggle pause card"
             />
           </div>
-          <div className="flex justify-end pt-1">
+          <div className="flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              className="t-btn"
+              style={{ color: 'var(--c-again)' }}
+              disabled={savingCard}
+              onClick={handleDeleteCard}
+            >
+              {confirmCardDelete ? 'Tap again to delete' : 'Delete Card'}
+            </button>
             <button type="submit" className="t-btn primary" disabled={savingCard}>
               {savingCard ? 'Saving…' : 'Save Changes'}
             </button>
           </div>
         </form>
+    );
+  }
+
+  const selectedIds = Object.entries(selected)
+    .filter(([, v]) => v)
+    .map(([k]) => k);
+  const [displayedSelectedCount, setDisplayedSelectedCount] = useState(0);
+  useEffect(() => {
+    if (selectedIds.length > 0) setDisplayedSelectedCount(selectedIds.length);
+  }, [selectedIds.length]);
+  const selectedCards = cards.filter((c) => selected[c.id]);
+  const allSelected = cards.length > 0 && cards.every((c) => Boolean(selected[c.id]));
+  const anySelectedSuspended = selectedCards.some((c) => c.suspended);
+  const otherStacks = allStacks.filter((s) => s.id !== stack.id);
+
+  async function runBatch(action: 'suspend' | 'unsuspend' | 'delete' | 'move', targetStackId?: string) {
+    if (selectedIds.length === 0 || busy) return;
+    const body: Record<string, unknown> = { cardIds: selectedIds, action };
+    if (action === 'move') {
+      if (!targetStackId) return;
+      body.stackId = targetStackId;
+    }
+
+    setBusy(true);
+    try {
+      await apiFetch('/api/cards/batch', { method: 'POST', body: JSON.stringify(body) });
+      playClick(460);
+      setSelected({});
+      setConfirmBatchDelete(false);
+      setMovingBatch(false);
+      // The open card changed under the form: close it, so a Save cannot undo the batch.
+      if (editingCard && selectedIds.includes(editingCard.id)) setEditingCard(null);
+      await loadCards();
+      await onChanged();
+      onToast(`Updated ${selectedIds.length} card${selectedIds.length === 1 ? '' : 's'}`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not update cards');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-24 flex flex-col gap-4">
+      <div className="flex items-center gap-2">
+        <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
+          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <input
+          className="t-input flex-1"
+          style={{ background: 'var(--surface)' }}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder={`Search ${stack.name}…`}
+          type="search"
+        />
+      </div>
+
+      <div className="flex items-end justify-between gap-x-4 gap-y-3 flex-wrap">
+        <div className="min-w-0 flex flex-col gap-1">
+          <div className="flex items-center gap-2 min-w-0">
+            <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate m-0">{stack.name}</h1>
+            <button className="t-btn icon-only shrink-0" onClick={openRenameModal} title="Edit stack" aria-label="Edit stack">
+              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M12 20h9" />
+                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
+              </svg>
+            </button>
+          </div>
+          <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>
+            {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
+            {stack.dueCount > 0 ? `, ${stack.dueCount} due` : ''}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {stack.dueCount > 0 && (
+            <button className="t-btn primary" onClick={onStudy}>
+              Study {stack.dueCount}
+            </button>
+          )}
+          <button className="t-btn" onClick={onAddCards}>
+            Add Card
+          </button>
+          <input
+            ref={importInputRef}
+            type="file"
+            accept=".json,.csv,application/json,text/csv"
+            className="hidden"
+            aria-label="Import file"
+            onChange={handleImportFile}
+          />
+          <MenuButton
+            label="More stack actions"
+            className="icon-only"
+            items={[
+              { label: 'Import JSON or CSV…', onSelect: () => importInputRef.current?.click() },
+              { label: 'Export as JSON', onSelect: () => handleExport('json'), disabled: stack.totalCards === 0 },
+              { label: 'Export as CSV', onSelect: () => handleExport('csv'), disabled: stack.totalCards === 0 },
+              { label: 'Delete Stack…', onSelect: () => setConfirmDelete(true), danger: true },
+            ]}
+          >
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.9" />
+              <circle cx="12" cy="12" r="1.9" />
+              <circle cx="19" cy="12" r="1.9" />
+            </svg>
+          </MenuButton>
+        </div>
+      </div>
+
+      <div className={`index-split ${wide && editingCard ? 'with-panel' : ''}`}>
+      <div
+        className="rounded-2xl overflow-hidden"
+        style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
+      >
+        {cards.length === 0 ? (
+          <div className="p-8 text-center flex flex-col items-center gap-3">
+            <div className="text-sm" style={{ color: 'var(--ink-2)' }}>
+              {debouncedQuery ? 'No matching cards.' : 'No cards in this stack yet.'}
+            </div>
+            {!debouncedQuery && (
+              <button className="t-btn primary" onClick={onAddCards}>
+                + Add Cards
+              </button>
+            )}
+          </div>
+        ) : (
+          <>
+            <div
+              className="flex items-center justify-between gap-3 px-4 py-2.5 border-b"
+              style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
+            >
+              <label className="flex items-center gap-3 min-h-[44px] -my-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="t-check"
+                  checked={allSelected}
+                  aria-label="Select all cards"
+                  onChange={() => {
+                    playClick(360, 0.02);
+                    const next: Record<string, boolean> = {};
+                    if (!allSelected) cards.forEach((c) => (next[c.id] = true));
+                    setSelected(next);
+                  }}
+                />
+                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                  {selectedIds.length > 0
+                    ? `${selectedIds.length} of ${cards.length} selected`
+                    : `${cards.length} card${cards.length === 1 ? '' : 's'}`}
+                </span>
+              </label>
+            </div>
+            {cards.map((card) => (
+              <div
+                key={card.id}
+                className="flex items-center gap-3 px-4 py-3 border-b last:border-b-0"
+                style={{
+                  borderColor: 'var(--line)',
+                  background:
+                    selected[card.id] || (wide && editingCard?.id === card.id) ? 'var(--accent-soft)' : 'transparent',
+                  opacity: card.suspended ? 0.55 : 1,
+                }}
+              >
+                <label className="t-check-hit">
+                  <input
+                    type="checkbox"
+                    className="t-check"
+                    checked={!!selected[card.id]}
+                    aria-label={`Select ${card.front}`}
+                    onChange={() => {
+                      playClick(360, 0.02);
+                      setSelected((prev) => ({ ...prev, [card.id]: !prev[card.id] }));
+                    }}
+                  />
+                </label>
+                <button
+                  type="button"
+                  className="flex-1 min-w-0 flex items-center justify-between gap-3 text-left cursor-pointer bg-transparent border-0 p-0"
+                  style={{ color: 'inherit' }}
+                  onClick={() => openEditCard(card)}
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold truncate">{card.front || (card.frontImageId ? 'Image' : '')}</div>
+                    <div className="text-xs truncate" style={{ color: 'var(--ink-2)' }}>
+                      {card.back || 'Cloze card'}
+                    </div>
+                  </div>
+                  {card.isLeech && (
+                    <span
+                      className="text-xs font-semibold shrink-0"
+                      style={{ color: 'var(--c-again)' }}
+                      title="Forgotten 8 or more times. Rewrite it or pause it."
+                    >
+                      leech
+                    </span>
+                  )}
+                  <span
+                    className="text-xs font-semibold tabular-nums shrink-0"
+                    style={{ color: card.isDue ? 'var(--accent)' : 'var(--ink-3)' }}
+                  >
+                    {card.dueLabel}
+                  </span>
+                </button>
+              </div>
+            ))}
+          </>
+        )}
+      </div>
+
+      {wide && editingCard && (
+        <aside className="edit-panel" role="region" aria-label="Edit Card">
+          <div key={editingCard.id} className="edit-panel-body">
+            {renderCardForm()}
+          </div>
+        </aside>
+      )}
+      </div>
+
+      {/* Floating bottom batch dock portaled to body so transform on .screen-in never traps position:fixed */}
+      {typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[calc(var(--bottom-bar-space,0px)+max(1rem,env(safe-area-inset-bottom)))]">
+            <div
+              className="floating-dock w-full max-w-[720px] mx-auto rounded-2xl px-4 py-2.5 flex items-center justify-between gap-2 flex-wrap"
+              data-open={selectedIds.length > 0 ? 'true' : 'false'}
+              style={{
+                background: 'var(--ink)',
+                color: 'var(--surface)',
+                boxShadow: '0 10px 30px rgba(0, 0, 0, 0.22)',
+              }}
+              aria-hidden={selectedIds.length === 0}
+            >
+              <span className="text-xs font-semibold">{displayedSelectedCount} selected</span>
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <button
+                  className="t-btn"
+                  style={{ height: 28, fontSize: 12 }}
+                  disabled={busy || selectedIds.length === 0}
+                  tabIndex={selectedIds.length > 0 ? 0 : -1}
+                  onClick={() => {
+                    if (otherStacks.length === 0) {
+                      onToast('Create another stack first to move cards');
+                      return;
+                    }
+                    setMoveTargetId(otherStacks[0].id);
+                    setMovingBatch(true);
+                  }}
+                >
+                  Move
+                </button>
+                <button
+                  className="t-btn"
+                  style={{ height: 28, fontSize: 12 }}
+                  disabled={busy || selectedIds.length === 0}
+                  tabIndex={selectedIds.length > 0 ? 0 : -1}
+                  onClick={() => runBatch(anySelectedSuspended ? 'unsuspend' : 'suspend')}
+                >
+                  {anySelectedSuspended ? 'Resume' : 'Pause'}
+                </button>
+                <button
+                  className="t-btn"
+                  style={{ height: 28, fontSize: 12, color: 'var(--c-again)' }}
+                  disabled={busy || selectedIds.length === 0}
+                  tabIndex={selectedIds.length > 0 ? 0 : -1}
+                  onClick={() => setConfirmBatchDelete(true)}
+                >
+                  Delete
+                </button>
+                <button
+                  className="t-btn"
+                  style={{ height: 28, fontSize: 12 }}
+                  disabled={selectedIds.length === 0}
+                  tabIndex={selectedIds.length > 0 ? 0 : -1}
+                  onClick={() => setSelected({})}
+                >
+                  Close
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
+
+      {/* Edit Card: a sheet on phones and tablets (on wide screens, the panel beside the list) */}
+      <SheetModal open={editingCard !== null && !wide} ariaLabel="Edit Card" onClose={() => setEditingCard(null)} maxWidthClass="max-w-md">
+        {renderCardForm()}
       </SheetModal>
 
       {/* Edit Stack Modal */}
