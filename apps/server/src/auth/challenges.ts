@@ -44,7 +44,7 @@ export function issueChallenge(
   record: Omit<ChallengeRecord, 'expiresAt' | 'client'>,
 ): boolean {
   pruneExpired();
-  const client = clientIp(c);
+  const client = clientIp(c, config.trustProxyHops);
   const own = [...store.entries()].filter(([, v]) => v.client === client);
   for (let i = 0; i <= own.length - MAX_PER_CLIENT; i++) store.delete(own[i][0]);
   if (store.size >= MAX_CHALLENGES) return false;

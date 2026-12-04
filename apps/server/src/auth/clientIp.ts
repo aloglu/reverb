@@ -36,11 +36,13 @@ export function isPrivateAddress(ip: string): boolean {
  * The client's address, for rate limits.
  * - A client that connects directly from a public address: use that address.
  *   Its X-Forwarded-For header is ignored, so it cannot pretend to be someone else.
- * - A connection from a private address (a tunnel or reverse proxy): use the
- *   right-most public address in X-Forwarded-For. A proxy adds the real address
- *   at the right end, so values a client puts at the left end are skipped.
+ * - A connection from a private address is a proxy or tunnel. Each proxy adds
+ *   the address it received the request from at the right end of
+ *   X-Forwarded-For, so with `proxyHops` proxies in a row, the client is the
+ *   entry `proxyHops` places from the right. Entries further left come from
+ *   the client and are ignored.
  */
-export function clientIp(c: Context): string {
+export function clientIp(c: Context, proxyHops = 1): string {
   let socket = '';
   try {
     socket = normalize(getConnInfo(c).remote.address ?? '');
@@ -52,9 +54,8 @@ export function clientIp(c: Context): string {
   const forwarded = (c.req.header('x-forwarded-for') ?? '')
     .split(',')
     .map(normalize)
-    .filter((ip) => net.isIP(ip) !== 0);
-  for (let i = forwarded.length - 1; i >= 0; i--) {
-    if (!isPrivateAddress(forwarded[i])) return forwarded[i];
-  }
-  return forwarded[forwarded.length - 1] ?? (socket || 'unknown');
+    .filter((ip) => ip !== '');
+  if (forwarded.length === 0) return socket || 'unknown';
+  const entry = forwarded[Math.max(0, forwarded.length - Math.max(1, proxyHops))];
+  return net.isIP(entry) !== 0 ? entry : socket || 'unknown';
 }

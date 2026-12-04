@@ -10,6 +10,8 @@ export interface ServerConfig {
   dataDir: string;
   dbPath: string;
   keys: DerivedKeys;
+  /** Reverse proxies in front of reverb (TRUST_PROXY_HOPS, default 1). Used to find client addresses. */
+  trustProxyHops: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -38,6 +40,11 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new Error(`Invalid PORT value: "${env.PORT}".`);
   }
 
+  const trustProxyHops = Number(env.TRUST_PROXY_HOPS?.trim() || 1);
+  if (!Number.isInteger(trustProxyHops) || trustProxyHops < 1 || trustProxyHops > 5) {
+    throw new Error(`Invalid TRUST_PROXY_HOPS value: "${env.TRUST_PROXY_HOPS}". Use a whole number from 1 to 5.`);
+  }
+
   const dataDir = path.resolve(env.DATA_DIR?.trim() || './data');
   const dbPath = path.join(dataDir, 'reverb.db');
   const keys = deriveSubkeys(rawSecret);
@@ -51,5 +58,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dataDir,
     dbPath,
     keys,
+    trustProxyHops,
   };
 }

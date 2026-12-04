@@ -20,15 +20,20 @@ const socket = (remoteAddress: string) => ({ incoming: { socket: { remoteAddress
 
 test('client address: direct clients cannot fake it; proxied clients use the right-most public address', async () => {
   const app = new Hono();
-  app.get('/ip', (c) => c.text(clientIp(c)));
-  const ip = async (remote: string, xff?: string) =>
-    (await app.request('/ip', { headers: xff ? { 'x-forwarded-for': xff } : {} }, socket(remote))).text();
+  app.get('/ip', (c) => c.text(clientIp(c, Number(c.req.query('hops') ?? 1))));
+  const ip = async (remote: string, xff?: string, hops = 1) =>
+    (await app.request(`/ip?hops=${hops}`, { headers: xff ? { 'x-forwarded-for': xff } : {} }, socket(remote))).text();
 
+  // Direct public client: headers are ignored.
   assert.equal(await ip('203.0.113.9', '1.2.3.4'), '203.0.113.9');
   assert.equal(await ip('::ffff:203.0.113.9'), '203.0.113.9');
+  // One proxy (Nginx, Caddy, Cloudflare Tunnel): the last entry is the client.
   assert.equal(await ip('172.18.0.1', '1.2.3.4, 198.51.100.7'), '198.51.100.7');
-  assert.equal(await ip('127.0.0.1', '198.51.100.7, 10.0.0.5'), '198.51.100.7');
-  assert.equal(await ip('127.0.0.1', '192.168.1.20'), '192.168.1.20');
+  // A client on a private network sends a fake public address: it is ignored (found with a real Nginx).
+  assert.equal(await ip('172.20.0.3', '198.51.100.1, 172.20.0.1'), '172.20.0.1');
+  // Two proxies in a row (TRUST_PROXY_HOPS=2).
+  assert.equal(await ip('127.0.0.1', '1.2.3.4, 198.51.100.7, 10.0.0.5', 2), '198.51.100.7');
+  assert.equal(await ip('127.0.0.1', 'not-an-ip'), '127.0.0.1');
   assert.equal(await ip('127.0.0.1'), '127.0.0.1');
 });
 

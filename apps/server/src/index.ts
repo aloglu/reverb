@@ -81,7 +81,7 @@ export function createApp(
   app.use('/api/auth/*', async (c, next) => {
     const p = c.req.path;
     if (p.startsWith('/api/auth/setup/') || p.startsWith('/api/auth/login/') || p.startsWith('/api/auth/token/')) {
-      const wait = signInLimit.hit(clientIp(c));
+      const wait = signInLimit.hit(clientIp(c, config.trustProxyHops));
       if (wait > 0) {
         c.header('Retry-After', String(wait));
         return c.json({ error: `Too many sign-in attempts. Try again in ${Math.ceil(wait / 60)} min.` }, 429);
