@@ -13,7 +13,7 @@ const GUIDE_ITEMS = [
   },
   {
     title: 'Cards you forget come back',
-    body: 'A new card, or a card you answer with Again, goes through short learning steps, as in Anki: 1 minute and 10 minutes for new cards, 10 minutes for forgotten cards. When a step ends, the card comes back in the same session. If no other cards are left, it comes back early when its step ends within the learn ahead limit (20 minutes; change it in Settings). Set the limit to 0 to always wait.',
+    body: 'A new card, or a card you answer with Again, goes through short learning steps: 1 minute and 10 minutes for new cards, 10 minutes for forgotten cards. When a step ends, the card comes back in the same session. If no other cards are left, it comes back early when its step ends within the learn ahead limit (20 minutes; change it in Settings). Set the limit to 0 to always wait.',
   },
   {
     title: 'Basic vs. Cloze cards',
@@ -21,7 +21,7 @@ const GUIDE_ITEMS = [
   },
   {
     title: 'Daily limits & study presets',
-    body: 'Each stack shows up to 20 new cards and 200 reviews a day; new cards also count toward the review limit. These options live in presets, as in Anki: every stack uses the Default preset until you choose another in Edit Stack. Edit Stack also sets limits for one stack, or for today only. A new day starts at 4 AM.',
+    body: 'Each stack shows up to 20 new cards and 200 reviews a day; new cards also count toward the review limit. These options live in presets: every stack uses the Default preset until you choose another in Edit Stack. Edit Stack also sets limits for one stack, or for today only. A new day starts at 4 AM.',
   },
   {
     title: 'FSRS vs. Free Practice',

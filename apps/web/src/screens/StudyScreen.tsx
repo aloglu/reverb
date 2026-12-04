@@ -21,7 +21,7 @@ interface StudyScreenProps {
   defaultRecall: RecallMode;
   showIntervals: boolean;
   reducedMotion: boolean;
-  /** Anki's learn ahead limit, in minutes. */
+  /** The learn ahead limit, in minutes. */
   learnAheadMinutes: number;
   /** Cards due now in this session's scope (this stack, or all stacks). */
   dueHere: number;

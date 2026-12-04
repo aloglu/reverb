@@ -158,3 +158,44 @@ test('a failed transaction does not remove writes made by other requests', async
     handle.close();
   }
 });
+
+test('migration 8 removes the fields of the old import and keeps the cards', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-m8-'));
+  const dbPath = path.join(dir, 'reverb.db');
+  try {
+    openDatabase(dbPath).close();
+    // A database at version 7, as the removed import left it.
+    const old = new DatabaseSync(dbPath);
+    old.exec(`
+      ALTER TABLE cards ADD COLUMN tags TEXT NOT NULL DEFAULT '';
+      ALTER TABLE cards ADD COLUMN source_key TEXT;
+      ALTER TABLE study_presets ADD COLUMN fsrs_weights TEXT;
+      CREATE UNIQUE INDEX idx_cards_user_source_key ON cards(user_id, source_key) WHERE source_key IS NOT NULL;
+      INSERT INTO users (id, display_name, role, preferences_json, ai_access_mode, created_at) VALUES ('u1', 'U', 'admin', '{}', 'off', 1);
+      INSERT INTO stacks (id, user_id, name, created_at, updated_at) VALUES ('s1', 'u1', 'S', 1, 1);
+      INSERT INTO cards (id, stack_id, user_id, front, due, tags, source_key, created_at, updated_at)
+        VALUES ('c1', 's1', 'u1', 'Kept card', 1, 'a b', 'anki:x:0', 1, 1);
+      PRAGMA user_version = 7;
+    `);
+    old.close();
+
+    const upgraded = openDatabase(dbPath);
+    try {
+      const cols = (table: string) =>
+        (upgraded.sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name);
+      assert.equal(cols('cards').includes('tags'), false);
+      assert.equal(cols('cards').includes('source_key'), false);
+      assert.equal(cols('study_presets').includes('fsrs_weights'), false);
+      const index = upgraded.sqlite.prepare("SELECT name FROM sqlite_master WHERE name = 'idx_cards_user_source_key'").get();
+      assert.equal(index, undefined);
+      const card = upgraded.sqlite.prepare("SELECT front FROM cards WHERE id = 'c1'").get() as { front: string };
+      assert.equal(card.front, 'Kept card');
+      const ver = upgraded.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
+      assert.equal(ver.user_version, 8);
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

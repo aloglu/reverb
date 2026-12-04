@@ -107,7 +107,7 @@ test.describe('small phone, 320px wide', () => {
   test.use({ viewport: { width: 320, height: 640 } });
 
   test('navigation: every button is inside the screen, also with a 4-digit due count', async ({ page }) => {
-    // A four-digit due count, as after a large Anki import: it makes the badge wider.
+    // A four-digit due count makes the badge wider.
     // The daily limit for new cards keeps a test stack at 20 due, so the test sets the count.
     await makeStack(page, [{ front: 'f', back: 'b' }]);
     await page.route('**/api/stacks', async (route) => {

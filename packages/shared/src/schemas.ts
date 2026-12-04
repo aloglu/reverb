@@ -43,7 +43,7 @@ const userPreferencesObjectSchema = z.object({
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
   /**
-   * Anki's "learn ahead limit": when nothing else is left to study, cards in learning
+   * Learn ahead limit: when nothing else is left to study, cards in learning
    * that are due within this many minutes are shown early. 0 = always wait.
    */
   learnAheadMinutes: z.number().int().min(0).max(1440).default(20),
@@ -52,8 +52,7 @@ const userPreferencesObjectSchema = z.object({
   timeZone: z.string().trim().min(1).max(64).default('UTC'),
 });
 
-// Study options presets, as Anki's deck options presets. The defaults are
-// Anki's defaults (rslib/src/deckconfig/mod.rs), so the app behaves as Anki users expect.
+// Study options presets: each stack uses one. These are the options of the Default preset.
 export const DEFAULT_PRESET_OPTIONS = {
   /** New cards introduced each day, for each stack. */
   newPerDay: 20,
@@ -79,14 +78,12 @@ export const presetNameSchema = z.string().trim().min(1).max(40);
 
 export const createPresetSchema = z.object({
   name: presetNameSchema,
-  /** Copy the options of this preset ("Clone"). Without it, the new preset has the default options. */
+  /** Copy the options of this preset. Without it, the new preset has the default options. */
   cloneFrom: z.string().optional(),
 });
 
 export const updatePresetSchema = presetOptionsSchema.partial().extend({
   name: presetNameSchema.optional(),
-  /** Only null: go back to the default FSRS parameters. Custom ones come from an Anki import. */
-  fsrsWeights: z.null().optional(),
 });
 
 /**
@@ -102,8 +99,8 @@ export const stackStudyOptionsSchema = z.object({
 });
 
 /**
- * A card becomes a "leech" after this many lapses (times forgotten). Anki's
- * default is 8, and it warns again at every half threshold after that.
+ * A card becomes a "leech" after this many lapses (times forgotten). The
+ * warning comes again at every half threshold after that.
  */
 export const LEECH_THRESHOLD = 8;
 
@@ -113,10 +110,10 @@ export function isLeechWarning(lapses: number, threshold = LEECH_THRESHOLD): boo
   return (lapses - threshold) % Math.max(1, Math.ceil(threshold / 2)) === 0;
 }
 
-/** A card is "mature" when its interval is this many days or more (Anki's definition). */
+/** A card is "mature" when its interval is this many days or more. */
 export const MATURE_INTERVAL_DAYS = 21;
 
-/** The hour (local time) when a new study day starts. Anki uses 4 AM by default. */
+/** The hour (local time) when a new study day starts: late enough for night study. */
 export const STUDY_DAY_START_HOUR = 4;
 
 export const userPreferencesSchema = z.preprocess((raw) => {
@@ -143,7 +140,7 @@ export const createStackSchema = z.object({
 export const createCardSchema = z.object({
   stackId: z.string().min(1),
   cardType: cardTypeSchema.default('basic'),
-  // Empty only when the card has a front image (as Anki image cards); the route checks this.
+  // Empty only when the card has a front image; the route checks this.
   front: z.string().trim().max(4000),
   back: z.string().trim().max(4000).default(''),
   hint: z.string().trim().max(500).default(''),

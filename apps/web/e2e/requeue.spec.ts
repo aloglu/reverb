@@ -66,7 +66,7 @@ test('a waiting card that becomes due goes in front of the next card', async ({ 
   await expect(page.getByText('2 / 4')).toBeVisible();
 });
 
-test('Good on a new card: its 10-minute step also comes back in the session (Anki default)', async ({ page }) => {
+test('Good on a new card: its 10-minute step also comes back in the session', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Ten minute step', back: 'x' }]);
   await page.goto(`/study/${stack.slug}`);
   await answer(page, 'Ten minute step', '3');

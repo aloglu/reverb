@@ -345,7 +345,7 @@ test('the study queue and the stack due counts follow the daily new-card limit',
     });
     assert.equal(res.status, 200);
     // 19 new cards are left. The answered card is in its 10-minute learning step: within the
-    // learn ahead limit (20 min), so it is still in the queue, last, as in Anki.
+    // learn ahead limit (20 min), so it is still in the queue, last.
     const after = (await queue()).queue;
     assert.equal(after.length, 20);
     assert.equal(after.at(-1)!.id, first.id);

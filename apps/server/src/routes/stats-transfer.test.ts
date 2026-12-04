@@ -156,28 +156,27 @@ test('JSON and CSV transfer adapters round-trip cards with commas and quotes', a
     assert.equal(dstCards.cards[0].front, 'What is "WAL", and why use it?');
     assert.equal(dstCards.cards[0].hint, 'SQLite journal mode');
 
-    // Tags (from an Anki import) go out in JSON and come back; no tags means no field.
+    // Cards have no tags: an export has no tags field, and a file with tags still imports.
     const plain = JSON.parse(jsonText).cards[0];
     assert.equal('tags' in plain, false);
-    await handle.db.update(cards).set({ tags: 'sqlite db' }).where(eq(cards.stackId, src.id));
-    const tagged = await (await app.request(`/api/transfer/stacks/${src.id}/export?format=json`, { headers })).text();
-    assert.equal(JSON.parse(tagged).cards[0].tags, 'sqlite db');
     const third = (await (
       await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Third' }) })
     ).json()) as { id: string };
-    await app.request(`/api/transfer/stacks/${third.id}/import`, {
+    const withTags = JSON.stringify({ cards: [{ front: 'Tagged card', back: 'x', tags: 'sqlite db' }] });
+    const imported = await app.request(`/api/transfer/stacks/${third.id}/import`, {
       method: 'POST',
       headers,
-      body: JSON.stringify({ format: 'json', content: tagged }),
+      body: JSON.stringify({ format: 'json', content: withTags }),
     });
+    assert.equal(imported.status, 201);
     const thirdRows = await handle.db.select().from(cards).where(eq(cards.stackId, third.id));
-    assert.deepEqual(thirdRows.map((r) => r.tags), ['sqlite db']);
+    assert.deepEqual(thirdRows.map((r) => r.front), ['Tagged card']);
   } finally {
     handle.close();
   }
 });
 
-test('stats count days from 4 AM in the user time zone, and match Anki definitions', async () => {
+test('stats count days from 4 AM in the user time zone, with a 21-day line for mature cards', async () => {
   const { stacks, cards, reviewLogs } = await import('../db/schema.js');
   const { createInitialFsrsFields } = await import('../services/fsrs.js');
   const { studyDayBounds } = await import('../services/studyPlan.js');
@@ -239,12 +238,16 @@ test('stats count days from 4 AM in the user time zone, and match Anki definitio
     await log(today.start - 3_600_000, 0, 3); // 3 AM today: still yesterday's study day
     await log(today.start - DAY - 3_600_000, 2, 4); // two study days ago
     await log(today.start - 4 * DAY, 2, 3); // after a gap, so not part of the streak
+    // An older run of four days (free practice: activity, but no retention).
+    for (const d of [10, 11, 12, 13]) await log(today.start - d * DAY + 5 * 3_600_000, 2, 3, 'free');
 
     const stats = (await (await app.request('/api/stats', { headers })).json()) as {
       retentionRate: number;
+      retentionAnswers: number;
       todayCount: number;
       todayMinutes: number;
       streakDays: number;
+      bestStreakDays: number;
       forecast: { count: number }[];
       heatmap: { count: number }[];
       maturity: { mature: number; learning: number; newCards: number; total: number };
@@ -253,9 +256,12 @@ test('stats count days from 4 AM in the user time zone, and match Anki definitio
 
     assert.deepEqual([stats.todayCount, stats.todayMinutes], [3, 3]);
     assert.equal(stats.streakDays, 3);
+    // The older run is longer than the current one.
+    assert.equal(stats.bestStreakDays, 4);
     assert.deepEqual(stats.heatmap.slice(-3).map((h) => h.count), [1, 1, 3]);
     // Review-state answers only: 3 of 4 were not "Again".
     assert.equal(stats.retentionRate, 75);
+    assert.equal(stats.retentionAnswers, 4);
     // Day 0: the overdue young card and the learning card. New and paused cards do not count.
     assert.equal(stats.forecast[0].count, 2);
     assert.equal(stats.forecast[2].count, 1);

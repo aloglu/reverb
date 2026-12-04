@@ -1,6 +1,6 @@
 /**
  * Cards answered with a short learning step ("Again") come back in the same
- * session, as in Anki:
+ * session:
  * - A waiting card that is due goes in front of the next card.
  * - When no other cards are left, a waiting card that is due within the learn
  *   ahead limit is shown early.

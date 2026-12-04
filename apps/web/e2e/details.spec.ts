@@ -28,6 +28,23 @@ test('Stats: no filler captions; Retention says when it shows', async ({ page })
   await expect(page.getByText('FSRS recall')).toHaveCount(0);
   await expect(page.getByText('Daily habit')).toHaveCount(0);
   await expect(page.getByText('Day streak')).toBeVisible();
+  // Each of the three tiles has a second line, so they look the same.
+  await expect(page.getByText(/^Best: \d+ days?$/)).toBeVisible();
+  await expect(page.getByText(/^\d+ min$/)).toBeVisible();
+});
+
+test('Settings: the preset actions are in a menu with clear names', async ({ page }) => {
+  await page.goto('/settings');
+  await expect(page.getByText('Stacks with the same preset share the options below.')).toBeVisible();
+  await page.getByRole('button', { name: 'Preset actions' }).click();
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem', { name: 'New Preset…' })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: /^Copy “.+”…$/ })).toBeVisible();
+  await expect(menu.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
+  await menu.getByRole('menuitem', { name: 'New Preset…' }).click();
+  await expect(page.getByLabel('Name of the new preset')).toBeFocused();
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  await expect(page.getByLabel('Name of the new preset')).toHaveCount(0);
 });
 
 test('Stats: the heatmap names the weekdays and the row dates, and marks today', async ({ page }) => {
@@ -116,6 +133,33 @@ test('desktop: Settings has a section menu that follows the scroll', async ({ pa
   // A scroll by hand moves the mark too.
   await page.evaluate(() => window.scrollTo(0, 0));
   await expect(nav.getByRole('link', { name: 'Preferences' })).toHaveAttribute('aria-current', 'location');
+});
+
+test('desktop: the Settings menu keeps the clicked section marked after the scroll ends', async ({ page }, info) => {
+  test.skip(isPhone(info), 'Wide screens only');
+  await page.goto('/settings');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  const marked = () => nav.locator('[aria-current="location"]');
+  // The Study section loads after the page: it must still count.
+  await expect(page.locator('#settings-study')).toBeVisible();
+  const names = await nav.getByRole('link').allInnerTexts();
+  for (const name of names) {
+    await nav.getByRole('link', { name, exact: true }).click();
+    // Wait until the smooth scroll has stopped, then some more.
+    let last = -1;
+    await expect.poll(async () => {
+      const y = await page.evaluate(() => window.scrollY);
+      const still = y === last;
+      last = y;
+      return still;
+    }, { intervals: [250] }).toBe(true);
+    await page.waitForTimeout(400);
+    await expect(marked()).toHaveText(name);
+  }
+  // A scroll that puts Study at the top marks Study.
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await page.evaluate(() => window.scrollTo(0, document.getElementById('settings-study')!.getBoundingClientRect().top + window.scrollY - 30));
+  await expect(marked()).toHaveText('Study');
 });
 
 test('phone: Settings has no section menu', async ({ page }, info) => {

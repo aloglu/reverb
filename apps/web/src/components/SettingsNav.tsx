@@ -4,41 +4,83 @@ interface SettingsNavProps {
   sections: { id: string; label: string }[];
 }
 
+/** Keys that scroll the page. A press of one of them ends a click's hold on the menu. */
+const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' ']);
+
 /**
  * The section menu beside Settings on wide screens (hidden below 1024px by CSS).
  * It marks the section at the top of the view, and a click scrolls to a section.
+ *
+ * Two rules keep the mark correct:
+ * - The sections are looked up at each check, not once: some sections (Study,
+ *   Members) appear only after their data loads.
+ * - A clicked section stays marked until the next scroll after the click's own
+ *   scroll. The last sections are short and cannot reach the top of the view,
+ *   so the position alone would mark a different section after the scroll.
  */
 export function SettingsNav({ sections }: SettingsNavProps) {
   const [active, setActive] = useState(sections[0]?.id ?? '');
-  const clickedRef = useRef<{ id: string; until: number } | null>(null);
-  const pickRef = useRef<() => void>(() => {});
+  // The clicked section, and whether the scroll that the click started has stopped.
+  const clickedRef = useRef<{ id: string; settled: boolean } | null>(null);
+  const settleTimer = useRef(0);
   const ids = sections.map((s) => s.id).join(',');
 
   useEffect(() => {
-    const els = ids
-      .split(',')
-      .map((id) => document.getElementById(id))
-      .filter((el): el is HTMLElement => !!el);
-    if (els.length === 0) return;
+    const list = ids.split(',');
     const pick = () => {
-      // During the scroll after a click, keep the clicked section marked.
       const clicked = clickedRef.current;
-      if (clicked && performance.now() < clicked.until) return setActive(clicked.id);
+      if (clicked) {
+        // A scroll after the click's own scroll stopped comes from the user: it ends the hold.
+        if (clicked.settled) clickedRef.current = null;
+        else {
+          window.clearTimeout(settleTimer.current);
+          settleTimer.current = window.setTimeout(() => {
+            if (clickedRef.current === clicked) clicked.settled = true;
+          }, 160);
+          return setActive(clicked.id);
+        }
+      }
+      const els = list.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
+      if (els.length === 0) return;
       // The last section whose top has passed a line near the top of the view.
       const line = 120;
       let current = els[0].id;
       for (const el of els) if (el.getBoundingClientRect().top <= line) current = el.id;
-      // At the page end, the last section counts, even if it is short.
-      if (window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4) current = els[els.length - 1].id;
       setActive(current);
     };
-    pickRef.current = pick;
+    // Input that scrolls by hand ends the hold at once, also during the click's smooth scroll.
+    const release = () => {
+      if (!clickedRef.current) return;
+      clickedRef.current = null;
+      window.requestAnimationFrame(pick);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (SCROLL_KEYS.has(e.key)) release();
+    };
+    // A press on the scroll bar is a pointerdown on the root element.
+    const onPointer = (e: PointerEvent) => {
+      if (e.target === document.documentElement) release();
+    };
     pick();
+    // Sections that load later can move the others.
+    const late = window.setTimeout(pick, 600);
     window.addEventListener('scroll', pick, { passive: true });
     window.addEventListener('resize', pick);
+    window.addEventListener('wheel', release, { passive: true });
+    window.addEventListener('touchmove', release, { passive: true });
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onPointer);
     return () => {
+      window.clearTimeout(late);
+      window.clearTimeout(settleTimer.current);
       window.removeEventListener('scroll', pick);
       window.removeEventListener('resize', pick);
+      window.removeEventListener('wheel', release);
+      window.removeEventListener('touchmove', release);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onPointer);
     };
   }, [ids]);
 
@@ -58,11 +100,14 @@ export function SettingsNav({ sections }: SettingsNavProps) {
             const el = document.getElementById(s.id);
             if (!el) return;
             const reduced = document.documentElement.dataset.motion === 'reduced';
-            const lock = reduced ? 50 : 900;
-            clickedRef.current = { id: s.id, until: performance.now() + lock };
+            const clicked = { id: s.id, settled: false };
+            clickedRef.current = clicked;
             setActive(s.id);
-            // When the lock ends, check the position again: the page may have moved meanwhile.
-            window.setTimeout(() => pickRef.current(), lock + 20);
+            // If the page cannot scroll (the section is in place already), no scroll event comes.
+            window.clearTimeout(settleTimer.current);
+            settleTimer.current = window.setTimeout(() => {
+              if (clickedRef.current === clicked) clicked.settled = true;
+            }, 160);
             el.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
           }}
         >

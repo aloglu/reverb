@@ -54,7 +54,7 @@ function localToUtc(localMs: number, timeZone: string): number {
 }
 
 /**
- * The current study day: it starts at 4 AM local time (Anki's default) and
+ * The current study day: it starts at 4 AM local time and
  * ends at 4 AM on the next day.
  */
 export function studyDayBounds(
@@ -100,15 +100,15 @@ export interface DoneToday {
 }
 
 /**
- * Choose today's cards, with Anki's rules:
+ * Choose today's cards:
  * - Cards in same-day learning steps are always shown. They do not use a limit.
  * - Review cards that are due today use the review limit.
  * - New cards use the new-card limit, and they also count toward the review limit.
  * - Each stack has its own limits (`limitsFor`). When `total` is given (study
- *   all stacks), those limits also cap the total, as a parent deck does in Anki.
+ *   all stacks), those limits also cap the total.
  *
  * - Cards in learning that are due within the learn ahead limit (`learnAheadMs`)
- *   come last: Anki shows them early when nothing else is left.
+ *   come last: they are shown early when nothing else is left.
  *
  * Returns card ids in study order: learning, then reviews, then new cards, then learning ahead.
  */

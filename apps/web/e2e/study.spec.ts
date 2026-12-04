@@ -243,7 +243,7 @@ test('a stack with nothing due says so and offers Free Practice', async ({ page 
   await expect(cardFront(page)).toContainText('Done soon');
 });
 
-test('line breaks show on the card, and an edit keeps them (Anki imports have them)', async ({ page }) => {
+test('line breaks show on the card, and an edit keeps them', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'line one\nline two', back: 'answer' }]);
   await page.goto(`/study/${stack.slug}`);
   // Two lines: the second line is lower than the first.

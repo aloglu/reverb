@@ -148,7 +148,6 @@ CREATE TABLE IF NOT EXISTS study_presets (
   reviews_per_day INTEGER NOT NULL DEFAULT 200,
   desired_retention REAL NOT NULL DEFAULT 0.9,
   maximum_interval_days INTEGER NOT NULL DEFAULT 36500,
-  fsrs_weights TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -176,8 +175,6 @@ CREATE TABLE IF NOT EXISTS cards (
   lapses INTEGER NOT NULL DEFAULT 0,
   state INTEGER NOT NULL DEFAULT 0,
   last_review INTEGER,
-  tags TEXT NOT NULL DEFAULT '',
-  source_key TEXT,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -359,7 +356,7 @@ const MIGRATIONS: Migration[] = [
   {
     version: 6,
     up(sqlite) {
-      // Study options presets (as in Anki), and limits for one stack.
+      // Study options presets, and limits for one stack.
       const stackCols = new Set((sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[]).map((c) => c.name));
       const add: [string, string][] = [
         ['preset_id', 'TEXT REFERENCES study_presets(id) ON DELETE SET NULL'],
@@ -405,19 +402,18 @@ const MIGRATIONS: Migration[] = [
     },
   },
   {
-    version: 7,
+    // Version 7 once added fields for an import that reverb no longer has. It is gone;
+    // databases made with it are at version 7, so new migrations start at 8.
+    version: 8,
     up(sqlite) {
-      // Anki import: tags on cards, the source of an imported card (so a second
-      // import does not make copies), and FSRS parameters on presets.
+      // Remove the fields that version 7 added, where they exist.
       const has = (table: string) =>
         new Set((sqlite.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[]).map((c) => c.name));
+      sqlite.exec('DROP INDEX IF EXISTS idx_cards_user_source_key;');
       const cardCols = has('cards');
-      if (!cardCols.has('tags')) sqlite.exec("ALTER TABLE cards ADD COLUMN tags TEXT NOT NULL DEFAULT '';");
-      if (!cardCols.has('source_key')) sqlite.exec('ALTER TABLE cards ADD COLUMN source_key TEXT;');
-      if (!has('study_presets').has('fsrs_weights')) sqlite.exec('ALTER TABLE study_presets ADD COLUMN fsrs_weights TEXT;');
-      sqlite.exec(
-        'CREATE UNIQUE INDEX IF NOT EXISTS idx_cards_user_source_key ON cards(user_id, source_key) WHERE source_key IS NOT NULL;',
-      );
+      if (cardCols.has('source_key')) sqlite.exec('ALTER TABLE cards DROP COLUMN source_key;');
+      if (cardCols.has('tags')) sqlite.exec('ALTER TABLE cards DROP COLUMN tags;');
+      if (has('study_presets').has('fsrs_weights')) sqlite.exec('ALTER TABLE study_presets DROP COLUMN fsrs_weights;');
     },
   },
 ];

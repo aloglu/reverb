@@ -6,13 +6,6 @@ export interface TransferCard {
   back: string;
   hint: string;
   cardType: CardType;
-  /** Space-separated, as in Anki. JSON only; CSV keeps its four columns. */
-  tags?: string;
-}
-
-/** Clean a tag list: split on spaces, drop empties and duplicates, keep at most 1000 characters. */
-export function normalizeTags(raw: string): string {
-  return [...new Set(raw.split(/\s+/).filter(Boolean))].join(' ').slice(0, 1000).trim();
 }
 
 export interface TransferAdapter {
@@ -37,7 +30,6 @@ const jsonPayloadSchema = z.object({
       back: z.string().optional().default(''),
       hint: z.string().optional().default(''),
       cardType: cardTypeSchema.optional(),
-      tags: z.union([z.string(), z.array(z.string()).max(200)]).optional(),
     }),
   ).max(MAX_IMPORT_CARDS),
 });
@@ -52,8 +44,7 @@ export const jsonTransferAdapter: TransferAdapter = {
         version: 1,
         stackName,
         exportedAt: new Date().toISOString(),
-        // Leave out empty tag lists, so files without tags look as before.
-        cards: cards.map(({ tags, ...card }) => (tags ? { ...card, tags } : card)),
+        cards,
       },
       null,
       2,
@@ -73,7 +64,6 @@ export const jsonTransferAdapter: TransferAdapter = {
       back: c.back.trim().slice(0, 4000),
       hint: c.hint.trim().slice(0, 500),
       cardType: c.cardType ?? (hasClozeBlanks(c.front) ? 'cloze' : 'basic'),
-      tags: normalizeTags(Array.isArray(c.tags) ? c.tags.join(' ') : (c.tags ?? '')),
     }));
   },
 };

@@ -70,6 +70,8 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
     const allPassed = retentionRows.reduce((s, r) => s + Number(r.passed ?? 0), 0);
     const retentionRate =
       reviewRet && reviewRet.n > 0 ? percent(Number(reviewRet.passed ?? 0), reviewRet.n) : percent(allPassed, allN);
+    // How many answers the retention rate counts.
+    const retentionAnswers = reviewRet && reviewRet.n > 0 ? reviewRet.n : allN;
 
     const todayCount = todayRows[0]?.n ?? 0;
     const todayMinutes = Math.round(Number(todayRows[0]?.ms ?? 0) / 60000);
@@ -87,6 +89,17 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
       if ((countByDay.get(studyDayKey(middleOfDay(-d), zone)) ?? 0) === 0) break;
       streakDays++;
     }
+    // The longest run of days with reviews, in all history (keys are YYYY-MM-DD).
+    let bestStreakDays = 0;
+    let run = 0;
+    let prevDay = Number.NaN;
+    for (const key of [...countByDay.keys()].sort()) {
+      const day = Date.parse(`${key}T00:00:00Z`) / DAY_MS;
+      run = day - prevDay === 1 ? run + 1 : 1;
+      prevDay = day;
+      if (run > bestStreakDays) bestStreakDays = run;
+    }
+    bestStreakDays = Math.max(bestStreakDays, streakDays);
 
     // 4. 4-week activity heatmap ending today.
     const heatmapRaw = Array.from({ length: 28 }, (_, i) => {
@@ -103,7 +116,7 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
       return { ...h, level };
     });
 
-    // 5. 7-day forecast of cards already in study (as in Anki, new cards are not counted).
+    // 5. 7-day forecast of cards already in study (new cards are not counted).
     //    Day 0 also holds overdue cards.
     const studied = and(eq(cards.userId, userId), eq(cards.suspended, false), ne(cards.state, STATE_NEW));
     const forecast = await Promise.all(
@@ -116,7 +129,7 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
       }),
     );
 
-    // 6. Card maturity, with Anki's 21-day line between young and mature cards.
+    // 6. Card maturity, with a 21-day line between young and mature cards.
     const kind = sql<string>`case
       when ${cards.state} = ${STATE_NEW} then 'new'
       when ${cards.state} = ${STATE_REVIEW} and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 'mature'
@@ -160,9 +173,11 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
 
     return c.json({
       retentionRate,
+      retentionAnswers,
       todayCount,
       todayMinutes,
       streakDays,
+      bestStreakDays,
       forecast,
       heatmap,
       maturity,

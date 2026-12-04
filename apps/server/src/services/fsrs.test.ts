@@ -50,7 +50,7 @@ test('FSRS fuzz spreads the intervals of identical cards', () => {
   assert.ok(days.size > 1, `all 20 intervals were ${[...days][0]} days`);
 });
 
-test('the interval shown before an answer is the interval the answer gives (fuzz seeded by card, as in Anki)', () => {
+test('the interval shown before an answer is the interval the answer gives (fuzz seeded by card)', () => {
   const { fields, at } = matureCard(Date.now());
   for (let i = 0; i < 50; i++) {
     const card = { ...fields, id: `crd_${i}` };

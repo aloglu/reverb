@@ -38,7 +38,7 @@ async function setup() {
   return { handle, call, makeStack, presets, stackList };
 }
 
-test('presets work as in Anki: shared options, Add, Clone, Rename, Delete', async () => {
+test('presets: shared options, Add, Clone, Rename, Delete', async () => {
   const { handle, call, makeStack, presets, stackList } = await setup();
   try {
     const a = await makeStack('A', 30);

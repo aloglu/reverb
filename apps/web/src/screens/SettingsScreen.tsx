@@ -1,5 +1,4 @@
 import { useEffect, useState } from 'react';
-import { AnkiImportRow } from '../components/AnkiImportRow';
 import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
@@ -10,7 +9,6 @@ import type {
   RecallMode,
   ReducedMotion,
   SoundPack,
-  ThemeId,
   UserPreferences,
 } from '@reverb/shared';
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
@@ -47,7 +45,6 @@ interface SettingsScreenProps {
   passkeys: PasskeyItem[];
   adminUsers: AdminUserItem[];
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
-  onStacksChanged: () => Promise<void>;
   onRefreshAccount: () => Promise<void>;
   onOpenHelp: () => void;
   /** 0: signed out. More than 0: unsent answers, not signed out. -1: no connection. */
@@ -62,7 +59,6 @@ export function SettingsScreen({
   passkeys,
   adminUsers,
   onUpdatePreferences,
-  onStacksChanged,
   onRefreshAccount,
   onOpenHelp,
   onLogout,
@@ -508,7 +504,7 @@ export function SettingsScreen({
             />
           </div>
 
-          {/* Anki's "learn ahead limit": when nothing else is left, learning cards due this soon are shown early. */}
+          {/* Learn ahead limit: when nothing else is left, learning cards due this soon are shown early. */}
           <NumberSetting
             label="Learn Ahead Limit (minutes)"
             value={preferences.learnAheadMinutes}
@@ -533,7 +529,7 @@ export function SettingsScreen({
       </div>
 
       {/* Study options presets */}
-      {/* Load the presets again when stacks change (an Anki import adds presets). */}
+      {/* Load the presets again when stacks change: their stack counts change. */}
       <StudyPresetsSection onToast={onToast} stacksVersion={stacks} />
 
       {/* 2. AI */}
@@ -710,8 +706,7 @@ export function SettingsScreen({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <AnkiImportRow onImported={onStacksChanged} onToast={onToast} />
-          <div className="px-4 py-3 text-sm border-t" style={{ color: 'var(--ink-2)', borderColor: 'var(--line)' }}>
+          <div className="px-4 py-3 text-sm" style={{ color: 'var(--ink-2)' }}>
             To import or export one stack as JSON or CSV, open the stack and use its ⋯ menu.
           </div>
         </div>

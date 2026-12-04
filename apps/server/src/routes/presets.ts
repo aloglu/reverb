@@ -17,13 +17,11 @@ function toJson(p: PresetRow, stackCount: number) {
     reviewsPerDay: p.reviewsPerDay,
     desiredRetention: p.desiredRetention,
     maximumIntervalDays: p.maximumIntervalDays,
-    /** True when the preset has its own FSRS parameters (from an Anki import). */
-    customFsrs: p.fsrsWeights != null,
     stackCount,
   };
 }
 
-/** Study options presets, as Anki's deck options presets. */
+/** Study options presets: each stack uses one, and a change applies to all its stacks. */
 export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
   const app = new Hono();
 
@@ -59,7 +57,7 @@ export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
     if (!parsed.success) return c.json({ error: 'Invalid preset.' }, 400);
     await ensureDefaultPreset(db, session.user.id);
 
-    let options: { newPerDay: number; reviewsPerDay: number; desiredRetention: number; maximumIntervalDays: number; fsrsWeights?: string | null } = DEFAULT_PRESET_OPTIONS;
+    let options: { newPerDay: number; reviewsPerDay: number; desiredRetention: number; maximumIntervalDays: number } = DEFAULT_PRESET_OPTIONS;
     if (parsed.data.cloneFrom) {
       const source = await ownPreset(session.user.id, parsed.data.cloneFrom);
       if (!source) return c.json({ error: 'Preset not found.' }, 404);
@@ -75,8 +73,6 @@ export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
       reviewsPerDay: options.reviewsPerDay,
       desiredRetention: options.desiredRetention,
       maximumIntervalDays: options.maximumIntervalDays,
-      // A clone keeps the FSRS parameters, as in Anki.
-      fsrsWeights: options.fsrsWeights ?? null,
       createdAt: now,
       updatedAt: now,
     };

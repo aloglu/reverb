@@ -11,7 +11,6 @@ reverb runs as a single Docker container (`ghcr.io/aloglu/reverb:latest`). It st
 | `PORT` | No | `3000` | Internal HTTP port. |
 | `DATA_DIR` | No | `/data` | Directory for `reverb.db`. |
 | `TRUST_PROXY_HOPS` | No | `1` | Number of reverse proxies in a row in front of reverb (`0` to `5`). Set `0` if clients connect to reverb directly, with no proxy. Used to find client addresses for sign-in limits. |
-| `IMPORT_MAX_MB` | No | `1024` | Largest Anki package (`.apkg`/`.colpkg`) that reverb accepts, in megabytes. Your proxy can have a lower limit: see [Large Uploads](#large-uploads-anki-packages). |
 
 > **HTTPS requirement:** Browsers require HTTPS (or `http://localhost`) for WebAuthn Passkeys.
 
@@ -73,13 +72,12 @@ If you use two proxies in a row (for example, Caddy in front of Nginx), set `TRU
 
 **Rootless Docker and some port forwarders** show every client with the same private address. Then all clients share one sign-in limit, and one client that makes many requests can block sign-in for everyone for 5 minutes. Put a proxy in front of reverb, or publish the port with normal (rootful) Docker.
 
-### Large Uploads (Anki Packages)
+### Upload Size
 
-An Anki package with images can be hundreds of megabytes. reverb writes the upload to `/data/import-tmp` while it imports, so the data volume needs free space of about twice the file size. A proxy in front of reverb can refuse a large file before reverb sees it:
+reverb accepts images up to 5 MB and JSON or CSV stack files up to 6 MB. Some proxies have a lower limit:
 
-- **Cloudflare (Tunnel or proxy):** the largest upload is 100 MB on the Free and Pro plans and 200 MB on Business. You cannot change this on Free or Pro. For a larger package, import it once on your local network (for example, `http://<server-ip>:3000` with `APP_URL` set to match), or export a smaller package from Anki (one deck, or without media).
-- **Nginx:** the default limit is 1 MB. Set `client_max_body_size 1024m;` in the reverb `server` block.
-- **Caddy and Traefik:** no upload limit unless you set one (Caddy's `request_body` `max_size`, or Traefik's buffering middleware `maxRequestBodyBytes`).
+- **Nginx:** the default limit is 1 MB. Set `client_max_body_size 8m;` in the reverb `server` block.
+- **Caddy, Traefik and Cloudflare:** their default limits are higher than 6 MB.
 
 ## Backups
 

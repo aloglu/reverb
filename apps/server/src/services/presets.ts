@@ -8,17 +8,8 @@ import type { SchedulerOptions } from './fsrs.js';
 export type PresetRow = typeof studyPresets.$inferSelect;
 
 /** The FSRS options of a preset row. */
-export function schedulerOptionsOf(p: Pick<PresetRow, 'desiredRetention' | 'maximumIntervalDays' | 'fsrsWeights'>): SchedulerOptions {
-  let weights: number[] | null = null;
-  if (p.fsrsWeights) {
-    try {
-      const parsed = JSON.parse(p.fsrsWeights);
-      if (Array.isArray(parsed) && parsed.every((n) => typeof n === 'number' && Number.isFinite(n))) weights = parsed;
-    } catch {
-      weights = null;
-    }
-  }
-  return { desiredRetention: p.desiredRetention, maximumIntervalDays: p.maximumIntervalDays, weights };
+export function schedulerOptionsOf(p: Pick<PresetRow, 'desiredRetention' | 'maximumIntervalDays'>): SchedulerOptions {
+  return { desiredRetention: p.desiredRetention, maximumIntervalDays: p.maximumIntervalDays };
 }
 
 export interface StudyLimits {
@@ -47,7 +38,7 @@ export async function ensureDefaultPreset(db: ReverbDb, userId: string): Promise
   return created[0];
 }
 
-/** The study options of every stack of a user, resolved as Anki does. */
+/** The study options of every stack of a user: the stack's own limits, else its preset's. */
 export interface StudyOptions {
   defaultPreset: PresetRow;
   presets: Map<string, PresetRow>;
@@ -105,7 +96,6 @@ export async function schedulerForStack(db: ReverbDb, userId: string, stackId: s
     .select({
       desiredRetention: studyPresets.desiredRetention,
       maximumIntervalDays: studyPresets.maximumIntervalDays,
-      fsrsWeights: studyPresets.fsrsWeights,
     })
     .from(stacks)
     .innerJoin(studyPresets, eq(stacks.presetId, studyPresets.id))

@@ -6,6 +6,8 @@ interface StatsResponse {
   todayCount: number;
   todayMinutes: number;
   streakDays: number;
+  bestStreakDays: number;
+  retentionAnswers: number;
   forecast: { day: string; count: number; today: boolean }[];
   heatmap: { date: string; count: number; level: 0 | 1 | 2 | 3 }[];
   maturity: {
@@ -86,11 +88,11 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
             {stats.retentionRate !== null ? `${stats.retentionRate}%` : '—'}
           </div>
           <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>Retention</div>
-          {stats.retentionRate === null && (
-            <div className="text-[11px] leading-snug" style={{ color: 'var(--ink-3)' }}>
-              After your first answers
-            </div>
-          )}
+          <div className="text-[11px] leading-snug tabular-nums" style={{ color: 'var(--ink-3)' }}>
+            {stats.retentionRate === null
+              ? 'After your first answers'
+              : `From ${stats.retentionAnswers.toLocaleString()} ${stats.retentionAnswers === 1 ? 'answer' : 'answers'}`}
+          </div>
         </div>
 
         <div
@@ -100,8 +102,10 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
           <div className="text-[22px] font-bold tracking-tight tabular-nums leading-tight">
             {stats.todayCount}
           </div>
-          <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>Today</div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--ink-3)' }}>{stats.todayMinutes} min</div>
+          <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+            {stats.todayCount === 1 ? 'Answer today' : 'Answers today'}
+          </div>
+          <div className="text-[11px] leading-snug tabular-nums" style={{ color: 'var(--ink-3)' }}>{stats.todayMinutes} min</div>
         </div>
 
         <div
@@ -113,6 +117,9 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
           </div>
           <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
             Day streak
+          </div>
+          <div className="text-[11px] leading-snug tabular-nums" style={{ color: 'var(--ink-3)' }}>
+            Best: {stats.bestStreakDays} {stats.bestStreakDays === 1 ? 'day' : 'days'}
           </div>
         </div>
       </div>

@@ -106,26 +106,6 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
     }
   }
 
-  // Files that an interrupted Anki import left behind.
-  const importDir = path.join(config.dataDir, 'import-tmp');
-  let leftovers: string[] = [];
-  try {
-    leftovers = fs.readdirSync(importDir);
-  } catch {
-    leftovers = [];
-  }
-  for (const name of leftovers) {
-    if (!/^(upload-|work-)/.test(name)) continue;
-    const target = path.join(importDir, name);
-    try {
-      if (fs.statSync(target).mtimeMs > now - MEDIA_GRACE_MS) continue;
-      fs.rmSync(target, { recursive: true, force: true });
-      result.files++;
-    } catch {
-      // Ignore files that change while we look.
-    }
-  }
-
   return result;
 }
 

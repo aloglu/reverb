@@ -188,10 +188,10 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
           reviewedAt: now,
         });
 
-        // Tell the client when this answer made the card a leech (Anki shows the same notice).
+        // Tell the client when this answer made the card a leech.
         const leech = next.lapses > card.lapses && isLeechWarning(next.lapses);
 
-        // A card in a learning step that ends today comes back in this session, as in Anki.
+        // A card in a learning step that ends today comes back in this session.
         // The app shows it when it is due (or early, within the learn ahead limit).
         const inLearning = next.state === STATE_LEARNING || next.state === STATE_RELEARNING;
         const requeue =

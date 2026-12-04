@@ -63,24 +63,5 @@ docker exec "$NAME" sh -c 'node -e "
 "' || fail "backup database is not valid"
 echo "ok: reverb backup makes a valid database"
 
-# 5. Anki packages can be read in the image: zstd (new format), zip, and the SQLite reader.
-FIXTURES="$(dirname "$0")/../apps/server/src/services/anki/fixtures"
-docker cp "$FIXTURES/fsrs-modern.apkg" "$NAME:/tmp/modern.apkg" >/dev/null
-docker cp "$FIXTURES/fsrs-legacy.apkg" "$NAME:/tmp/legacy.apkg" >/dev/null
-docker exec -u node -w /app/apps/server "$NAME" node --input-type=module -e '
-  import fs from "node:fs";
-  import { openAnkiPackage, removeWorkDir } from "./dist/services/anki/reader.js";
-  import { planImport } from "./dist/services/anki/convert.js";
-  for (const name of ["modern", "legacy"]) {
-    const dir = fs.mkdtempSync("/tmp/anki-");
-    const pkg = await openAnkiPackage(`/tmp/${name}.apkg`, dir);
-    const plan = planImport(pkg.collection, { now: Date.now(), existingKeys: new Set() });
-    const image = await pkg.readMedia("pic one.png", 5 * 1024 * 1024);
-    pkg.close();
-    removeWorkDir(dir);
-    if (plan.cards.length !== 16 || !image) process.exit(1);
-  }
-' || fail "the image cannot read Anki packages"
-echo "ok: Anki packages (new and old format) can be read"
 
 echo "PASS: $IMAGE"

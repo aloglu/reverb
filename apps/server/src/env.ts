@@ -12,8 +12,6 @@ export interface ServerConfig {
   keys: DerivedKeys;
   /** Reverse proxies in front of reverb (TRUST_PROXY_HOPS, default 1; 0 = no proxy). Used to find client addresses. */
   trustProxyHops: number;
-  /** Largest Anki package to import, in bytes (IMPORT_MAX_MB, default 1024). */
-  importMaxBytes: number;
 }
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
@@ -47,11 +45,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     throw new Error(`Invalid TRUST_PROXY_HOPS value: "${env.TRUST_PROXY_HOPS}". Use a whole number from 0 to 5.`);
   }
 
-  const importMaxMb = Number(env.IMPORT_MAX_MB?.trim() || 1024);
-  if (!Number.isInteger(importMaxMb) || importMaxMb < 1 || importMaxMb > 20480) {
-    throw new Error(`Invalid IMPORT_MAX_MB value: "${env.IMPORT_MAX_MB}". Use a whole number of megabytes from 1 to 20480.`);
-  }
-
   const dataDir = path.resolve(env.DATA_DIR?.trim() || './data');
   const dbPath = path.join(dataDir, 'reverb.db');
   const keys = deriveSubkeys(rawSecret);
@@ -66,6 +59,5 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dbPath,
     keys,
     trustProxyHops,
-    importMaxBytes: importMaxMb * 1024 * 1024,
   };
 }

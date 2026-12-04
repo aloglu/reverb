@@ -1156,14 +1156,14 @@ body::before {
 }
 
 /* ---------- Settings: theme swatches ---------- */
-.theme-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.theme-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
 .theme-swatch {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 6px;
+  gap: 11px;
   min-width: 0;
-  padding: 0;
+  padding: 5px 0 0;
   border: 0;
   background: none;
   color: var(--ink-2);
@@ -1179,7 +1179,7 @@ body::before {
   background: var(--desk);
   border: 1px solid var(--line-strong);
   overflow: hidden;
-  transition: transform 0.32s var(--spring-pop), box-shadow 0.2s ease;
+  transition: transform 0.32s var(--spring-pop), outline-color 0.2s ease;
 }
 .theme-swatch-card {
   position: absolute;
@@ -1210,13 +1210,13 @@ body::before {
 }
 .theme-swatch-name { font-size: 11.5px; font-weight: 600; line-height: 1.2; text-align: center; }
 .theme-swatch.on .theme-swatch-name { color: var(--ink); }
-.theme-swatch.on .theme-swatch-desk {
-  box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent);
-  transform: scale(1.04);
-}
+/* The ring is an outline, not a scaled shadow: a scale puts the edges on half
+   pixels, so the ring looks thicker on some sides, and it moves toward the name. */
+.theme-swatch-desk { outline: 2px solid transparent; outline-offset: 3px; }
+.theme-swatch.on .theme-swatch-desk { outline-color: var(--accent); }
 .theme-swatch:active .theme-swatch-desk { transform: scale(0.96); }
 .theme-swatch:focus-visible { outline: none; }
-.theme-swatch:focus-visible .theme-swatch-desk { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--ink); }
+.theme-swatch:focus-visible .theme-swatch-desk { outline-color: var(--ink); }
 
 /* ---------- Settings: one control width, and the section menu on wide screens ---------- */
 .t-select.setting-select { width: 184px; max-width: 58%; flex-shrink: 0; }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiFetch, type StudyPreset } from '../lib/api';
+import { MenuButton } from './MenuButton';
 
 type NameMode = 'add' | 'clone' | 'rename' | null;
 
 /**
- * Study options presets, as in Anki: each stack uses one preset, and a change
+ * Study options presets: each stack uses one preset, and a change
  * here changes every stack that uses it. The Default preset cannot be deleted.
  */
 export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg: string) => void; stacksVersion?: unknown }) {
@@ -32,7 +33,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
     return () => window.removeEventListener('online', retry);
   }, [load, onToast]);
 
-  // Stack counts per preset change when stacks change; an Anki import also adds presets.
+  // Stack counts per preset change when stacks change.
   const firstStacks = useRef(stacksVersion);
   useEffect(() => {
     if (firstStacks.current === stacksVersion) return;
@@ -77,7 +78,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           body: JSON.stringify(nameMode === 'clone' ? { name, cloneFrom: selected.id } : { name }),
         });
         await load(res.preset.id);
-        onToast(nameMode === 'clone' ? 'Preset cloned' : 'Preset added');
+        onToast(nameMode === 'clone' ? 'Preset copied' : 'Preset added');
       }
       setNameMode(null);
     } catch (err) {
@@ -106,23 +107,6 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
     }
   }
 
-  async function resetFsrsSettings() {
-    if (!selected || busy) return;
-    setBusy(true);
-    try {
-      await apiFetch(`/api/presets/${encodeURIComponent(selected.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ fsrsWeights: null }),
-      });
-      setPresets((list) => list.map((p) => (p.id === selected.id ? { ...p, customFsrs: false } : p)));
-      onToast('The preset now uses the default FSRS settings');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not save the preset');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   const retentionChoices = [...new Set([0.8, 0.85, 0.9, 0.95, selected.desiredRetention])].sort((a, b) => a - b);
 
   return (
@@ -134,29 +118,56 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
         className="rounded-2xl overflow-hidden"
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
       >
-        <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-          <label className="text-sm font-semibold" htmlFor="preset-select">
-            Preset
-          </label>
-          <select
-            id="preset-select"
-            className="t-select setting-select"
-            value={selected.id}
-            onChange={(e) => {
-              setSelectedId(e.target.value);
-              setNameMode(null);
-              setConfirmDelete(false);
-            }}
-          >
-            {presets.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.stackCount} stack{p.stackCount === 1 ? '' : 's'})
-              </option>
-            ))}
-          </select>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+          <div className="min-w-0 flex-1 basis-[200px]">
+            <label className="text-sm font-semibold" htmlFor="preset-select">
+              Preset
+            </label>
+            <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
+              Stacks with the same preset share the options below.
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5 ml-auto max-w-full">
+            <select
+              id="preset-select"
+              className="t-select setting-select"
+              style={{ maxWidth: 'calc(100vw - 112px)' }}
+              value={selected.id}
+              onChange={(e) => {
+                setSelectedId(e.target.value);
+                setNameMode(null);
+                setConfirmDelete(false);
+              }}
+            >
+              {presets.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.stackCount} stack{p.stackCount === 1 ? '' : 's'})
+                </option>
+              ))}
+            </select>
+            <MenuButton
+              label="Preset actions"
+              className="icon-only"
+              items={[
+                { label: 'New Preset…', onSelect: () => startName('add') },
+                { label: `Copy “${selected.name}”…`, onSelect: () => startName('clone') },
+                { label: 'Rename…', onSelect: () => startName('rename') },
+                ...(selected.isDefault
+                  ? []
+                  : [{ label: 'Delete…', onSelect: () => { setNameMode(null); setConfirmDelete(true); }, danger: true }]),
+              ]}
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.9" />
+                <circle cx="12" cy="12" r="1.9" />
+                <circle cx="19" cy="12" r="1.9" />
+              </svg>
+            </MenuButton>
+          </div>
         </div>
 
-        <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+        {(nameMode || confirmDelete) && (
+        <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)', background: 'var(--well)' }}>
           {nameMode ? (
             <form className="flex items-center gap-2" onSubmit={submitName}>
               <input
@@ -164,8 +175,8 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
                 value={nameDraft}
                 onChange={(e) => setNameDraft(e.target.value)}
                 maxLength={40}
-                placeholder="Preset name"
-                aria-label="Preset name"
+                placeholder={nameMode === 'add' ? 'Name of the new preset' : 'Preset name'}
+                aria-label={nameMode === 'add' ? 'Name of the new preset' : nameMode === 'clone' ? 'Name of the copy' : 'New name'}
                 autoFocus
                 required
               />
@@ -173,10 +184,10 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
                 Cancel
               </button>
               <button type="submit" className="t-btn primary" disabled={busy || !nameDraft.trim()}>
-                {nameMode === 'rename' ? 'Rename' : nameMode === 'clone' ? 'Clone' : 'Add'}
+                {nameMode === 'rename' ? 'Rename' : nameMode === 'clone' ? 'Copy' : 'Add Preset'}
               </button>
             </form>
-          ) : confirmDelete ? (
+          ) : (
             <div className="flex items-center justify-between gap-2">
               <span className="text-sm min-w-0">
                 Delete {selected.name}?
@@ -204,25 +215,9 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
                 </button>
               </div>
             </div>
-          ) : (
-            <div className="flex items-center justify-end gap-1.5 flex-wrap">
-              <button type="button" className="t-btn" onClick={() => startName('add')}>
-                Add
-              </button>
-              <button type="button" className="t-btn" onClick={() => startName('clone')}>
-                Clone
-              </button>
-              <button type="button" className="t-btn" onClick={() => startName('rename')}>
-                Rename
-              </button>
-              {!selected.isDefault && (
-                <button type="button" className="t-btn" onClick={() => setConfirmDelete(true)}>
-                  Delete
-                </button>
-              )}
-            </div>
           )}
         </div>
+        )}
 
         <NumberSetting
           key={`${selected.id}-new`}
@@ -265,22 +260,8 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           max={36500}
           onSave={(v) => saveOption({ maximumIntervalDays: v })}
         />
-        {selected.customFsrs && (
-          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="min-w-0">
-              <div className="text-sm font-semibold">FSRS Settings</div>
-              <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
-                From Anki. They keep your imported intervals as Anki had them.
-              </div>
-            </div>
-            <button type="button" className="t-btn shrink-0" disabled={busy} onClick={resetFsrsSettings}>
-              Use Defaults
-            </button>
-          </div>
-        )}
         <p className="px-4 py-3 text-xs" style={{ color: 'var(--ink-3)' }}>
-          Every stack that uses this preset gets these options. Choose a stack&rsquo;s preset, or set limits for one
-          stack, in Edit Stack. New cards also count toward the review limit. Study All uses the Default limits for
+          Choose a stack&rsquo;s preset, or set limits for one stack, in Edit Stack. New cards also count toward the review limit. Study All uses the Default limits for
           its total. A new day starts at 4 AM.
         </p>
       </div>

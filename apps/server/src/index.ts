@@ -18,7 +18,6 @@ import { createPreferenceRoutes } from './routes/preferences.js';
 import { createStatsRoutes } from './routes/stats.js';
 import { createPresetRoutes } from './routes/presets.js';
 import { createTransferRoutes } from './routes/transfer.js';
-import { createImportRoutes } from './routes/import.js';
 import { createAiRoutes } from './routes/ai.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
@@ -113,8 +112,8 @@ export function createApp(
   app.use('/api/media/*', bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ error: 'Image must be smaller than 5 MB.' }, 413) }));
   app.use('/api/transfer/*', bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ error: 'Import file is too large.' }, 413) }));
   app.use('/api/*', async (c, next) => {
-    // The Anki import streams its body to disk with its own size limit.
-    if (c.req.path.startsWith('/api/media') || c.req.path.startsWith('/api/transfer') || c.req.path === '/api/import/anki') {
+    // Media and transfer have their own, larger limits (above).
+    if (c.req.path.startsWith('/api/media') || c.req.path.startsWith('/api/transfer')) {
       return next();
     }
     return bodyLimit({ maxSize: 1024 * 1024, onError: (ctx) => ctx.json({ error: 'Request body too large.' }, 413) })(c, next);
@@ -142,7 +141,6 @@ export function createApp(
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
   app.route('/api/presets', createPresetRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
-  app.route('/api/import', createImportRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator, opts?.draftLimit));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));

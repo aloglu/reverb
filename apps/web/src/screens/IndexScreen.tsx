@@ -822,7 +822,7 @@ function limitValues(fields: LimitFields) {
 }
 
 /**
- * The stack's preset and its daily limits at Anki's three levels. A filled-in
+ * The stack's preset and its daily limits at three levels. A filled-in
  * level beats the levels above it in this table: Today only > This stack > Preset.
  */
 function StackStudyFields({

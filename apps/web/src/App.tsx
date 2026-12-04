@@ -493,7 +493,6 @@ export function App() {
             passkeys={passkeys}
             adminUsers={adminUsers}
             onUpdatePreferences={handleUpdatePreferences}
-            onStacksChanged={loadStacks}
             onRefreshAccount={loadAccount}
             onOpenHelp={() => {
               setHelpReturnTo('settings');

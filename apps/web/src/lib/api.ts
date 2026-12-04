@@ -45,7 +45,7 @@ export interface StackSummary {
   tabColor: string;
   totalCards: number;
   dueCount: number;
-  /** Cards in review with an interval of 21 days or more (as in Anki). */
+  /** Cards in review with an interval of 21 days or more. */
   matureCount: number;
   createdAt: number;
   study: StackStudyOptions;
@@ -62,7 +62,7 @@ export interface StackStudyOptions {
   effective: { newPerDay: number; reviewsPerDay: number };
 }
 
-/** Study options shared by stacks, as Anki's deck options presets. */
+/** Study options shared by stacks: each stack uses one preset. */
 export interface StudyPreset {
   id: string;
   name: string;
@@ -71,8 +71,6 @@ export interface StudyPreset {
   reviewsPerDay: number;
   desiredRetention: number;
   maximumIntervalDays: number;
-  /** True when the preset has its own FSRS settings (from an Anki import). */
-  customFsrs: boolean;
   stackCount: number;
 }
 

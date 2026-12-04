@@ -6,8 +6,6 @@ export interface SchedulerOptions {
   desiredRetention: number;
   /** Longest interval in days. */
   maximumIntervalDays: number;
-  /** FSRS parameters (from an Anki preset), or null/undefined for the defaults. */
-  weights?: number[] | null;
 }
 
 export const DEFAULT_SCHEDULER_OPTIONS: SchedulerOptions = {
@@ -33,7 +31,7 @@ function clampToMaximum(card: FsrsCard, reviewTime: number, opts: SchedulerOptio
 const schedulers = new Map<string, ReturnType<typeof fsrs>>();
 
 /**
- * The fuzz seed, as in Anki: the card and its review count. The preview
+ * The fuzz seed: the card and its review count. The preview
  * ("Good: in 8d") and the answer then get the same fuzz, and so the same
  * interval. Without a card id (tests), the default seed (time-based) is used.
  */
@@ -46,19 +44,18 @@ function cardSeed(this: AbstractScheduler): string {
 }
 
 /**
- * One FSRS scheduler for each set of options. Fuzz is on, as in Anki: a small
+ * One FSRS scheduler for each set of options. Fuzz is on: a small
  * random spread on review intervals, so that cards made together do not stay
  * due on the same days.
  */
 function getScheduler(opts: SchedulerOptions = DEFAULT_SCHEDULER_OPTIONS) {
-  const key = `${opts.desiredRetention}:${opts.maximumIntervalDays}:${opts.weights?.join(',') ?? ''}`;
+  const key = `${opts.desiredRetention}:${opts.maximumIntervalDays}`;
   let scheduler = schedulers.get(key);
   if (!scheduler) {
     scheduler = fsrs({
       enable_fuzz: true,
       request_retention: opts.desiredRetention,
       maximum_interval: opts.maximumIntervalDays,
-      ...(opts.weights ? { w: opts.weights } : {}),
     }).useStrategy(StrategyMode.SEED, cardSeed);
     schedulers.set(key, scheduler);
   }

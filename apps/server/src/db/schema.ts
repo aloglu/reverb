@@ -101,7 +101,7 @@ export const stacks = sqliteTable(
   (t) => [index('idx_stacks_user_id').on(t.userId)],
 );
 
-/** Study options shared by stacks, as Anki's deck options presets. */
+/** Study options shared by stacks: each stack uses one preset. */
 export const studyPresets = sqliteTable(
   'study_presets',
   {
@@ -115,8 +115,6 @@ export const studyPresets = sqliteTable(
     reviewsPerDay: integer('reviews_per_day').notNull().default(200),
     desiredRetention: real('desired_retention').notNull().default(0.9),
     maximumIntervalDays: integer('maximum_interval_days').notNull().default(36500),
-    /** FSRS parameters as a JSON array (from Anki), or null for the defaults. */
-    fsrsWeights: text('fsrs_weights'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
@@ -154,17 +152,12 @@ export const cards = sqliteTable(
     lapses: integer('lapses').notNull().default(0),
     state: integer('state').notNull().default(0),
     lastReview: integer('last_review'),
-    /** Tags as in Anki: names with spaces between them. Kept from imports; no UI yet. */
-    tags: text('tags').notNull().default(''),
-    /** Where an imported card came from, e.g. "anki:<note guid>:<card number>". */
-    sourceKey: text('source_key'),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
   (t) => [
     index('idx_cards_user_due').on(t.userId, t.suspended, t.due),
     index('idx_cards_stack_id').on(t.stackId),
-    uniqueIndex('idx_cards_user_source_key').on(t.userId, t.sourceKey).where(sql`source_key IS NOT NULL`),
   ],
 );
 
