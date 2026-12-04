@@ -3,7 +3,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, asc, desc, inArray, sql } from 'drizzle-orm';
-import { ratingSchema, recallModeSchema, studyModeSchema } from '@reverb/shared';
+import { isLeechWarning, ratingSchema, recallModeSchema, studyModeSchema } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -193,7 +193,9 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, sqlite?: D
         });
 
         if (sqlite) sqlite.exec('COMMIT');
-        return c.json({ ok: true, nextDue: next.due, reviewLogId });
+        // Tell the client when this answer made the card a leech (Anki shows the same notice).
+        const leech = next.lapses > card.lapses && isLeechWarning(next.lapses);
+        return c.json({ ok: true, nextDue: next.due, reviewLogId, leech, lapses: next.lapses });
       }
 
       // Free Practice mode: log activity without modifying FSRS state

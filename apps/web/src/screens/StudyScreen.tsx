@@ -194,11 +194,14 @@ export function StudyScreen({
 
       entry.pendingPromise = (async () => {
         try {
-          const res = await apiFetch<{ ok: boolean; reviewLogId?: string }>('/api/study/review', {
+          const res = await apiFetch<{ ok: boolean; reviewLogId?: string; leech?: boolean; lapses?: number }>('/api/study/review', {
             method: 'POST',
             body: JSON.stringify(payload),
           });
           if (res.reviewLogId) entry.reviewLogId = res.reviewLogId;
+          if (res.leech) {
+            onToast(`Leech: you forgot this card ${res.lapses} times. Rewrite it or pause it.`);
+          }
           onReviewed();
         } catch {
           enqueueReview(payload);

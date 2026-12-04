@@ -57,6 +57,18 @@ const userPreferencesObjectSchema = z.object({
   timeZone: z.string().trim().min(1).max(64).default('UTC'),
 });
 
+/**
+ * A card becomes a "leech" after this many lapses (times forgotten). Anki's
+ * default is 8, and it warns again at every half threshold after that.
+ */
+export const LEECH_THRESHOLD = 8;
+
+/** True when a lapse that brings the card to `lapses` should show the leech warning. */
+export function isLeechWarning(lapses: number, threshold = LEECH_THRESHOLD): boolean {
+  if (lapses < threshold) return false;
+  return (lapses - threshold) % Math.max(1, Math.ceil(threshold / 2)) === 0;
+}
+
 /** The hour (local time) when a new study day starts. Anki uses 4 AM by default. */
 export const STUDY_DAY_START_HOUR = 4;
 

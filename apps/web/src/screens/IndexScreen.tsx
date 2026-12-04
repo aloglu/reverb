@@ -301,6 +301,15 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onSlugChange
                       {card.back || 'Cloze card'}
                     </div>
                   </div>
+                  {card.isLeech && (
+                    <span
+                      className="text-xs font-semibold shrink-0"
+                      style={{ color: 'var(--c-again)' }}
+                      title="Forgotten 8 or more times. Rewrite it or pause it."
+                    >
+                      leech
+                    </span>
+                  )}
                   <span
                     className="text-xs font-semibold tabular-nums shrink-0"
                     style={{ color: card.isDue ? 'var(--accent)' : 'var(--ink-3)' }}

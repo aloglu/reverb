@@ -354,3 +354,49 @@ test('the study queue and the stack due counts follow the daily new-card limit',
     handle.close();
   }
 });
+
+test('the 8th lapse marks a card as a leech', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_leech',
+      displayName: 'Lee',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_leech');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+    const app = createApp(testConfig, handle);
+
+    const stk = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Hard' }) })
+    ).json()) as { id: string };
+    const card = (await (
+      await app.request('/api/cards', { method: 'POST', headers, body: JSON.stringify({ stackId: stk.id, front: 'Q', back: 'A' }) })
+    ).json()) as { id: string };
+
+    // Make it a review card that was already forgotten 7 times and is due now.
+    const now = Date.now();
+    await handle.db
+      .update(cards)
+      .set({ state: 2, lapses: 7, reps: 20, stability: 3, difficulty: 8, scheduledDays: 3, due: now - 1000, lastReview: now - 3 * 86_400_000 })
+      .where(eq(cards.id, card.id));
+
+    const res = await app.request('/api/study/review', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ cardId: card.id, rating: 1, mode: 'fsrs' }),
+    });
+    const body = (await res.json()) as { leech: boolean; lapses: number };
+    assert.deepEqual([body.leech, body.lapses], [true, 8]);
+
+    const list = (await (await app.request(`/api/cards?stackId=${stk.id}`, { headers })).json()) as {
+      cards: { isLeech: boolean }[];
+    };
+    assert.equal(list.cards[0].isLeech, true);
+  } finally {
+    handle.close();
+  }
+});

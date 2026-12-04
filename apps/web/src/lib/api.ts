@@ -62,6 +62,8 @@ export interface CardItem {
   due: number;
   dueLabel: string;
   isDue: boolean;
+  /** Forgotten 8 or more times. */
+  isLeech: boolean;
   createdAt: number;
 }
 

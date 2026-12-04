@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
-import { createCardSchema, cardTypeSchema, hasClozeBlanks } from '@reverb/shared';
+import { createCardSchema, cardTypeSchema, hasClozeBlanks, LEECH_THRESHOLD } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, media, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -68,6 +68,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
         due: r.due,
         dueLabel: formatDueShort(r.due, now, r.suspended),
         isDue: !r.suspended && r.due <= now,
+        isLeech: r.lapses >= LEECH_THRESHOLD,
         createdAt: r.createdAt,
       }))
       .filter((r) => {
