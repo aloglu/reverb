@@ -60,7 +60,10 @@ test('Stats: the heatmap names the weekdays and the row dates, and marks today',
   await expect(cells.last()).toHaveClass(/is-today/);
   await expect(map.locator('.is-today')).toHaveCount(1);
   // The last weekday letter is today's.
-  const todayLetter = await page.evaluate(() => new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(new Date()));
+  // A study day starts at 4 AM: from midnight to 4 AM, "today" is still the day before.
+  const todayLetter = await page.evaluate(() =>
+    new Intl.DateTimeFormat(undefined, { weekday: 'narrow' }).format(new Date(Date.now() - 4 * 3600_000)),
+  );
   await expect(map.locator('.heatmap-weekday').last()).toHaveText(todayLetter);
 });
 
@@ -199,21 +202,30 @@ test('the study progress bar keeps the accent colour (green means mature or done
 
 // ---------- Stacks ----------
 
-test('stack cards show the mature count, not unexplained ticks', async ({ page }) => {
-  const stack = await makeStack(page, [{ front: 'Mature count', back: 'x' }]);
+test('stack folders show the card count and the last review; the name studies, Edit opens the stack', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Last review', back: 'x' }]);
   await page.goto('/');
-  const card = page.locator('.folder', { hasText: stack.name });
-  await expect(card.getByText('0 mature')).toBeVisible();
-  await expect(card.locator('.mature-meter')).toBeVisible();
+  const folder = page.locator('.stack-grid .folder', { hasText: stack.name });
+  await expect(folder).toContainText('1 card');
+  await expect(folder).toContainText('Not reviewed yet');
+  await expect(folder.locator('.folder-tab')).toHaveText('1 due');
+  await folder.getByRole('button', { name: `Edit ${stack.name}` }).click();
+  await expect(page).toHaveURL(new RegExp(`/stacks/${stack.slug}/edit$`));
+  await page.goto('/');
+  await page.getByRole('button', { name: `Study ${stack.name}, 1 due` }).click();
+  await expect(page).toHaveURL(new RegExp(`/study/${stack.slug}$`));
 });
 
-test('phone: no tray around the stacks', async ({ page }, info) => {
+test('phone: one stack folder per row, at full width', async ({ page }, info) => {
   test.skip(!isPhone(info), 'Phones only');
-  await makeStack(page, [{ front: 'Tray', back: 'x' }]);
+  await makeStack(page, [{ front: 'Row', back: 'x' }]);
   await page.goto('/');
-  const tray = page.locator('.box-tray');
-  await expect(tray).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
-  await expect(tray).toHaveCSS('padding-left', '0px');
+  const grid = page.locator('.stack-grid');
+  const columns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
+  expect(columns).toBe(1);
+  const folder = (await grid.locator('.folder').first().boundingBox())!;
+  const today = (await page.locator('.folder-today').boundingBox())!;
+  expect(Math.abs(folder.width - today.width)).toBeLessThan(1);
 });
 
 test('stack page: hidden words show marked, without {{ }}', async ({ page }) => {
@@ -234,10 +246,23 @@ test('stack page: the selection bar is on the theme surface, not dark', async ({
   await expect(dock).toHaveCSS('background-color', await cssVar(page, '--surface'));
 });
 
-test('desktop: the Study tab shows the due count as a badge', async ({ page }, info) => {
+test('desktop: the header has one key per place; the current key stays pressed; Today shows the due count elsewhere', async ({ page }, info) => {
   test.skip(isPhone(info), 'The header is for wide screens');
   await makeStack(page, [{ front: 'Header badge', back: 'x' }]);
   await page.goto('/');
+  const nav = page.locator('header').getByRole('navigation', { name: 'Main' });
+  const today = nav.getByRole('button', { name: /^Today/ });
+  await expect(today).toHaveAttribute('aria-current', 'page');
+  await expect(today).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
+  // On Today the folder shows the count: no badge.
+  await expect(page.locator('header .count-badge')).toHaveCount(0);
+
+  await nav.getByRole('button', { name: 'Stats' }).click();
+  await expect(page).toHaveURL(/\/stats$/);
+  await expect(nav.getByRole('button', { name: 'Stats' })).toHaveAttribute('aria-current', 'page');
+  await expect(today).not.toHaveAttribute('aria-current', 'page');
+  // The key comes back up with its spring: wait for the transition to end.
+  await expect(today).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   const badge = page.locator('header .count-badge');
   await expect(badge).toBeVisible();
   await expect(badge).toHaveCSS('background-color', await cssVar(page, '--accent'));

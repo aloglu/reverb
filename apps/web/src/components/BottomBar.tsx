@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import type { ScreenName } from './TopBar';
+import { navTarget, type ScreenName } from './TopBar';
 
 interface BottomBarProps {
   activeScreen: ScreenName;
@@ -16,10 +16,10 @@ const icon = (path: ReactNode) => (
   </svg>
 );
 
-const TABS: (Tab | 'add')[] = [
+const TABS: Tab[] = [
   {
     screen: 'box',
-    label: 'Stacks',
+    label: 'Today',
     icon: icon(
       <>
         <rect x="3" y="8" width="18" height="12" rx="3" />
@@ -27,17 +27,6 @@ const TABS: (Tab | 'add')[] = [
       </>,
     ),
   },
-  {
-    screen: 'study',
-    label: 'Study',
-    icon: icon(
-      <>
-        <rect x="5" y="3" width="14" height="18" rx="3" />
-        <path d="M9 9h6M9 13h4" />
-      </>,
-    ),
-  },
-  'add',
   {
     screen: 'stats',
     label: 'Stats',
@@ -61,9 +50,11 @@ const TABS: (Tab | 'add')[] = [
  * while the keyboard is open.
  */
 export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate }: BottomBarProps) {
-  const tabTarget = activeScreen === 'index' ? 'box' : activeScreen;
-  const activeSlot = TABS.findIndex((t) => t !== 'add' && t.screen === tabTarget);
+  const tabTarget = navTarget(activeScreen);
+  const activeSlot = TABS.findIndex((t) => t.screen === tabTarget);
   const typing = useKeyboardOpen();
+  // The Today screen shows the due count itself: the badge shows only elsewhere.
+  const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
 
   // The badge pops when the due count changes (not on first render).
   const [popKey, setPopKey] = useState(0);
@@ -79,37 +70,34 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate }: Bo
         {activeSlot >= 0 && (
           <div className="bottom-bar-thumb" style={{ transform: `translateX(${activeSlot * 100}%)` }} aria-hidden="true" />
         )}
-        {TABS.map((tab) =>
-          tab === 'add' ? (
-            <div key="add" className="bottom-bar-slot">
-              <button type="button" className="t-btn primary bottom-bar-add" aria-label="Add cards" onClick={() => onNavigate('create')}>
-                <svg className="w-[22px] h-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" aria-hidden="true">
-                  <path d="M12 5v14M5 12h14" />
-                </svg>
-              </button>
-            </div>
-          ) : (
-            <div key={tab.screen} className="bottom-bar-slot">
-              <button
-                type="button"
-                className={`bottom-bar-tab ${tab.screen === tabTarget ? 'active' : ''}`}
-                aria-current={tab.screen === tabTarget ? 'page' : undefined}
-                aria-disabled={tab.screen === 'study' && totalCards === 0 ? true : undefined}
-                onClick={() => onNavigate(tab.screen)}
-              >
-                <span className="bottom-bar-icon">
-                  {tab.icon}
-                  {tab.screen === 'study' && totalCards > 0 && dueCount > 0 && (
-                    <span key={popKey} className="bottom-bar-badge tabular-nums" aria-label={`${dueCount} due`}>
-                      {dueCount > 999 ? '999+' : dueCount}
-                    </span>
-                  )}
-                </span>
-                <span className="bottom-bar-label">{tab.label}</span>
-              </button>
-            </div>
-          ),
-        )}
+        {TABS.map((tab) => (
+          <div key={tab.screen} className="bottom-bar-slot">
+            <button
+              type="button"
+              className={`bottom-bar-tab ${tab.screen === tabTarget ? 'active' : ''}`}
+              aria-current={tab.screen === tabTarget ? 'page' : undefined}
+              onClick={() => onNavigate(tab.screen)}
+            >
+              <span className="bottom-bar-icon">
+                {tab.icon}
+                {tab.screen === 'box' && showDue && (
+                  <span key={popKey} className="bottom-bar-badge tabular-nums" aria-label={`${dueCount} due`}>
+                    {dueCount > 999 ? '999+' : dueCount}
+                  </span>
+                )}
+              </span>
+              <span className="bottom-bar-label">{tab.label}</span>
+            </button>
+          </div>
+        ))}
+        <div className="bottom-bar-slot">
+          <button type="button" className="t-btn primary bottom-bar-add" aria-label="Add cards" onClick={() => onNavigate('create')}>
+            <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
+              <path d="M12 5v14M5 12h14" />
+            </svg>
+            <span>Add</span>
+          </button>
+        </div>
       </div>
     </nav>
   );

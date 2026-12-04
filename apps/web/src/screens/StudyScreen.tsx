@@ -23,6 +23,8 @@ interface StudyScreenProps {
   reducedMotion: boolean;
   /** The learn ahead limit, in minutes. */
   learnAheadMinutes: number;
+  /** Open in Free Practice ("Practice Anyway" on the home screen). */
+  startInPractice?: boolean;
   /** Cards due now in this session's scope (this stack, or all stacks). */
   dueHere: number;
   /** Cards due now in all stacks. */
@@ -63,6 +65,7 @@ export function StudyScreen({
   showIntervals,
   reducedMotion,
   learnAheadMinutes,
+  startInPractice = false,
   dueHere,
   totalDue,
   onStudyAll,
@@ -70,7 +73,7 @@ export function StudyScreen({
   onReviewed,
   onToast,
 }: StudyScreenProps) {
-  const [studyMode, setStudyMode] = useState<StudyMode>('fsrs');
+  const [studyMode, setStudyMode] = useState<StudyMode>(startInPractice ? 'free' : 'fsrs');
   const [recallMode, setRecallMode] = useState<RecallMode>(defaultRecall);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const queueRef = useRef<QueueItem[]>([]);
@@ -504,7 +507,7 @@ export function StudyScreen({
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
-        <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Stacks" aria-label="Back to Stacks">
+        <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Today" aria-label="Back to Today">
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M15 18l-6-6 6-6" />
           </svg>
@@ -666,7 +669,7 @@ export function StudyScreen({
               </button>
             )}
             <button className={`t-btn ${studyMode === 'fsrs' && (dueHere > 0 || (stackId && totalDue > 0)) ? '' : 'primary'}`} onClick={onDone}>
-              Back to Stacks
+              Back to Today
             </button>
           </div>
         </div>

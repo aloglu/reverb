@@ -24,37 +24,42 @@ test('phone: the bottom bar goes to each screen and marks the current one', asyn
   await page.goto('/');
   const nav = mainNav(page);
   await expect(page.locator('header')).toBeHidden();
-  await expect(nav.getByRole('button', { name: 'Stacks' })).toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('button', { name: 'Today' })).toHaveAttribute('aria-current', 'page');
 
   await nav.getByRole('button', { name: 'Stats' }).click();
   await expect(page).toHaveURL(/\/stats$/);
   await expect(page.getByRole('heading', { name: 'Stats' })).toBeVisible();
   await expect(nav.getByRole('button', { name: 'Stats' })).toHaveAttribute('aria-current', 'page');
-  await expect(nav.getByRole('button', { name: 'Stacks' })).not.toHaveAttribute('aria-current', 'page');
+  await expect(nav.getByRole('button', { name: /Today/ })).not.toHaveAttribute('aria-current', 'page');
 
   await nav.getByRole('button', { name: 'Settings' }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(nav.getByRole('button', { name: 'Settings' })).toHaveAttribute('aria-current', 'page');
 
-  await nav.getByRole('button', { name: 'Stacks' }).click();
+  await nav.getByRole('button', { name: /Today/ }).click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('heading', { name: 'Stacks' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Today' })).toBeVisible();
 });
 
-test('phone: the Study tab shows the due count and starts a session without the bar', async ({ page }, info) => {
+test('phone: the Today tab shows the due count away from Today; a session has no bar', async ({ page }, info) => {
   phoneOnly(info);
   await makeStack(page, [{ front: 'Badge card', back: 'x' }]);
-  await page.goto('/');
+  await page.goto('/stats');
   const due = await totalDue(page);
-  const study = mainNav(page).getByRole('button', { name: /Study/ });
-  await expect(study).toContainText(String(due));
+  const todayTab = mainNav(page).getByRole('button', { name: /Today/ });
+  await expect(todayTab).toContainText(String(due));
 
-  await study.click();
+  // On Today the folder shows the count, so the tab does not.
+  await todayTab.click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(mainNav(page).locator('.bottom-bar-badge')).toHaveCount(0);
+
+  await page.getByRole('button', { name: /^Start review: / }).click();
   await expect(page).toHaveURL(/\/study$/);
   await expect(cardFront(page)).toBeVisible();
   // The session has the whole screen: no tab bar, and its own Back.
   await expect(mainNav(page)).toHaveCount(0);
-  await page.getByRole('button', { name: 'Back to Stacks' }).click();
+  await page.getByRole('button', { name: 'Back to Today' }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(mainNav(page)).toBeVisible();
 });
@@ -91,29 +96,50 @@ test('phone: the bar does not cover the page end or the messages', async ({ page
   expect(box.y + box.height).toBeLessThanOrEqual(await barTop());
 });
 
-// ---------- Home: the Review key ----------
+// ---------- Home: the Today folder ----------
 
-test('home: the Review key shows the cards due and studies all stacks', async ({ page }) => {
+test('home: the Today folder shows the cards due and studies all stacks', async ({ page }) => {
   await makeStack(page, [{ front: 'Review key card', back: 'x' }]);
   await page.goto('/');
   const due = await totalDue(page);
-  const review = page.getByRole('button', { name: `Review ${due} due` });
-  await expect(review).toBeVisible();
-  await review.click();
+  const today = page.locator('.folder-today');
+  await expect(today).toHaveAttribute('data-state', 'due');
+  await expect(today.locator('.today-count')).toHaveText(String(due));
+  await expect(today.getByText('Start Review')).toBeVisible();
+  await page.getByRole('button', { name: new RegExp(`^Start review: ${due} card`) }).click();
   await expect(page).toHaveURL(/\/study$/);
   await expect(cardFront(page)).toBeVisible();
 });
 
-test('home: with nothing due there is no Review key', async ({ page }) => {
+test('home: with nothing due, the Today folder is clear and offers Free Practice', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Nothing due', back: 'x' }]);
+  const nextDueAt = Date.now() + 3 * 3600_000;
   await page.route('**/api/stacks', async (route) => {
     const res = await route.fetch();
     const json = (await res.json()) as { stacks: { dueCount: number }[] };
-    await route.fulfill({ response: res, json: { ...json, totalDue: 0, stacks: json.stacks.map((s) => ({ ...s, dueCount: 0 })) } });
+    await route.fulfill({
+      response: res,
+      json: {
+        ...json,
+        totalDue: 0,
+        stacks: json.stacks.map((s) => ({ ...s, dueCount: 0 })),
+        today: { reviewed: 4, msPerCard: 6000, nextDueAt, limitReached: false },
+      },
+    });
   });
   await page.goto('/');
   await expect(page.getByText(stack.name)).toBeVisible();
-  await expect(page.getByRole('button', { name: /^Review/ })).toHaveCount(0);
+  const today = page.locator('.folder-today');
+  await expect(today).toHaveAttribute('data-state', 'clear');
+  await expect(today.locator('.folder-tab')).toHaveText('clear');
+  await expect(today).toContainText('All clear');
+  await expect(today).toContainText('You reviewed 4 cards today.');
+  await expect(today).toContainText('The next card is due');
+  await expect(page.getByRole('button', { name: /^Start review/ })).toHaveCount(0);
+  await page.getByRole('button', { name: 'All clear. Practice anyway' }).click();
+  await expect(page).toHaveURL(/\/study$/);
+  // Free Practice: the answers do not change the schedule.
+  await expect(page.getByText('Free Practice').first()).toBeVisible();
 });
 
 // ---------- Stack page ----------
@@ -305,10 +331,10 @@ test('desktop: no bottom bar and no phone Back button; the header serves', async
   const stack = await makeStack(page, [{ front: 'Desktop nav', back: 'x' }]);
   await page.goto('/');
   await expect(page.locator('header')).toBeVisible();
-  await expect(mainNav(page)).toBeHidden();
+  await expect(page.locator('.bottom-bar')).toBeHidden();
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Back to Stacks' })).toBeHidden();
+  await expect(page.getByRole('button', { name: 'Back to Today' })).toBeHidden();
 });
 
 test('phone: at the end of a long page, the last control is above the bar', async ({ page }, info) => {

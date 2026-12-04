@@ -40,6 +40,18 @@ export interface AdminUserItem {
   createdAt: number;
 }
 
+/** What the home screen says about today. */
+export interface TodaySummary {
+  /** Scheduled answers given today. */
+  reviewed: number;
+  /** The usual time for one answer, or null if there are too few answers to tell. */
+  msPerCard: number | null;
+  /** When the next learned card comes due, or null. */
+  nextDueAt: number | null;
+  /** Cards are due, but today's limits stop them. */
+  limitReached: boolean;
+}
+
 export interface StackSummary {
   id: string;
   slug: string;
@@ -49,6 +61,8 @@ export interface StackSummary {
   dueCount: number;
   /** Cards in review with an interval of 21 days or more. */
   matureCount: number;
+  /** The time of the last answer in this stack, or null. */
+  lastReviewAt: number | null;
   createdAt: number;
   study: StackStudyOptions;
 }

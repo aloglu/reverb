@@ -114,7 +114,8 @@ test.describe('small phone, 320px wide', () => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...(await res.json()), totalDue: 9999 } });
     });
-    await page.goto('/');
+    // The badge shows away from Today: the Today screen shows the count itself.
+    await page.goto('/stats');
     const nav = page.getByRole('navigation', { name: 'Main' });
     await expect(nav.getByRole('button', { name: 'Add cards' })).toBeVisible();
     await expect(nav).toContainText('999+');

@@ -11,7 +11,7 @@ import {
   type AdminUserItem,
   type AuthStatus,
   type PasskeyItem,
-  type StackSummary,
+  type StackSummary, type TodaySummary,
 } from './lib/api';
 import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
@@ -120,6 +120,9 @@ export function App() {
   const [stacks, setStacks] = useState<StackSummary[]>([]);
   const [stacksLoaded, setStacksLoaded] = useState(false);
   const [totalDue, setTotalDue] = useState(0);
+  const [today, setToday] = useState<TodaySummary | null>(null);
+  /** Study opens in Free Practice (from "Practice Anyway"). */
+  const [practiceStart, setPracticeStart] = useState(false);
   const [passkeys, setPasskeys] = useState<PasskeyItem[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUserItem[]>([]);
   const [route, setRoute] = useState<ParsedRoute>(() =>
@@ -150,6 +153,7 @@ export function App() {
         window.history.pushState(null, '', nextPath);
       }
     }
+    if (screen !== 'study') setPracticeStart(false);
     setRoute({ screen, stackSlug });
   }, []);
 
@@ -217,9 +221,10 @@ export function App() {
   }, [preferences]);
 
   const loadStacks = useCallback(async () => {
-    const data = await apiFetch<{ stacks: StackSummary[]; totalDue: number }>('/api/stacks');
+    const data = await apiFetch<{ stacks: StackSummary[]; totalDue: number; today: TodaySummary }>('/api/stacks');
     setStacks(data.stacks);
     setTotalDue(data.totalDue);
+    setToday(data.today);
     setStacksLoaded(true);
   }, []);
 
@@ -400,7 +405,15 @@ export function App() {
           <BoxScreen
             stacks={stacks}
             totalDue={totalDue}
+            today={today}
             onReviewAll={() => handleNavigate('study')}
+            onPractice={() => {
+              if (totalCards === 0) return;
+              playClick(320, 0.024);
+              setPracticeStart(true);
+              navigateTo('study');
+            }}
+            onAddCards={() => handleNavigate('create')}
             onStudyStack={(id) => {
               const target = stacks.find((s) => s.id === id);
               if (!target) return;
@@ -430,6 +443,7 @@ export function App() {
             showIntervals={preferences.showIntervals}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
+            startInPractice={practiceStart}
             dueHere={matchedStack ? matchedStack.dueCount : totalDue}
             totalDue={totalDue}
             onStudyAll={() => navigateTo('study')}

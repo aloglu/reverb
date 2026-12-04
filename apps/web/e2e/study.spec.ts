@@ -39,7 +39,7 @@ test('flip with Space, rate with a key, and the server saves the answer', async 
   await expect(page.getByText('Session complete')).toBeVisible();
   await expect.poll(async () => (await serverCard(page, stack.id, 'Capital of Peru')).isDue).toBe(false);
   // The end screen's button (phones also have the Back icon in the session header).
-  await page.getByRole('button', { name: 'Back to Stacks' }).filter({ hasText: 'Back to Stacks' }).click();
+  await page.getByRole('button', { name: 'Back to Today' }).filter({ hasText: 'Back to Today' }).click();
   await expect(page).toHaveURL(/\/$|\/stacks/);
 });
 

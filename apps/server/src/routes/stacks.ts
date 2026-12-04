@@ -1,14 +1,14 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, asc, count, sql } from 'drizzle-orm';
+import { eq, and, asc, count, desc, gte, max, sql } from 'drizzle-orm';
 import { createStackSchema, MATURE_INTERVAL_DAYS, stackStudyOptionsSchema } from '@reverb/shared';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
-import { cards, stacks, studyPresets } from '../db/schema.js';
+import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { cleanupOrphanedMedia } from './media.js';
-import { loadStudyPlanInput, studyCounts, studyDayKey } from '../services/studyPlan.js';
+import { loadStudyPlanInput, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const updateStackSchema = z
   .object({
@@ -45,6 +45,14 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       .where(eq(cards.userId, session.user.id))
       .groupBy(cards.stackId);
 
+    // The last answer in each stack, for "Reviewed today" on the home screen.
+    const lastByStack = await db
+      .select({ stackId: cards.stackId, at: max(reviewLogs.reviewedAt) })
+      .from(reviewLogs)
+      .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+      .where(eq(reviewLogs.userId, session.user.id))
+      .groupBy(cards.stackId);
+
     const enriched = userStacks.map((st) => {
       const row = perStack.find((r) => r.stackId === st.id);
       const totalCards = row?.total ?? 0;
@@ -59,6 +67,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         totalCards,
         dueCount,
         matureCount,
+        lastReviewAt: lastByStack.find((r) => r.stackId === st.id)?.at ?? null,
         study: {
           presetId: st.presetId && plan.options.presets.has(st.presetId) ? st.presetId : plan.options.defaultPreset.id,
           newLimit: st.newLimit,
@@ -73,7 +82,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
     });
 
     const totalDue = counts.total;
-    return c.json({ stacks: enriched, totalDue });
+    return c.json({ stacks: enriched, totalDue, today: await todaySummary(db, session.user.id, plan, totalDue, now, session.user.preferences.timeZone) });
   });
 
   app.post('/', async (c) => {
@@ -184,4 +193,58 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
   });
 
   return app;
+}
+
+/** The answers that set the time estimate. Fewer than this gives no estimate. */
+const ESTIMATE_MIN_ANSWERS = 10;
+/** An answer slower than this counts as this long: the user was probably away. */
+const ESTIMATE_MAX_MS = 60_000;
+
+/**
+ * What the home screen says about today: how many scheduled answers the user gave,
+ * the usual time for one answer, and when work comes back when nothing is due.
+ */
+async function todaySummary(
+  db: ReverbDb,
+  userId: string,
+  plan: Awaited<ReturnType<typeof loadStudyPlanInput>>,
+  totalDue: number,
+  now: number,
+  timeZone: string,
+) {
+  const { start } = studyDayBounds(now, timeZone);
+  const [todayRows, recent] = await Promise.all([
+    db
+      .select({ n: count() })
+      .from(reviewLogs)
+      .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs'), gte(reviewLogs.reviewedAt, start))),
+    db
+      .select({ ms: reviewLogs.elapsedMs })
+      .from(reviewLogs)
+      .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
+      .orderBy(desc(reviewLogs.reviewedAt))
+      .limit(200),
+  ]);
+
+  // The median answer time: one long pause does not move it.
+  const times = recent.map((r) => Math.min(r.ms, ESTIMATE_MAX_MS)).filter((ms) => ms > 0).sort((a, b) => a - b);
+  const msPerCard = times.length >= ESTIMATE_MIN_ANSWERS ? times[Math.floor(times.length / 2)] : null;
+
+  // When each learned card (not new) shows in Study, by the planner's rules:
+  // a review card for the whole study day it falls in (from 4 AM), and a
+  // learning card when it is within the learn ahead limit.
+  let nextDueAt: number | null = null;
+  let dueNow = false;
+  for (const card of plan.candidates) {
+    if (card.state === 0) continue;
+    const isReview = card.state === 2;
+    const shownFrom = isReview ? studyDayBounds(card.due, timeZone).start : card.due - plan.learnAheadMs;
+    const shownNow = isReview ? card.due < plan.dayEnd : card.due <= now + plan.learnAheadMs;
+    if (shownNow) dueNow = true;
+    else if (nextDueAt === null || shownFrom < nextDueAt) nextDueAt = shownFrom;
+  }
+  // A learned card is due, but Study shows nothing: today's limits stop it.
+  const limitReached = dueNow && totalDue === 0;
+
+  return { reviewed: todayRows[0]?.n ?? 0, msPerCard, nextDueAt, limitReached };
 }
