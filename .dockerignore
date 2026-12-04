@@ -4,7 +4,9 @@ data
 .git
 .env
 .env.local
-mockups
 *.db
 *.db-shm
 *.db-wal
+apps/web/test-results
+apps/web/playwright-report
+apps/web/e2e/.auth

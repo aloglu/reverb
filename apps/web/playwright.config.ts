@@ -1,0 +1,42 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { defineConfig, devices } from '@playwright/test';
+
+// Browser tests of the real app: the built server with an empty data folder.
+// Run `npm run build` at the repo root first.
+const PORT = 3131;
+// Workers load this file again; the env value keeps one folder for the whole run.
+process.env.E2E_DATA_DIR ??= fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-e2e-'));
+
+export default defineConfig({
+  testDir: './e2e',
+  // One server and one user for all tests; each test makes its own stack.
+  workers: 1,
+  timeout: 30_000,
+  expect: { timeout: 5_000 },
+  forbidOnly: Boolean(process.env.CI),
+  retries: 0,
+  reporter: process.env.CI ? [['list'], ['html', { open: 'never' }]] : 'list',
+  globalSetup: './e2e/global-setup.ts',
+  use: {
+    baseURL: `http://localhost:${PORT}`,
+    storageState: 'e2e/.auth/admin.json',
+    trace: 'retain-on-failure',
+  },
+  projects: [
+    { name: 'phone', use: { ...devices['Pixel 7'], browserName: 'chromium' } },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
+  ],
+  webServer: {
+    command: 'node ../server/dist/index.js',
+    url: `http://localhost:${PORT}/api/health`,
+    reuseExistingServer: false,
+    env: {
+      PORT: String(PORT),
+      APP_URL: `http://localhost:${PORT}`,
+      DATA_DIR: process.env.E2E_DATA_DIR,
+      REVERB_SECRET: 'e2e-only-secret-0123456789abcdef0123456789abcdef',
+    },
+  },
+});

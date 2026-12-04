@@ -7,3 +7,6 @@ data/
 .env
 .env.local
 .DS_Store
+apps/web/test-results/
+apps/web/playwright-report/
+apps/web/e2e/.auth/

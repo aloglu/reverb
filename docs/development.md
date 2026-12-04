@@ -29,6 +29,18 @@ npm test
 npm run typecheck
 ```
 
+### Browser Tests
+
+The browser tests in `apps/web/e2e/` drive the real app in Chromium, at a phone size and a desktop size. They start the built server with an empty data folder and sign in with a virtual passkey, so they need no setup and do not touch your data.
+
+```bash
+npx playwright install chromium   # once
+npm run build                     # the tests use the built app
+npm run test:e2e
+```
+
+If a test fails, `apps/web/test-results/` has a trace of it. Open it with `npx playwright show-trace <path>/trace.zip`.
+
 ## Running Locally
 
 ```bash

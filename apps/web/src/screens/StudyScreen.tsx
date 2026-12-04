@@ -767,7 +767,11 @@ export function StudyScreen({
           </div>
 
             {/* Revealed Hint (symmetrical expand/collapse) */}
-            <div className="reveal-box" data-open={!flipped && hintShown && Boolean(current.hint) ? 'true' : 'false'}>
+            <div
+              className="reveal-box"
+              data-open={!flipped && hintShown && Boolean(current.hint) ? 'true' : 'false'}
+              aria-hidden={!(!flipped && hintShown && Boolean(current.hint))}
+            >
               <div className="reveal-box-inner">
                 {current.hint && (
                   <div
