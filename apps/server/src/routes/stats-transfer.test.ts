@@ -157,3 +157,94 @@ test('JSON and CSV transfer adapters round-trip cards with commas and quotes', a
     handle.close();
   }
 });
+
+test('stats count days from 4 AM in the user time zone, and match Anki definitions', async () => {
+  const { stacks, cards, reviewLogs } = await import('../db/schema.js');
+  const { createInitialFsrsFields } = await import('../services/fsrs.js');
+  const { studyDayBounds } = await import('../services/studyPlan.js');
+  const handle = openDatabase(':memory:');
+  try {
+    const zone = 'Europe/Istanbul';
+    await handle.db.insert(users).values({
+      id: 'usr_s',
+      displayName: 'Stat',
+      role: 'admin',
+      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, timeZone: zone }),
+      aiAccessMode: 'off',
+      createdAt: 1,
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_s');
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+    const app = createApp(testConfig, handle);
+
+    const now = Date.now();
+    const DAY = 86_400_000;
+    const today = studyDayBounds(now, zone);
+    for (const id of ['stk_a', 'stk_b']) {
+      await handle.db.insert(stacks).values({ id, userId: 'usr_s', name: id, createdAt: 1, updatedAt: 1 });
+    }
+    const card = (id: string, stackId: string, extra: Record<string, unknown>) =>
+      handle.db.insert(cards).values({
+        id,
+        stackId,
+        userId: 'usr_s',
+        front: id,
+        ...createInitialFsrsFields(1),
+        createdAt: 1,
+        updatedAt: 1,
+        ...extra,
+      });
+    await card('new', 'stk_a', {});
+    await card('mature', 'stk_a', { state: 2, scheduledDays: 30, reps: 5, due: today.start + 2 * DAY + 3_600_000 });
+    await card('young', 'stk_a', { state: 2, scheduledDays: 5, reps: 3, due: now - DAY });
+    await card('paused', 'stk_a', { state: 2, scheduledDays: 5, reps: 3, due: now - DAY, suspended: true });
+    await card('learn', 'stk_b', { state: 1, reps: 1, due: now - 60_000 });
+
+    let n = 0;
+    const log = (at: number, stateBefore: number, rating: number, mode: 'fsrs' | 'free' = 'fsrs') =>
+      handle.db.insert(reviewLogs).values({
+        id: `log_${n++}`,
+        cardId: 'young',
+        userId: 'usr_s',
+        rating,
+        mode,
+        elapsedMs: 60_000,
+        stateBefore,
+        stateAfter: 2,
+        reviewedAt: at,
+      });
+    const todayAt = Math.min(now, today.start + 60_000);
+    await log(todayAt, 2, 3);
+    await log(todayAt, 2, 1);
+    await log(todayAt, 2, 3, 'free');
+    await log(today.start - 3_600_000, 0, 3); // 3 AM today: still yesterday's study day
+    await log(today.start - DAY - 3_600_000, 2, 4); // two study days ago
+    await log(today.start - 4 * DAY, 2, 3); // after a gap, so not part of the streak
+
+    const stats = (await (await app.request('/api/stats', { headers })).json()) as {
+      retentionRate: number;
+      todayCount: number;
+      todayMinutes: number;
+      streakDays: number;
+      forecast: { count: number }[];
+      heatmap: { count: number }[];
+      maturity: { mature: number; learning: number; newCards: number; total: number };
+      stackHealth: { id: string; dueCount: number; totalCards: number; retentionRate: number | null }[];
+    };
+
+    assert.deepEqual([stats.todayCount, stats.todayMinutes], [3, 3]);
+    assert.equal(stats.streakDays, 3);
+    assert.deepEqual(stats.heatmap.slice(-3).map((h) => h.count), [1, 1, 3]);
+    // Review-state answers only: 3 of 4 were not "Again".
+    assert.equal(stats.retentionRate, 75);
+    // Day 0: the overdue young card and the learning card. New and paused cards do not count.
+    assert.equal(stats.forecast[0].count, 2);
+    assert.equal(stats.forecast[2].count, 1);
+    assert.deepEqual(stats.maturity, { mature: 1, learning: 3, newCards: 1, total: 5 });
+    const a = stats.stackHealth.find((s) => s.id === 'stk_a')!;
+    const b = stats.stackHealth.find((s) => s.id === 'stk_b')!;
+    assert.deepEqual([a.totalCards, a.dueCount, b.dueCount], [4, 2, 1]);
+  } finally {
+    handle.close();
+  }
+});

@@ -69,6 +69,9 @@ export function isLeechWarning(lapses: number, threshold = LEECH_THRESHOLD): boo
   return (lapses - threshold) % Math.max(1, Math.ceil(threshold / 2)) === 0;
 }
 
+/** A card is "mature" when its interval is this many days or more (Anki's definition). */
+export const MATURE_INTERVAL_DAYS = 21;
+
 /** The hour (local time) when a new study day starts. Anki uses 4 AM by default. */
 export const STUDY_DAY_START_HOUR = 4;
 

@@ -22,18 +22,25 @@ export function safeTimeZone(timeZone: string | undefined): string {
   }
 }
 
+const formatters = new Map<string, Intl.DateTimeFormat>();
+
 /** Offset of the zone from UTC at a given instant, in milliseconds. */
 function zoneOffsetMs(utcMs: number, timeZone: string): number {
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone,
-    hourCycle: 'h23',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  }).formatToParts(new Date(utcMs));
+  let formatter = formatters.get(timeZone);
+  if (!formatter) {
+    formatter = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+    formatters.set(timeZone, formatter);
+  }
+  const parts = formatter.formatToParts(new Date(utcMs));
   const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
   const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
   return asUtc - Math.floor(utcMs / 1000) * 1000;
@@ -64,6 +71,16 @@ export function studyDayBounds(
     start: localToUtc(Date.UTC(y, m, d, startHour), zone),
     end: localToUtc(Date.UTC(y, m, d + 1, startHour), zone),
   };
+}
+
+/**
+ * The study day that contains an instant, as "YYYY-MM-DD" (the local date on
+ * which that study day started). Times before 4 AM belong to the day before.
+ */
+export function studyDayKey(utcMs: number, timeZone: string, startHour = STUDY_DAY_START_HOUR): string {
+  const zone = safeTimeZone(timeZone);
+  const local = utcMs + zoneOffsetMs(utcMs, zone) - startHour * HOUR_MS;
+  return new Date(local).toISOString().slice(0, 10);
 }
 
 export interface StudyLimits {

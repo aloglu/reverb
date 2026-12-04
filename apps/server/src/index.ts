@@ -8,6 +8,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { loadConfig, type ServerConfig } from './env.js';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
+import { scheduleCleanup } from './services/cleanup.js';
 import { createAuthRoutes, createAdminRoutes } from './auth/routes.js';
 import { createStackRoutes } from './routes/stacks.js';
 import { createCardRoutes } from './routes/cards.js';
@@ -76,14 +77,14 @@ export function createApp(
     }
   });
 
-  app.route('/api/auth', createAuthRoutes(dbHandle.db, config, dbHandle.sqlite));
+  app.route('/api/auth', createAuthRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
   app.route('/api/stacks', createStackRoutes(dbHandle.db, config));
   app.route('/api/cards', createCardRoutes(dbHandle.db, config));
-  app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.sqlite));
+  app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
-  app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.sqlite));
+  app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
@@ -109,12 +110,14 @@ if (isMain) {
   const config = loadConfig();
   const dbHandle = openDatabase(config.dbPath);
   const app = createApp(config, dbHandle);
+  const stopCleanup = scheduleCleanup(dbHandle, config);
 
   const server = serve({ fetch: app.fetch, port: config.port, hostname: '0.0.0.0' }, (info) => {
     console.log(`reverb listening on http://0.0.0.0:${info.port} (APP_URL=${config.origin})`);
   });
 
   const shutdown = () => {
+    stopCleanup();
     const forceTimer = setTimeout(() => {
       dbHandle.close();
       process.exit(0);

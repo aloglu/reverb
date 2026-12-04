@@ -123,3 +123,38 @@ test('openDatabase upgrades a legacy database missing client_review_id cleanly',
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('a failed transaction does not remove writes made by other requests', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    const user = (id: string) => ({
+      id,
+      displayName: id,
+      role: 'member' as const,
+      preferencesJson: '{}',
+      aiAccessMode: 'off' as const,
+      createdAt: 1,
+    });
+
+    // Another request: it starts outside the transaction, and writes while the transaction is open.
+    let openGate!: () => void;
+    const gate = new Promise<void>((resolve) => (openGate = resolve));
+    const outsideWrite = gate.then(() => handle.db.insert(users).values(user('u_outside')));
+
+    const failedTx = handle
+      .transaction(async () => {
+        await handle.db.insert(users).values(user('u_in_tx'));
+        openGate();
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        throw new Error('fail on purpose');
+      })
+      .catch((err: Error) => err.message);
+
+    assert.equal(await failedTx, 'fail on purpose');
+    await outsideWrite;
+    const ids = (await handle.db.select({ id: users.id }).from(users)).map((r) => r.id);
+    assert.deepEqual(ids, ['u_outside']);
+  } finally {
+    handle.close();
+  }
+});

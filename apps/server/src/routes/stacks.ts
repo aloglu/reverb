@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, asc } from 'drizzle-orm';
-import { createStackSchema } from '@reverb/shared';
+import { eq, and, asc, count, sql } from 'drizzle-orm';
+import { createStackSchema, MATURE_INTERVAL_DAYS } from '@reverb/shared';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -28,18 +28,27 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       .where(eq(stacks.userId, session.user.id))
       .orderBy(asc(stacks.sortOrder), asc(stacks.createdAt));
 
-    const userCards = await db.select().from(cards).where(eq(cards.userId, session.user.id));
     const now = Date.now();
     // Due counts follow the daily limits, so they match what Study will show.
     const plan = await loadStudyPlanInput(db, session.user.id, session.user.preferences, now);
     const counts = studyCounts(plan);
+    const perStack = await db
+      .select({
+        stackId: cards.stackId,
+        total: count(),
+        mature: sql<number>`sum(case when ${cards.state} = 2 and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 1 else 0 end)`,
+        reviewed: sql<number>`sum(case when ${cards.reps} > 0 then 1 else 0 end)`,
+      })
+      .from(cards)
+      .where(eq(cards.userId, session.user.id))
+      .groupBy(cards.stackId);
 
     const enriched = userStacks.map((st) => {
-      const stackCards = userCards.filter((card) => card.stackId === st.id);
-      const totalCards = stackCards.length;
+      const row = perStack.find((r) => r.stackId === st.id);
+      const totalCards = row?.total ?? 0;
+      const matureCount = Number(row?.mature ?? 0);
+      const reviewedCount = Number(row?.reviewed ?? 0);
       const dueCount = counts.byStack.get(st.id) ?? 0;
-      const matureCount = stackCards.filter((card) => card.state === 2 && card.scheduledDays >= 7).length;
-      const reviewedCount = stackCards.filter((card) => card.reps > 0).length;
       const maturityRatio = totalCards > 0 ? (matureCount + reviewedCount * 0.4) / totalCards : 0;
       const ticks = Math.min(7, Math.max(0, Math.round(maturityRatio * 7)));
 

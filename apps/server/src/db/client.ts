@@ -1,15 +1,76 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { drizzle } from 'drizzle-orm/sqlite-proxy';
 import * as schema from './schema.js';
 
 export type ReverbDb = ReturnType<typeof drizzle<typeof schema>>;
 
+/**
+ * Run `fn` in one SQLite transaction. All writes in `fn` are saved together,
+ * or none are saved if `fn` throws.
+ */
+export type TransactionRunner = <T>(fn: () => Promise<T>) => Promise<T>;
+
 export interface DatabaseHandle {
   sqlite: DatabaseSync;
   db: ReverbDb;
+  transaction: TransactionRunner;
   close: () => void;
+}
+
+/**
+ * All requests share one SQLite connection, and route code uses `await`
+ * between statements. Without a guard, two requests can run their steps in
+ * turn, so a second BEGIN fails, or one request's writes land inside (and roll
+ * back with) another request's transaction. This guard:
+ * - runs one transaction at a time, in order of arrival;
+ * - makes statements from outside the open transaction wait until it ends.
+ */
+function createTransactionGuard(sqlite: DatabaseSync) {
+  const owner = new AsyncLocalStorage<symbol>();
+  let open: { id: symbol; ended: Promise<void> } | null = null;
+  let queue: Promise<void> = Promise.resolve();
+
+  async function waitOutsideTransaction(): Promise<void> {
+    while (open && owner.getStore() !== open.id) await open.ended;
+  }
+
+  const transaction: TransactionRunner = async (fn) => {
+    // Nested call from inside the open transaction: it is already covered.
+    if (open && owner.getStore() === open.id) return fn();
+
+    const previous = queue;
+    let release!: () => void;
+    queue = new Promise((resolve) => (release = resolve));
+    await previous;
+
+    const id = Symbol('transaction');
+    let ended!: () => void;
+    open = { id, ended: new Promise((resolve) => (ended = resolve)) };
+    try {
+      sqlite.exec('BEGIN IMMEDIATE');
+      const result = await owner.run(id, fn);
+      sqlite.exec('COMMIT');
+      return result;
+    } catch (err) {
+      if (sqlite.isTransaction) {
+        try {
+          sqlite.exec('ROLLBACK');
+        } catch {
+          // The original error is more useful.
+        }
+      }
+      throw err;
+    } finally {
+      open = null;
+      ended();
+      release();
+    }
+  };
+
+  return { transaction, waitOutsideTransaction };
 }
 
 const INIT_SQL = `
@@ -309,8 +370,10 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   sqlite.exec(INIT_SQL);
   runMigrations(sqlite);
 
+  const guard = createTransactionGuard(sqlite);
   const db = drizzle(
     async (sql, params, method) => {
+      await guard.waitOutsideTransaction();
       const stmt = sqlite.prepare(sql);
       const bindParams = params as SQLInputValue[];
       if (method === 'run') {
@@ -331,6 +394,7 @@ export function openDatabase(dbPath: string): DatabaseHandle {
   return {
     sqlite,
     db,
+    transaction: guard.transaction,
     close: () => sqlite.close(),
   };
 }

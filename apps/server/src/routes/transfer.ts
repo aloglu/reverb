@@ -1,9 +1,8 @@
 import crypto from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, asc } from 'drizzle-orm';
-import type { ReverbDb } from '../db/client.js';
+import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
@@ -17,7 +16,7 @@ const importBodySchema = z.object({
 
 const MAX_IMPORT_CARDS = 5000;
 
-export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?: DatabaseSync) {
+export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const app = new Hono();
 
   app.get('/stacks/:stackId/export', async (c) => {
@@ -97,8 +96,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?
     const now = Date.now();
     const fsrsInit = createInitialFsrsFields(now);
 
-    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
-    try {
+    await transaction(async () => {
       for (const item of parsedCards) {
         const cardId = `crd_${crypto.randomUUID()}`;
         await db.insert(cards).values({
@@ -115,13 +113,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, sqlite?
           updatedAt: now,
         });
       }
-      if (sqlite) sqlite.exec('COMMIT');
-    } catch (err) {
-      if (sqlite) {
-        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
-      }
-      throw err;
-    }
+    });
 
     return c.json({ imported: parsedCards.length }, 201);
   });

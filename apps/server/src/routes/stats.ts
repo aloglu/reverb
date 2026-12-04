@@ -1,25 +1,22 @@
 import { Hono } from 'hono';
-import { eq } from 'drizzle-orm';
+import { and, count, eq, gte, lt, ne, sql, sum } from 'drizzle-orm';
+import { MATURE_INTERVAL_DAYS } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
+import { loadStudyPlanInput, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
+const HALF_DAY_MS = DAY_MS / 2;
+/** Reviews are counted in 15-minute groups; every time zone offset is a multiple of 15 minutes. */
+const BUCKET_MS = 15 * 60 * 1000;
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+const STATE_NEW = 0;
+const STATE_REVIEW = 2;
 
-function localDayKey(timestampMs: number, tzOffsetMinutes: number): string {
-  const shifted = new Date(timestampMs - tzOffsetMinutes * 60 * 1000);
-  const y = shifted.getUTCFullYear();
-  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(shifted.getUTCDate()).padStart(2, '0');
-  return `${y}-${m}-${d}`;
-}
-
-function startOfLocalDayMs(nowMs: number, tzOffsetMinutes: number): number {
-  const shifted = new Date(nowMs - tzOffsetMinutes * 60 * 1000);
-  const startUtc = Date.UTC(shifted.getUTCFullYear(), shifted.getUTCMonth(), shifted.getUTCDate());
-  return startUtc + tzOffsetMinutes * 60 * 1000;
+function percent(passed: number, total: number): number | null {
+  return total > 0 ? Math.round((passed / total) * 100) : null;
 }
 
 export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
@@ -29,56 +26,63 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
-    const tzRaw = Number(c.req.query('tzOffsetMinutes') ?? 0);
-    const tzOffsetMinutes = Number.isFinite(tzRaw) ? Math.max(-840, Math.min(840, Math.round(tzRaw))) : 0;
+    const userId = session.user.id;
+    const zone = safeTimeZone(session.user.preferences.timeZone);
     const now = Date.now();
-    const todayStart = startOfLocalDayMs(now, tzOffsetMinutes);
-    const todayKey = localDayKey(now, tzOffsetMinutes);
+    const today = studyDayBounds(now, zone);
+    const todayKey = studyDayKey(now, zone);
+    // A time in the middle of the study day `i` days from today (negative = past).
+    const middleOfDay = (i: number) => today.start + i * DAY_MS + HALF_DAY_MS;
 
-    const [userStacks, userCards, userLogs] = await Promise.all([
-      db.select().from(stacks).where(eq(stacks.userId, session.user.id)),
-      db.select().from(cards).where(eq(cards.userId, session.user.id)),
-      db.select().from(reviewLogs).where(eq(reviewLogs.userId, session.user.id)),
+    // 1. Retention: the share of scheduled answers that were not "Again".
+    //    Review-state cards are used when there are any, as they show long-term memory.
+    const passed = sql<number>`sum(case when ${reviewLogs.rating} >= 2 then 1 else 0 end)`;
+    const [retentionRows, activityRows, todayRows] = await Promise.all([
+      db
+        .select({ review: sql<number>`${reviewLogs.stateBefore} = ${STATE_REVIEW}`, n: count(), passed })
+        .from(reviewLogs)
+        .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
+        .groupBy(sql`1`),
+      // 2. Activity, in 15-minute groups, so that days can follow the user's time zone.
+      db
+        .select({ bucket: sql<number>`${reviewLogs.reviewedAt} / ${BUCKET_MS}`, n: count() })
+        .from(reviewLogs)
+        .where(eq(reviewLogs.userId, userId))
+        .groupBy(sql`1`),
+      db
+        .select({ n: count(), ms: sum(reviewLogs.elapsedMs) })
+        .from(reviewLogs)
+        .where(and(eq(reviewLogs.userId, userId), gte(reviewLogs.reviewedAt, today.start))),
     ]);
 
-    // 1. Retention rate (prefer mature reviews, fallback to all FSRS reviews)
-    const fsrsLogs = userLogs.filter((l) => l.mode === 'fsrs');
-    const matureLogs = fsrsLogs.filter((l) => l.stateBefore === 2);
-    const retentionSource = matureLogs.length > 0 ? matureLogs : fsrsLogs;
+    const reviewRet = retentionRows.find((r) => Number(r.review) === 1);
+    const allN = retentionRows.reduce((s, r) => s + r.n, 0);
+    const allPassed = retentionRows.reduce((s, r) => s + Number(r.passed ?? 0), 0);
     const retentionRate =
-      retentionSource.length > 0
-        ? Math.round((retentionSource.filter((l) => l.rating >= 2).length / retentionSource.length) * 100)
-        : null;
+      reviewRet && reviewRet.n > 0 ? percent(Number(reviewRet.passed ?? 0), reviewRet.n) : percent(allPassed, allN);
 
-    // 2. Today's reviews & focus minutes
-    const todayLogs = userLogs.filter((l) => localDayKey(l.reviewedAt, tzOffsetMinutes) === todayKey);
-    const todayCount = todayLogs.length;
-    const todayMinutes = Math.round(todayLogs.reduce((sum, l) => sum + l.elapsedMs, 0) / 60000);
+    const todayCount = todayRows[0]?.n ?? 0;
+    const todayMinutes = Math.round(Number(todayRows[0]?.ms ?? 0) / 60000);
 
-    // 3. Daily counts map for Streak & 4-Week Heatmap
     const countByDay = new Map<string, number>();
-    for (const log of userLogs) {
-      const key = localDayKey(log.reviewedAt, tzOffsetMinutes);
-      countByDay.set(key, (countByDay.get(key) ?? 0) + 1);
+    for (const row of activityRows) {
+      const key = studyDayKey(row.bucket * BUCKET_MS, zone);
+      countByDay.set(key, (countByDay.get(key) ?? 0) + row.n);
     }
 
+    // 3. Streak: days in a row with at least one review. Today counts only when it has reviews.
     let streakDays = 0;
-    const startOffset = (countByDay.get(todayKey) ?? 0) > 0 ? 0 : 1;
-    for (let d = startOffset; d < 3650; d++) {
-      const key = localDayKey(todayStart - d * DAY_MS, tzOffsetMinutes);
-      if ((countByDay.get(key) ?? 0) > 0) {
-        streakDays++;
-      } else {
-        break;
-      }
+    const firstDay = (countByDay.get(todayKey) ?? 0) > 0 ? 0 : 1;
+    for (let d = firstDay; d < 3650; d++) {
+      if ((countByDay.get(studyDayKey(middleOfDay(-d), zone)) ?? 0) === 0) break;
+      streakDays++;
     }
 
-    // 4. 4-week (28-day) activity heatmap ending today
-    const heatmapRaw: { date: string; count: number }[] = [];
-    for (let i = 27; i >= 0; i--) {
-      const date = localDayKey(todayStart - i * DAY_MS, tzOffsetMinutes);
-      heatmapRaw.push({ date, count: countByDay.get(date) ?? 0 });
-    }
+    // 4. 4-week activity heatmap ending today.
+    const heatmapRaw = Array.from({ length: 28 }, (_, i) => {
+      const date = studyDayKey(middleOfDay(i - 27), zone);
+      return { date, count: countByDay.get(date) ?? 0 };
+    });
     const maxHeat = Math.max(1, ...heatmapRaw.map((h) => h.count));
     const heatmap = heatmapRaw.map((h) => {
       let level: 0 | 1 | 2 | 3 = 0;
@@ -89,49 +93,58 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
       return { ...h, level };
     });
 
-    // 5. 7-day forecast (day 0 = overdue + due today)
-    const activeCards = userCards.filter((card) => !card.suspended);
-    const forecast = Array.from({ length: 7 }, (_, i) => {
-      const bucketStart = todayStart + i * DAY_MS;
-      const bucketEnd = bucketStart + DAY_MS;
-      const count = activeCards.filter((card) =>
-        i === 0 ? card.due < bucketEnd : card.due >= bucketStart && card.due < bucketEnd,
-      ).length;
-      const labelDate = new Date(bucketStart - tzOffsetMinutes * 60 * 1000);
-      return {
-        day: i === 0 ? 'Now' : WEEKDAYS[labelDate.getUTCDay()],
-        count,
-        today: i === 0,
-      };
-    });
+    // 5. 7-day forecast of cards already in study (as in Anki, new cards are not counted).
+    //    Day 0 also holds overdue cards.
+    const studied = and(eq(cards.userId, userId), eq(cards.suspended, false), ne(cards.state, STATE_NEW));
+    const forecast = await Promise.all(
+      Array.from({ length: 7 }, async (_, i) => {
+        const bounds = studyDayBounds(middleOfDay(i), zone);
+        const range = i === 0 ? lt(cards.due, bounds.end) : and(gte(cards.due, bounds.start), lt(cards.due, bounds.end));
+        const [{ n }] = await db.select({ n: count() }).from(cards).where(and(studied, range));
+        const key = studyDayKey(middleOfDay(i), zone);
+        return { day: i === 0 ? 'Now' : WEEKDAYS[new Date(key).getUTCDay()], count: n, today: i === 0 };
+      }),
+    );
 
-    // 6. Card maturity breakdown
-    let mature = 0;
-    let learning = 0;
-    let newCards = 0;
-    for (const card of userCards) {
-      if (card.state === 0) newCards++;
-      else if (card.state === 2 && card.scheduledDays >= 7) mature++;
-      else learning++;
-    }
+    // 6. Card maturity, with Anki's 21-day line between young and mature cards.
+    const kind = sql<string>`case
+      when ${cards.state} = ${STATE_NEW} then 'new'
+      when ${cards.state} = ${STATE_REVIEW} and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 'mature'
+      else 'learning' end`;
+    const maturityRows = await db
+      .select({ kind, n: count() })
+      .from(cards)
+      .where(eq(cards.userId, userId))
+      .groupBy(sql`1`);
+    const byKind = (k: string) => maturityRows.find((r) => r.kind === k)?.n ?? 0;
+    const maturity = {
+      mature: byKind('mature'),
+      learning: byKind('learning'),
+      newCards: byKind('new'),
+      total: maturityRows.reduce((s, r) => s + r.n, 0),
+    };
 
-    // 7. Per-stack health
-    const cardToStack = new Map(userCards.map((card) => [card.id, card.stackId]));
+    // 7. Per-stack health. "Due" uses the daily limits, so it matches Study.
+    const [userStacks, totals, stackRetention, plan] = await Promise.all([
+      db.select({ id: stacks.id, name: stacks.name }).from(stacks).where(eq(stacks.userId, userId)),
+      db.select({ stackId: cards.stackId, n: count() }).from(cards).where(eq(cards.userId, userId)).groupBy(cards.stackId),
+      db
+        .select({ stackId: cards.stackId, n: count(), passed })
+        .from(reviewLogs)
+        .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+        .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
+        .groupBy(cards.stackId),
+      loadStudyPlanInput(db, userId, session.user.preferences, now),
+    ]);
+    const dueByStack = studyCounts(plan).byStack;
     const stackHealth = userStacks.map((st) => {
-      const stCards = userCards.filter((card) => card.stackId === st.id);
-      const dueCount = stCards.filter((card) => !card.suspended && card.due <= now).length;
-      const stLogs = fsrsLogs.filter((l) => cardToStack.get(l.cardId) === st.id);
-      const stRetention =
-        stLogs.length > 0
-          ? Math.round((stLogs.filter((l) => l.rating >= 2).length / stLogs.length) * 100)
-          : null;
-
+      const ret = stackRetention.find((r) => r.stackId === st.id);
       return {
         id: st.id,
         name: st.name,
-        totalCards: stCards.length,
-        dueCount,
-        retentionRate: stRetention,
+        totalCards: totals.find((t) => t.stackId === st.id)?.n ?? 0,
+        dueCount: dueByStack.get(st.id) ?? 0,
+        retentionRate: ret ? percent(Number(ret.passed ?? 0), ret.n) : null,
       };
     });
 
@@ -142,12 +155,7 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
       streakDays,
       forecast,
       heatmap,
-      maturity: {
-        mature,
-        learning,
-        newCards,
-        total: userCards.length,
-      },
+      maturity,
       stackHealth,
     });
   });

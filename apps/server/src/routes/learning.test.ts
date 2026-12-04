@@ -400,3 +400,47 @@ test('the 8th lapse marks a card as a leech', async () => {
     handle.close();
   }
 });
+
+test('reviews sent at the same time all succeed', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_burst',
+      displayName: 'Pat',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_burst');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+    const app = createApp(testConfig, handle);
+    const stk = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Burst' }) })
+    ).json()) as { id: string };
+    const ids: string[] = [];
+    for (let i = 0; i < 10; i++) {
+      const res = await app.request('/api/cards', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ stackId: stk.id, front: `Q${i}`, back: 'A' }),
+      });
+      ids.push(((await res.json()) as { id: string }).id);
+    }
+
+    // A phone that comes back online sends its queued reviews together.
+    const results = await Promise.all(
+      ids.map((cardId) =>
+        app.request('/api/study/review', {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({ cardId, rating: 3, mode: 'fsrs' }),
+        }),
+      ),
+    );
+    assert.deepEqual(results.map((r) => r.status), new Array(10).fill(200));
+    assert.equal((await handle.db.select().from(reviewLogs)).length, 10);
+  } finally {
+    handle.close();
+  }
+});

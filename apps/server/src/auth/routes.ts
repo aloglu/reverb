@@ -1,10 +1,9 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { DatabaseSync } from 'node:sqlite';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, count, and, isNull, gte } from 'drizzle-orm';
+import { eq, count, and, isNull, gt, gte } from 'drizzle-orm';
 import {
   generateRegistrationOptions,
   verifyRegistrationResponse,
@@ -15,8 +14,8 @@ import {
   type AuthenticatorTransportFuture,
 } from '@simplewebauthn/server';
 import { aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
-import type { ReverbDb } from '../db/client.js';
-import { aiKeys, aiUsageLogs, cards, media, passkeys, sessions, users } from '../db/schema.js';
+import type { ReverbDb, TransactionRunner } from '../db/client.js';
+import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, sessions, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { encryptSecret } from '../services/crypto.js';
 import { DEFAULT_MODELS } from '../services/ai.js';
@@ -27,7 +26,7 @@ import {
   setSessionCookie,
 } from './session.js';
 import { consumeChallenge, issueChallenge } from './challenges.js';
-import { markAuthTokenUsed, mintAuthToken, validateAuthToken } from './tokens.js';
+import { mintAuthToken, validateAuthToken } from './tokens.js';
 
 const displayNameSchema = z.object({
   displayName: z.string().trim().min(1).max(60),
@@ -52,7 +51,7 @@ function parseTransports(json: string): AuthenticatorTransportFuture[] {
   }
 }
 
-export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: DatabaseSync) {
+export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const auth = new Hono();
 
   // 1. Auth & instance initialization status
@@ -111,6 +110,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
     if (!challengeRec || !challengeRec.userId || !challengeRec.displayName) {
       return c.json({ error: 'Registration challenge expired. Please try again.' }, 400);
     }
+    const { userId: newUserId, displayName: newDisplayName } = challengeRec;
 
     const parsed = verifyRegisterSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -131,17 +131,15 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
 
     const { credential } = verification.registrationInfo;
     const now = Date.now();
-    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
-    try {
+    const result = await transaction(async () => {
       const [{ total: currentTotal }] = await db.select({ total: count() }).from(users);
       if (currentTotal > 0) {
-        if (sqlite) sqlite.exec('ROLLBACK');
         return c.json({ error: 'Instance is already initialized.' }, 403);
       }
 
       await db.insert(users).values({
-        id: challengeRec.userId,
-        displayName: challengeRec.displayName,
+        id: newUserId,
+        displayName: newDisplayName,
         role: 'admin',
         preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
         aiAccessMode: 'off',
@@ -150,7 +148,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
 
       await db.insert(passkeys).values({
         id: credential.id,
-        userId: challengeRec.userId,
+        userId: newUserId,
         publicKey: Buffer.from(credential.publicKey).toString('base64'),
         counter: credential.counter,
         transports: JSON.stringify(credential.transports ?? []),
@@ -159,13 +157,8 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
         lastUsedAt: now,
       });
 
-      if (sqlite) sqlite.exec('COMMIT');
-    } catch (err) {
-      if (sqlite) {
-        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
-      }
-      throw err;
-    }
+    });
+    if (result) return result;
 
     const session = await createSession(db, config, challengeRec.userId);
     setSessionCookie(c, config, session.rawToken, session.expiresAt);
@@ -314,6 +307,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
     if (!challengeRec || challengeRec.tokenHash !== validated.tokenHash || !challengeRec.userId || !challengeRec.displayName) {
       return c.json({ error: 'Registration challenge expired. Please try again.' }, 400);
     }
+    const { userId: linkUserId, displayName: linkDisplayName } = challengeRec;
 
     const parsed = verifyRegisterSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) {
@@ -335,63 +329,31 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
     const { credential } = verification.registrationInfo;
     const now = Date.now();
 
-    if (sqlite) {
-      sqlite.exec('BEGIN IMMEDIATE');
-      try {
-        const res = sqlite
-          .prepare('UPDATE auth_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL AND expires_at > ?')
-          .run(now, validated.id, now);
-        if (Number(res.changes) !== 1) {
-          sqlite.exec('ROLLBACK');
-          return c.json({ error: 'This link has already been used or expired.' }, 409);
-        }
+    const claimed = await transaction(async () => {
+      // Claim the link first. If another request used it a moment ago, nothing is written.
+      const used = await db
+        .update(authTokens)
+        .set({ usedAt: now })
+        .where(and(eq(authTokens.id, validated.id), isNull(authTokens.usedAt), gt(authTokens.expiresAt, now)))
+        .returning({ id: authTokens.id });
+      if (used.length !== 1) return false;
 
-        if (validated.type === 'invite') {
-          await db.insert(users).values({
-            id: challengeRec.userId,
-            displayName: challengeRec.displayName,
-            role: 'member',
-            preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
-            aiAccessMode: 'off',
-            createdAt: now,
-          });
-        } else if (validated.type === 'recovery') {
-          await db.delete(sessions).where(eq(sessions.userId, challengeRec.userId));
-        }
-
-        await db.insert(passkeys).values({
-          id: credential.id,
-          userId: challengeRec.userId,
-          publicKey: Buffer.from(credential.publicKey).toString('base64'),
-          counter: credential.counter,
-          transports: JSON.stringify(credential.transports ?? []),
-          deviceLabel: parsed.data.deviceLabel,
-          createdAt: now,
-          lastUsedAt: now,
-        });
-
-        sqlite.exec('COMMIT');
-      } catch (err) {
-        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
-        throw err;
-      }
-    } else {
       if (validated.type === 'invite') {
         await db.insert(users).values({
-          id: challengeRec.userId,
-          displayName: challengeRec.displayName,
+          id: linkUserId,
+          displayName: linkDisplayName,
           role: 'member',
           preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
           aiAccessMode: 'off',
           createdAt: now,
         });
       } else if (validated.type === 'recovery') {
-        await db.delete(sessions).where(eq(sessions.userId, challengeRec.userId));
+        await db.delete(sessions).where(eq(sessions.userId, linkUserId));
       }
 
       await db.insert(passkeys).values({
         id: credential.id,
-        userId: challengeRec.userId,
+        userId: linkUserId,
         publicKey: Buffer.from(credential.publicKey).toString('base64'),
         counter: credential.counter,
         transports: JSON.stringify(credential.transports ?? []),
@@ -399,8 +361,10 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
         createdAt: now,
         lastUsedAt: now,
       });
-
-      await markAuthTokenUsed(db, validated.id);
+      return true;
+    });
+    if (!claimed) {
+      return c.json({ error: 'This link has already been used or expired.' }, 409);
     }
 
     const session = await createSession(db, config, challengeRec.userId);
@@ -511,26 +475,18 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, sqlite?: Da
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const targetId = c.req.param('id');
-    if (sqlite) sqlite.exec('BEGIN IMMEDIATE');
-    try {
+    const result = await transaction(async () => {
       const userKeys = await db.select().from(passkeys).where(eq(passkeys.userId, session.user.id));
       if (userKeys.length <= 1) {
-        if (sqlite) sqlite.exec('ROLLBACK');
         return c.json({ error: 'You cannot remove your last remaining passkey.' }, 400);
       }
       if (!userKeys.some((k) => k.id === targetId)) {
-        if (sqlite) sqlite.exec('ROLLBACK');
         return c.json({ error: 'Passkey not found.' }, 404);
       }
 
       await db.delete(passkeys).where(eq(passkeys.id, targetId));
-      if (sqlite) sqlite.exec('COMMIT');
-    } catch (err) {
-      if (sqlite) {
-        try { sqlite.exec('ROLLBACK'); } catch { /* ignore */ }
-      }
-      throw err;
-    }
+    });
+    if (result) return result;
     return c.json({ ok: true });
   });
 

@@ -34,8 +34,8 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
 
   const fetchStats = () => {
     setLoadError(null);
-    const tz = new Date().getTimezoneOffset();
-    apiFetch<StatsResponse>(`/api/stats?tzOffsetMinutes=${encodeURIComponent(String(tz))}`)
+    // The server uses the time zone saved in preferences (it follows daylight-saving changes).
+    apiFetch<StatsResponse>('/api/stats')
       .then(setStats)
       .catch((err) => {
         setStats(null);
