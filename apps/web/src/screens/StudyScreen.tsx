@@ -13,6 +13,7 @@ import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
+import { useSwap } from '../lib/presence';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 
 interface StudyScreenProps {
@@ -172,6 +173,9 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
+  // When more cards arrive ("Keep Going"), the end panel stays for its exit first.
+  const [shownDone, doneSwapping] = useSwap(!current, 150);
+  const doneLeaving = Boolean(current) && shownDone && doneSwapping;
 
   /** Put a waiting card at queue position `at`, if one is due (or may be shown early there). */
   const insertWaitingAt = useCallback(
@@ -618,10 +622,10 @@ export function StudyScreen({
         </div>
       </div>
 
-      {/* Main Card Stage */}
-      {!current ? (
+      {/* Main Card Stage. The end panel plays its exit before the next card is dealt. */}
+      {!current || doneLeaving ? (
         <div
-          className="screen-in rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[clamp(340px,54dvh,440px)] sm:min-h-[420px] my-auto sm:my-0"
+          className={`${current ? 'screen-out' : 'screen-in'} rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[clamp(340px,54dvh,440px)] sm:min-h-[420px] my-auto sm:my-0`}
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
@@ -841,10 +845,6 @@ export function StudyScreen({
                       aria-keyshortcuts={String(r.value)}
                       onClick={() => commitRating(r.value)}
                     >
-                      {/* The keyboard key, as on a real keycap. Shown only where a keyboard is likely. */}
-                      <span className="r-key-num" aria-hidden="true">
-                        {r.value}
-                      </span>
                       <span className="text-[13.5px] font-bold leading-tight" style={{ color: 'var(--r-color)' }}>
                         {r.label}
                       </span>

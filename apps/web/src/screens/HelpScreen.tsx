@@ -32,10 +32,71 @@ const GUIDE_ITEMS = [
     body: 'Flip mode lets you recall the answer in your head and tap to flip. Typed mode lets you type the answer first and shows a character diff on the back—you still choose your final rating.',
   },
   {
-    title: 'Keyboard shortcuts & gestures',
-    body: 'On desktop, press Space to flip and keys 1–4 to rate (Again, Hard, Good, Easy). On mobile or desktop, you can also swipe a flipped card left for Again, right for Good, or far right for Easy.',
+    title: 'Gestures',
+    body: 'On a phone or a desktop, drag a card that shows its answer: left for Again, right for Good, or far right for Easy.',
   },
 ];
+
+/** Every keyboard shortcut in reverb. Keep this list in step with the key handlers. */
+const SHORTCUTS: { group: string; rows: { keys: string[][]; action: string }[] }[] = [
+  {
+    group: 'Study',
+    rows: [
+      { keys: [['Space']], action: 'Show the answer' },
+      { keys: [['1']], action: 'Again' },
+      { keys: [['2']], action: 'Hard' },
+      { keys: [['3']], action: 'Good' },
+      { keys: [['4']], action: 'Easy' },
+      { keys: [['Z'], ['Ctrl/⌘', 'Z']], action: 'Undo the last answer' },
+    ],
+  },
+  {
+    group: 'Everywhere',
+    rows: [
+      { keys: [['Esc']], action: 'Close a sheet or a menu' },
+      { keys: [['↑'], ['↓']], action: 'Move in a menu' },
+      { keys: [['Home'], ['End']], action: 'First or last item in a menu' },
+      { keys: [['Enter']], action: 'Save a number in Settings' },
+    ],
+  },
+];
+
+function Shortcuts() {
+  return (
+    <div className="rounded-2xl p-4 flex flex-col gap-3" style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}>
+      <h2 className="text-sm font-bold">Keyboard shortcuts</h2>
+      <p className="text-[13px] leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+        The rating keys 1 to 4 work after the answer shows. Shortcuts do not work while you type in a field.
+      </p>
+      {SHORTCUTS.map((g) => (
+        <div key={g.group} className="flex flex-col">
+          <h3 className="text-xs font-semibold pb-1" style={{ color: 'var(--ink-3)' }}>
+            {g.group}
+          </h3>
+          <dl className="shortcut-list">
+            {g.rows.map((r) => (
+              <div key={r.action} className="shortcut-row">
+                <dt className="shortcut-keys">
+                  {r.keys.map((combo, i) => (
+                    <span key={combo.join('+')} className="inline-flex items-center gap-1">
+                      {i > 0 && <span className="shortcut-or">or</span>}
+                      {combo.map((k) => (
+                        <kbd key={k} className="keycap">
+                          {k}
+                        </kbd>
+                      ))}
+                    </span>
+                  ))}
+                </dt>
+                <dd className="text-[13px]">{r.action}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      ))}
+    </div>
+  );
+}
 
 export function HelpScreen({ onBack }: HelpScreenProps) {
   return (
@@ -62,6 +123,7 @@ export function HelpScreen({ onBack }: HelpScreenProps) {
             </p>
           </div>
         ))}
+        <Shortcuts />
       </div>
     </section>
   );

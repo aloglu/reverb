@@ -127,20 +127,14 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
         className="rounded-2xl overflow-hidden"
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-          <div className="min-w-0 flex-1 basis-[200px]">
-            <label className="text-sm font-semibold" htmlFor="preset-select">
-              Preset
-            </label>
-            <div className="text-xs" style={{ color: 'var(--ink-2)' }}>
-              Stacks with the same preset share the options below.
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5 ml-auto max-w-full">
+        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+          <label className="text-sm font-semibold shrink-0" htmlFor="preset-select">
+            Preset
+          </label>
+          <div className="flex items-center gap-1.5 min-w-0">
             <select
               id="preset-select"
-              className="t-select setting-select"
-              style={{ maxWidth: 'calc(100vw - 112px)' }}
+              className="t-select setting-select preset-select"
               value={selected.id}
               onChange={(e) => {
                 setSelectedId(e.target.value);
@@ -238,7 +232,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
         />
         <NumberSetting
           key={`${selected.id}-reviews`}
-          label="Maximum Reviews per Day"
+          label="Reviews per Day"
           value={selected.reviewsPerDay}
           min={0}
           max={9999}
@@ -271,7 +265,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           onSave={(v) => saveOption({ maximumIntervalDays: v })}
         />
         <p className="px-4 py-3 text-xs" style={{ color: 'var(--ink-3)' }}>
-          Choose a stack&rsquo;s preset, or set limits for one stack, in Edit Stack. New cards also count toward the review limit. Study All uses the Default limits for
+          Stacks with the same preset share these options. Choose a stack&rsquo;s preset, or set limits for one stack, in Edit Stack. New cards also count toward the review limit. Study All uses the Default limits for
           its total. A new day starts at 4 AM.
         </p>
       </div>

@@ -117,7 +117,7 @@ test.describe('small phone, 320px wide', () => {
     // The badge shows away from Today: the Today screen shows the count itself.
     await page.goto('/stats');
     const nav = page.getByRole('navigation', { name: 'Main' });
-    await expect(nav.getByRole('button', { name: 'Add cards' })).toBeVisible();
+    await expect(nav.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
     await expect(nav).toContainText('999+');
     expect(await overflowing(page, 'nav button, nav span, main button')).toEqual([]);
   });

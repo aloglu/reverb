@@ -4,6 +4,7 @@ import { apiFetch, exportStackFile, extractPastedImage, uploadMediaFile, type Ca
 import { MenuButton } from '../components/MenuButton';
 import { ClozeText } from '../components/CardFace';
 import { useMediaQuery } from '../lib/useMediaQuery';
+import { useHeld, usePresence, useSwap } from '../lib/presence';
 import { playClick } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
@@ -49,6 +50,12 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   const importInputRef = useRef<HTMLInputElement>(null);
   // Wide screens edit a card in a panel beside the list; smaller ones in a sheet.
   const wide = useMediaQuery('(min-width: 1024px)');
+  // The edit panel slides back out before it leaves; it keeps its card meanwhile.
+  const panel = usePresence(wide && editingCard !== null, 200);
+  const panelCard = useHeld(editingCard, editingCard !== null);
+  // "Delete Card" and its confirmation swap with an exit and an entry.
+  const [shownConfirmDelete, confirmLeaving, confirmChanged] = useSwap(confirmCardDelete, 140);
+  const confirmAnim = confirmLeaving ? 'swap-out' : confirmChanged ? 'panel-in' : '';
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -326,8 +333,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
             />
           </div>
           <div className="flex items-center justify-between gap-2 pt-1">
-            {confirmCardDelete ? (
-              <div className="panel-in flex items-center justify-between gap-2 w-full">
+            {shownConfirmDelete ? (
+              <div key="confirm" className={`${confirmAnim} flex items-center justify-between gap-2 w-full`}>
                 <span className="text-sm font-semibold min-w-0" style={{ color: 'var(--c-again)' }}>
                   Delete this card?
                 </span>
@@ -350,7 +357,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
                 </div>
               </div>
             ) : (
-              <>
+              <div key="actions" className={`${confirmAnim} flex items-center justify-between gap-2 w-full`}>
                 <button
                   type="button"
                   className="t-btn"
@@ -363,7 +370,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
                 <button type="submit" className="t-btn primary" disabled={savingCard}>
                   {savingCard ? 'Saving…' : 'Save Changes'}
                 </button>
-              </>
+              </div>
             )}
           </div>
         </form>
@@ -480,7 +487,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
         </div>
       </div>
 
-      <div className={`index-split ${wide && editingCard ? 'with-panel' : ''}`}>
+      <div className={`index-split ${panel.mounted ? 'with-panel' : ''}`}>
       <div
         className="rounded-2xl overflow-hidden"
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
@@ -581,9 +588,9 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
         )}
       </div>
 
-      {wide && editingCard && (
-        <aside className="edit-panel" role="region" aria-label="Edit Card">
-          <div key={editingCard.id} className="edit-panel-body">
+      {panel.mounted && panelCard && (
+        <aside className={`edit-panel ${panel.leaving ? 'edit-panel-out' : ''}`} role="region" aria-label="Edit Card" inert={panel.leaving || undefined}>
+          <div key={panelCard.id} className="edit-panel-body">
             {renderCardForm()}
           </div>
         </aside>

@@ -35,7 +35,7 @@ test('Stats: no filler captions; Retention says when it shows', async ({ page })
 
 test('Settings: the preset actions are in a menu with clear names', async ({ page }) => {
   await page.goto('/settings');
-  await expect(page.getByText('Stacks with the same preset share the options below.')).toBeVisible();
+  await expect(page.getByText(/^Stacks with the same preset share these options./)).toBeVisible();
   await page.getByRole('button', { name: 'Preset actions' }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'New Preset…' })).toBeVisible();
@@ -181,8 +181,10 @@ test('rating keys show 1-4 where there is a keyboard, not on touch screens', asy
   await page.keyboard.press('Space');
   const good = page.locator('.r-key', { hasText: 'Good' });
   await expect(good).toHaveAttribute('aria-keyshortcuts', '3');
-  if (isPhone(info)) await expect(good.locator('.r-key-num')).toBeHidden();
-  else await expect(good.locator('.r-key-num')).toHaveText('3');
+  // The keys show only their names: the numbers are in the Guide's shortcut list.
+  await expect(good).toHaveText(/^\s*Good/);
+  await expect(good).not.toContainText('3');
+  void info;
 });
 
 test('the study progress bar keeps the accent colour (green means mature or done)', async ({ page }) => {
@@ -224,7 +226,7 @@ test('phone: one stack folder per row, at full width', async ({ page }, info) =>
   const columns = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(' ').length);
   expect(columns).toBe(1);
   const folder = (await grid.locator('.folder').first().boundingBox())!;
-  const today = (await page.locator('.folder-today').boundingBox())!;
+  const today = (await page.locator('.pile').boundingBox())!;
   expect(Math.abs(folder.width - today.width)).toBeLessThan(1);
 });
 

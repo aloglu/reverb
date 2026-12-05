@@ -68,7 +68,8 @@ test('phone: Add opens Create, which has no bar; Back returns', async ({ page },
   phoneOnly(info);
   await makeStack(page, [{ front: 'Add card', back: 'x' }]);
   await page.goto('/stats');
-  await mainNav(page).getByRole('button', { name: 'Add cards' }).click();
+  await mainNav(page).getByRole('button', { name: 'Add', exact: true }).click();
+  await page.getByRole('menuitem', { name: 'Cards' }).click();
   await expect(page).toHaveURL(/\/create/);
   await expect(page.locator('#create-front')).toBeVisible();
   await expect(mainNav(page)).toHaveCount(0);
@@ -102,9 +103,9 @@ test('home: the Today folder shows the cards due and studies all stacks', async 
   await makeStack(page, [{ front: 'Review key card', back: 'x' }]);
   await page.goto('/');
   const due = await totalDue(page);
-  const today = page.locator('.folder-today');
+  const today = page.locator('.pile');
   await expect(today).toHaveAttribute('data-state', 'due');
-  await expect(today.locator('.today-count')).toHaveText(String(due));
+  await expect(today.locator('.pile-num')).toHaveText(String(due));
   await expect(today.getByText('Start Review')).toBeVisible();
   await page.getByRole('button', { name: new RegExp(`^Start review: ${due} card`) }).click();
   await expect(page).toHaveURL(/\/study$/);
@@ -129,12 +130,12 @@ test('home: with nothing due, the Today folder is clear and offers Free Practice
   });
   await page.goto('/');
   await expect(page.getByText(stack.name)).toBeVisible();
-  const today = page.locator('.folder-today');
+  const today = page.locator('.pile');
   await expect(today).toHaveAttribute('data-state', 'clear');
-  await expect(today.locator('.folder-tab')).toHaveText('clear');
+  await expect(today.locator('.pile-tag')).toHaveText('clear');
   await expect(today).toContainText('All clear');
-  await expect(today).toContainText('You reviewed 4 cards today.');
-  await expect(today).toContainText('The next card is due');
+  await expect(today).toContainText('You reviewed 4 today');
+  await expect(today).toContainText('Next card');
   await expect(page.getByRole('button', { name: /^Start review/ })).toHaveCount(0);
   await page.getByRole('button', { name: 'All clear. Practice anyway' }).click();
   await expect(page).toHaveURL(/\/study$/);
@@ -377,4 +378,51 @@ test('desktop: a batch action on the open card closes the panel, so Save cannot 
   await page.getByRole('dialog', { name: 'Delete Cards' }).getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByText('Updated 1 card')).toBeVisible();
   await expect(panel).toHaveCount(0);
+});
+
+test('the Add key opens a stack of Cards and Stack, and closes it the way it opened', async ({ page }) => {
+  await makeStack(page, [{ front: 'Add menu', back: 'x' }]);
+  await page.goto('/stats');
+  const add = mainNav(page).getByRole('button', { name: 'Add', exact: true });
+  await add.click();
+  await expect(add).toHaveAttribute('aria-expanded', 'true');
+  const menu = page.getByRole('menu');
+  await expect(menu.getByRole('menuitem')).toHaveText(['Cards', 'Stack']);
+  // Escape folds the menu back: it stays for its exit, then leaves.
+  // The exit is short, so a page observer records the classes the menu takes.
+  await page.evaluate(() => {
+    const seen: string[] = [];
+    (window as unknown as { __menuClasses: string[] }).__menuClasses = seen;
+    new MutationObserver(() => {
+      const el = document.querySelector('[role=menu]');
+      if (el) seen.push(el.className);
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
+  });
+  await page.keyboard.press('Escape');
+  await expect(menu).toHaveCount(0);
+  const classes = await page.evaluate(() => (window as unknown as { __menuClasses: string[] }).__menuClasses);
+  expect(classes.some((c) => c.includes('add-stack-out'))).toBe(true);
+  await expect(add).toBeFocused();
+  // Stack opens the New Stack sheet.
+  await add.click();
+  await page.getByRole('menuitem', { name: 'Stack' }).click();
+  await expect(page.getByRole('dialog', { name: 'New Stack' })).toBeVisible();
+  // Home has no separate New Stack key any more.
+  await page.keyboard.press('Escape');
+  await page.goto('/');
+  await expect(page.locator('main').getByRole('button', { name: 'New Stack' })).toHaveCount(0);
+});
+
+test('confirmations leave with an exit, not at once', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Exit check', back: 'x' }]);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  await page.getByRole('button', { name: /Exit check/ }).click();
+  await page.getByRole('button', { name: 'Delete Card' }).click();
+  await expect(page.getByText('Delete this card?')).toBeVisible();
+  await page.getByRole('button', { name: 'Keep' }).click();
+  // The question plays its exit first.
+  await expect(page.getByText('Delete this card?').locator('..')).toHaveClass(/swap-out/);
+  await expect(page.getByRole('button', { name: 'Delete Card' })).toBeVisible();
+  await expect(page.getByText('Delete this card?')).toHaveCount(0);
 });

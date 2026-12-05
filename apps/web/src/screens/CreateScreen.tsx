@@ -5,6 +5,7 @@ import { playClick } from '../lib/sound';
 import { ImageSlot } from '../components/ImageSlot';
 import { CardPreview } from '../components/CardPreview';
 import { useMediaQuery } from '../lib/useMediaQuery';
+import { useSwap } from '../lib/presence';
 
 const NEW_STACK_VALUE = '__new__';
 
@@ -60,6 +61,9 @@ export function CreateScreen({
   onToast,
 }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
+  // Manual and AI Assist swap with an exit and an entry.
+  const [shownMode, modeLeaving, modeChanged] = useSwap(mode, 140);
+  const modeAnim = modeLeaving ? 'swap-out' : modeChanged ? 'panel-in' : '';
   // Wide screens show a live preview of the card beside the form.
   const wide = useMediaQuery('(min-width: 1024px)');
   const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
@@ -382,8 +386,8 @@ export function CreateScreen({
         )}
       </div>
 
-      {mode === 'manual' || !aiEnabled ? (
-        <div key="manual" className="create-split panel-in">
+      {shownMode === 'manual' || !aiEnabled ? (
+        <div key="manual" className={`create-split ${modeAnim}`}>
         <div
           className="rounded-2xl p-5 flex flex-col gap-4"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
@@ -505,7 +509,7 @@ export function CreateScreen({
         )}
         </div>
       ) : (
-        <div key="ai" className="panel-in flex flex-col gap-4">
+        <div key="ai" className={`${modeAnim} flex flex-col gap-4`}>
           {/* Source Notes Panel */}
           <div
             className="rounded-2xl p-5 flex flex-col gap-4"

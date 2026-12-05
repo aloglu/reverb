@@ -1,13 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
-import { apiFetch, type StackSummary, type TodaySummary } from '../lib/api';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type StackSummary, type TodaySummary } from '../lib/api';
 import { playClick } from '../lib/sound';
-import { SheetModal } from '../components/ModalPortal';
-import {
-  isHexColor,
-  resolveTagBackground,
-  resolveTagInk,
-  TAG_COLOR_PRESETS,
-} from '../lib/tagColors';
+import { motionReduced, useHeld, useSwap } from '../lib/presence';
+import { resolveTagBackground, resolveTagInk } from '../lib/tagColors';
 
 interface BoxScreenProps {
   stacks: StackSummary[];
@@ -18,313 +13,401 @@ interface BoxScreenProps {
   /** Free Practice: answers do not change the schedule. */
   onPractice: () => void;
   onAddCards: () => void;
+  onNewStack: () => void;
   onStudyStack: (stackId: string) => void;
   onOpenIndex: (stack: StackSummary) => void;
   onOpenHelp: () => void;
-  onStacksChanged: () => Promise<void>;
-  onToast: (msg: string) => void;
 }
 
-export function BoxScreen({ stacks, totalDue, today, onReviewAll, onPractice, onAddCards, onStudyStack, onOpenIndex, onOpenHelp, onStacksChanged, onToast }: BoxScreenProps) {
-  const [creating, setCreating] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newColor, setNewColor] = useState('accent');
-  const nameInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (!creating) return;
-    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
-      const raf = window.requestAnimationFrame(() => nameInputRef.current?.focus());
-      return () => window.cancelAnimationFrame(raf);
-    }
-  }, [creating]);
-
-  async function handleCreateStack(e: React.FormEvent) {
-    e.preventDefault();
-    if (!newName.trim() || submitting) return;
-    setSubmitting(true);
-    try {
-      await apiFetch('/api/stacks', {
-        method: 'POST',
-        body: JSON.stringify({ name: newName.trim(), tabColor: newColor }),
-      });
-      playClick(500);
-      setNewName('');
-      setCreating(false);
-      await onStacksChanged();
-      onToast('Stack created');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not create stack');
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
+/**
+ * Home is one shelf. The first place on it is Today: the pile of due cards,
+ * the same size as a stack, so every row and column lines up. With nothing
+ * to show, that place is a dashed outline.
+ */
+export function BoxScreen({ stacks, totalDue, today, onReviewAll, onPractice, onAddCards, onNewStack, onStudyStack, onOpenIndex, onOpenHelp }: BoxScreenProps) {
   const totalCards = stacks.reduce((sum, st) => sum + st.totalCards, 0);
+  const noStacks = stacks.length === 0;
 
   return (
     <section className="screen-in home w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10">
-      <div className="home-today">
-        <h1 className="text-[26px] sm:text-[28px] font-bold tracking-tight leading-none pt-1">Today</h1>
-        {stacks.length > 0 && (
-          <TodayFolder
-            stacks={stacks}
-            totalCards={totalCards}
-            totalDue={totalDue}
-            today={today}
-            onReviewAll={onReviewAll}
-            onPractice={onPractice}
-            onAddCards={onAddCards}
+      {/* With nothing on the shelf, the outline's own "today" tag names the place. */}
+      {!noStacks && <h1 className="home-title">Today</h1>}
+      <div className="stack-grid">
+        {noStacks ? (
+          <EmptySlot
+            title="No stacks yet"
+            note="Make a stack, then add cards to it."
+            action="New Stack"
+            onAction={onNewStack}
+            link="How It Works"
+            onLink={onOpenHelp}
           />
-        )}
-      </div>
-
-      <div className="home-stacks">
-        <div className="flex items-center justify-between gap-3 min-h-[36px]">
-          <h2 className="text-[17px] font-bold tracking-tight">Stacks</h2>
-          {stacks.length > 0 && (
-            <button className="t-btn" onClick={() => setCreating(true)}>
-              New Stack
-            </button>
-          )}
-        </div>
-        {stacks.length === 0 ? (
-          <div
-            className="rounded-3xl p-8 text-center flex flex-col items-center gap-4"
-            style={{ background: 'var(--well)', border: '1px solid var(--line)', boxShadow: 'var(--well-shadow)' }}
-          >
-            <div className="text-base font-bold">No stacks yet</div>
-            <div className="flex items-center gap-2">
-              <button className="t-btn primary" onClick={() => setCreating(true)}>
-                New Stack
-              </button>
-              <button className="t-btn" onClick={onOpenHelp}>
-                How It Works
-              </button>
-            </div>
-          </div>
+        ) : totalCards === 0 ? (
+          <EmptySlot title="No cards yet" note="Add cards to a stack to start." action="Add Cards" onAction={onAddCards} />
         ) : (
-          <div className="stack-grid">
-            {stacks.map((stack) => {
-              const tabBg = resolveTagBackground(stack.tabColor, stack.dueCount);
-              const tabInk = resolveTagInk(stack.tabColor, stack.dueCount);
-              const tag = stack.totalCards === 0 ? 'empty' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'clear';
-              return (
-                <div key={stack.id} className="folder">
-                  <div className="folder-sheet-2">
-                    <div className="folder-tab" style={{ background: tabBg, color: tabInk }}>
-                      {tag}
-                    </div>
-                  </div>
-                  <div className="folder-sheet" />
-                  <div className="folder-front">
-                    <div className="flex flex-col gap-1 min-w-0">
-                      {/* The name is the folder's button: its hit area covers the whole folder. */}
-                      <button
-                        type="button"
-                        className="folder-open text-[19px] font-bold tracking-tight leading-snug [overflow-wrap:anywhere]"
-                        aria-label={`${stack.totalCards === 0 ? 'Add cards to' : 'Study'} ${stack.name}, ${tag}`}
-                        onClick={() => {
-                          playClick(340);
-                          onStudyStack(stack.id);
-                        }}
-                      >
-                        {stack.name}
-                      </button>
-                      <div className="text-xs font-medium tabular-nums" style={{ color: 'var(--ink-3)' }}>
-                        {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
-                      </div>
-                    </div>
-                    <div className="flex items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--line)' }}>
-                      <span className="text-xs font-medium" style={{ color: 'var(--ink-3)' }}>
-                        {lastReviewText(stack.lastReviewAt)}
-                      </span>
-                      <button
-                        className="index-link"
-                        onClick={() => {
-                          playClick(360);
-                          onOpenIndex(stack);
-                        }}
-                        aria-label={`Edit ${stack.name}`}
-                      >
-                        Edit
-                      </button>
-                    </div>
+          <TodayPile stacks={stacks} totalDue={totalDue} today={today} onReviewAll={onReviewAll} onPractice={onPractice} />
+        )}
+
+        {stacks.map((stack) => {
+          // An empty stack has a grey tag: it is neither due nor clear.
+          const empty = stack.totalCards === 0;
+          const tabBg = empty ? 'var(--ink-3)' : resolveTagBackground(stack.tabColor, stack.dueCount);
+          const tabInk = empty ? 'var(--surface)' : resolveTagInk(stack.tabColor, stack.dueCount);
+          const tag = stack.totalCards === 0 ? 'empty' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'clear';
+          return (
+            <div key={stack.id} className="folder">
+              <div className="folder-sheet-2">
+                <div className="folder-tab" style={{ background: tabBg, color: tabInk }}>
+                  {tag}
+                </div>
+              </div>
+              <div className="folder-sheet" />
+              <div className="folder-front">
+                <div className="flex flex-col gap-1 min-w-0">
+                  {/* The name is the folder's button: its hit area covers the whole folder. */}
+                  <button
+                    type="button"
+                    className="folder-open text-[19px] font-bold tracking-tight leading-snug [overflow-wrap:anywhere]"
+                    aria-label={`${stack.totalCards === 0 ? 'Add cards to' : 'Study'} ${stack.name}, ${tag}`}
+                    onClick={() => {
+                      playClick(340);
+                      onStudyStack(stack.id);
+                    }}
+                  >
+                    {stack.name}
+                  </button>
+                  <div className="text-xs font-medium tabular-nums" style={{ color: 'var(--ink-3)' }}>
+                    {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        )}
-      </div>
-
-      <SheetModal open={creating} ariaLabel="New Stack" onClose={() => setCreating(false)} maxWidthClass="max-w-sm">
-        <form className="flex flex-col gap-4" onSubmit={handleCreateStack}>
-          <div className="text-base font-bold">New Stack</div>
-          <div className="flex flex-col gap-1">
-            <label htmlFor="new-stack-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-              Name
-            </label>
-            <input
-              id="new-stack-name"
-              ref={nameInputRef}
-              className="t-input w-full"
-              value={newName}
-              onChange={(e) => setNewName(e.target.value)}
-              placeholder="Phrasal Verbs, Networking, History…"
-              required
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <span id="new-stack-tag-color" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-              Tag Color
-            </span>
-            <div className="flex items-center gap-2 flex-wrap" role="group" aria-labelledby="new-stack-tag-color">
-              {TAG_COLOR_PRESETS.map((preset) => (
-                <button
-                  key={preset.key}
-                  type="button"
-                  className="w-7 h-7 rounded-full cursor-pointer border-0"
-                  style={{
-                    background: preset.css,
-                    outline: newColor === preset.key ? '2px solid var(--ink)' : 'none',
-                    outlineOffset: 2,
-                  }}
-                  onClick={() => setNewColor(preset.key)}
-                  title={preset.label}
-                  aria-label={`Tag color ${preset.label}`}
-                  aria-pressed={newColor === preset.key}
-                />
-              ))}
-              <label
-                className="w-7 h-7 rounded-full cursor-pointer inline-flex items-center justify-center text-xs font-bold overflow-hidden"
-                style={{
-                  background: isHexColor(newColor) ? newColor : 'var(--well)',
-                  color: isHexColor(newColor) ? resolveTagInk(newColor, 1) : 'var(--ink-2)',
-                  border: '1px dashed var(--line-strong)',
-                  outline: isHexColor(newColor) ? '2px solid var(--ink)' : 'none',
-                  outlineOffset: 2,
-                }}
-                title="Custom color"
-              >
-                {!isHexColor(newColor) && '+'}
-                <input
-                  type="color"
-                  className="sr-only"
-                  value={isHexColor(newColor) ? newColor : '#C4512C'}
-                  onChange={(e) => setNewColor(e.target.value)}
-                  aria-label="Custom tag color"
-                />
-              </label>
+                <div className="flex items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--line)' }}>
+                  <span className="text-xs font-medium" style={{ color: 'var(--ink-3)' }}>
+                    {lastReviewText(stack.lastReviewAt)}
+                  </span>
+                  <button
+                    className="index-link"
+                    onClick={() => {
+                      playClick(360);
+                      onOpenIndex(stack);
+                    }}
+                    aria-label={`Edit ${stack.name}`}
+                  >
+                    Edit
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-          <div className="flex justify-end gap-2">
-            <button type="button" className="t-btn" onClick={() => setCreating(false)}>
-              Cancel
-            </button>
-            <button type="submit" className="t-btn primary" disabled={submitting}>
-              {submitting ? 'Creating…' : 'Create Stack'}
-            </button>
-          </div>
-        </form>
-      </SheetModal>
+          );
+        })}
+      </div>
     </section>
   );
 }
 
-interface TodayFolderProps {
-  stacks: StackSummary[];
-  totalCards: number;
-  totalDue: number;
-  today: TodaySummary | null;
-  onReviewAll: () => void;
-  onPractice: () => void;
-  onAddCards: () => void;
+/** The place of the pile when there is nothing to study: a dashed outline. */
+function EmptySlot({ title, note, action, onAction, link, onLink }: { title: string; note: string; action: string; onAction: () => void; link?: string; onLink?: () => void }) {
+  return (
+    <div className="slot">
+      <span className="slot-tag" aria-hidden="true">
+        today
+      </span>
+      <div className="slot-box">
+        <div className="flex flex-col gap-1">
+          <h2 className="pile-title">{title}</h2>
+          <p className="pile-meta">{note}</p>
+        </div>
+        <div className="pile-foot">
+          {link && onLink ? (
+            <button type="button" className="index-link slot-link" onClick={onLink}>
+              {link}
+            </button>
+          ) : (
+            <span />
+          )}
+          <button type="button" className="pile-key" onClick={onAction}>
+            {action}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
 }
 
-/**
- * The day's work as one large folder. The whole folder is one button, and its
- * key sinks with it. Three states: cards due, all clear, and no cards yet.
- */
-function TodayFolder({ stacks, totalCards, totalDue, today, onReviewAll, onPractice, onAddCards }: TodayFolderProps) {
-  const state = totalCards === 0 ? 'empty' : totalDue > 0 ? 'due' : 'clear';
-  const action = state === 'due' ? onReviewAll : state === 'clear' ? onPractice : onAddCards;
-  const dueStacks = stacks.filter((st) => st.dueCount > 0);
-  const from = dueStacks.length === 1 ? `from ${dueStacks[0].name}` : `from ${dueStacks.length} stacks`;
-  const minutes = today?.msPerCard ? (totalDue * today.msPerCard) / 60000 : null;
-  const estimate = minutes === null ? null : minutes < 1 ? 'Under a minute' : `About ${Math.round(minutes)} ${Math.round(minutes) === 1 ? 'minute' : 'minutes'}`;
+/* ---------- The pile ---------- */
 
-  let label: string;
-  if (state === 'due') label = `Start review: ${totalDue} ${totalDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`;
-  else if (state === 'clear') label = 'All clear. Practice anyway';
-  else label = 'No cards yet. Add cards';
+type PileState = 'due' | 'clear';
+
+/** How far each back card turns, in degrees, from the bottom-left corner. Phones turn half as far: their cards are wider. */
+const FAN = [-2, -4, -6];
+const backCount = (state: PileState, due: number) => (state === 'due' ? Math.min(due, 3) : 1);
+
+/**
+ * The pile remembers what it last showed, so on the way back from a review it
+ * starts from the old count and folds to the new one.
+ */
+let lastShown: { state: PileState; due: number } | null = null;
+let lastNumber: number | null = null;
+
+/** A spring keeps its speed when its target changes, so quick changes blend. */
+interface Spring {
+  x: number;
+  v: number;
+  t: number;
+  k: number;
+  c: number;
+  apply: (x: number) => void;
+}
+
+function useSpringLoop() {
+  const springs = useRef(new Set<Spring>());
+  const raf = useRef(0);
+  const last = useRef(0);
+  const loop = useCallback((ts: number) => {
+    const dt = Math.min(0.032, (ts - (last.current || ts)) / 1000);
+    last.current = ts;
+    let busy = false;
+    for (const s of springs.current) {
+      s.v += (-s.k * (s.x - s.t) - s.c * s.v) * dt;
+      s.x += s.v * dt;
+      if (Math.abs(s.x - s.t) < 0.002 && Math.abs(s.v) < 0.002) {
+        s.x = s.t;
+        s.v = 0;
+      } else busy = true;
+      s.apply(s.x);
+    }
+    if (busy) raf.current = window.requestAnimationFrame(loop);
+    else {
+      raf.current = 0;
+      last.current = 0;
+    }
+  }, []);
+  const kick = useCallback(() => {
+    if (motionReduced()) {
+      for (const s of springs.current) {
+        s.x = s.t;
+        s.v = 0;
+        s.apply(s.x);
+      }
+      return;
+    }
+    if (!raf.current) raf.current = window.requestAnimationFrame(loop);
+  }, [loop]);
+  useEffect(() => () => window.cancelAnimationFrame(raf.current), []);
+  const make = useCallback((x: number, k: number, c: number, apply: (x: number) => void): Spring => {
+    const s = { x, v: 0, t: x, k, c, apply };
+    springs.current.add(s);
+    apply(x);
+    return s;
+  }, []);
+  return { make, kick };
+}
+
+function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stacks: StackSummary[]; totalDue: number; today: TodaySummary | null; onReviewAll: () => void; onPractice: () => void }) {
+  const state: PileState = totalDue > 0 ? 'due' : 'clear';
+  const backRefs = useRef<(HTMLDivElement | null)[]>([]);
+  const carrierRef = useRef<HTMLDivElement>(null);
+  const topRef = useRef<HTMLDivElement>(null);
+  const numRef = useRef<HTMLSpanElement>(null);
+  const { make, kick } = useSpringLoop();
+  const angles = useRef<Spring[]>([]);
+  const carrier = useRef<Spring | null>(null);
+  const lift = useRef<Spring | null>(null);
+  const pointer = useRef({ hover: false, press: false });
+  const shownBacks = useRef(0);
+  // The text on the top card changes with an exit and an entry, like every swap.
+  const [bodyState, bodyLeaving, bodyChanged] = useSwap(state, 140);
+  const shownDue = useHeld(totalDue, state === 'due');
+  const numShown = useRef<number | null>(null);
+
+  const scale = () => (window.innerWidth < 560 ? 0.5 : 1);
+
+  /** Move every card to where the current state, pointer and screen size put it. */
+  const settle = useCallback(
+    (stagger: boolean) => {
+      const n = backCount(state, totalDue);
+      const { hover, press } = pointer.current;
+      const mult = (press ? 0.72 : hover ? 1.35 : 1) * scale();
+      const from = shownBacks.current;
+      angles.current.forEach((s, i) => {
+        const go = () => {
+          s.t = i < n ? FAN[i] * mult : 0;
+          kick();
+        };
+        // Cards that join the fan go out one after another; the rest move at once.
+        if (stagger && i < n && i >= from) window.setTimeout(go, 70 * (i - from));
+        else go();
+      });
+      if (carrier.current) {
+        const c = carrier.current;
+        const go = () => {
+          c.t = n ? FAN[n - 1] * mult : 0;
+          kick();
+        };
+        if (stagger && n > from) window.setTimeout(go, 70 * (n - 1 - from));
+        else go();
+      }
+      shownBacks.current = n;
+    },
+    [kick, state, totalDue],
+  );
+
+  // Build the springs once. The pile starts as it was last seen (or closed).
+  useLayoutEffect(() => {
+    const startBacks = lastShown ? backCount(lastShown.state, lastShown.due) : 0;
+    const k = scale();
+    angles.current = backRefs.current.map((el, i) =>
+      make(i < startBacks ? FAN[i] * k : 0, 260, 19, (x) => {
+        if (el) el.style.transform = `rotate(${x}deg)`;
+      }),
+    );
+    carrier.current = make(startBacks ? FAN[startBacks - 1] * k : 0, 260, 19, (x) => {
+      if (carrierRef.current) carrierRef.current.style.transform = `rotate(${x}deg)`;
+    });
+    lift.current = make(0, 520, 30, (x) => {
+      if (topRef.current) topRef.current.style.transform = x ? `translateY(${x}px) scale(${1 - Math.max(0, x) * 0.004})` : '';
+    });
+    shownBacks.current = startBacks;
+  }, [make]);
+
+  // State or count changes: fan out, fold in, roll the number.
+  useEffect(() => {
+    settle(true);
+    const prev = lastShown;
+    if (state === 'clear' && prev && prev.state === 'due' && lift.current) {
+      // The day closes: the top card settles with a small bounce.
+      lift.current.v = -60;
+      kick();
+    }
+    lastShown = { state, due: totalDue };
+  }, [kick, settle, state, totalDue]);
+
+  useEffect(() => {
+    const onResize = () => settle(false);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [settle]);
+
+  // The number belongs to this effect, not to React: it rolls from the value it showed last.
+  useLayoutEffect(() => {
+    const el = numRef.current;
+    if (bodyState !== 'due' || !el) {
+      numShown.current = null;
+      return;
+    }
+    const start = numShown.current ?? (lastNumber !== null && lastNumber !== shownDue ? lastNumber : shownDue);
+    if (!el.firstElementChild) {
+      const first = document.createElement('span');
+      first.textContent = String(start);
+      el.append(first);
+    }
+    if (start !== shownDue) rollNumber(el, shownDue);
+    numShown.current = shownDue;
+    lastNumber = shownDue;
+  }, [bodyState, shownDue]);
+
+  const setPointer = (patch: Partial<typeof pointer.current>) => {
+    pointer.current = { ...pointer.current, ...patch };
+    if (lift.current) lift.current.t = pointer.current.press ? 1.5 : 0;
+    settle(false);
+  };
+
+  const dueStacks = stacks.filter((st) => st.dueCount > 0);
+  const heldDueStacks = useHeld(dueStacks, state === 'due');
+  const from = heldDueStacks.length === 1 ? `From ${heldDueStacks[0].name}` : `From ${heldDueStacks.length} stacks`;
+  const minutes = today?.msPerCard ? (shownDue * today.msPerCard) / 60000 : null;
+  const estimate = minutes === null ? null : minutes < 1 ? 'Under a minute' : `About ${Math.round(minutes)} ${Math.round(minutes) === 1 ? 'minute' : 'minutes'}`;
+  const reviewed = today?.reviewed ?? 0;
+  const clearNote = today?.limitReached
+    ? 'More are due after today’s limit'
+    : today?.nextDueAt
+      ? `Next card ${nextDueText(today.nextDueAt)}`
+      : 'Nothing due now';
+
+  const label =
+    state === 'due'
+      ? `Start review: ${totalDue} ${totalDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`
+      : 'All clear. Practice anyway';
 
   return (
     <button
       type="button"
-      className="folder folder-today"
+      className={`pile ${state === 'clear' ? 'clear' : ''}`}
       data-state={state}
       aria-label={label}
+      onPointerEnter={(e) => e.pointerType === 'mouse' && setPointer({ hover: true })}
+      onPointerLeave={() => setPointer({ hover: false, press: false })}
+      onPointerDown={() => setPointer({ press: true })}
+      onPointerUp={() => setPointer({ press: false })}
+      onPointerCancel={() => setPointer({ press: false })}
       onClick={() => {
-        if (state === 'due') playClick(340);
-        action();
+        if (state === 'due') {
+          playClick(340);
+          onReviewAll();
+        } else onPractice();
       }}
     >
-      <span className="folder-sheet-2" aria-hidden="true">
-        <span className="folder-tab">{state === 'due' ? 'due' : state}</span>
+      {[2, 1, 0].map((i) => (
+        <span
+          key={i}
+          aria-hidden="true"
+          className={`pile-card pile-card-${i + 1}`}
+          ref={(el) => {
+            backRefs.current[i] = el as HTMLDivElement | null;
+          }}
+        />
+      ))}
+      <span className="pile-carrier" aria-hidden="true" ref={carrierRef as React.RefObject<HTMLSpanElement>}>
+        <span className="pile-tag">{state === 'due' ? 'today' : 'clear'}</span>
       </span>
-      <span className="folder-sheet" aria-hidden="true" />
-      <span className="folder-front">
-        {/* A new key re-runs the entry motion when the state changes. */}
-        <span key={state} className="today-body panel-in">
-          {state === 'due' && (
+      <span className="pile-top" ref={topRef as React.RefObject<HTMLSpanElement>}>
+        <span key={bodyState} className={`pile-body ${bodyLeaving ? 'swap-out' : bodyChanged ? 'panel-in' : ''}`}>
+          {bodyState === 'due' ? (
             <>
-              <span className="flex items-baseline gap-2.5">
-                <span key={totalDue} className="today-count tabular-nums">{totalDue}</span>
-                <span className="today-unit">
-                  {totalDue === 1 ? 'card' : 'cards'}
-                  <br />
-                  to review
-                </span>
+              <span className="flex items-baseline gap-2">
+                <span className="pile-num tabular-nums" ref={numRef} />
+                <span className="pile-unit">{shownDue === 1 ? 'card due' : 'cards due'}</span>
               </span>
-              <span className="today-note">{estimate ? `${estimate}, ${from}` : `${from.charAt(0).toUpperCase()}${from.slice(1)}`}</span>
-            </>
-          )}
-          {state === 'clear' && (
-            <>
-              <span className="today-title">All clear</span>
-              <span className="today-note">
-                {today && today.reviewed > 0
-                  ? `You reviewed ${today.reviewed} ${today.reviewed === 1 ? 'card' : 'cards'} today.`
-                  : 'Nothing is due now.'}
-                {today?.limitReached ? (
-                  <>
-                    <br />
-                    More cards are due, but you reached today’s limit.
-                  </>
-                ) : today?.nextDueAt ? (
-                  <>
-                    <br />
-                    The next card is due {nextDueText(today.nextDueAt)}.
-                  </>
-                ) : null}
+              <span className="pile-meta" style={{ marginTop: 6 }}>
+                {from}
               </span>
             </>
-          )}
-          {state === 'empty' && (
+          ) : (
             <>
-              <span className="today-title">No cards yet</span>
-              <span className="today-note">Add cards to a stack to start.</span>
+              <span className="pile-title">All clear</span>
+              <span className="pile-meta">{clearNote}</span>
             </>
           )}
         </span>
-        <span className={`today-key ${state === 'clear' ? '' : 'primary'}`} aria-hidden="true">
-          {state === 'due' ? 'Start Review' : state === 'clear' ? 'Practice Anyway' : 'Add Cards'}
+        <span className="pile-foot">
+          <span key={bodyState} className={`pile-meta ${bodyLeaving ? 'swap-out' : bodyChanged ? 'panel-in' : ''}`}>
+            {bodyState === 'due' ? (estimate ?? 'Due now') : reviewed > 0 ? `You reviewed ${reviewed} today` : ''}
+          </span>
+          <span className={`pile-key ${bodyState === 'clear' ? 'plain' : ''}`} aria-hidden="true">
+            {bodyState === 'due' ? 'Start Review' : 'Practice'}
+          </span>
         </span>
       </span>
     </button>
   );
+}
+
+/** The old count slides up and out while the new one rises in. Quick changes blend: every old count leaves. */
+function rollNumber(el: HTMLElement, to: number) {
+  const olds = [...el.children] as HTMLElement[];
+  const next = document.createElement('span');
+  next.textContent = String(to);
+  el.append(next);
+  if (motionReduced()) {
+    for (const o of olds) o.remove();
+    return;
+  }
+  for (const o of olds) {
+    o.getAnimations().forEach((a) => a.cancel());
+    o.style.opacity = '0';
+    o.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(-70%)', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+      .finished.then(() => o.remove(), () => o.remove());
+  }
+  next.animate([{ transform: 'translateY(70%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(0.34, 1.4, 0.64, 1)' });
 }
 
 const DAY_MS = 86_400_000;

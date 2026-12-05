@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { usePresence } from '../lib/presence';
 
 export interface MenuItem {
   label: string;
@@ -23,6 +24,8 @@ interface MenuButtonProps {
  */
 export function MenuButton({ label, items, children, className = '' }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
+  // The menu folds back up the way it opened before it leaves the page.
+  const { mounted, leaving } = usePresence(open, 160);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -88,7 +91,7 @@ export function MenuButton({ label, items, children, className = '' }: MenuButto
         title={label}
         aria-haspopup="menu"
         aria-expanded={open}
-        aria-controls={open ? menuId : undefined}
+        aria-controls={mounted ? menuId : undefined}
         onClick={() => setOpen((v) => !v)}
         onKeyDown={(e) => {
           if (e.key === 'ArrowDown') {
@@ -99,8 +102,8 @@ export function MenuButton({ label, items, children, className = '' }: MenuButto
       >
         {children}
       </button>
-      {open && (
-        <div id={menuId} role="menu" aria-label={label} className="menu-pop" onKeyDown={onMenuKey}>
+      {mounted && (
+        <div id={menuId} role="menu" aria-label={label} className={`menu-pop ${leaving ? 'menu-out' : ''}`} onKeyDown={onMenuKey}>
           {items.map((item, i) => (
             <button
               key={item.label}

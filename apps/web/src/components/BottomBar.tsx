@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { navTarget, type ScreenName } from './TopBar';
+import { AddMenu } from './AddMenu';
+import { useHeld, usePresence } from '../lib/presence';
 
 interface BottomBarProps {
   activeScreen: ScreenName;
   dueCount: number;
   totalCards: number;
   onNavigate: (screen: ScreenName) => void;
+  onNewStack: () => void;
 }
 
 type Tab = { screen: ScreenName; label: string; icon: ReactNode };
@@ -49,12 +52,15 @@ const TABS: Tab[] = [
  * serves there), during study and on Create (both have their own Back), and
  * while the keyboard is open.
  */
-export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate }: BottomBarProps) {
+export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
   const tabTarget = navTarget(activeScreen);
   const activeSlot = TABS.findIndex((t) => t.screen === tabTarget);
   const typing = useKeyboardOpen();
   // The Today screen shows the due count itself: the badge shows only elsewhere.
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
+  // The badge shrinks away the way it popped in, showing its last count.
+  const badge = usePresence(showDue, 260);
+  const badgeCount = useHeld(dueCount, showDue);
 
   // The badge pops when the due count changes (not on first render).
   const [popKey, setPopKey] = useState(0);
@@ -80,9 +86,14 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate }: Bo
             >
               <span className="bottom-bar-icon">
                 {tab.icon}
-                {tab.screen === 'box' && showDue && (
-                  <span key={popKey} className="bottom-bar-badge tabular-nums" aria-label={`${dueCount} due`}>
-                    {dueCount > 999 ? '999+' : dueCount}
+                {tab.screen === 'box' && badge.mounted && (
+                  <span
+                    key={popKey}
+                    className={`bottom-bar-badge tabular-nums ${badge.leaving ? 'badge-out' : ''}`}
+                    aria-label={`${badgeCount} due`}
+                    aria-hidden={badge.leaving || undefined}
+                  >
+                    {badgeCount > 999 ? '999+' : badgeCount}
                   </span>
                 )}
               </span>
@@ -91,12 +102,7 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate }: Bo
           </div>
         ))}
         <div className="bottom-bar-slot">
-          <button type="button" className="t-btn primary bottom-bar-add" aria-label="Add cards" onClick={() => onNavigate('create')}>
-            <svg className="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.6" strokeLinecap="round" aria-hidden="true">
-              <path d="M12 5v14M5 12h14" />
-            </svg>
-            <span>Add</span>
-          </button>
+          <AddMenu placement="up" className="w-full flex justify-center" keyClassName="bottom-bar-add" onAddCards={() => onNavigate('create')} onNewStack={onNewStack} />
         </div>
       </div>
     </nav>
