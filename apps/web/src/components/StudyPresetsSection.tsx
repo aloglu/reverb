@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { rememberPresets, settingsData } from '../lib/settingsData';
 import { apiFetch, type StudyPreset } from '../lib/api';
 import { MenuButton } from './MenuButton';
 import { NumberField, Reveal } from './Field';
@@ -10,8 +11,9 @@ type NameMode = 'add' | 'clone' | 'rename' | null;
  * here changes every stack that uses it. The Default preset cannot be deleted.
  */
 export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg: string) => void; stacksVersion?: unknown }) {
-  const [presets, setPresets] = useState<StudyPreset[]>([]);
-  const [selectedId, setSelectedId] = useState('');
+  // Settings loads the presets before it opens (lib/settingsData), so the section shows at once.
+  const [presets, setPresets] = useState<StudyPreset[]>(() => settingsData().presets ?? []);
+  const [selectedId, setSelectedId] = useState(() => settingsData().presets?.[0]?.id ?? '');
   const [nameMode, setNameMode] = useState<NameMode>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -27,6 +29,7 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
 
   const load = useCallback(async (select?: string) => {
     const res = await apiFetch<{ presets: StudyPreset[] }>('/api/presets');
+    rememberPresets(res.presets);
     setPresets(res.presets);
     setSelectedId((current) => {
       const want = select ?? current;

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type StackSummary, type TodaySummary } from '../lib/api';
 import { playClick } from '../lib/sound';
-import { motionReduced, useHeld, useSwap } from '../lib/presence';
+import { motionReduced, useHeld } from '../lib/presence';
+import { Swap } from '../components/Swap';
 import { resolveTagBackground, resolveTagInk } from '../lib/tagColors';
 
 interface BoxScreenProps {
@@ -146,7 +147,8 @@ const backCount = (state: PileState, due: number) => (state === 'due' ? Math.min
  * starts from the old count and folds to the new one.
  */
 let lastShown: { state: PileState; due: number } | null = null;
-let lastNumber: number | null = null;
+/** How long the pile takes to arrive (folderEnter) before its cards move. */
+const ARRIVE_MS = 260;
 
 /** A spring keeps its speed when its target changes, so quick changes blend. */
 interface Spring {
@@ -202,8 +204,20 @@ function useSpringLoop() {
   return { make, kick };
 }
 
-function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stacks: StackSummary[]; totalDue: number; today: TodaySummary | null; onReviewAll: () => void; onPractice: () => void }) {
-  const state: PileState = totalDue > 0 ? 'due' : 'clear';
+function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }: { stacks: StackSummary[]; totalDue: number; today: TodaySummary | null; onReviewAll: () => void; onPractice: () => void }) {
+  const liveState: PileState = liveDue > 0 ? 'due' : 'clear';
+  // The pile arrives as it was last seen, with its back cards closed. When the
+  // arrival ends (ARRIVE_MS), the cards fan out to their places, the number
+  // rolls to today's count and a cleared day settles. So every change is seen.
+  const startView = useRef(lastShown);
+  const [arrived, setArrived] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setArrived(true), motionReduced() ? 0 : ARRIVE_MS);
+    return () => window.clearTimeout(timer);
+  }, []);
+  const before = !arrived && startView.current;
+  const state: PileState = before ? startView.current!.state : liveState;
+  const totalDue = before ? startView.current!.due : liveDue;
   const backRefs = useRef<(HTMLDivElement | null)[]>([]);
   const carrierRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
@@ -214,8 +228,6 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
   const lift = useRef<Spring | null>(null);
   const pointer = useRef({ hover: false, press: false });
   const shownBacks = useRef(0);
-  // The text on the top card changes with an exit and an entry, like every swap.
-  const [bodyState, bodyLeaving, bodyChanged] = useSwap(state, 140);
   const shownDue = useHeld(totalDue, state === 'due');
   const numShown = useRef<number | null>(null);
 
@@ -224,7 +236,7 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
   /** Move every card to where the current state, pointer and screen size put it. */
   const settle = useCallback(
     (stagger: boolean) => {
-      const n = backCount(state, totalDue);
+      const n = arrived ? backCount(state, totalDue) : 0;
       const { hover, press } = pointer.current;
       const mult = (press ? 0.72 : hover ? 1.35 : 1) * scale();
       const from = shownBacks.current;
@@ -248,12 +260,12 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
       }
       shownBacks.current = n;
     },
-    [kick, state, totalDue],
+    [arrived, kick, state, totalDue],
   );
 
-  // Build the springs once. The pile starts as it was last seen (or closed).
+  // Build the springs once. The back cards start closed; they fan out on arrival.
   useLayoutEffect(() => {
-    const startBacks = lastShown ? backCount(lastShown.state, lastShown.due) : 0;
+    const startBacks = 0;
     const k = scale();
     angles.current = backRefs.current.map((el, i) =>
       make(i < startBacks ? FAN[i] * k : 0, 260, 19, (x) => {
@@ -270,16 +282,19 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
   }, [make]);
 
   // State or count changes: fan out, fold in, roll the number.
+  const prevView = useRef(startView.current);
   useEffect(() => {
     settle(true);
-    const prev = lastShown;
+    if (!arrived) return;
+    const prev = prevView.current;
     if (state === 'clear' && prev && prev.state === 'due' && lift.current) {
       // The day closes: the top card settles with a small bounce.
       lift.current.v = -60;
       kick();
     }
+    prevView.current = { state, due: totalDue };
     lastShown = { state, due: totalDue };
-  }, [kick, settle, state, totalDue]);
+  }, [arrived, kick, settle, state, totalDue]);
 
   useEffect(() => {
     const onResize = () => settle(false);
@@ -290,11 +305,11 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
   // The number belongs to this effect, not to React: it rolls from the value it showed last.
   useLayoutEffect(() => {
     const el = numRef.current;
-    if (bodyState !== 'due' || !el) {
+    if (state !== 'due' || !el) {
       numShown.current = null;
       return;
     }
-    const start = numShown.current ?? (lastNumber !== null && lastNumber !== shownDue ? lastNumber : shownDue);
+    const start = numShown.current ?? shownDue;
     if (!el.firstElementChild) {
       const first = document.createElement('span');
       first.textContent = String(start);
@@ -302,8 +317,7 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
     }
     if (start !== shownDue) rollNumber(el, shownDue);
     numShown.current = shownDue;
-    lastNumber = shownDue;
-  }, [bodyState, shownDue]);
+  }, [state, shownDue]);
 
   const setPointer = (patch: Partial<typeof pointer.current>) => {
     pointer.current = { ...pointer.current, ...patch };
@@ -324,8 +338,8 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
       : 'Nothing due now';
 
   const label =
-    state === 'due'
-      ? `Start review: ${totalDue} ${totalDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`
+    liveState === 'due'
+      ? `Start review: ${liveDue} ${liveDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`
       : 'All clear. Practice anyway';
 
   return (
@@ -340,7 +354,7 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
       onPointerUp={() => setPointer({ press: false })}
       onPointerCancel={() => setPointer({ press: false })}
       onClick={() => {
-        if (state === 'due') {
+        if (liveState === 'due') {
           playClick(340);
           onReviewAll();
         } else onPractice();
@@ -360,8 +374,9 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
         <span className="pile-tag">{state === 'due' ? 'today' : 'clear'}</span>
       </span>
       <span className="pile-top" ref={topRef as React.RefObject<HTMLSpanElement>}>
-        <span key={bodyState} className={`pile-body ${bodyLeaving ? 'swap-out' : bodyChanged ? 'panel-in' : ''}`}>
-          {bodyState === 'due' ? (
+        <Swap as="span" id={state}>
+        <span className="pile-body">
+          {state === 'due' ? (
             <>
               <span className="flex items-baseline gap-2">
                 <span className="pile-num tabular-nums" ref={numRef} />
@@ -378,12 +393,13 @@ function TodayPile({ stacks, totalDue, today, onReviewAll, onPractice }: { stack
             </>
           )}
         </span>
+        </Swap>
         <span className="pile-foot">
-          <span key={bodyState} className={`pile-meta ${bodyLeaving ? 'swap-out' : bodyChanged ? 'panel-in' : ''}`}>
-            {bodyState === 'due' ? (estimate ?? 'Due now') : reviewed > 0 ? `You reviewed ${reviewed} today` : ''}
-          </span>
-          <span className={`pile-key ${bodyState === 'clear' ? 'plain' : ''}`} aria-hidden="true">
-            {bodyState === 'due' ? 'Start Review' : 'Practice'}
+          <Swap as="span" id={state}>
+            <span className="pile-meta">{state === 'due' ? (estimate ?? 'Due now') : reviewed > 0 ? `You reviewed ${reviewed} today` : ''}</span>
+          </Swap>
+          <span className={`pile-key ${state === 'clear' ? 'plain' : ''}`} aria-hidden="true">
+            {state === 'due' ? 'Start Review' : 'Practice'}
           </span>
         </span>
       </span>

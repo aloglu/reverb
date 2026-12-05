@@ -33,7 +33,7 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, onNewSt
   const current = navTarget(activeScreen);
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
   // The badge shrinks away the way it popped in, showing its last count.
-  const badge = usePresence(showDue, 260);
+  const badge = usePresence(showDue, 300);
   const badgeCount = useHeld(dueCount, showDue);
 
   return (

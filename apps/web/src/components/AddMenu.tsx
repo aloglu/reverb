@@ -18,8 +18,8 @@ const ITEMS = [
   { key: 'stack', label: 'Stack' },
 ] as const;
 
-/** How long the stack takes to fold back into the key (see .add-stack-out). */
-const EXIT_MS = 240;
+/** How long the menu stays for its exit (.add-stack-out: 50ms delay + 200ms, and a margin). */
+const EXIT_MS = 320;
 
 /**
  * The Add key holds a small stack of two cards: Cards and Stack. Opening it
@@ -74,8 +74,7 @@ export function AddMenu({ placement, current = false, className = '', keyClassNa
     if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
       e.preventDefault();
       // The list reads top to bottom on screen, in both placements.
-      const down = e.key === 'ArrowDown' ? 1 : -1;
-      move(at + (placement === 'up' ? -down : down));
+      move(at + (e.key === 'ArrowDown' ? 1 : -1));
     } else if (e.key === 'Home' || e.key === 'End') {
       e.preventDefault();
       move(e.key === 'Home' ? 0 : ITEMS.length - 1);
@@ -125,23 +124,11 @@ export function AddMenu({ placement, current = false, className = '', keyClassNa
               type="button"
               role="menuitem"
               tabIndex={-1}
-              className="add-card"
+              className="menu-item add-item"
               data-item={item.key}
               style={{ '--i': i } as React.CSSProperties}
               onClick={() => pick(item.key)}
             >
-              <span className="add-card-glyph" aria-hidden="true">
-                {item.key === 'cards' ? (
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round">
-                    <rect x="5" y="4" width="14" height="16" rx="2.5" />
-                  </svg>
-                ) : (
-                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" strokeLinecap="round">
-                    <rect x="4" y="8" width="16" height="12" rx="2.5" />
-                    <path d="M6.5 5h11" />
-                  </svg>
-                )}
-              </span>
               {item.label}
             </button>
           ))}

@@ -528,17 +528,13 @@ body::before {
    Rule: anything that animates in also animates out. Each exit is its entry
    played backwards: the same distance, the spring curve mirrored (--spring-back),
    and shorter, so a leaving element never holds up the next one.
-   lib/presence.ts keeps the element mounted until its exit ends. */
+   lib/presence.ts keeps the element mounted until its exit ends.
+   A swap (one content for another) overlaps old and new: components/Swap.tsx.
+   Never fade the old out and then the new in: the blank moment between reads as a flicker. */
 :root { --spring-back: cubic-bezier(0.64, 0, 0.78, 0); --pop-back: cubic-bezier(0.36, 0, 0.66, -0.4); }
-.screen-out { animation: screenOut 0.15s var(--spring-back) both; pointer-events: none; }
 @keyframes screenOut {
   from { opacity: 1; transform: none; }
   to { opacity: 0; transform: translateY(8px); }
-}
-.swap-out { animation: panelOut 0.14s var(--spring-back) both; pointer-events: none; }
-@keyframes panelOut {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateY(6px); }
 }
 
 .index-link {
@@ -1890,72 +1886,44 @@ body::before {
 .add-key[aria-expanded="true"] .add-plus { transform: rotate(45deg); }
 .t-btn.primary.add-key.is-current { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); background: var(--accent); color: var(--accent-ink); filter: brightness(0.94); }
 .add-stack {
+  /* Looks like every other menu (.menu-pop); moves out of the Add key and back in. */
   position: absolute;
   right: 0;
   z-index: 46;
-  width: 184px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.add-stack[data-placement="down"] { top: calc(100% + 12px); --from-y: -16px; }
-.add-stack[data-placement="up"] { bottom: calc(100% + 14px); flex-direction: column-reverse; --from-y: 16px; }
-.bottom-bar .add-stack { right: 6px; }
-.add-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  height: 54px;
-  padding: 0 14px 0 11px;
+  min-width: 184px;
+  padding: 6px;
   border-radius: 14px;
   background: var(--surface);
   border: 1px solid var(--line-strong);
   box-shadow: var(--card-shadow);
-  font-family: inherit;
-  font-size: 15px;
-  font-weight: 700;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
+  display: flex;
+  flex-direction: column;
   transform-origin: 100% 0%;
-  rotate: -1.4deg;
-  translate: 0 0;
-  transition: rotate 0.3s var(--spring-pop), translate 0.3s var(--spring-pop), border-color 0.15s ease;
-  animation: addDeal 0.38s var(--spring-pop) both;
-  animation-delay: calc(var(--i) * 50ms);
-  -webkit-tap-highlight-color: transparent;
+  animation: addDeal 0.34s var(--spring-pop) both;
 }
-.add-card[data-item="stack"] { rotate: 1.6deg; }
-.add-stack[data-placement="up"] .add-card { transform-origin: 100% 100%; }
+.add-stack[data-placement="down"] { top: calc(100% + 10px); --from-y: -12px; }
+.add-stack[data-placement="up"] { bottom: calc(100% + 12px); --from-y: 12px; transform-origin: 100% 100%; }
+.bottom-bar .add-stack { right: 6px; }
 @keyframes addDeal {
-  from { opacity: 0; transform: translateY(var(--from-y)) scale(0.8); }
+  from { opacity: 0; transform: translateY(var(--from-y)) scale(0.88); }
   to { opacity: 1; transform: none; }
 }
-.add-stack-out .add-card {
-  pointer-events: none;
-  animation: addFold 0.19s var(--spring-back) both;
-  animation-delay: calc((1 - var(--i)) * 40ms);
+/* The items follow the menu out one after another, and go back in the reverse order. */
+.add-item { animation: addItemIn 0.3s var(--spring) both; animation-delay: calc(60ms + var(--i) * 45ms); }
+@keyframes addItemIn {
+  from { opacity: 0; transform: translateY(calc(var(--from-y) * 0.4)); }
+  to { opacity: 1; transform: none; }
 }
+.add-stack-out { pointer-events: none; animation: addFold 0.2s var(--spring-back) 0.05s both; }
+.add-stack-out .add-item { animation: addItemOut 0.12s var(--spring-back) both; animation-delay: calc((1 - var(--i)) * 35ms); }
 @keyframes addFold {
   from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateY(var(--from-y)) scale(0.8); }
+  to { opacity: 0; transform: translateY(var(--from-y)) scale(0.88); }
 }
-@media (hover: hover) {
-  .add-card:hover { rotate: 0deg; translate: -4px 0; border-color: var(--ink-3); }
+@keyframes addItemOut {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(calc(var(--from-y) * 0.4)); }
 }
-.add-card:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; rotate: 0deg; translate: -4px 0; }
-.add-card:active { translate: -4px 1.5px; }
-.add-card-glyph {
-  width: 30px;
-  height: 30px;
-  border-radius: 9px;
-  background: var(--accent-soft);
-  color: var(--accent);
-  display: grid;
-  place-items: center;
-  flex: none;
-}
-.add-card-glyph svg { width: 17px; height: 17px; }
 
 /* Count badges: they pop in (badgePop) and shrink back out the same way. */
 .badge-out { animation: badgeOut 0.26s var(--pop-back) both !important; }
@@ -2008,3 +1976,34 @@ body::before {
   color: var(--ink);
   line-height: 1;
 }
+
+/* ---------- Swap: the old content leaves while the new one enters (components/Swap.tsx) ---------- */
+.swap-box { position: relative; }
+.swap-layer-out { position: absolute; inset: 0 0 auto 0; pointer-events: none; }
+.swap-box[data-align="end"] > .swap-layer-out { left: auto; right: 0; width: max-content; }
+
+/* ---------- Screen changes: the leaving screen lies over the new one and plays its exit ---------- */
+.screen-stack { position: relative; flex: 1; display: flex; flex-direction: column; }
+.screen-layer { flex: 1; display: flex; flex-direction: column; }
+.screen-layer-out {
+  position: absolute;
+  inset: 0 0 auto 0;
+  pointer-events: none;
+  z-index: 1;
+  animation: screenOut 0.16s var(--spring-back) both;
+}
+
+/* A loading note shows only when loading is slow: it waits, then fades in. */
+.slow-note { animation: slowNote 0.3s ease 0.6s both; }
+@keyframes slowNote { from { opacity: 0; } to { opacity: 1; } }
+.card-swap { position: relative; z-index: 2; width: 100%; height: 100%; }
+.card-swap > .swap-layer-out { height: 100%; }
+
+/* Choice buttons (Study Options): the chosen state changes at once, text and background together. */
+.t-btn.choice-instant { transition: transform 0.08s ease, box-shadow 0.08s ease; }
+
+/* The Free Practice badge beside the stack name: pops in, shrinks back out (reverse). */
+.practice-badge { transform-origin: 0% 50%; animation: practiceIn 0.3s var(--spring-pop) both; }
+.practice-badge-out { animation: practiceOut 0.22s var(--pop-back) both; }
+@keyframes practiceIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
+@keyframes practiceOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.6); } }

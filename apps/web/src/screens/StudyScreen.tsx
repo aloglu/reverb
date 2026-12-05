@@ -13,7 +13,9 @@ import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
-import { useSwap } from '../lib/presence';
+import { Swap } from '../components/Swap';
+import { Reveal } from '../components/Field';
+import { usePresence } from '../lib/presence';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 
 interface StudyScreenProps {
@@ -173,9 +175,13 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
-  // When more cards arrive ("Keep Going"), the end panel stays for its exit first.
-  const [shownDone, doneSwapping] = useSwap(!current, 150);
-  const doneLeaving = Boolean(current) && shownDone && doneSwapping;
+  // Typed recall: the field takes the focus when the mode turns on mid-card.
+  const typedRef = useRef<HTMLInputElement>(null);
+  // The Free Practice badge pops in beside the stack name and shrinks back out.
+  const practiceBadge = usePresence(studyMode === 'free', 260);
+  useEffect(() => {
+    if (recallMode === 'type' && !flipped) typedRef.current?.focus({ preventScroll: true });
+  }, [recallMode, flipped]);
 
   /** Put a waiting card at queue position `at`, if one is due (or may be shown early there). */
   const insertWaitingAt = useCallback(
@@ -498,15 +504,15 @@ export function StudyScreen({
     );
   }
 
-  if (initialLoading) {
-    return (
-      <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
-        Loading cards…
-      </div>
-    );
-  }
-
+  // Nothing shows while the cards load, unless it is slow: then a note fades in.
+  // The note and the study view swap without a gap.
   return (
+    <Swap id={initialLoading ? 'loading' : 'ready'} className="flex-1 flex flex-col" layerClassName="flex-1 flex flex-col">
+    {initialLoading ? (
+      <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
+        <span className="slow-note">Loading cards…</span>
+      </div>
+    ) : (
     <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
@@ -519,9 +525,9 @@ export function StudyScreen({
         <div className="flex flex-col gap-1.5 min-w-0 flex-1">
           <div className="flex items-center gap-2 text-sm font-bold truncate">
             <span className="truncate">{current?.stackName ?? stackName ?? 'Study Desk'}</span>
-            {studyMode === 'free' && (
+            {practiceBadge.mounted && (
               <span
-                className="text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0"
+                className={`practice-badge text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${practiceBadge.leaving ? 'practice-badge-out' : ''}`}
                 style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
               >
                 Free Practice
@@ -622,10 +628,16 @@ export function StudyScreen({
         </div>
       </div>
 
-      {/* Main Card Stage. The end panel plays its exit before the next card is dealt. */}
-      {!current || doneLeaving ? (
+      {/* Main Card Stage. The end panel and the cards swap without a gap (Keep Going, last card). */}
+      <Swap
+        id={current ? 'cards' : 'done'}
+        className="flex-1 flex flex-col"
+        layerClassName="flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5"
+      >
+      {!current ? (
         <div
-          className={`${current ? 'screen-out' : 'screen-in'} rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[clamp(340px,54dvh,440px)] sm:min-h-[420px] my-auto sm:my-0`}
+          data-study-end
+          className={`rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[clamp(340px,54dvh,440px)] sm:min-h-[420px] my-auto sm:my-0`}
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
           <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
@@ -681,6 +693,8 @@ export function StudyScreen({
         <>
           <div className="flex flex-col">
             <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
+            {/* A new deal (mode switch, Keep Going): the old card leaves while the new one is dealt. */}
+            <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full">
             <div key={`${dealEpoch}:${current.entryKey ?? current.id}`} className="card-deal-wrap">
               <div
                 className={`card-mover ${exitingDir !== null ? 'exiting' : ''}`}
@@ -748,22 +762,24 @@ export function StudyScreen({
                 <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
                 <div className="card-face card-front">
                   <CardFrontContent card={current} />
-                  {recallMode === 'type' && !flipped && (
+                  {/* The typed field opens and closes with a height animation: the card makes room for it. */}
+                  <Reveal open={recallMode === 'type' && !flipped} className="w-full max-w-xs">
                     <form
-                      className="w-full max-w-xs mt-2 flex flex-col gap-2"
+                      className="w-full pt-2 pb-1 flex flex-col gap-2"
                       onSubmit={handleCheckTyped}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <input
+                        ref={typedRef}
                         className="w-full rounded-xl px-3 py-2 text-sm text-center outline-none"
                         style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
                         value={typedInput}
                         onChange={(e) => setTypedInput(e.target.value)}
                         placeholder="Type your recall & press Enter…"
-                        autoFocus
+                        autoFocus={recallMode === 'type'}
                       />
                     </form>
-                  )}
+                  </Reveal>
                 </div>
 
                 <div className="card-face card-back">
@@ -806,6 +822,7 @@ export function StudyScreen({
               </div>
               </div>
             </div>
+            </Swap>
           </div>
 
             {/* Revealed Hint (symmetrical expand/collapse) */}
@@ -864,6 +881,7 @@ export function StudyScreen({
           </div>
         </>
       )}
+      </Swap>
 
       {/* Study Options Sheet */}
       <SheetModal open={optionsOpen} ariaLabel="Study Options" onClose={() => setOptionsOpen(false)} maxWidthClass="max-w-sm">
@@ -892,7 +910,7 @@ export function StudyScreen({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                className={`t-btn ${studyMode === 'fsrs' ? 'primary' : ''}`}
+                className={`t-btn choice-instant ${studyMode === 'fsrs' ? 'primary' : ''}`}
                 onClick={() => {
                   playClick(380);
                   setStudyMode('fsrs');
@@ -902,7 +920,7 @@ export function StudyScreen({
               </button>
               <button
                 type="button"
-                className={`t-btn ${studyMode === 'free' ? 'primary' : ''}`}
+                className={`t-btn choice-instant ${studyMode === 'free' ? 'primary' : ''}`}
                 onClick={() => {
                   playClick(380);
                   setStudyMode('free');
@@ -920,7 +938,7 @@ export function StudyScreen({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                className={`t-btn ${recallMode === 'flip' ? 'primary' : ''}`}
+                className={`t-btn choice-instant ${recallMode === 'flip' ? 'primary' : ''}`}
                 onClick={() => {
                   playClick(380);
                   setRecallMode('flip');
@@ -930,7 +948,7 @@ export function StudyScreen({
               </button>
               <button
                 type="button"
-                className={`t-btn ${recallMode === 'type' ? 'primary' : ''}`}
+                className={`t-btn choice-instant ${recallMode === 'type' ? 'primary' : ''}`}
                 onClick={() => {
                   playClick(380);
                   setRecallMode('type');
@@ -1039,5 +1057,7 @@ export function StudyScreen({
         </form>
       </SheetModal>
     </section>
+    )}
+    </Swap>
   );
 }

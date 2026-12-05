@@ -59,7 +59,7 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNe
   // The Today screen shows the due count itself: the badge shows only elsewhere.
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
   // The badge shrinks away the way it popped in, showing its last count.
-  const badge = usePresence(showDue, 260);
+  const badge = usePresence(showDue, 300);
   const badgeCount = useHeld(dueCount, showDue);
 
   // The badge pops when the due count changes (not on first render).

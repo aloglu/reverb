@@ -175,7 +175,7 @@ test('cloze card hides the word on the front and shows it on the back; hints ope
   await expect(cardFront(page).locator('[aria-label="blank"]')).toHaveCount(1);
   await expect(cardFront(page)).not.toContainText('powerhouse');
   // A closed hint is hidden from the eye and from screen readers.
-  const hintBox = page.locator('.reveal-box');
+  const hintBox = page.locator('.reveal-box', { hasText: 'Energy' });
   await expect(hintBox).toHaveAttribute('data-open', 'false');
   expect(await page.getByRole('main').ariaSnapshot()).not.toContain('Energy');
   await page.getByRole('button', { name: 'Hint' }).click();

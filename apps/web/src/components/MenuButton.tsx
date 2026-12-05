@@ -25,7 +25,7 @@ interface MenuButtonProps {
 export function MenuButton({ label, items, children, className = '' }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
   // The menu folds back up the way it opened before it leaves the page.
-  const { mounted, leaving } = usePresence(open, 160);
+  const { mounted, leaving } = usePresence(open, 200);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);

@@ -4,7 +4,8 @@ import { apiFetch, exportStackFile, extractPastedImage, uploadMediaFile, type Ca
 import { MenuButton } from '../components/MenuButton';
 import { ClozeText } from '../components/CardFace';
 import { useMediaQuery } from '../lib/useMediaQuery';
-import { useHeld, usePresence, useSwap } from '../lib/presence';
+import { useHeld, usePresence } from '../lib/presence';
+import { Swap } from '../components/Swap';
 import { playClick } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
@@ -51,11 +52,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   // Wide screens edit a card in a panel beside the list; smaller ones in a sheet.
   const wide = useMediaQuery('(min-width: 1024px)');
   // The edit panel slides back out before it leaves; it keeps its card meanwhile.
-  const panel = usePresence(wide && editingCard !== null, 200);
+  const panel = usePresence(wide && editingCard !== null, 240);
   const panelCard = useHeld(editingCard, editingCard !== null);
-  // "Delete Card" and its confirmation swap with an exit and an entry.
-  const [shownConfirmDelete, confirmLeaving, confirmChanged] = useSwap(confirmCardDelete, 140);
-  const confirmAnim = confirmLeaving ? 'swap-out' : confirmChanged ? 'panel-in' : '';
   const reqSeqRef = useRef(0);
 
   useEffect(() => {
@@ -333,8 +331,9 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
             />
           </div>
           <div className="flex items-center justify-between gap-2 pt-1">
-            {shownConfirmDelete ? (
-              <div key="confirm" className={`${confirmAnim} flex items-center justify-between gap-2 w-full`}>
+            <Swap id={confirmCardDelete ? 'confirm' : 'actions'} className="w-full">
+            {confirmCardDelete ? (
+              <div className="flex items-center justify-between gap-2 w-full">
                 <span className="text-sm font-semibold min-w-0" style={{ color: 'var(--c-again)' }}>
                   Delete this card?
                 </span>
@@ -357,7 +356,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
                 </div>
               </div>
             ) : (
-              <div key="actions" className={`${confirmAnim} flex items-center justify-between gap-2 w-full`}>
+              <div className="flex items-center justify-between gap-2 w-full">
                 <button
                   type="button"
                   className="t-btn"
@@ -372,6 +371,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
                 </button>
               </div>
             )}
+            </Swap>
           </div>
         </form>
     );

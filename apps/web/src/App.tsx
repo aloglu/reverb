@@ -16,7 +16,11 @@ import {
 import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
-import { useHeld, useSwap } from './lib/presence';
+import { motionReduced } from './lib/presence';
+import { forgetSettings, prefetchSettings } from './lib/settingsData';
+
+/** How long a leaving screen stays for its exit (.screen-layer-out). */
+const SCREEN_EXIT_MS = 190;
 import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
 import { NewStackSheet } from './components/NewStackSheet';
@@ -144,7 +148,6 @@ export function App() {
 
   const activeScreen = route.screen;
   // The screen on view lags behind the route while the old screen plays its exit.
-  const [shownScreen, screenLeaving] = useSwap(activeScreen, 150);
   const [newStackOpen, setNewStackOpen] = useState(false);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
@@ -254,6 +257,8 @@ export function App() {
           .catch(() => {});
       }
       await flushPendingReviews().catch(() => 0);
+      // Settings data loads now, so Settings later opens complete.
+      void prefetchSettings();
       await loadStacks();
       const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
       setPasskeys(pk.passkeys);
@@ -359,6 +364,7 @@ export function App() {
     await flushPendingReviews().catch(() => 0);
     const pending = getPendingReviewCount();
     if (pending > 0 && !force) return pending;
+    forgetSettings();
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch (err) {
@@ -381,9 +387,27 @@ export function App() {
   const matchedStack = route.stackSlug
     ? stacks.find((s) => s.slug === route.stackSlug || s.id === route.stackSlug) ?? null
     : null;
-  // A stack screen that is leaving keeps its stack until its exit ends.
-  const heldStack = useHeld(matchedStack, !screenLeaving);
-  const screenStack = screenLeaving ? heldStack : matchedStack;
+  // Screen changes: the leaving screen stays, as the same instance, in a layer
+  // over the new one and plays its exit while the new screen plays its entry.
+  const [screenSwap, setScreenSwap] = useState<{ cur: ScreenName; leaving: { screen: ScreenName; stack: StackSummary | null } | null }>({
+    cur: activeScreen,
+    leaving: null,
+  });
+  const lastStack = useRef(matchedStack);
+  if (screenSwap.cur !== activeScreen) {
+    setScreenSwap({ cur: activeScreen, leaving: motionReduced() ? null : { screen: screenSwap.cur, stack: lastStack.current } });
+  } else {
+    lastStack.current = matchedStack;
+  }
+  useEffect(() => {
+    if (!screenSwap.leaving) return;
+    const timer = window.setTimeout(() => setScreenSwap((sw) => ({ ...sw, leaving: null })), SCREEN_EXIT_MS);
+    return () => window.clearTimeout(timer);
+  }, [screenSwap.leaving]);
+  const screenLayers = [
+    ...(screenSwap.leaving && screenSwap.leaving.screen !== activeScreen ? [{ ...screenSwap.leaving, out: true }] : []),
+    { screen: activeScreen, stack: matchedStack, out: false },
+  ];
 
   useEffect(() => {
     if (!stacksLoaded || !status?.user) return;
@@ -394,28 +418,12 @@ export function App() {
     }
   }, [activeScreen, matchedStack, navigateTo, route.stackSlug, stacksLoaded, status?.user, totalCards]);
 
-  if (!status) {
+  /** One screen. `screen` and `stk` may be a leaving screen's, kept for its exit. */
+  function renderScreen(screen: ScreenName, stk: StackSummary | null) {
+    if (!status?.user) return null;
     return (
-      <div className="min-h-dvh flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
-        Loading reverb…
-      </div>
-    );
-  }
-
-  if (!status.user || tokenPath) {
-    return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={loadAccount} />;
-  }
-
-  return (
-    <div className="min-h-dvh flex flex-col">
-      <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
-      {showBottomBar && (
-        <BottomBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
-      )}
-
-      <main className="flex-1 flex flex-col pt-3 sm:pt-0">
-        <div key={shownScreen} className={`flex-1 flex flex-col ${screenLeaving ? 'screen-out' : ''}`}>
-        {shownScreen === 'box' && (
+      <>
+        {screen === 'box' && (
           <BoxScreen
             stacks={stacks}
             totalDue={totalDue}
@@ -448,16 +456,16 @@ export function App() {
           />
         )}
 
-        {shownScreen === 'study' && (!route.stackSlug || (stacksLoaded && screenStack)) && (
+        {screen === 'study' && (!route.stackSlug || (stacksLoaded && stk)) && (
           <StudyScreen
-            stackId={screenStack?.id ?? null}
-            stackName={screenStack?.name ?? null}
+            stackId={stk?.id ?? null}
+            stackName={stk?.name ?? null}
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
             startInPractice={practiceStart}
-            dueHere={screenStack ? screenStack.dueCount : totalDue}
+            dueHere={stk ? stk.dueCount : totalDue}
             totalDue={totalDue}
             onStudyAll={() => navigateTo('study')}
             onDone={() => {
@@ -471,21 +479,21 @@ export function App() {
           />
         )}
 
-        {shownScreen === 'index' && screenStack && (
+        {screen === 'index' && stk && (
           <IndexScreen
-            key={screenStack.id}
-            stack={screenStack}
+            key={stk.id}
+            stack={stk}
             allStacks={stacks}
             onBack={() => navigateTo('box')}
-            onAddCards={() => openCreateForStack(screenStack.slug, 'manual', 'index')}
-            onStudy={() => navigateTo('study', screenStack.slug)}
+            onAddCards={() => openCreateForStack(stk.slug, 'manual', 'index')}
+            onStudy={() => navigateTo('study', stk.slug)}
             onSlugChanged={(nextSlug) => navigateTo('index', nextSlug, true)}
             onChanged={loadStacks}
             onToast={showToast}
           />
         )}
 
-        {shownScreen === 'stats' && (
+        {screen === 'stats' && (
           <StatsScreen
             stacks={stacks}
             onStudyStack={(id) => {
@@ -500,10 +508,10 @@ export function App() {
           />
         )}
 
-        {shownScreen === 'create' && (
+        {screen === 'create' && (
           <CreateScreen
             stacks={stacks}
-            initialStackId={screenStack?.id ?? null}
+            initialStackId={stk?.id ?? null}
             initialMode={createMode}
             aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => navigateTo(createReturnTo.screen, createReturnTo.stackSlug)}
@@ -512,7 +520,7 @@ export function App() {
           />
         )}
 
-        {shownScreen === 'settings' && (
+        {screen === 'settings' && (
           <SettingsScreen
             user={status.user}
             preferences={preferences}
@@ -530,7 +538,7 @@ export function App() {
           />
         )}
 
-        {shownScreen === 'help' && (
+        {screen === 'help' && (
           <HelpScreen
             onBack={() => {
               playClick(320, 0.024);
@@ -538,6 +546,41 @@ export function App() {
             }}
           />
         )}
+      </>
+    );
+  }
+
+  if (!status) {
+    return (
+      <div className="min-h-dvh flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
+        Loading reverb…
+      </div>
+    );
+  }
+
+  if (!status.user || tokenPath) {
+    return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={loadAccount} />;
+  }
+
+  return (
+    <div className="min-h-dvh flex flex-col">
+      <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
+      {showBottomBar && (
+        <BottomBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
+      )}
+
+      <main className="flex-1 flex flex-col pt-3 sm:pt-0">
+        <div className="screen-stack">
+          {screenLayers.map((layer) => (
+            <div
+              key={layer.screen}
+              className={layer.out ? 'screen-layer screen-layer-out' : 'screen-layer'}
+              inert={layer.out || undefined}
+              aria-hidden={layer.out || undefined}
+            >
+              {renderScreen(layer.screen, layer.stack)}
+            </div>
+          ))}
         </div>
       </main>
 

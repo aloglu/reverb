@@ -6,29 +6,6 @@ export function motionReduced(): boolean {
 }
 
 /**
- * The value on screen lags behind `value` by `ms` when it changes, so the old
- * content can play its exit animation before the new content enters.
- * Returns [shown value, leaving, has changed before].
- * Rule: anything that animates in also animates out.
- */
-export function useSwap<T>(value: T, ms = 150): [T, boolean, boolean] {
-  const [shown, setShown] = useState(value);
-  const changed = useRef(false);
-  const leaving = !Object.is(shown, value);
-  if (leaving) changed.current = true;
-  useEffect(() => {
-    if (!leaving) return;
-    if (motionReduced()) {
-      setShown(value);
-      return;
-    }
-    const timer = window.setTimeout(() => setShown(value), ms);
-    return () => window.clearTimeout(timer);
-  }, [leaving, value, ms]);
-  return [shown, leaving, changed.current];
-}
-
-/**
  * Keeps an element mounted while it plays its exit animation.
  * `mounted`: render it. `leaving`: give it its exit class.
  */

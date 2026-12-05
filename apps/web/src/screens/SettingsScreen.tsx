@@ -17,7 +17,8 @@ import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ThemePicker } from '../components/ThemePicker';
 import { SettingsNav } from '../components/SettingsNav';
-import { useSwap } from '../lib/presence';
+import { Swap } from '../components/Swap';
+import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
@@ -68,7 +69,22 @@ function lastReviewText(at: number | null): string {
   return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
 }
 
-export function SettingsScreen({
+/** Settings shows once its data is ready, complete, so no section appears late. */
+export function SettingsScreen(props: SettingsScreenProps) {
+  const [ready, setReady] = useState(settingsReady);
+  useEffect(() => {
+    if (ready) return;
+    let live = true;
+    prefetchSettings().then(() => live && setReady(true));
+    return () => {
+      live = false;
+    };
+  }, [ready]);
+  if (!ready) return <div className="flex-1" />;
+  return <SettingsContent {...props} />;
+}
+
+function SettingsContent({
   user,
   preferences,
   stacks,
@@ -81,7 +97,7 @@ export function SettingsScreen({
   onToast,
 }: SettingsScreenProps) {
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
-  const [aiCfg, setAiCfg] = useState<AiConfigState>(() => ({
+  const [aiCfg, setAiCfg] = useState<AiConfigState>(() => (settingsData().ai as AiConfigState | null) ?? ({
     aiAccessMode: user.aiAccessMode,
     sharedAllowed: user.aiSharedAllowed,
     serverKeyConfigured: false,
@@ -93,12 +109,13 @@ export function SettingsScreen({
     budgetCents: user.monthlyBudgetCents,
     tokenCap: user.monthlyTokenCap,
     usage: { usedMicroUsd: 0, usedCents: 0, usedTokens: 0, requestCount: 0, estimated: false },
-  }));
-  const [byokProvider, setByokProvider] = useState<AiProvider>('openrouter');
-  const [byokModel, setByokModel] = useState('');
+  } as AiConfigState));
+  const cachedAi = settingsData().ai as AiConfigState | null;
+  const [byokProvider, setByokProvider] = useState<AiProvider>(cachedAi?.byokProvider ?? 'openrouter');
+  const [byokModel, setByokModel] = useState(cachedAi?.byokModel ?? '');
   const [byokKey, setByokKey] = useState('');
-  const [srvProvider, setSrvProvider] = useState<AiProvider>('openrouter');
-  const [srvModel, setSrvModel] = useState('');
+  const [srvProvider, setSrvProvider] = useState<AiProvider>(cachedAi?.serverProvider ?? 'openrouter');
+  const [srvModel, setSrvModel] = useState(cachedAi?.serverModel ?? '');
   const [srvKey, setSrvKey] = useState('');
 
 
@@ -112,11 +129,6 @@ export function SettingsScreen({
   const [editTokenCap, setEditTokenCap] = useState('250,000');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
-  // Each confirmation swaps with its button: the old one plays its exit, then the new one enters.
-  const [shownSignOutOthers, signOutLeaving, signOutChanged] = useSwap(confirmSignOutOthers, 140);
-  const signOutAnim = signOutLeaving ? 'swap-out' : signOutChanged ? 'panel-in' : '';
-  const [shownDeleteMember, deleteMemberLeaving, deleteMemberChanged] = useSwap(confirmDeleteMember, 140);
-  const deleteMemberAnim = deleteMemberLeaving ? 'swap-out' : deleteMemberChanged ? 'panel-in' : '';
   const [unsentOnLogout, setUnsentOnLogout] = useState(0);
   const [memberResetLink, setMemberResetLink] = useState<{ url: string; expiresAt: number } | null>(null);
   const [resetCopied, setResetCopied] = useState(false);
@@ -125,7 +137,7 @@ export function SettingsScreen({
     latestVersion?: string;
     updateAvailable?: boolean;
     releaseUrl?: string;
-  }>({ currentVersion: '' });
+  }>(() => settingsData().version ?? { currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
 
@@ -135,6 +147,7 @@ export function SettingsScreen({
 
   async function loadAiConfig() {
     const data = await apiFetch<AiConfigState>('/api/ai/config');
+    rememberAi(data);
     setAiCfg(data);
     setByokProvider(data.byokProvider);
     setByokModel(data.byokModel);
@@ -832,14 +845,15 @@ export function SettingsScreen({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5">
             <span className="text-sm font-semibold">Other Devices</span>
-            {!shownSignOutOthers ? (
-              <div key="idle" className={signOutAnim}>
+            <Swap id={confirmSignOutOthers ? 'confirm' : 'idle'} align="end">
+            {!confirmSignOutOthers ? (
+              <div>
                 <button className="t-btn" onClick={() => setConfirmSignOutOthers(true)}>
                   Sign Out Others
                 </button>
               </div>
             ) : (
-              <div key="confirm" className={`${signOutAnim} flex items-center gap-1.5`}>
+              <div className="flex items-center gap-1.5">
                 <button className="t-btn" onClick={() => setConfirmSignOutOthers(false)}>
                   Keep
                 </button>
@@ -848,6 +862,7 @@ export function SettingsScreen({
                 </button>
               </div>
             )}
+            </Swap>
           </div>
         </div>
       </div>
@@ -1133,8 +1148,9 @@ export function SettingsScreen({
               className="flex items-center justify-between gap-2 pt-4 border-t"
               style={{ borderColor: 'var(--line)' }}
             >
-              {editingMember.id !== user.id && shownDeleteMember ? (
-                <div key="confirm" className={`${deleteMemberAnim} flex items-center justify-between gap-2 w-full`}>
+              <Swap id={editingMember.id !== user.id && confirmDeleteMember ? 'confirm' : 'actions'} className="w-full">
+              {editingMember.id !== user.id && confirmDeleteMember ? (
+                <div className="flex items-center justify-between gap-2 w-full">
                   <span className="text-sm font-semibold min-w-0" style={{ color: 'var(--c-again)' }}>
                     Delete {editingMember.displayName}{editingMember.cardCount === 0 ? '' : editingMember.cardCount === 1 ? ' and one card' : ` and all ${editingMember.cardCount.toLocaleString()} cards`}?
                   </span>
@@ -1157,7 +1173,7 @@ export function SettingsScreen({
                   </div>
                 </div>
               ) : (
-                <div key="actions" className={`${deleteMemberAnim} flex items-center justify-between gap-2 w-full`}>
+                <div className="flex items-center justify-between gap-2 w-full">
                   {editingMember.id !== user.id ? (
                     <button
                       type="button"
@@ -1176,6 +1192,7 @@ export function SettingsScreen({
                   </button>
                 </div>
               )}
+              </Swap>
             </div>
           </form>
         )}
