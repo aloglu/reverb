@@ -236,9 +236,9 @@ test('stack page: export, then import the file into another stack', async ({ pag
   await expect.poll(async () => (await serverCards(page, to.id)).length).toBe(2);
 });
 
-test('Settings: JSON and CSV transfer points to the stack menu', async ({ page }) => {
-  await page.goto('/settings');
-  await expect(page.getByText('open the stack and use its ⋯ menu')).toBeVisible();
+test('Help: JSON and CSV transfer points to the stack menu', async ({ page }) => {
+  await page.goto('/help');
+  await expect(page.locator('#help-backups').getByText(/use the menu beside Add Card/)).toBeVisible();
 });
 
 test('desktop: a card opens in a panel beside the list, not over it', async ({ page }, info) => {

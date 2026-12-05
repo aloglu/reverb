@@ -191,7 +191,35 @@ test('migration 8 removes the fields of the old import and keeps the cards', () 
       const card = upgraded.sqlite.prepare("SELECT front FROM cards WHERE id = 'c1'").get() as { front: string };
       assert.equal(card.front, 'Kept card');
       const ver = upgraded.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
-      assert.equal(ver.user_version, 8);
+      assert.equal(ver.user_version, SCHEMA_VERSION);
+    } finally {
+      upgraded.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('migration 9 renames the old "Passkey Device" passkeys to "Passkey" and keeps renamed ones', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-m9-'));
+  const dbPath = path.join(dir, 'reverb.db');
+  try {
+    openDatabase(dbPath).close();
+    const old = new DatabaseSync(dbPath);
+    old.exec(`
+      INSERT INTO users (id, display_name, role, preferences_json, ai_access_mode, created_at) VALUES ('u1', 'U', 'admin', '{}', 'off', 1);
+      INSERT INTO passkeys (id, user_id, public_key, device_label, created_at) VALUES ('p1', 'u1', 'k', 'Passkey Device', 1);
+      INSERT INTO passkeys (id, user_id, public_key, device_label, created_at) VALUES ('p2', 'u1', 'k', 'Work laptop', 1);
+      PRAGMA user_version = 8;
+    `);
+    old.close();
+    const upgraded = openDatabase(dbPath);
+    try {
+      const names = upgraded.sqlite.prepare('SELECT id, device_label AS name FROM passkeys ORDER BY id').all();
+      assert.deepEqual(names.map((r) => ({ ...r })), [
+        { id: 'p1', name: 'Passkey' },
+        { id: 'p2', name: 'Work laptop' },
+      ]);
     } finally {
       upgraded.close();
     }

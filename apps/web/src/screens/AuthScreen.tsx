@@ -4,6 +4,7 @@ import type {
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
+import { deviceName } from '@reverb/shared';
 import { apiFetch } from '../lib/api';
 
 interface AuthScreenProps {
@@ -18,15 +19,8 @@ interface TokenInfo {
   expiresAt: number;
 }
 
-function defaultDeviceLabel(): string {
-  const ua = navigator.userAgent;
-  if (/iPhone|iPad/i.test(ua)) return 'iOS Passkey';
-  if (/Android/i.test(ua)) return 'Android Passkey';
-  if (/Mac/i.test(ua)) return 'Mac Passkey';
-  if (/Windows/i.test(ua)) return 'Windows Passkey';
-  if (/Linux/i.test(ua)) return 'Linux Passkey';
-  return 'Passkey Device';
-}
+/** The same name that reverb gives a passkey added in Settings, for example "Firefox on Linux". */
+const defaultDeviceLabel = () => deviceName(navigator.userAgent);
 
 export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('');

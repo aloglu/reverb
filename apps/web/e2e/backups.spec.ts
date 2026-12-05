@@ -10,7 +10,7 @@ test('admin makes a backup, sees it in the list, and checks a file before a rest
   const data = page.locator('#settings-data');
   await data.scrollIntoViewIfNeeded();
 
-  const [download] = await Promise.all([page.waitForEvent('download'), data.getByRole('button', { name: 'Download Backup' }).click()]);
+  const [download] = await Promise.all([page.waitForEvent('download'), data.getByRole('button', { name: 'Export Backup' }).click()]);
   expect(download.suggestedFilename()).toMatch(/^reverb-backup-\d{8}-\d{6}(-\d+)?\.zip$/);
   const file = info.outputPath('backup.zip');
   await download.saveAs(file);

@@ -44,6 +44,16 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     body: 'Flip mode lets you recall the answer in your head and tap to flip. Typed mode lets you type the answer first and shows a character diff on the back—you still choose your final rating.',
   },
   {
+    id: 'backups',
+    title: 'Backups and stack files',
+    body: [
+      'A backup is one zip file with all members, stacks, cards, study history and images. Saved AI keys are not in it. Only the admin can make and restore backups, in Settings under Data.',
+      'Automatic backups are saved on this server at 3\u00A0AM, each day or each week. Keep sets how many backups stay; older ones are deleted. Export a backup from time to time, and keep it on another device.',
+      'Restore replaces all data on this server with a backup. reverb saves a backup of the current data first. After a restore, everyone signs in again.',
+      'To copy one stack, open it and use the menu beside Add Card. You can export the stack as a JSON or CSV file, and import cards from these files. Every member can do this.',
+    ].join('\n\n'),
+  },
+  {
     title: 'Gestures',
     body: 'On a phone or a desktop, drag a card that shows its answer: left for Again, right for Good, or far right for Easy.',
   },

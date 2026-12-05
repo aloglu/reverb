@@ -144,3 +144,36 @@ test('admin routes enforce role and passkey deletion prevents deleting last pass
     handle.close();
   }
 });
+
+test('a member renames only their own passkeys, with a name of 1 to 60 characters', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    const now = Date.now();
+    const person = (id: string) => ({ id, displayName: id, role: 'member' as const, preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES), aiAccessMode: 'off' as const, createdAt: now });
+    await handle.db.insert(users).values([person('usr_a'), person('usr_b')]);
+    const key = (id: string, userId: string) => ({ id, userId, publicKey: 'ZmFrZQ==', counter: 0, transports: '[]', deviceLabel: 'Passkey', createdAt: now });
+    await handle.db.insert(passkeys).values([key('cred_a', 'usr_a'), key('cred_b', 'usr_b')]);
+    const app = createApp(testConfig, handle);
+    const ses = await createSession(handle.db, testConfig, 'usr_a');
+    const rename = (id: string, deviceLabel: unknown) =>
+      app.request(`/api/auth/passkeys/${id}`, {
+        method: 'PATCH',
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ deviceLabel }),
+      });
+
+    assert.equal((await rename('cred_a', '  Work laptop  ')).status, 200);
+    assert.equal((await rename('cred_a', '   ')).status, 400);
+    assert.equal((await rename('cred_a', 'x'.repeat(61))).status, 400);
+    assert.equal((await rename('cred_b', 'Not mine')).status, 404);
+
+    const list = (await (await app.request('/api/auth/passkeys', { headers: { cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` } })).json()) as {
+      passkeys: { id: string; deviceLabel: string }[];
+    };
+    assert.deepEqual(list.passkeys.map((p) => p.deviceLabel), ['Work laptop']);
+    const other = handle.sqlite.prepare("SELECT device_label AS n FROM passkeys WHERE id = 'cred_b'").get() as { n: string };
+    assert.equal(other.n, 'Passkey');
+  } finally {
+    handle.close();
+  }
+});

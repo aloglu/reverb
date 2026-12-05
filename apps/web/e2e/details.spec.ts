@@ -166,6 +166,26 @@ test('desktop: the Settings menu keeps the clicked section marked after the scro
   await expect(marked()).toHaveText('Study');
 });
 
+test('desktop: a scroll by hand to the end of Settings marks the last section, and each section on the way', async ({ page }, info) => {
+  test.skip(isPhone(info), 'Wide screens only');
+  await page.goto('/settings');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  await expect(page.locator('#settings-study')).toBeVisible();
+  const names = await nav.getByRole('link').allInnerTexts();
+  const marked = () => nav.locator('[aria-current="location"]').innerText();
+  // Scroll down by hand in small steps: the mark only moves forward, and passes every section.
+  const seen: string[] = [];
+  const end = await page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight);
+  for (let y = 0; y <= end + 40; y += 40) {
+    await page.evaluate((top) => window.scrollTo(0, top), y);
+    await page.waitForTimeout(30);
+    const m = await marked();
+    if (seen[seen.length - 1] !== m) seen.push(m);
+  }
+  expect(seen).toEqual(names);
+  expect(await marked()).toBe(names[names.length - 1]);
+});
+
 test('phone: Settings has no section menu', async ({ page }, info) => {
   test.skip(!isPhone(info), 'Phones only');
   await page.goto('/settings');
@@ -357,4 +377,82 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(dialog).toBeHidden();
   await expect(page.locator('#settings-members')).not.toContainText(name);
+});
+
+test('desktop: in Crisp Studio the current top key has a fill of its own, in light and dark', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop');
+  try {
+    for (const appearance of ['light', 'dark']) {
+      await page.request.patch('/api/me/preferences', { data: { theme: 'studio', appearance } });
+      await page.goto('/stats');
+      const keys = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).locator('.nav-key');
+      const fill = (n: string) => keys.filter({ hasText: n }).evaluate((el) => getComputedStyle(el).backgroundImage);
+      expect(await fill('Stats'), `${appearance}: the current key is tinted`).toContain('gradient');
+      expect(await fill('Today'), `${appearance}: other keys are plain`).toBe('none');
+    }
+    // The other themes keep their coloured word only.
+    await page.request.patch('/api/me/preferences', { data: { theme: 'paper', appearance: 'light' } });
+    await page.goto('/stats');
+    const stats = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).locator('.nav-key', { hasText: 'Stats' });
+    expect(await stats.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
+  } finally {
+    await page.request.patch('/api/me/preferences', { data: { theme: 'paper', appearance: 'light' } });
+  }
+});
+
+test('Settings: Data is for the admin only, with no notes; Help explains backups and stack files', async ({ page, browser }, info) => {
+  test.skip(info.project.name !== 'desktop', 'One run is enough: the rows are the same on a phone.');
+  await page.goto('/settings');
+  const data = page.locator('#settings-data');
+  await expect(data.getByText('Automatic Backups')).toBeVisible();
+  for (const gone of ['No saved backups', 'AI keys are not included', 'Replace all data', 'JSON or CSV']) {
+    await expect(data, `no "${gone}" note`).not.toContainText(gone);
+  }
+  await page.goto('/help');
+  await expect(page.locator('#help-backups')).toContainText('menu beside Add Card');
+
+  // A member has no Data section and no Data link.
+  const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const gp = await guest.newPage();
+  const cdp = await guest.newCDPSession(gp);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  await gp.goto(url);
+  await gp.getByLabel('Display Name').fill(`Data ${Date.now().toString(36)}`);
+  const joined = gp.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
+  await gp.getByRole('button', { name: 'Register Passkey' }).click();
+  await joined;
+  await gp.goto('/settings');
+  await expect(gp.locator('#settings-account')).toBeVisible();
+  await expect(gp.locator('#settings-data')).toHaveCount(0);
+  await expect(gp.getByRole('link', { name: 'Data', exact: true })).toHaveCount(0);
+  await guest.close();
+});
+
+test('Settings: a passkey has a name and its dates, and can be renamed', async ({ page }) => {
+  await page.goto('/settings');
+  const acct = page.locator('#settings-account');
+  const list = acct.getByRole('list', { name: 'Your passkeys' });
+  const first = list.locator('.item-row').first();
+  const before = (await first.locator('.item-title').textContent())!.trim();
+  await expect(first.locator('.item-detail')).toContainText(/^Added .+ · Used /);
+  await first.getByRole('button', { name: `Rename ${before}` }).click();
+  const field = acct.getByLabel('Passkey name');
+  await expect(field).toHaveValue(before);
+  await field.fill('Work laptop');
+  await field.press('Enter');
+  await expect(first.locator('.item-title')).toHaveText('Work laptop');
+  // Escape leaves the name as it is.
+  await first.getByRole('button', { name: 'Rename Work laptop' }).click();
+  await acct.getByLabel('Passkey name').fill('Not saved');
+  await acct.getByLabel('Passkey name').press('Escape');
+  await expect(first.locator('.item-title')).toHaveText('Work laptop');
+  // Put the name back for the other tests.
+  await first.getByRole('button', { name: 'Rename Work laptop' }).click();
+  await acct.getByLabel('Passkey name').fill(before);
+  await acct.getByRole('button', { name: 'Save' }).click();
+  await expect(first.locator('.item-title')).toHaveText(before);
 });

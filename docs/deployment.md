@@ -99,7 +99,7 @@ reverb makes a backup while it runs. It copies the database as it is at one mome
 
 The admin finds backups in **Settings → Data**:
 
-- **Download Backup:** makes a backup now, and your browser downloads it.
+- **Export Backup:** makes a backup now, and your browser downloads it.
 - **Automatic Backups:** Daily (the default), Weekly or Off. reverb makes the backup at 3 AM in the server's time zone (`TZ`, UTC by default). If the server was off at that time, reverb makes it soon after it starts, and the next one again at 3 AM.
 - **Keep:** how many backups stay (3, 7, 14 or 30): automatic backups and the backups you download together. reverb removes older ones. The newest automatic backup always stays. The backups that reverb makes before a restore do not count: the 3 newest of those always stay.
 - The list shows the saved backups and their kind (Automatic, Manual or Before restore). Each one has a **Download** key.
@@ -161,7 +161,7 @@ reverb does not send backups to other places itself. Use [restic](https://restic
 
 ### Restore a Backup
 
-In **Settings → Data**, select **Upload Backup…** and choose a backup zip file. reverb checks the file and shows what is in it: the date, the members, the stacks, the cards, the answers and the images. Nothing changes yet.
+In **Settings → Data**, select **Choose Backup…** and pick a backup zip file. reverb checks the file and shows what is in it: the date, the members, the stacks, the cards, the answers and the images. Nothing changes yet.
 
 Select **Restore This Backup** to continue. Then reverb:
 

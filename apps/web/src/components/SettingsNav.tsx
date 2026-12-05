@@ -15,6 +15,7 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
  * Two rules keep the mark correct:
  * - The sections are looked up at each check, not once: some sections (Study,
  *   Members) appear only after their data loads.
+ * - Near the end of the page, the marking line moves down (see pick).
  * - A clicked section stays marked until the next scroll after the click's own
  *   scroll. The last sections are short and cannot reach the top of the view,
  *   so the position alone would mark a different section after the scroll.
@@ -44,7 +45,11 @@ export function SettingsNav({ sections }: SettingsNavProps) {
       const els = list.map((id) => document.getElementById(id)).filter((el): el is HTMLElement => !!el);
       if (els.length === 0) return;
       // The last section whose top has passed a line near the top of the view.
-      const line = 120;
+      // The last sections are short and never reach that line, so in the last
+      // screen of the page the line moves down with the scroll: at the very
+      // bottom it is at the bottom of the view, and the last section is marked.
+      const left = document.documentElement.scrollHeight - window.scrollY - window.innerHeight;
+      const line = Math.max(120, window.innerHeight - Math.max(0, left) - 1);
       let current = els[0].id;
       for (const el of els) if (el.getBoundingClientRect().top <= line) current = el.id;
       setActive(current);

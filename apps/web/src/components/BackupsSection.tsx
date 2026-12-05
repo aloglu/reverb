@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { Reveal } from './Field';
+import { ItemList, ListIcons, ListItem } from './ItemList';
 
 interface BackupInfo {
   name: string;
@@ -53,7 +54,8 @@ function formatWhen(ms: number, now = new Date()): string {
   return `${date}, ${time}`;
 }
 
-const KIND: Record<BackupInfo['kind'], string> = { auto: 'Automatic', manual: 'Manual', 'before-restore': 'Before restore' };
+const KIND: Record<BackupInfo['kind'], string> = { auto: 'Automatic', manual: 'Made by hand', 'before-restore': 'Before a restore' };
+const KIND_ICON = { auto: ListIcons.clock, manual: ListIcons.box, 'before-restore': ListIcons.undo };
 
 /** Backups the list shows before "Show all". */
 const SHOWN = 5;
@@ -158,20 +160,52 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
 
   return (
     <>
-      <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-        <div className="min-w-0">
-          <div className="text-sm font-semibold">Backup</div>
-          <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
-            All members, stacks, cards, study history and images. AI keys are not included.
+      <div className="border-b" style={{ borderColor: 'var(--line)' }}>
+        <div className="flex items-center justify-between gap-4 px-4 py-3">
+          <div className="text-sm font-semibold">
+            Backups
+            {list && list.backups.length > 0 && <span className="row-count tabular-nums">{list.backups.length}</span>}
           </div>
+          <button className="t-btn shrink-0" onClick={makeBackup} disabled={making}>
+            {making ? 'Preparing…' : 'Export Backup'}
+          </button>
         </div>
-        <button className="t-btn shrink-0" onClick={makeBackup} disabled={making}>
-          {making ? 'Preparing…' : 'Download Backup'}
-        </button>
+        {list && list.backups.length > 0 && (
+          <>
+            <ItemList label="Saved backups">
+              {list.backups.slice(0, showAll ? undefined : SHOWN).map((b) => (
+                <ListItem
+                  key={b.name}
+                  icon={KIND_ICON[b.kind]}
+                  title={<span className="tabular-nums">{formatWhen(b.createdAt)}</span>}
+                  detail={`${KIND[b.kind]} · ${formatSize(b.bytes)}`}
+                  titleAttr={b.name}
+                  actions={
+                    <button className="t-btn icon-only" onClick={() => download(b.name)} aria-label={`Download ${b.name}`} title="Download">
+                      {ListIcons.download}
+                    </button>
+                  }
+                />
+              ))}
+            </ItemList>
+            {list.backups.length > SHOWN && (
+              <button className="text-link text-xs item-list-more" onClick={() => setShowAll(!showAll)}>
+                {showAll ? 'Show fewer' : `Show all ${list.backups.length}`}
+              </button>
+            )}
+          </>
+        )}
       </div>
 
       <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-        <div className="text-sm font-semibold">Automatic Backups</div>
+        <div className="min-w-0">
+          <div className="text-sm font-semibold">Automatic Backups</div>
+          <Reveal open={settings?.frequency !== 'off'}>
+            <div className="text-xs pt-0.5" style={{ color: 'var(--ink-3)' }}>
+              Saved on this server at 3&nbsp;AM.
+            </div>
+          </Reveal>
+        </div>
         <select
           className="t-select setting-select"
           aria-label="Automatic Backups"
@@ -184,7 +218,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
           <option value="off">Off</option>
         </select>
       </div>
-      <div className="flex items-center justify-between gap-4 px-4 py-3">
+      <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
         <div className="text-sm font-semibold">Keep</div>
         <select
           className="t-select setting-select"
@@ -200,45 +234,9 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
           ))}
         </select>
       </div>
-      <div className="px-4 pb-3 border-b" style={{ borderColor: 'var(--line)' }}>
-        <div className="text-xs pb-1" style={{ color: 'var(--ink-3)' }}>
-          {settings?.frequency === 'off'
-            ? 'Automatic backups are off.'
-            : `Saved on the server ${settings?.frequency === 'weekly' ? 'each week' : 'each night'}, at 3 AM server time. Download one to keep a copy on another device.`}
-        </div>
-        {list && list.backups.length === 0 && (
-          <div className="text-[13px] py-2" style={{ color: 'var(--ink-2)' }}>
-            No saved backups yet.
-          </div>
-        )}
-        <ul className="backup-list">
-          {list?.backups.slice(0, showAll ? undefined : SHOWN).map((b) => (
-            <li key={b.name} className="flex items-center justify-between gap-3 min-h-[44px]">
-              <span className="text-[13px] tabular-nums" style={{ color: 'var(--ink-2)' }} title={b.name}>
-                {formatWhen(b.createdAt)}
-                {' · '}
-                {KIND[b.kind]} · {formatSize(b.bytes)}
-              </span>
-              <button className="t-btn small-key" onClick={() => download(b.name)} aria-label={`Download ${b.name}`}>
-                Download
-              </button>
-            </li>
-          ))}
-        </ul>
-        {list && list.backups.length > SHOWN && (
-          <button className="text-link text-xs mt-1" onClick={() => setShowAll(!showAll)}>
-            {showAll ? 'Show fewer' : `Show all ${list.backups.length}`}
-          </button>
-        )}
-      </div>
 
       <div className="flex items-center justify-between gap-4 px-4 py-3">
-        <div className="min-w-0">
-          <div className="text-sm font-semibold">Restore</div>
-          <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
-            Replace all data on this server with a backup.
-          </div>
-        </div>
+        <div className="text-sm font-semibold">Restore</div>
         <input
           ref={fileInput}
           type="file"
@@ -251,7 +249,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
           }}
         />
         <button className="t-btn shrink-0" disabled={checking || restoring} onClick={() => fileInput.current?.click()}>
-          {checking ? 'Checking…' : 'Upload Backup…'}
+          {checking ? 'Checking…' : 'Choose Backup…'}
         </button>
       </div>
       <Reveal open={!!checked}>

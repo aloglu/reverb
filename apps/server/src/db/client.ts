@@ -454,6 +454,14 @@ const MIGRATIONS: Migration[] = [
       if (has('study_presets').has('fsrs_weights')) sqlite.exec('ALTER TABLE study_presets DROP COLUMN fsrs_weights;');
     },
   },
+  {
+    // Passkeys are now named by the browser and system that added them. Older
+    // ones all had the same name; they are called "Passkey" until renamed.
+    version: 9,
+    up(sqlite) {
+      sqlite.exec("UPDATE passkeys SET device_label = 'Passkey' WHERE device_label = 'Passkey Device';");
+    },
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

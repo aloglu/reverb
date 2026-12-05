@@ -13,7 +13,7 @@ import {
   type AuthenticationResponseJSON,
   type AuthenticatorTransportFuture,
 } from '@simplewebauthn/server';
-import { aiProviderSchema, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { aiProviderSchema, DEFAULT_USER_PREFERENCES, deviceName } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, reviewLogs, sessions, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -32,9 +32,14 @@ const displayNameSchema = z.object({
   displayName: z.string().trim().min(1).max(60),
 });
 
+const renamePasskeySchema = z.object({
+  deviceLabel: z.string().trim().min(1).max(60),
+});
+
 const verifyRegisterSchema = z.object({
   displayName: z.string().trim().min(1).max(60).optional(),
-  deviceLabel: z.string().trim().min(1).max(60).optional().default('Passkey Device'),
+  /** Optional: without it, the passkey is named by the browser and system (see deviceName). */
+  deviceLabel: z.string().trim().min(1).max(60).optional(),
   /** Recovery links only: remove the account's other passkeys (for a lost or stolen device). */
   removeOtherPasskeys: z.boolean().optional().default(false),
   response: z.custom<RegistrationResponseJSON>((v) => typeof v === 'object' && v !== null),
@@ -157,7 +162,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
         publicKey: Buffer.from(credential.publicKey).toString('base64'),
         counter: credential.counter,
         transports: JSON.stringify(credential.transports ?? []),
-        deviceLabel: parsed.data.deviceLabel,
+        deviceLabel: parsed.data.deviceLabel ?? deviceName(c.req.header('user-agent')),
         createdAt: now,
         lastUsedAt: now,
       });
@@ -372,7 +377,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
         publicKey: Buffer.from(credential.publicKey).toString('base64'),
         counter: credential.counter,
         transports: JSON.stringify(credential.transports ?? []),
-        deviceLabel: parsed.data.deviceLabel,
+        deviceLabel: parsed.data.deviceLabel ?? deviceName(c.req.header('user-agent')),
         createdAt: now,
         lastUsedAt: now,
       });
@@ -491,12 +496,27 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       publicKey: Buffer.from(credential.publicKey).toString('base64'),
       counter: credential.counter,
       transports: JSON.stringify(credential.transports ?? []),
-      deviceLabel: parsed.data.deviceLabel,
+      deviceLabel: parsed.data.deviceLabel ?? deviceName(c.req.header('user-agent')),
       createdAt: now,
       lastUsedAt: now,
     });
 
     return c.json({ ok: true });
+  });
+
+  /** Rename one of your passkeys. */
+  auth.patch('/passkeys/:id', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    const parsed = renamePasskeySchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Give the passkey a name of 1 to 60 characters.' }, 400);
+    const updated = await db
+      .update(passkeys)
+      .set({ deviceLabel: parsed.data.deviceLabel })
+      .where(and(eq(passkeys.id, c.req.param('id')), eq(passkeys.userId, session.user.id)))
+      .returning({ id: passkeys.id });
+    if (updated.length === 0) return c.json({ error: 'Passkey not found.' }, 404);
+    return c.json({ ok: true, deviceLabel: parsed.data.deviceLabel });
   });
 
   auth.delete('/passkeys/:id', async (c) => {

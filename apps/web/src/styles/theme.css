@@ -403,6 +403,11 @@ body::before {
   color: var(--accent);
 }
 .t-btn.primary.nav-key.is-current { background: var(--accent); color: var(--accent-ink); filter: brightness(0.94); }
+/* Crisp Studio is black and white, so its accent word barely differs: the current
+   key also takes a soft tint of the accent over its face, in light and dark. */
+[data-surface="studio"] .t-btn.nav-key.is-current:not(.primary) {
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--key-face);
+}
 /* The room for the due badge on the Today key: it opens first, then the badge pops in it
    (badgeWait holds the badge hidden while the room opens). On close the badge shrinks first,
    then the room closes. The key's gap is inside the room, so the label slides smoothly. */
@@ -1103,6 +1108,19 @@ body::before {
 .study-dock[data-flipped="true"] .r-key-slot:nth-child(2) { transition-delay: 48ms; }
 .study-dock[data-flipped="true"] .r-key-slot:nth-child(3) { transition-delay: 76ms; }
 .study-dock[data-flipped="true"] .r-key-slot:nth-child(4) { transition-delay: 104ms; }
+
+/* The last card of a session flies off: the keys leave with it, as they leave on a flip back. */
+.study-dock[data-away="true"] .study-dock-flip,
+.study-dock[data-away="true"] .r-key-slot {
+  opacity: 0;
+  transform: translateY(8px) scale(0.95);
+  pointer-events: none;
+  transition:
+    opacity 0.15s ease,
+    transform 0.18s ease;
+}
+
+.study-dock[data-away="true"] .r-key-slot:nth-child(n) { transition-delay: 0ms; }
 
 /* Neutral Keycaps with Colored Legends (equal 56px height) */
 .flip-key {
@@ -2059,5 +2077,20 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 
 /* Settings → Data: backups */
 .t-btn.small-key { height: 28px; padding: 0 10px; font-size: 12px; }
-.backup-list { margin: 0; padding: 0; list-style: none; }
-.backup-list li + li { border-top: 1px solid var(--line); }
+.t-btn.icon-only.small-key { width: 30px; padding: 0; }
+/* A list under the Settings row that names it (components/ItemList.tsx). The items hang
+   under the row: the lines between them start at the text, not at the tile. */
+.item-list { margin: 0; padding: 0 16px 6px; list-style: none; }
+.item-row { display: flex; align-items: center; gap: 12px; }
+.item-tile {
+  width: 32px; height: 32px; flex-shrink: 0; border-radius: 9px;
+  display: grid; place-items: center;
+  color: var(--ink-3); background: var(--surface-2); border: 1px solid var(--line);
+}
+.item-tile.accent { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.item-body { flex: 1; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 7px 0; }
+.item-row + .item-row .item-body { border-top: 1px solid var(--line); }
+.item-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-detail { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item-list-more { display: block; padding: 2px 0 10px 60px; }
+.row-count { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-left: 6px; }

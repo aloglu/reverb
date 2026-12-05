@@ -20,7 +20,24 @@ import { ThemePicker } from '../components/ThemePicker';
 import { SettingsNav } from '../components/SettingsNav';
 import { Swap } from '../components/Swap';
 import { BackupsSection } from '../components/BackupsSection';
+import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
 import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
+
+/** "Added Nov 2 · Used today": when a passkey was added, and when it last signed in. */
+function passkeyDates(pk: PasskeyItem, now = new Date()): string {
+  const day = (ms: number) => new Date(new Date(ms).getFullYear(), new Date(ms).getMonth(), new Date(ms).getDate()).getTime();
+  const date = (ms: number) =>
+    new Date(ms).toLocaleDateString(undefined, {
+      month: 'short',
+      day: 'numeric',
+      ...(new Date(ms).getFullYear() !== now.getFullYear() ? { year: 'numeric' } : {}),
+    });
+  const added = `Added ${date(pk.createdAt)}`;
+  if (!pk.lastUsedAt) return added;
+  const days = Math.round((day(now.getTime()) - day(pk.lastUsedAt)) / 86_400_000);
+  const used = days <= 0 ? 'Used today' : days === 1 ? 'Used yesterday' : days < 7 ? `Used ${days} days ago` : `Used ${date(pk.lastUsedAt)}`;
+  return `${added} · ${used}`;
+}
 
 interface AiConfigState {
   aiAccessMode: AiAccessMode;
@@ -133,6 +150,7 @@ function SettingsContent({
   const [editTokenCap, setEditTokenCap] = useState('250,000');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
+  const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [unsentOnLogout, setUnsentOnLogout] = useState(0);
   const [memberResetLink, setMemberResetLink] = useState<{ url: string; expiresAt: number } | null>(null);
   const [resetCopied, setResetCopied] = useState(false);
@@ -393,13 +411,28 @@ function SettingsContent({
       const response = await startRegistration({ optionsJSON: options });
       await apiFetch('/api/auth/passkeys/verify', {
         method: 'POST',
-        body: JSON.stringify({ deviceLabel: 'Passkey Device', response }),
+        body: JSON.stringify({ response }),
       });
       playClick(500);
-      onToast('Passkey device added');
+      onToast('Passkey added');
       await onRefreshAccount();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to add passkey');
+    }
+  }
+
+  async function handleRenamePasskey() {
+    if (!renaming || !renaming.value.trim()) return;
+    try {
+      await apiFetch(`/api/auth/passkeys/${encodeURIComponent(renaming.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ deviceLabel: renaming.value.trim() }),
+      });
+      setRenaming(null);
+      onToast('Passkey renamed');
+      await onRefreshAccount();
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Could not rename the passkey');
     }
   }
 
@@ -467,7 +500,7 @@ function SettingsContent({
     { id: 'settings-preferences', label: 'Preferences' },
     { id: 'settings-study', label: 'Study' },
     ...(aiCfg ? [{ id: 'settings-ai', label: 'AI' }] : []),
-    { id: 'settings-data', label: 'Data' },
+    ...(user.role === 'admin' ? [{ id: 'settings-data', label: 'Data' }] : []),
     { id: 'settings-account', label: 'Account' },
     ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
     { id: 'settings-about', label: 'About' },
@@ -735,24 +768,20 @@ function SettingsContent({
         </div>
       )}
 
-      {/* 3. Data */}
-      <div id="settings-data" className="settings-section">
-        <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
-          Data
-        </div>
-        <div
-          className="rounded-2xl overflow-hidden"
-          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-        >
-          {user.role === 'admin' && <BackupsSection onToast={onToast} />}
+      {/* 3. Data: backups, admin only. Stack files are explained in Help. */}
+      {user.role === 'admin' && (
+        <div id="settings-data" className="settings-section">
+          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
+            Data
+          </div>
           <div
-            className={`px-4 py-3 text-sm ${user.role === 'admin' ? 'border-t' : ''}`}
-            style={{ color: 'var(--ink-2)', borderColor: 'var(--line)' }}
+            className="rounded-2xl overflow-hidden"
+            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
-            To import or export one stack as JSON or CSV, open the stack and use its ⋯ menu.
+            <BackupsSection onToast={onToast} />
           </div>
         </div>
-      </div>
+      )}
 
       {/* 4. Account */}
       <div id="settings-account" className="settings-section">
@@ -771,9 +800,6 @@ function SettingsContent({
               </span>
             </div>
             <div className="flex items-center gap-2">
-              <button className="t-btn" onClick={handleAddDevice}>
-                + Add Passkey
-              </button>
               <button
                 className="t-btn"
                 onClick={async () => {
@@ -815,36 +841,76 @@ function SettingsContent({
             </div>
           )}
 
-          {passkeys.map((pk) => (
-            <div
-              key={pk.id}
-              className="flex items-center justify-between gap-4 px-4 py-3.5 border-b last:border-b-0"
-              style={{ borderColor: 'var(--line)' }}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <svg
-                  className="w-4 h-4 shrink-0"
-                  style={{ color: 'var(--ink-3)' }}
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <circle cx="7.5" cy="15.5" r="4.5" />
-                  <path d="m21 2-9.6 9.6" />
-                  <path d="m15.5 7.5 3 3L22 7l-3-3" />
-                </svg>
-                <span className="text-sm font-medium truncate">{pk.deviceLabel}</span>
-              </div>
-              {passkeys.length > 1 && (
-                <button className="t-btn" onClick={() => handleDeletePasskey(pk.id)}>
-                  Remove
-                </button>
-              )}
+          <div className="border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="flex items-center justify-between gap-4 px-4 py-3">
+              <span className="text-sm font-semibold">Passkeys</span>
+              <button className="t-btn" onClick={handleAddDevice}>
+                + Add Passkey
+              </button>
             </div>
-          ))}
+            <ItemList label="Your passkeys">
+              {passkeys.map((pk) => {
+                const editing = renaming?.id === pk.id;
+                return (
+                  <ListItem
+                    key={pk.id}
+                    accent
+                    icon={ListIcons.key}
+                    main={
+                      <Swap id={editing ? 'edit' : 'view'}>
+                        {editing ? (
+                          <input
+                            className="t-input w-full"
+                            aria-label="Passkey name"
+                            maxLength={60}
+                            autoFocus
+                            value={renaming.value}
+                            onChange={(e) => setRenaming({ id: pk.id, value: e.target.value })}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') void handleRenamePasskey();
+                              if (e.key === 'Escape') setRenaming(null);
+                            }}
+                          />
+                        ) : (
+                          <ItemLines title={pk.deviceLabel} detail={passkeyDates(pk)} />
+                        )}
+                      </Swap>
+                    }
+                    actions={
+                      <Swap id={editing ? 'edit' : 'view'}>
+                        {editing ? (
+                          <div className="flex items-center gap-1.5">
+                            <button className="t-btn small-key" onClick={() => setRenaming(null)}>
+                              Cancel
+                            </button>
+                            <button className="t-btn small-key primary" onClick={() => void handleRenamePasskey()} disabled={!renaming.value.trim()}>
+                              Save
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <button
+                              className="t-btn icon-only small-key"
+                              aria-label={`Rename ${pk.deviceLabel}`}
+                              title="Rename"
+                              onClick={() => setRenaming({ id: pk.id, value: pk.deviceLabel })}
+                            >
+                              {ListIcons.pencil}
+                            </button>
+                            {passkeys.length > 1 && (
+                              <button className="t-btn small-key" onClick={() => handleDeletePasskey(pk.id)}>
+                                Remove
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </Swap>
+                    }
+                  />
+                );
+              })}
+            </ItemList>
+          </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5">
             <span className="text-sm font-semibold">Other Devices</span>

@@ -124,6 +124,9 @@ export function StudyScreen({
   const didDragRef = useRef(false);
   const reqSeqRef = useRef(0);
   const advanceTimerRef = useRef<number | null>(null);
+  // The last card of the session flies off: the rating keys leave with it, and
+  // the session end then needs no exit of its own (see the Swap below).
+  const lastOutRef = useRef(false);
   const flipTimerRef = useRef<number | null>(null);
 
   const clearTimers = useCallback(() => {
@@ -184,6 +187,8 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
+  // A card is back (undo, a waiting card, a new session): the mark of the last card goes.
+  if (current && exitingDir === null) lastOutRef.current = false;
   currentKeyRef.current = current ? (current.entryKey ?? current.id) : null;
   // Typed recall: the field takes the focus when the mode turns on mid-card.
   const typedRef = useRef<HTMLInputElement>(null);
@@ -272,6 +277,9 @@ export function StudyScreen({
       if (reducedMotion) {
         advanceCard();
       } else {
+        lastOutRef.current =
+          currentIdx + 1 >= queueRef.current.length &&
+          pickWaiting(waitingRef.current, currentIdx + 1, queueRef.current.length, Date.now(), learnAheadMs) < 0;
         setExitingDir(meta?.dir ?? 1);
         advanceTimerRef.current = window.setTimeout(() => {
           advanceTimerRef.current = null;
@@ -323,7 +331,7 @@ export function StudyScreen({
       setUndoStack((prev) => [...prev.slice(-19), entry]);
       await entry.pendingPromise;
     },
-    [current, exitingDir, idx, insertWaitingAt, onReviewed, onToast, recallMode, reducedMotion, studyMode, undoing],
+    [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onToast, recallMode, reducedMotion, studyMode, undoing],
   );
 
   const handleUndo = useCallback(async () => {
@@ -644,7 +652,10 @@ export function StudyScreen({
           panel back into the stack, then the cards come in (the card deals itself). */}
       <Swap
         id={current ? 'cards' : 'done'}
-        motion={(_, to) => ({ exit: UNDEAL, enter: to === 'done' ? DEAL : { ...DEAL, frame: { opacity: '0', transform: 'none' } } })}
+        motion={(_, to) => ({
+          exit: to === 'done' && lastOutRef.current ? { ...UNDEAL, ms: 0 } : UNDEAL,
+          enter: to === 'done' ? DEAL : { ...DEAL, frame: { opacity: '0', transform: 'none' } },
+        })}
         className="flex-1 flex flex-col"
         layerClassName="flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5"
       >
@@ -860,7 +871,7 @@ export function StudyScreen({
 
           {/* Rating Keys (equal 56px height, symmetrical dock transition) */}
           <div className="flex flex-col items-center gap-2">
-            <div className="study-dock" data-flipped={flipped ? 'true' : 'false'}>
+            <div className="study-dock" data-flipped={flipped ? 'true' : 'false'} data-away={exitingDir !== null && lastOutRef.current ? 'true' : undefined}>
               <div className="study-dock-flip" aria-hidden={flipped}>
                 <button className="flip-key" tabIndex={flipped ? -1 : 0} onClick={flipCard}>
                   Show Answer

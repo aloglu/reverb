@@ -99,10 +99,12 @@ test('motion: a confirmation swaps with its button in sequence, exit then entry'
   const button = page.getByRole('button', { name: 'Sign Out Others' });
   await button.scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
-  let f = await record(page, ['.swap-layer'], () => button.click(), 700);
-  expect(sequenceFaults(f, '.swap-layer', 'Sign Out Others', 'Keep')).toEqual([]);
-  f = await record(page, ['.swap-layer'], () => page.getByRole('button', { name: 'Keep' }).click(), 700);
-  expect(sequenceFaults(f, '.swap-layer', 'Keep', 'Sign Out Others')).toEqual([]);
+  // The Other Devices row: the last row of the Account card.
+  const layer = '#settings-account .rounded-2xl > div:last-child .swap-layer';
+  let f = await record(page, [layer], () => button.click(), 700);
+  expect(sequenceFaults(f, layer, 'Sign Out Others', 'Keep')).toEqual([]);
+  f = await record(page, [layer], () => page.getByRole('button', { name: 'Keep' }).click(), 700);
+  expect(sequenceFaults(f, layer, 'Keep', 'Sign Out Others')).toEqual([]);
   await expect(page.getByRole('button', { name: 'Sign Out Others' })).toBeVisible();
 });
 
@@ -322,4 +324,64 @@ test('motion: with reduced motion, a new page also starts at its top', async ({ 
   await page.getByRole('button', { name: 'Help' }).click();
   await expect(page.getByRole('heading', { name: 'Help', level: 1 })).toBeVisible();
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
+});
+
+test('motion: on the last card, the rating keys leave with the card, then "Session complete" comes in at once', async ({ page }, info) => {
+  await wideScreen(page, info);
+  const st = await makeStack(page, [{ front: 'Last one', back: '1' }]);
+  await page.goto(`/study/${st.slug}`);
+  await page.waitForTimeout(1000);
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(700);
+  const keys = '.r-key-slot';
+  const done = '.text-xl.font-bold';
+  const f = await record(page, [keys, done], () => page.keyboard.press('4'), 1200);
+  // The keys fade while the card flies off (0.38 s), not after it.
+  const keysGone = f.find((x) => !x.s[keys] || x.s[keys]!.op < 0.02);
+  expect(keysGone, 'the keys fade out').toBeTruthy();
+  expect(keysGone!.t, 'the keys are gone before the card is').toBeLessThan(380);
+  expect(movingFrames(f, keys), 'the keys fade, not cut').toBeGreaterThan(2);
+  // The panel follows the card with no second exit between.
+  const panelIn = f.find((x) => x.s[done]?.text.startsWith('Session complete') && x.s[done]!.op > 0.05);
+  expect(panelIn, 'Session complete comes in').toBeTruthy();
+  expect(panelIn!.t, 'no extra pause before Session complete').toBeLessThan(540);
+});
+
+test('motion: the line under Automatic Backups closes when set to Off and opens again, never a cut', async ({ page }, info) => {
+  await wideScreen(page, info);
+  await page.goto('/settings');
+  const data = page.locator('#settings-data');
+  await data.scrollIntoViewIfNeeded();
+  const select = data.getByLabel('Automatic Backups');
+  const before = await select.inputValue();
+  const line = '#settings-data .reveal-box-inner';
+  const keep = '#settings-data select[aria-label="Keep"]';
+  try {
+    await expect(data.getByText('Saved on this server')).toBeVisible();
+    const off = await record(page, [line, keep], () => select.selectOption('off'), 700);
+    const on = await record(page, [line, keep], () => select.selectOption('daily'), 700);
+    for (const [name, f] of [['off', off], ['on', on]] as const) {
+      expect(movingFrames(f, line), `${name}: the line fades, not cuts`).toBeGreaterThan(3);
+      expect(jumps(f, keep), `${name}: the rows below move smoothly`).toEqual([]);
+    }
+    expect(off[off.length - 1].s[line]?.op ?? 0, 'closed at the end').toBeLessThan(0.02);
+    expect(on[on.length - 1].s[line]!.op, 'open at the end').toBeGreaterThan(0.98);
+  } finally {
+    await select.selectOption(before);
+  }
+});
+
+test('motion: renaming a passkey swaps its lines and the name field with motion, both ways', async ({ page }, info) => {
+  await wideScreen(page, info);
+  await page.goto('/settings');
+  const acct = page.locator('#settings-account');
+  await acct.scrollIntoViewIfNeeded();
+  const lines = '#settings-account .item-row .item-title';
+  const field = '#settings-account .item-row input';
+  const open = await record(page, [lines, field], () => acct.getByRole('button', { name: /^Rename / }).first().click(), 700);
+  expect(instantExits(open, lines), 'the name leaves with motion').toEqual([]);
+  expect(instantEntries(open, field), 'the field comes in with motion').toEqual([]);
+  const close = await record(page, [lines, field], () => acct.getByRole('button', { name: 'Cancel' }).click(), 700);
+  expect(instantExits(close, field), 'the field leaves with motion').toEqual([]);
+  expect(instantEntries(close, lines), 'the name comes back with motion').toEqual([]);
 });
