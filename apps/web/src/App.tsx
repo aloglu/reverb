@@ -19,11 +19,10 @@ import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { motionReduced } from './lib/presence';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
 
-/** How long a leaving screen stays for its exit (.screen-layer-out). */
-const SCREEN_EXIT_MS = 190;
 import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
 import { NewStackSheet } from './components/NewStackSheet';
+import { ScreenStage } from './components/ScreenStage';
 import { AuthScreen } from './screens/AuthScreen';
 import { BoxScreen } from './screens/BoxScreen';
 import { StudyScreen } from './screens/StudyScreen';
@@ -135,6 +134,7 @@ export function App() {
     parseRoute(window.location.pathname, window.location.search),
   );
   const [helpReturnTo, setHelpReturnTo] = useState<'box' | 'settings'>('settings');
+  const [helpTopic, setHelpTopic] = useState<string | null>(null);
   const [createReturnTo, setCreateReturnTo] = useState<{ screen: ScreenName; stackSlug: string | null }>({
     screen: 'box',
     stackSlug: null,
@@ -387,28 +387,6 @@ export function App() {
   const matchedStack = route.stackSlug
     ? stacks.find((s) => s.slug === route.stackSlug || s.id === route.stackSlug) ?? null
     : null;
-  // Screen changes: the leaving screen stays, as the same instance, in a layer
-  // over the new one and plays its exit while the new screen plays its entry.
-  const [screenSwap, setScreenSwap] = useState<{ cur: ScreenName; leaving: { screen: ScreenName; stack: StackSummary | null } | null }>({
-    cur: activeScreen,
-    leaving: null,
-  });
-  const lastStack = useRef(matchedStack);
-  if (screenSwap.cur !== activeScreen) {
-    setScreenSwap({ cur: activeScreen, leaving: motionReduced() ? null : { screen: screenSwap.cur, stack: lastStack.current } });
-  } else {
-    lastStack.current = matchedStack;
-  }
-  useEffect(() => {
-    if (!screenSwap.leaving) return;
-    const timer = window.setTimeout(() => setScreenSwap((sw) => ({ ...sw, leaving: null })), SCREEN_EXIT_MS);
-    return () => window.clearTimeout(timer);
-  }, [screenSwap.leaving]);
-  const screenLayers = [
-    ...(screenSwap.leaving && screenSwap.leaving.screen !== activeScreen ? [{ ...screenSwap.leaving, out: true }] : []),
-    { screen: activeScreen, stack: matchedStack, out: false },
-  ];
-
   useEffect(() => {
     if (!stacksLoaded || !status?.user) return;
     if (activeScreen === 'index' && !matchedStack) {
@@ -426,6 +404,7 @@ export function App() {
         {screen === 'box' && (
           <BoxScreen
             stacks={stacks}
+            loaded={stacksLoaded}
             totalDue={totalDue}
             today={today}
             onReviewAll={() => handleNavigate('study')}
@@ -451,6 +430,7 @@ export function App() {
             }}
             onOpenHelp={() => {
               setHelpReturnTo('box');
+              setHelpTopic(null);
               navigateTo('help');
             }}
           />
@@ -529,8 +509,9 @@ export function App() {
             adminUsers={adminUsers}
             onUpdatePreferences={handleUpdatePreferences}
             onRefreshAccount={loadAccount}
-            onOpenHelp={() => {
+            onOpenHelp={(topic) => {
               setHelpReturnTo('settings');
+              setHelpTopic(topic ?? null);
               navigateTo('help');
             }}
             onLogout={handleLogout}
@@ -540,6 +521,7 @@ export function App() {
 
         {screen === 'help' && (
           <HelpScreen
+            topic={helpTopic}
             onBack={() => {
               playClick(320, 0.024);
               navigateTo(helpReturnTo);
@@ -570,18 +552,8 @@ export function App() {
       )}
 
       <main className="flex-1 flex flex-col pt-3 sm:pt-0">
-        <div className="screen-stack">
-          {screenLayers.map((layer) => (
-            <div
-              key={layer.screen}
-              className={layer.out ? 'screen-layer screen-layer-out' : 'screen-layer'}
-              inert={layer.out || undefined}
-              aria-hidden={layer.out || undefined}
-            >
-              {renderScreen(layer.screen, layer.stack)}
-            </div>
-          ))}
-        </div>
+        {/* One page at a time: the old page leaves, then the new one comes in (components/ScreenStage.tsx). */}
+        <ScreenStage screen={activeScreen} stack={matchedStack} render={renderScreen} />
       </main>
 
       <NewStackSheet open={newStackOpen} onClose={() => setNewStackOpen(false)} onCreated={loadStacks} onToast={showToast} />

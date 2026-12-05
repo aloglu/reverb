@@ -48,7 +48,7 @@ export function isNewerVersion(latest: string, current: string): boolean {
   return false;
 }
 
-const CURRENT_VERSION = readAppVersion();
+export const CURRENT_VERSION = readAppVersion();
 
 export function createVersionRoutes(
   db: ReverbDb,

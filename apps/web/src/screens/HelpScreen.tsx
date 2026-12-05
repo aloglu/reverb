@@ -1,8 +1,13 @@
+import { useEffect, useRef } from 'react';
+import { useScreenShown } from '../components/ScreenStage';
+
 interface HelpScreenProps {
   onBack: () => void;
+  /** The id of an entry to show first, for a link from another page (for example 'presets'). */
+  topic?: string | null;
 }
 
-const GUIDE_ITEMS = [
+const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   {
     title: 'How Spaced Repetition (FSRS) works',
     body: 'Instead of cramming the same cards every day, reverb schedules each card to come back right before you are likely to forget it. Each time you recall a card cleanly, the wait grows longer—from minutes to days to months.',
@@ -20,8 +25,15 @@ const GUIDE_ITEMS = [
     body: 'A Basic card has a prompt on the front and the answer on the back. A Cloze card hides one or more words inside a sentence—wrap words in double curly braces like {{look after}} (or highlight text and click "Make blank") to turn them into fill-in-the-blank cards.',
   },
   {
+    id: 'presets',
     title: 'Daily limits & study presets',
-    body: 'Each stack shows up to 20 new cards and 200 reviews a day; new cards also count toward the review limit. These options live in presets: every stack uses the Default preset until you choose another in Edit Stack. Edit Stack also sets limits for one stack, or for today only. A new day starts at 4 AM.',
+    body: [
+      'A preset is a set of study options. Many stacks can use the same preset. When you change a preset, you change the options of each stack that uses it.',
+      'Each stack uses the Default preset until you choose a different one. To choose a stack\'s preset, open the stack and select Edit Stack. In Edit Stack, you can also set limits for one stack only, or for today only.',
+      'The default limits are 20 new cards and 200 reviews a day for each stack. New cards also count toward the review limit.',
+      'Maximum Interval is the longest time that a card can wait before it comes back. A shorter maximum shows the card more often, and gives you more reviews.',
+      'Study All uses the limits of the Default preset for its total. A new day starts at 4 AM.',
+    ].join('\n\n'),
   },
   {
     title: 'FSRS vs. Free Practice',
@@ -98,27 +110,35 @@ function Shortcuts() {
   );
 }
 
-export function HelpScreen({ onBack }: HelpScreenProps) {
+export function HelpScreen({ onBack, topic = null }: HelpScreenProps) {
+  // A link to one entry: show it when the page shows (the page starts at its top before that).
+  const shown = useScreenShown();
+  const target = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (shown && topic) target.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [shown, topic]);
   return (
-    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center gap-2.5">
         <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M15 18l-6-6 6-6" />
           </svg>
         </button>
-        <h1 className="text-lg font-bold tracking-tight">Guide &amp; FAQ</h1>
+        <h1 className="text-lg font-bold tracking-tight">Help</h1>
       </div>
 
       <div className="flex flex-col gap-3">
         {GUIDE_ITEMS.map((item) => (
           <div
             key={item.title}
-            className="rounded-2xl p-4 flex flex-col gap-1.5"
+            id={item.id ? `help-${item.id}` : undefined}
+            ref={item.id && item.id === topic ? target : undefined}
+            className="help-item rounded-2xl p-4 flex flex-col gap-1.5"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
             <div className="text-sm font-bold">{item.title}</div>
-            <p className="text-[13px] leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+            <p className="text-[13px] leading-relaxed whitespace-pre-line" style={{ color: 'var(--ink-2)' }}>
               {item.body}
             </p>
           </div>

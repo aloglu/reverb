@@ -395,14 +395,24 @@ body::before {
   transition: transform 0.2s var(--spring), box-shadow 0.2s var(--spring), background-color 0.2s ease, color 0.2s ease, filter 0.14s ease;
 }
 .t-btn.nav-key:active { transition-duration: 0.08s; }
+/* The current place: the key stays pressed down, its face stays light and its
+   word is lit in the accent, like the coloured words on the rating keys. */
 .t-btn.nav-key.is-current {
   transform: translateY(2px);
   box-shadow: 0 0 0 var(--btn-lip);
-  background: var(--well);
-  color: var(--ink);
+  color: var(--accent);
 }
 .t-btn.primary.nav-key.is-current { background: var(--accent); color: var(--accent-ink); filter: brightness(0.94); }
-.t-btn.nav-key .count-badge { animation: badgePop 0.46s var(--spring-pop); }
+/* The room for the due badge on the Today key: it opens first, then the badge pops in it
+   (badgeWait holds the badge hidden while the room opens). On close the badge shrinks first,
+   then the room closes. The key's gap is inside the room, so the label slides smoothly. */
+.t-btn.nav-key { gap: 0; }
+.badge-room { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.3s var(--spring) 0.26s; }
+.badge-room[data-open="true"] { grid-template-columns: 1fr; transition-delay: 0s; }
+.badge-room > span { min-width: 0; display: inline-flex; padding-left: 6px; }
+.badge-room[data-open="false"] > span:empty { padding-left: 0; }
+.t-btn.nav-key .count-badge { animation: badgeWait 0.2s step-end, badgePop 0.46s var(--spring-pop) 0.2s backwards; }
+@keyframes badgeWait { from { visibility: hidden; } to { visibility: hidden; } }
 
 /* Segmented Control */
 .seg-rail {
@@ -506,15 +516,6 @@ body::before {
   to { opacity: 1; transform: none; }
 }
 
-.screen-in {
-  animation: screenIn 0.28s var(--spring) both;
-}
-
-@keyframes screenIn {
-  from { opacity: 0; transform: translateY(8px); }
-  to { opacity: 1; transform: none; }
-}
-
 .panel-in {
   animation: panelIn 0.24s var(--spring) both;
 }
@@ -529,13 +530,29 @@ body::before {
    played backwards: the same distance, the spring curve mirrored (--spring-back),
    and shorter, so a leaving element never holds up the next one.
    lib/presence.ts keeps the element mounted until its exit ends.
-   A swap (one content for another) overlaps old and new: components/Swap.tsx.
-   Never fade the old out and then the new in: the blank moment between reads as a flicker. */
+   A swap (one content for another) plays the old content's exit, then the new
+   content's entry at once, with no pause between (components/Swap.tsx). Old and
+   new never show in the same space at the same time: they would clash. */
 :root { --spring-back: cubic-bezier(0.64, 0, 0.78, 0); --pop-back: cubic-bezier(0.36, 0, 0.66, -0.4); }
-@keyframes screenOut {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateY(8px); }
+
+/* A link inside a line of small text: same size as the text, underlined like .index-link. */
+.text-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  font: inherit;
+  font-weight: 600;
+  color: var(--ink-2);
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  position: relative;
 }
+/* A 44px tall tap area on phones, without changing the line. */
+.text-link::after { content: ''; position: absolute; inset: -14px 0; }
+@media (hover: hover) { .text-link:hover { color: var(--ink); text-decoration-color: currentColor; } }
+.help-item { scroll-margin-top: 16px; }
 
 .index-link {
   border: none;
@@ -987,6 +1004,24 @@ body::before {
   min-height: 0;
 }
 
+/* The typed recall field: in sequence, never all at once. Opening, the room
+   grows at an even pace, then the field fades in. Closing, the field fades
+   first, then the room closes. */
+.reveal-box.reveal-even {
+  transition:
+    grid-template-rows 0.3s cubic-bezier(0.45, 0, 0.2, 1) 0.12s,
+    opacity 0.12s ease,
+    transform 0.12s ease,
+    visibility 0s linear 0.42s;
+}
+.reveal-box.reveal-even[data-open="true"] {
+  transition:
+    grid-template-rows 0.34s cubic-bezier(0.45, 0, 0.2, 1),
+    opacity 0.18s ease 0.22s,
+    transform 0.24s var(--spring) 0.22s,
+    visibility 0s linear 0s;
+}
+
 /* Floating bottom batch dock (symmetrical slide-up / slide-down) */
 .floating-dock {
   opacity: 0;
@@ -1351,16 +1386,12 @@ body::before {
 }
 .heatmap-weekday { font-size: 11px; font-weight: 600; text-align: center; color: var(--ink-3); }
 .heatmap-date { font-size: 11px; font-weight: 600; color: var(--ink-3); padding-right: 4px; white-space: nowrap; }
+/* No entry motion of its own: the page change into Stats is the only motion on Stats. */
 .heatmap-cell {
   aspect-ratio: 1;
   border-radius: 6px;
-  animation: heatIn 0.4s var(--spring-pop) both;
 }
 .heatmap-cell.is-today { outline: 2px solid var(--accent); outline-offset: 2px; }
-@keyframes heatIn {
-  from { opacity: 0; transform: scale(0.6); }
-  to { opacity: 1; transform: none; }
-}
 
 /* ---------- Settings: theme swatches ---------- */
 .theme-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
@@ -1418,8 +1449,9 @@ body::before {
 .theme-swatch-name { font-size: 11.5px; font-weight: 600; line-height: 1.2; text-align: center; }
 .theme-swatch.on .theme-swatch-name { color: var(--ink); }
 /* The ring is an outline, not a scaled shadow: a scale puts the edges on half
-   pixels, so the ring looks thicker on some sides, and it moves toward the name. */
-.theme-swatch-desk { outline: 2px solid transparent; outline-offset: 3px; }
+   pixels, so the ring looks thicker on some sides, and it moves toward the name.
+   It lies on the tile's own 1px border (offset -1px), so it hugs the tile with no gap. */
+.theme-swatch-desk { outline: 2px solid transparent; outline-offset: -1px; }
 .theme-swatch.on .theme-swatch-desk { outline-color: var(--accent); }
 .theme-swatch:active .theme-swatch-desk { transform: scale(0.96); }
 .theme-swatch:focus-visible { outline: none; }
@@ -1470,6 +1502,8 @@ body::before {
   transition: color 0.2s ease;
 }
 .settings-nav-link:hover { color: var(--ink); }
+button.settings-nav-link { border: 0; background: none; font-family: inherit; cursor: pointer; justify-content: space-between; text-align: left; }
+.settings-nav-out > span { color: var(--ink-3); font-size: 15px; }
 .settings-nav-link.active { color: var(--ink); }
 .settings-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -1933,6 +1967,7 @@ body::before {
 }
 
 /* Menus fold back up the way they opened. */
+.menu-pop.menu-start { right: auto; left: 0; transform-origin: top left; }
 .menu-pop.menu-out { animation: menuOut 0.16s var(--spring-back) both; pointer-events: none; }
 @keyframes menuOut {
   from { opacity: 1; transform: none; }
@@ -1977,27 +2012,41 @@ body::before {
   line-height: 1;
 }
 
-/* ---------- Swap: the old content leaves while the new one enters (components/Swap.tsx) ---------- */
+/* ---------- Swap: the old content leaves, then the new one enters (components/Swap.tsx) ---------- */
 .swap-box { position: relative; }
-.swap-layer-out { position: absolute; inset: 0 0 auto 0; pointer-events: none; }
-.swap-box[data-align="end"] > .swap-layer-out { left: auto; right: 0; width: max-content; }
 
-/* ---------- Screen changes: the leaving screen lies over the new one and plays its exit ---------- */
+/* ---------- Page changes (components/ScreenStage.tsx, lib/screenMotion.ts) ----------
+   The old page plays its exit, then the new page plays its entry. Sideways
+   between Today, Stats and Settings (the order of their keys); up and down
+   between Today and a stack page (one level deeper); a fade for the rest. */
 .screen-stack { position: relative; flex: 1; display: flex; flex-direction: column; }
 .screen-layer { flex: 1; display: flex; flex-direction: column; }
-.screen-layer-out {
-  position: absolute;
-  inset: 0 0 auto 0;
-  pointer-events: none;
-  z-index: 1;
-  animation: screenOut 0.16s var(--spring-back) both;
-}
+.screen-layer-pending { position: absolute; inset: 0 0 auto 0; opacity: 0; pointer-events: none; }
+/* A waiting page's own entries (lists, tiles) hold at their start, and play when the page shows. */
+.screen-layer-pending * { animation-play-state: paused !important; }
+.page-out-fade { animation: pageOut 0.16s var(--spring-back) both; --page-dx: 0px; --page-dy: 8px; }
+.page-out-left { animation: pageOut 0.14s var(--spring-back) both; --page-dx: -16px; --page-dy: 0px; }
+.page-out-right { animation: pageOut 0.14s var(--spring-back) both; --page-dx: 16px; --page-dy: 0px; }
+.page-out-up { animation: pageOut 0.14s var(--spring-back) both; --page-dx: 0px; --page-dy: -16px; }
+.page-out-down { animation: pageOut 0.14s var(--spring-back) both; --page-dx: 0px; --page-dy: 16px; }
+.page-in-fade { animation: pageIn 0.28s var(--spring) both; --page-dx: 0px; --page-dy: 8px; }
+.page-in-right { animation: pageIn 0.26s var(--spring) both; --page-dx: 16px; --page-dy: 0px; }
+.page-in-left { animation: pageIn 0.26s var(--spring) both; --page-dx: -16px; --page-dy: 0px; }
+.page-in-up { animation: pageIn 0.26s var(--spring) both; --page-dx: 0px; --page-dy: 16px; }
+.page-in-down { animation: pageIn 0.26s var(--spring) both; --page-dx: 0px; --page-dy: -16px; }
+@keyframes pageOut { to { opacity: 0; transform: translate(var(--page-dx), var(--page-dy)); } }
+@keyframes pageIn { from { opacity: 0; transform: translate(var(--page-dx), var(--page-dy)); } }
+
+/* RollNumber: room for two digits; the old number rolls out over the new one. */
+.roll-number { position: relative; display: inline-block; overflow: hidden; height: 1.3em; line-height: 1.3em; vertical-align: bottom; transition: width 0.46s var(--spring); }
+.roll-number[data-align="end"] { text-align: right; }
+.roll-digit { display: block; }
+.roll-digit-out { position: absolute; inset: 0; }
 
 /* A loading note shows only when loading is slow: it waits, then fades in. */
 .slow-note { animation: slowNote 0.3s ease 0.6s both; }
 @keyframes slowNote { from { opacity: 0; } to { opacity: 1; } }
 .card-swap { position: relative; z-index: 2; width: 100%; height: 100%; }
-.card-swap > .swap-layer-out { height: 100%; }
 
 /* Choice buttons (Study Options): the chosen state changes at once, text and background together. */
 .t-btn.choice-instant { transition: transform 0.08s ease, box-shadow 0.08s ease; }
@@ -2007,3 +2056,8 @@ body::before {
 .practice-badge-out { animation: practiceOut 0.22s var(--pop-back) both; }
 @keyframes practiceIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
 @keyframes practiceOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.6); } }
+
+/* Settings → Data: backups */
+.t-btn.small-key { height: 28px; padding: 0 10px; font-size: 12px; }
+.backup-list { margin: 0; padding: 0; list-style: none; }
+.backup-list li + li { border-top: 1px solid var(--line); }

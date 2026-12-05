@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { apiFetch, type StackSummary } from '../lib/api';
+import { useScreenReady } from '../components/ScreenStage';
 
 interface StatsResponse {
   retentionRate: number | null;
@@ -48,6 +49,8 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
   useEffect(() => {
     fetchStats();
   }, []);
+  // The page comes in with its numbers, not with a loading note first.
+  useScreenReady(stats !== null || loadError !== null);
 
   if (loadError) {
     return (
@@ -65,7 +68,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
   if (!stats) {
     return (
       <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
-        Loading stats…
+        <span className="slow-note">Loading stats…</span>
       </div>
     );
   }
@@ -75,7 +78,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
   const mTotal = Math.max(1, stats.maturity.total);
 
   return (
-    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       {/* Phones have no header: the screen names itself. */}
       <h1 className="sm:hidden text-[26px] font-bold tracking-tight leading-none pt-1">Stats</h1>
       {/* KPI Strip */}
@@ -331,7 +334,6 @@ function Heatmap({ cells }: { cells: { date: string; count: number; level: 0 | 1
                 style={{
                   background: cellColor(cell.level),
                   border: cell.level === 0 ? '1px solid var(--line)' : '1px solid transparent',
-                  animationDelay: `${(r * 7 + i) * 12}ms`,
                 }}
               />
             );

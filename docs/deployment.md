@@ -9,7 +9,9 @@ reverb runs as a single Docker container (`ghcr.io/aloglu/reverb:latest`). It st
 | `APP_URL` | Yes (prod) | `http://localhost:3000` | Your exact public HTTPS URL. Used as the single source of truth for Passkey `rpID` and `origin`. |
 | `REVERB_SECRET` | Yes | *(none)* | Master secret (at least 32 characters). Generate with `openssl rand -hex 32`. Never written to `/data`. |
 | `PORT` | No | `3000` | Internal HTTP port. |
-| `DATA_DIR` | No | `/data` | Directory for `reverb.db`. |
+| `DATA_DIR` | No | `/data` | Directory for `reverb.db` and images. |
+| `TZ` | No | `UTC` | Time zone, for example `Europe/Berlin`. Automatic backups run after 3 AM in this time zone. |
+| `BACKUP_DIR` | No | `<DATA_DIR>/backups` | Directory for backup files. Point it at a second volume to keep backups on another disk. See [Backups](#backups). |
 | `TRUST_PROXY_HOPS` | No | `1` | Number of reverse proxies in a row in front of reverb (`0` to `5`). Set `0` if clients connect to reverb directly, with no proxy. Used to find client addresses for sign-in limits. |
 
 > **HTTPS requirement:** Browsers require HTTPS (or `http://localhost`) for WebAuthn Passkeys.
@@ -79,34 +81,106 @@ reverb accepts images up to 5 MB and JSON or CSV stack files up to 6 MB. Some pr
 - **Nginx:** the default limit is 1 MB. Set `client_max_body_size 8m;` in the reverb `server` block.
 - **Caddy, Traefik and Cloudflare:** their default limits are higher than 6 MB.
 
+A backup file that you upload to restore can be much larger, because it holds all images. reverb has no fixed size limit for it, but the server needs free disk space for about three times the backup's size. An upload can take as long as it needs, but if no data arrives for 2 minutes, reverb ends it. Cloudflare refuses uploads larger than 100 MB (free plan). If your backup is larger, open reverb on its local address to restore, or use the [manual restore steps](#restore-by-hand). For Nginx, set `client_max_body_size` higher than your backup size.
+
 ## Backups
 
-Use the `reverb backup` command. It is safe while reverb runs: it writes a complete copy of the database as it is at one moment, and copies the images that the database uses. Do not copy `reverb.db` by hand while reverb runs, because the copy can be incomplete.
+A reverb backup is one zip file, for example `reverb-backup-20261205-031500-auto.zip`. The end of the name shows the kind: `-auto` (automatic), nothing (made by hand) or `-before-restore`. It holds:
+
+- `reverb.db`: all members, stacks, cards, study history and presets.
+- `media/`: the images that the cards use.
+- `manifest.json`: the reverb version, the date and the counts.
+
+A backup does **not** hold saved AI keys, sign-in sessions or open invite links. These are secrets, and a backup file can travel to other places. After a restore on a new server, enter the AI keys again.
+
+reverb makes a backup while it runs. It copies the database as it is at one moment, and SQLite checks the copy before reverb keeps it. Before a restore, reverb checks each file in the backup against the size and checksum that the zip file records. Do not copy `reverb.db` by hand while reverb runs: the copy can be incomplete.
+
+### In the App
+
+The admin finds backups in **Settings → Data**:
+
+- **Download Backup:** makes a backup now, and your browser downloads it.
+- **Automatic Backups:** Daily (the default), Weekly or Off. reverb makes the backup at 3 AM in the server's time zone (`TZ`, UTC by default). If the server was off at that time, reverb makes it soon after it starts, and the next one again at 3 AM.
+- **Keep:** how many backups stay (3, 7, 14 or 30): automatic backups and the backups you download together. reverb removes older ones. The newest automatic backup always stays. The backups that reverb makes before a restore do not count: the 3 newest of those always stay.
+- The list shows the saved backups and their kind (Automatic, Manual or Before restore). Each one has a **Download** key.
+- **Restore:** see [Restore a Backup](#restore-a-backup).
+
+### Keep Backups on Another Disk
+
+By default, backups go to `./data/backups` on the same disk as the data. A backup on the same disk does not protect you from a disk failure. To use a second disk or a NAS, mount it as a second volume and set `BACKUP_DIR`:
+
+```yaml
+    environment:
+      BACKUP_DIR: /backups
+    volumes:
+      - ./data:/data
+      - /mnt/nas/reverb-backups:/backups
+```
+
+### With a Command
 
 ```sh
 docker exec reverb reverb backup
 ```
 
-This makes a folder such as `./data/backups/reverb-backup-20261204-031500/` with `reverb.db` and `media/`. Then copy that folder to another disk or machine. A backup on the same disk does not protect you from a disk failure.
+This line has two parts:
+
+- `docker exec reverb` runs a command inside the container named `reverb` (the `container_name` in `docker-compose.yml`).
+- `reverb backup` is the command. It makes the same zip file as the app, in `BACKUP_DIR`.
 
 Options:
 
-- `reverb backup /path/in/container`: save the backup to another folder, for example a second mounted volume.
-- `--keep 7`: after the backup, remove older backups so only the 7 newest stay.
+- `reverb backup /path/in/container`: save the backup to another folder in the container.
+- `--keep 7`: after the backup, remove older backups so only the 7 newest stay. The rules are the same as for Keep in the app. The backup folders that older reverb versions made also count, so `--keep` removes them over time.
 
-To make a backup every night, add this line to the host's crontab (`crontab -e`):
+The automatic backups in the app make a command and a crontab line unnecessary. Use the command for scripts, or before an update.
 
-```sh
-15 3 * * * docker exec reverb reverb backup --keep 7
-```
+### Copies on Another Machine (Off-Site)
 
-`REVERB_SECRET` is not in the backup. Keep it in a password manager. Without it, your cards and study history are safe, but you must enter saved AI keys again.
+A fire or a theft can take the server and its disks together. For safety, keep one more copy in another place: a cloud storage service or a machine in another building. This is the "3-2-1" rule: 3 copies, on 2 types of storage, 1 of them off-site.
+
+reverb does not send backups to other places itself. Use [restic](https://restic.net), a standard backup tool. restic encrypts the copies, so the storage service cannot read them. Run these steps on the host (the machine that runs Docker), not in the container.
+
+1. Install restic from your package manager, for example `apt install restic`.
+2. Write a long password in a file, for example `/root/.restic-password`. Keep this password in a password manager too. Without it, nobody can open the copies.
+3. Make a repository (the place for the copies) one time. Examples:
+   - Another machine over SSH: `restic -r sftp:user@other-host:/srv/reverb-restic init`
+   - Backblaze B2, S3 and others: see the [restic documentation](https://restic.readthedocs.io/en/stable/030_preparing_a_new_repo.html).
+4. Copy the backups folder each night. Add this line to the host's crontab (`crontab -e`). It runs at 4 AM, after reverb's own backup:
+
+   ```sh
+   0 4 * * * restic -r sftp:user@other-host:/srv/reverb-restic --password-file /root/.restic-password backup /path/to/data/backups && restic -r sftp:user@other-host:/srv/reverb-restic --password-file /root/.restic-password forget --keep-daily 7 --keep-weekly 8 --prune
+   ```
+
+   Use the host path of your backups folder: `./data/backups` next to `docker-compose.yml`, or your `BACKUP_DIR` volume.
+5. Test a restore one time: `restic -r ... restore latest --target /tmp/test-restore`. Then upload one of the restored zip files in reverb on a test server, or open it with any zip tool.
+
+### Keep REVERB_SECRET Safe
+
+`REVERB_SECRET` is not in a backup. Keep it in a password manager. Without it, your cards and study history are safe, but you must enter saved AI keys again.
 
 ### Restore a Backup
 
+In **Settings → Data**, select **Upload Backup…** and choose a backup zip file. reverb checks the file and shows what is in it: the date, the members, the stacks, the cards, the answers and the images. Nothing changes yet.
+
+Select **Restore This Backup** to continue. Then reverb:
+
+1. waits until the requests that run now are complete (AI card requests excepted). Meanwhile, and until the restore ends, members see "reverb is restoring a backup". This usually takes a few seconds.
+2. saves a backup of the current data, named `…-before-restore.zip`. With it you can undo the restore. Keep does not remove it.
+3. replaces all data on the server with the data in the backup.
+4. signs out everyone. Each member signs in again with their passkey.
+
+Saved AI keys on this server stay. reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
+
+If the restore fails, reverb puts the old data back. If even that fails, or if the server stops in the middle of the restore (for example, a power failure), the old data stays in a folder named `restore-old-…` in the data folder, and `RESTORE-FAILED.txt` is next to it. reverb then does not start until you follow the steps in that file. So it never starts with an empty or half-restored database.
+
+### Restore by Hand
+
+Use these steps if the app does not start, or if the backup is too large to upload.
+
 1. Stop reverb: `docker compose stop reverb`
 2. Move the current data out of the way: `mv data data-old`
-3. Copy the backup folder in as the new data folder: `cp -r data-old/backups/reverb-backup-20261204-031500 data`
+3. Unzip the backup as the new data folder: `unzip data-old/backups/reverb-backup-20261205-031500-auto.zip -d data`
 4. Start reverb: `docker compose start reverb`
 
-Use the same `REVERB_SECRET` as before. When everything works, you can delete `data-old`.
+Use the same `REVERB_SECRET` as before. Enter saved AI keys again. When everything works, you can delete `data-old`.

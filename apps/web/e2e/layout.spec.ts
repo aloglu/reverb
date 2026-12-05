@@ -421,8 +421,8 @@ test('confirmations leave with an exit, not at once', async ({ page }) => {
   await page.getByRole('button', { name: 'Delete Card' }).click();
   await expect(page.getByText('Delete this card?')).toBeVisible();
   await page.getByRole('button', { name: 'Keep' }).click();
-  // The question leaves while the buttons come back (Swap): it stays for its exit, then goes.
-  await expect(page.locator('.swap-layer-out', { hasText: 'Delete this card?' })).toHaveCount(1);
+  // The question plays its exit first (Swap), then the buttons come back.
+  await expect(page.locator('.swap-layer[data-leaving]', { hasText: 'Delete this card?' })).toHaveCount(1);
   await expect(page.getByRole('button', { name: 'Delete Card' })).toBeVisible();
   await expect(page.getByText('Delete this card?')).toHaveCount(0);
 });

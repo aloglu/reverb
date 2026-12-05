@@ -32,8 +32,10 @@ export const NAV_ITEMS: { screen: ScreenName; label: string }[] = [
 export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, onNewStack }: TopBarProps) {
   const current = navTarget(activeScreen);
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
-  // The badge shrinks away the way it popped in, showing its last count.
-  const badge = usePresence(showDue, 300);
+  // In order, never at once. Away from Today: the key opens room, then the badge pops in it.
+  // Back on Today: the badge shrinks away (0.26s), then the room closes (0.3s) and "Today" slides back.
+  // The badge stays, shrunk, until the room has closed.
+  const badge = usePresence(showDue, 560);
   const badgeCount = useHeld(dueCount, showDue);
 
   return (
@@ -71,9 +73,15 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, onNewSt
             onClick={() => onNavigate(item.screen)}
           >
             {item.label}
-            {item.screen === 'box' && badge.mounted && (
-              <span className={`count-badge tabular-nums ${badge.leaving ? 'badge-out' : ''}`} aria-label={`${badgeCount} due`} aria-hidden={badge.leaving || undefined}>
-                {badgeCount > 999 ? '999+' : badgeCount}
+            {item.screen === 'box' && (
+              <span className="badge-room" data-open={showDue}>
+                <span>
+                  {badge.mounted && (
+                    <span className={`count-badge tabular-nums ${badge.leaving ? 'badge-out' : ''}`} aria-label={`${badgeCount} due`} aria-hidden={badge.leaving || undefined}>
+                      {badgeCount > 999 ? '999+' : badgeCount}
+                    </span>
+                  )}
+                </span>
               </span>
             )}
           </button>

@@ -15,10 +15,28 @@ export type ReverbDb = ReturnType<typeof drizzle<typeof schema>>;
 export type TransactionRunner = <T>(fn: () => Promise<T>) => Promise<T>;
 
 export interface DatabaseHandle {
-  sqlite: DatabaseSync;
+  /** The open connection. It changes after `replaceFiles` (a restore): read it each time, do not keep it. */
+  readonly sqlite: DatabaseSync;
   db: ReverbDb;
   transaction: TransactionRunner;
   close: () => void;
+  /**
+   * Run `fn` when no transaction is open, and hold every other statement
+   * until it ends. For work on the raw connection, such as `VACUUM INTO`,
+   * which SQLite refuses inside a transaction.
+   */
+  exclusive: <T>(fn: () => T | Promise<T>) => Promise<T>;
+  /**
+   * Close the database, run `swap` (which replaces the database file on disk),
+   * and open it again. Meanwhile every other statement waits, so no request
+   * sees a closed or half-replaced database. If the new file does not open,
+   * `undo` puts the old files back and the old database opens again. If even
+   * that fails, the connection stays closed: requests fail and the health
+   * check reports an error, but no empty database takes the data's place.
+   */
+  replaceFiles: (swap: () => void, undo: () => void) => Promise<void>;
+  /** False only when a failed restore could not open the old database again. */
+  isOpen: () => boolean;
 }
 
 /**
@@ -29,13 +47,32 @@ export interface DatabaseHandle {
  * - runs one transaction at a time, in order of arrival;
  * - makes statements from outside the open transaction wait until it ends.
  */
-function createTransactionGuard(sqlite: DatabaseSync) {
+function createTransactionGuard(conn: () => DatabaseSync) {
   const owner = new AsyncLocalStorage<symbol>();
   let open: { id: symbol; ended: Promise<void> } | null = null;
   let queue: Promise<void> = Promise.resolve();
 
   async function waitOutsideTransaction(): Promise<void> {
     while (open && owner.getStore() !== open.id) await open.ended;
+  }
+
+  /** Run `fn` alone: other transactions and statements wait until it ends. */
+  async function exclusive<T>(fn: () => Promise<T>): Promise<T> {
+    const previous = queue;
+    let release!: () => void;
+    queue = new Promise((resolve) => (release = resolve));
+    await previous;
+
+    const id = Symbol('exclusive');
+    let ended!: () => void;
+    open = { id, ended: new Promise((resolve) => (ended = resolve)) };
+    try {
+      return await owner.run(id, fn);
+    } finally {
+      open = null;
+      ended();
+      release();
+    }
   }
 
   const transaction: TransactionRunner = async (fn) => {
@@ -50,6 +87,7 @@ function createTransactionGuard(sqlite: DatabaseSync) {
     const id = Symbol('transaction');
     let ended!: () => void;
     open = { id, ended: new Promise((resolve) => (ended = resolve)) };
+    const sqlite = conn();
     try {
       sqlite.exec('BEGIN IMMEDIATE');
       const result = await owner.run(id, fn);
@@ -71,7 +109,7 @@ function createTransactionGuard(sqlite: DatabaseSync) {
     }
   };
 
-  return { transaction, waitOutsideTransaction };
+  return { transaction, waitOutsideTransaction, exclusive };
 }
 
 const INIT_SQL = `
@@ -443,19 +481,36 @@ function runMigrations(sqlite: DatabaseSync): void {
   }
 }
 
+/** Open a database file, make its tables and bring it to the current schema version. */
+function connect(dbPath: string): DatabaseSync {
+  const sqlite = new DatabaseSync(dbPath);
+  try {
+    sqlite.exec('PRAGMA journal_mode = WAL;');
+    sqlite.exec('PRAGMA foreign_keys = ON;');
+    sqlite.exec('PRAGMA busy_timeout = 5000;');
+    sqlite.exec(INIT_SQL);
+    runMigrations(sqlite);
+  } catch (err) {
+    sqlite.close();
+    throw err;
+  }
+  return sqlite;
+}
+
+/** A note that a failed restore leaves in the data folder (services/restore.ts). */
+export const RESTORE_FAILED_NOTE = 'RESTORE-FAILED.txt';
+
 export function openDatabase(dbPath: string): DatabaseHandle {
   if (dbPath !== ':memory:') {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true });
+    // Never start with a new, empty database in place of data that a failed restore moved away.
+    const note = path.join(path.dirname(dbPath), RESTORE_FAILED_NOTE);
+    if (fs.existsSync(note)) throw new Error(`reverb does not start: ${note} says what to do.\n\n${fs.readFileSync(note, 'utf8')}`);
   }
 
-  const sqlite = new DatabaseSync(dbPath);
-  sqlite.exec('PRAGMA journal_mode = WAL;');
-  sqlite.exec('PRAGMA foreign_keys = ON;');
-  sqlite.exec('PRAGMA busy_timeout = 5000;');
-  sqlite.exec(INIT_SQL);
-  runMigrations(sqlite);
+  let sqlite = connect(dbPath);
 
-  const guard = createTransactionGuard(sqlite);
+  const guard = createTransactionGuard(() => sqlite);
   const db = drizzle(
     async (sql, params, method) => {
       await guard.waitOutsideTransaction();
@@ -476,10 +531,40 @@ export function openDatabase(dbPath: string): DatabaseHandle {
     { schema },
   );
 
+  let open = true;
+  const replaceFiles = (swap: () => void, undo: () => void) =>
+    guard.exclusive(async () => {
+      if (dbPath === ':memory:') throw new Error('An in-memory database has no files to replace.');
+      sqlite.close();
+      open = false;
+      try {
+        swap();
+        sqlite = connect(dbPath);
+        open = true;
+      } catch (err) {
+        try {
+          undo();
+          sqlite = connect(dbPath);
+          open = true;
+        } catch (undoErr) {
+          console.error('The old database could not be opened again after a failed restore. Restart reverb after you check the data folder.', undoErr);
+        }
+        throw err;
+      }
+    });
+
   return {
-    sqlite,
+    get sqlite() {
+      return sqlite;
+    },
     db,
     transaction: guard.transaction,
-    close: () => sqlite.close(),
+    close: () => {
+      if (open) sqlite.close();
+      open = false;
+    },
+    exclusive: (fn) => guard.exclusive(async () => fn()),
+    replaceFiles,
+    isOpen: () => open,
   };
 }

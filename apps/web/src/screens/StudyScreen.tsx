@@ -11,9 +11,11 @@ import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } fro
 import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
+import { useScreenReady } from '../components/ScreenStage';
 import { SheetModal } from '../components/ModalPortal';
 import { ImageSlot } from '../components/ImageSlot';
-import { Swap } from '../components/Swap';
+import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
+import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
 import { usePresence } from '../lib/presence';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
@@ -89,7 +91,13 @@ export function StudyScreen({
   const sessionStartRef = useRef(Date.now());
   const learnAheadMs = learnAheadMinutes * 60_000;
   const [initialLoading, setInitialLoading] = useState(true);
+  // A new deal (mode switch, Keep Going). It changes only when a different card comes first:
+  // the same card stays where it is.
   const [dealEpoch, setDealEpoch] = useState(0);
+  /** The card on screen, for loadQueue: the same card stays when a new deal starts with it. */
+  const currentKeyRef = useRef<string | null>(null);
+  // The page comes in with its first card, not with a loading note.
+  useScreenReady(!initialLoading);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
@@ -160,7 +168,8 @@ export function StudyScreen({
       setHintShown(false);
       setTypedInput('');
       setDiffResult(null);
-      setDealEpoch((n) => n + 1);
+      const first = data.queue[0]?.id ?? null;
+      if (first === null || first !== currentKeyRef.current) setDealEpoch((n) => n + 1);
       cardShownAtRef.current = Date.now();
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
@@ -175,6 +184,7 @@ export function StudyScreen({
   }, [loadQueue]);
 
   const current = queue[idx];
+  currentKeyRef.current = current ? (current.entryKey ?? current.id) : null;
   // Typed recall: the field takes the focus when the mode turns on mid-card.
   const typedRef = useRef<HTMLInputElement>(null);
   // The Free Practice badge pops in beside the stack name and shrinks back out.
@@ -513,7 +523,7 @@ export function StudyScreen({
         <span className="slow-note">Loading cards…</span>
       </div>
     ) : (
-    <section className="screen-in w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
+    <section className="w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
       <div className="flex items-center justify-between gap-2">
         {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
@@ -556,8 +566,9 @@ export function StudyScreen({
                   );
                 })()}
               </div>
-              <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--ink-3)' }}>
-                {results.filter((r) => r !== null).length} / {queue.length + waitingCount}
+              <span className="study-count text-[11px] font-semibold tabular-nums whitespace-pre" style={{ color: 'var(--ink-3)' }}>
+                {/* Each number has room for two digits, so nothing moves while it rolls. */}
+                <RollNumber value={results.filter((r) => r !== null).length} align="end" /> / <RollNumber value={queue.length + waitingCount} />
               </span>
             </div>
           )}
@@ -629,8 +640,11 @@ export function StudyScreen({
       </div>
 
       {/* Main Card Stage. The end panel and the cards swap without a gap (Keep Going, last card). */}
+      {/* The last card flies off, then the end panel is dealt like a card. Keep Going takes the
+          panel back into the stack, then the cards come in (the card deals itself). */}
       <Swap
         id={current ? 'cards' : 'done'}
+        motion={(_, to) => ({ exit: UNDEAL, enter: to === 'done' ? DEAL : { ...DEAL, frame: { opacity: '0', transform: 'none' } } })}
         className="flex-1 flex flex-col"
         layerClassName="flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5"
       >
@@ -693,8 +707,8 @@ export function StudyScreen({
         <>
           <div className="flex flex-col">
             <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
-            {/* A new deal (mode switch, Keep Going): the old card leaves while the new one is dealt. */}
-            <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full">
+            {/* A new deal with a different first card: the old card goes back into the stack, then the new one is dealt (.card-deal-wrap). */}
+            <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full" motion={() => ({ exit: UNDEAL, enter: PLAIN })}>
             <div key={`${dealEpoch}:${current.entryKey ?? current.id}`} className="card-deal-wrap">
               <div
                 className={`card-mover ${exitingDir !== null ? 'exiting' : ''}`}
@@ -763,7 +777,7 @@ export function StudyScreen({
                 <div className="card-face card-front">
                   <CardFrontContent card={current} />
                   {/* The typed field opens and closes with a height animation: the card makes room for it. */}
-                  <Reveal open={recallMode === 'type' && !flipped} className="w-full max-w-xs">
+                  <Reveal open={recallMode === 'type' && !flipped} className="reveal-even w-full max-w-xs">
                     <form
                       className="w-full pt-2 pb-1 flex flex-col gap-2"
                       onSubmit={handleCheckTyped}

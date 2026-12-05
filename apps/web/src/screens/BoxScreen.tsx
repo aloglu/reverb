@@ -3,6 +3,7 @@ import { type StackSummary, type TodaySummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { motionReduced, useHeld } from '../lib/presence';
 import { Swap } from '../components/Swap';
+import { useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { resolveTagBackground, resolveTagInk } from '../lib/tagColors';
 
 interface BoxScreenProps {
@@ -18,6 +19,8 @@ interface BoxScreenProps {
   onStudyStack: (stackId: string) => void;
   onOpenIndex: (stack: StackSummary) => void;
   onOpenHelp: () => void;
+  /** False until the first stack list arrives from the server. */
+  loaded: boolean;
 }
 
 /**
@@ -25,12 +28,16 @@ interface BoxScreenProps {
  * the same size as a stack, so every row and column lines up. With nothing
  * to show, that place is a dashed outline.
  */
-export function BoxScreen({ stacks, totalDue, today, onReviewAll, onPractice, onAddCards, onNewStack, onStudyStack, onOpenIndex, onOpenHelp }: BoxScreenProps) {
+export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPractice, onAddCards, onNewStack, onStudyStack, onOpenIndex, onOpenHelp }: BoxScreenProps) {
   const totalCards = stacks.reduce((sum, st) => sum + st.totalCards, 0);
   const noStacks = stacks.length === 0;
+  // Before the stacks arrive, the list is empty but that does not mean "no stacks":
+  // the page waits for them, and shows nothing if they are slow.
+  useScreenReady(loaded);
+  if (!loaded) return <section className="home w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10" />;
 
   return (
-    <section className="screen-in home w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10">
+    <section className="home w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10">
       {/* With nothing on the shelf, the outline's own "today" tag names the place. */}
       {!noStacks && <h1 className="home-title">Today</h1>}
       <div className="stack-grid">
@@ -211,10 +218,13 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   // rolls to today's count and a cleared day settles. So every change is seen.
   const startView = useRef(lastShown);
   const [arrived, setArrived] = useState(false);
+  // The arrival counts from when the page shows, not from when it mounts behind the old page.
+  const shown = useScreenShown();
   useEffect(() => {
+    if (!shown) return;
     const timer = window.setTimeout(() => setArrived(true), motionReduced() ? 0 : ARRIVE_MS);
     return () => window.clearTimeout(timer);
-  }, []);
+  }, [shown]);
   const before = !arrived && startView.current;
   const state: PileState = before ? startView.current!.state : liveState;
   const totalDue = before ? startView.current!.due : liveDue;

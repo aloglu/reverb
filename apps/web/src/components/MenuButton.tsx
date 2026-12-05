@@ -15,6 +15,8 @@ interface MenuButtonProps {
   items: MenuItem[];
   children: ReactNode;
   className?: string;
+  /** The side of the button the menu lines up with. `start`: for a button with room on its right. */
+  align?: 'start' | 'end';
 }
 
 /**
@@ -22,7 +24,7 @@ interface MenuButtonProps {
  * ArrowDown opens it, arrows move, Escape closes and returns focus. A click
  * outside closes it.
  */
-export function MenuButton({ label, items, children, className = '' }: MenuButtonProps) {
+export function MenuButton({ label, items, children, className = '', align = 'end' }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
   // The menu folds back up the way it opened before it leaves the page.
   const { mounted, leaving } = usePresence(open, 200);
@@ -103,7 +105,7 @@ export function MenuButton({ label, items, children, className = '' }: MenuButto
         {children}
       </button>
       {mounted && (
-        <div id={menuId} role="menu" aria-label={label} className={`menu-pop ${leaving ? 'menu-out' : ''}`} onKeyDown={onMenuKey}>
+        <div id={menuId} role="menu" aria-label={label} className={`menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} onKeyDown={onMenuKey}>
           {items.map((item, i) => (
             <button
               key={item.label}

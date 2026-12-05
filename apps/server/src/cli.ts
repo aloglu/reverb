@@ -24,8 +24,8 @@ export async function mintAdminRecoveryLink(db: ReverbDb, config: ServerConfig) 
 
 const USAGE = `Usage:
   reverb recover-admin                 Print a one-time sign-in link for the admin.
-  reverb backup [folder] [--keep N]    Back up the database and images.
-                                       Default folder: <DATA_DIR>/backups.
+  reverb backup [folder] [--keep N]    Make a backup file (database and images, no AI keys).
+                                       Default folder: BACKUP_DIR, or <DATA_DIR>/backups.
                                        --keep N removes older backups so N stay.`;
 
 async function main() {
@@ -48,7 +48,7 @@ async function recoverAdmin() {
   }
 }
 
-function backup(args: string[]) {
+async function backup(args: string[]) {
   let folder: string | undefined;
   let keep: number | undefined;
   for (let i = 0; i < args.length; i++) {
@@ -65,12 +65,13 @@ function backup(args: string[]) {
   if (!fs.existsSync(config.dbPath)) throw new Error(`No database at ${config.dbPath}. Check DATA_DIR.`);
   const handle = openDatabase(config.dbPath);
   try {
-    const result = createBackup(handle.sqlite, config.dataDir, folder ?? path.join(config.dataDir, 'backups'), { keep });
-    console.log(`Backup saved: ${result.dir}`);
-    console.log(`  database: ${(result.databaseBytes / 1024).toFixed(0)} KB, images: ${result.mediaFiles}`);
+    const result = await createBackup(handle, config.dataDir, folder ?? config.backupDir, { keep });
+    const c = result.counts;
+    console.log(`Backup saved: ${result.file} (${result.bytes < 1024 * 1024 ? `${Math.max(1, Math.round(result.bytes / 1024))} KB` : `${(result.bytes / 1024 / 1024).toFixed(1)} MB`})`);
+    console.log(`  ${c.members} members, ${c.stacks} stacks, ${c.cards} cards, ${c.answers} answers, ${c.images} images`);
     if (result.missingMedia > 0) console.log(`  warning: ${result.missingMedia} images were missing from the media folder`);
     if (result.removedOld.length > 0) console.log(`  removed older backups: ${result.removedOld.join(', ')}`);
-    console.log('REVERB_SECRET is not in the backup. Keep it somewhere safe too: saved AI keys need it.');
+    console.log('AI keys are not in backups. After a restore on a new server, enter them again.');
   } finally {
     handle.close();
   }

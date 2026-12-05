@@ -14,5 +14,10 @@ services:
       REVERB_SECRET: replace-with-64-char-hex-secret
       PORT: "3000"
       DATA_DIR: /data
+      # Your time zone: automatic backups run after 3 AM in it.
+      # TZ: Europe/Berlin
+      # Keep backups on another disk (see docs/deployment.md#backups):
+      # BACKUP_DIR: /backups
     volumes:
       - ./data:/data
+      # - /mnt/other-disk/reverb-backups:/backups

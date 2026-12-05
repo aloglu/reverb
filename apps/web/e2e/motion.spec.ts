@@ -1,10 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
 import { makeStack } from './helpers';
-import { instantEntries, instantExits, jumps, startRecording, stopRecording, type Frame } from './motion';
+import { instantEntries, instantExits, jumps, recordFromLoad, startRecording, stopRecording, type Frame } from './motion';
 
 // Motion rules, checked frame by frame (e2e/motion.ts records each animation frame):
 // everything that comes in animates; everything that goes animates out;
-// swaps overlap (no blank moment); nothing appears late; nothing jumps.
+// in a swap the old content leaves first, then the new content comes in: the
+// two never show at the same time; nothing appears late; nothing jumps.
 
 const nav = (page: Page) => page.getByRole('navigation', { name: 'Main' }).filter({ visible: true });
 async function record(page: Page, selectors: string[], act: () => Promise<unknown>, ms = 900): Promise<Frame[]> {
@@ -37,8 +38,6 @@ function settleTime(f: Frame[], sel: string) {
   const settled = s.find((x) => same(x.s[sel]!))!;
   return settled.t - s[0].t;
 }
-/** Frames in which neither the old nor the new content shows well. */
-const blank = (f: Frame[], sel: string) => f.filter((x) => (x.s[sel]?.op ?? 0) < 0.5).map((x) => `${x.t}ms`);
 const wideScreen = async (page: Page, info: { project: { name: string } }) => {
   if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 900 });
 };
@@ -75,16 +74,35 @@ test('motion: every sheet and menu animates on its first open and when it closes
   }
 });
 
-test('motion: a confirmation swaps with its button without a blank moment', async ({ page }, info) => {
+/**
+ * A swap in sequence: the text changes only while the content is (almost)
+ * invisible, and both the exit and the entry take time. Returns faults.
+ */
+function sequenceFaults(f: Frame[], sel: string, from: string, to: string): string[] {
+  const out: string[] = [];
+  const shown = f.filter((x) => x.s[sel]);
+  const i = shown.findIndex((x) => x.s[sel]!.text.includes(to));
+  if (i < 0) return [`${to} never shows`];
+  const before = shown.slice(0, i).filter((x) => x.s[sel]!.text.includes(from));
+  if (before.length === 0) return [`${from} never shows`];
+  const lastOld = before[before.length - 1].s[sel]!;
+  const firstNew = shown[i].s[sel]!;
+  if (lastOld.op > 0.5) out.push(`the old content is still visible (${lastOld.op}) when the new one comes`);
+  if (firstNew.op > 0.6) out.push(`the new content comes in at once (${firstNew.op})`);
+  if (before.filter((x) => x.s[sel]!.op < 0.98).length < 2) out.push('the old content leaves at once');
+  return out;
+}
+
+test('motion: a confirmation swaps with its button in sequence, exit then entry', async ({ page }, info) => {
   await wideScreen(page, info);
   await page.goto('/settings');
   const button = page.getByRole('button', { name: 'Sign Out Others' });
   await button.scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
-  let f = await record(page, ['.swap-layer'], () => button.click(), 500);
-  expect(blank(f, '.swap-layer')).toEqual([]);
-  f = await record(page, ['.swap-layer'], () => page.getByRole('button', { name: 'Keep' }).click(), 500);
-  expect(blank(f, '.swap-layer')).toEqual([]);
+  let f = await record(page, ['.swap-layer'], () => button.click(), 700);
+  expect(sequenceFaults(f, '.swap-layer', 'Sign Out Others', 'Keep')).toEqual([]);
+  f = await record(page, ['.swap-layer'], () => page.getByRole('button', { name: 'Keep' }).click(), 700);
+  expect(sequenceFaults(f, '.swap-layer', 'Keep', 'Sign Out Others')).toEqual([]);
   await expect(page.getByRole('button', { name: 'Sign Out Others' })).toBeVisible();
 });
 
@@ -92,9 +110,9 @@ test('motion: Settings opens complete, with no blank page and no late section', 
   await wideScreen(page, info);
   await page.goto('/stats');
   await page.waitForTimeout(1000);
-  const layer = '.screen-layer:not(.screen-layer-out)';
-  const f = await record(page, ['.screen-layer', `${layer} #settings-study`, `${layer} #settings-ai`, `${layer} h1`], () => nav(page).getByRole('button', { name: /Settings/ }).click(), 1000);
-  expect(blank(f.slice(1), '.screen-layer')).toEqual([]);
+  // The page on screen: not the one that waits for its data, and not the one that leaves.
+  const layer = '.screen-layer:not(.screen-layer-pending):not([inert])';
+  const f = await record(page, [`${layer} #settings-study`, `${layer} #settings-ai`, `${layer} h1`], () => nav(page).getByRole('button', { name: /Settings/ }).click(), 1000);
   const first = (sel: string, text?: string) => f.find((x) => x.s[sel] && (!text || x.s[sel]!.text === text))?.t;
   const heading = first(`${layer} h1`, 'Settings');
   expect(heading).toBeDefined();
@@ -118,7 +136,6 @@ test('motion: the typed field opens and closes with its height, and Free Practic
   f = await record(page, ['.practice-badge', '.card-front'], () => page.getByRole('button', { name: 'Free Practice' }).click(), 1200);
   expect(settleTime(f, '.practice-badge'), 'the badge animates in').toBeGreaterThanOrEqual(100);
   expect(instantExits(f, '.card-front')).toEqual([]);
-  expect(blank(f, '.card-front')).toEqual([]);
   f = await record(page, ['.practice-badge'], () => page.getByRole('button', { name: 'Scheduled' }).click(), 600);
   expect(instantExits(f, '.practice-badge')).toEqual([]);
 });
@@ -153,4 +170,156 @@ test('motion: back on Today after a review, the cards fan out and the number rol
   expect(shown[change].s['.pile-top']!.op, 'the pile is visible when the number rolls').toBeGreaterThan(0.9);
   const xs = f.filter((x) => x.s['.pile-card-1']).map((x) => Math.round(x.s['.pile-card-1']!.x));
   expect(new Set(xs).size, 'the back card moves to its place').toBeGreaterThanOrEqual(3);
+});
+
+test('motion: pages change in sequence, sideways between Today, Stats and Settings, and up and down to a stack page', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'the top keys show on wide screens');
+  await wideScreen(page, info);
+  const name = `Motion page ${Date.now() % 1e6}`;
+  await makeStack(page, [{ front: 'Page one', back: '1' }], name);
+  await page.goto('/');
+  await page.waitForTimeout(1000);
+  const IN = '.screen-layer:not(.screen-layer-pending):not([inert])';
+  const OUT = '.screen-layer[inert]';
+  const both = (f: Frame[]) => f.filter((x) => (x.s[IN]?.op ?? 0) > 0.05 && (x.s[OUT]?.op ?? 0) > 0.05).map((x) => `${x.t}ms`);
+  // The new page: where its first visible frame is, compared with where it ends.
+  const travel = (f: Frame[]) => {
+    const t0 = f.findIndex((x) => x.s[OUT]);
+    const s = f.slice(Math.max(0, t0)).filter((x) => !x.s[OUT] && x.s[IN] && x.s[IN]!.op > 0.02);
+    const a = s[0].s[IN]!;
+    const b = s[s.length - 1].s[IN]!;
+    return { dx: Math.round(a.x - b.x), dy: Math.round(a.y - b.y), outFrames: f.filter((x) => x.s[OUT]).length };
+  };
+  const go = (key: RegExp | (() => Promise<unknown>)) =>
+    record(page, [IN, OUT], typeof key === 'function' ? key : () => nav(page).getByRole('button', { name: key }).click(), 1100);
+
+  let f = await go(/Stats/);
+  expect(both(f), 'two pages show at once').toEqual([]);
+  let t = travel(f);
+  expect(t.outFrames, 'Today plays an exit').toBeGreaterThanOrEqual(3);
+  expect(t.dx, 'Stats is to the right: it comes in from the right').toBeGreaterThan(3);
+  expect(t.dy).toBe(0);
+
+  f = await go(/Settings/);
+  expect(both(f)).toEqual([]);
+  expect(travel(f).dx, 'Settings comes in from the right').toBeGreaterThan(3);
+
+  f = await go(/Today/);
+  expect(both(f)).toEqual([]);
+  t = travel(f);
+  expect(t.dx, 'Today is to the left: it comes in from the left').toBeLessThan(-3);
+  await page.waitForTimeout(300);
+
+  f = await go(() => page.getByRole('button', { name: `Edit ${name}` }).click());
+  expect(both(f)).toEqual([]);
+  t = travel(f);
+  expect(t.dy, 'the stack page is one level down: it rises from below').toBeGreaterThan(3);
+  expect(t.dx).toBe(0);
+  await page.waitForTimeout(300);
+
+  f = await go(/Today/);
+  expect(both(f)).toEqual([]);
+  expect(travel(f).dy, 'back up to Today: it comes in from above').toBeLessThan(-3);
+});
+
+test('motion: the stack page comes in with its cards, never with "No cards" first', async ({ page }, info) => {
+  await wideScreen(page, info);
+  const name = `Motion index ${info.project.name} ${Date.now() % 1e6}`;
+  await makeStack(page, [{ front: 'Index one', back: '1' }], name);
+  await page.goto('/');
+  await page.waitForTimeout(1000);
+  // A slower server: the page waits for its cards.
+  await page.route('**/api/cards?*', async (route) => {
+    await new Promise((r) => setTimeout(r, 120));
+    await route.continue();
+  });
+  const IN = '.screen-layer:not(.screen-layer-pending):not([inert])';
+  const empty = `${IN} .index-split .p-8`;
+  const row = `${IN} .index-split button`;
+  const f = await record(page, [empty, row], () => page.getByRole('button', { name: `Edit ${name}` }).click(), 1200);
+  expect(f.filter((x) => (x.s[empty]?.op ?? 0) > 0).map((x) => x.t), '"No cards" shows').toEqual([]);
+  expect(f.some((x) => x.s[row]), 'the card list shows').toBe(true);
+});
+
+test('motion: Today key opens room before the badge pops, and the badge goes before the room closes', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'the top keys show on wide screens');
+  await wideScreen(page, info);
+  await makeStack(page, [{ front: 'Badge one', back: '1' }]);
+  await page.goto('/');
+  await page.waitForTimeout(1000);
+  const key = 'nav[aria-label="Main"] .nav-key:first-child';
+  const badge = `${key} .count-badge`;
+  let f = await record(page, [key, badge], () => nav(page).getByRole('button', { name: /Stats/ }).click(), 1000);
+  const widths = f.map((x) => Math.round(x.s[key]!.w));
+  expect(new Set(widths).size, 'the key widens smoothly').toBeGreaterThanOrEqual(4);
+  const firstBadge = f.findIndex((x) => (x.s[badge]?.op ?? 0) > 0 && x.s[badge]!.w > 2);
+  const grown = f.findIndex((x) => x.s[key]!.w >= widths[widths.length - 1] - 8);
+  expect(firstBadge, 'the badge shows').toBeGreaterThan(0);
+  expect(f[firstBadge].t - f[0].t, 'the badge waits for the room').toBeGreaterThanOrEqual(150);
+  expect(grown).toBeLessThanOrEqual(firstBadge + 3);
+  f = await record(page, [key, badge], () => nav(page).getByRole('button', { name: /Today/ }).click(), 1100);
+  const w0 = f[0].s[key]!.w;
+  const shrinkStart = f.findIndex((x) => x.s[key]!.w < w0 - 1);
+  const badgeGone = f.findIndex((x) => !x.s[badge] || x.s[badge]!.w < 2);
+  expect(shrinkStart, 'the key narrows').toBeGreaterThan(0);
+  expect(badgeGone, 'the badge has shrunk before the room closes').toBeLessThanOrEqual(shrinkStart + 1);
+});
+
+test('motion: the study counter keeps its place while its number rolls', async ({ page }, info) => {
+  await wideScreen(page, info);
+  const st = await makeStack(page, [{ front: 'Count one', back: '1' }, { front: 'Count two', back: '2' }]);
+  await page.goto(`/study/${st.slug}`);
+  await page.waitForTimeout(1000);
+  const slash = '.study-count';
+  const left = '.study-count .roll-number:first-child';
+  const right = '.study-count .roll-number:last-child';
+  const f = await record(page, [slash, left, right], async () => {
+    await page.keyboard.press('Space');
+    await page.waitForTimeout(450);
+    await page.keyboard.press('3');
+  }, 1300);
+  for (const sel of [slash, left, right]) {
+    const xs = new Set(f.filter((x) => x.s[sel]).map((x) => Math.round(x.s[sel]!.x)));
+    expect(xs.size, `${sel} stays in place`).toBe(1);
+  }
+  expect(f[f.length - 1].s[left]!.text).toBe('1');
+});
+
+test('motion: on a slow server, Today never shows "No stacks yet" before the stacks arrive', async ({ page }, info) => {
+  await wideScreen(page, info);
+  await makeStack(page, [{ front: 'Slow one', back: '1' }]);
+  await page.route('**/api/stacks', async (route) => {
+    await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  await recordFromLoad(page, ['.slot', '.home-title']);
+  await page.goto('/');
+  await page.waitForTimeout(2000);
+  const f = await stopRecording(page);
+  const wrong = f.filter((x) => x.s['.slot']?.text.includes('No stacks yet')).map((x) => `${x.t}ms`);
+  expect(wrong).toEqual([]);
+  expect(f.some((x) => x.s['.home-title']), 'Today shows after the stacks arrive').toBe(true);
+});
+
+test('motion: after a reload on a stack page, the stack page still plays its exit with its cards', async ({ page }, info) => {
+  await wideScreen(page, info);
+  const { slug } = await makeStack(page, [{ front: 'Reload one', back: '1' }], `Reload ${info.project.name} ${Date.now() % 1e6}`);
+  await page.goto(`/stacks/${slug}/edit`);
+  await expect(page.getByText('Reload one')).toBeVisible();
+  await page.waitForTimeout(600);
+  const OUT = '.screen-layer[inert] .index-split';
+  const f = await record(page, [OUT], () => nav(page).getByRole('button', { name: /today/i }).click(), 700);
+  const shown = f.filter((x) => (x.s[OUT]?.op ?? 0) > 0.05);
+  expect(shown.length, 'the leaving stack page shows during its exit').toBeGreaterThan(2);
+});
+
+test('motion: with reduced motion, a new page also starts at its top', async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await page.goto('/settings');
+  await expect(page.getByRole('button', { name: 'Help' })).toBeAttached();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(200);
+  await page.getByRole('button', { name: 'Help' }).click();
+  await expect(page.getByRole('heading', { name: 'Help', level: 1 })).toBeVisible();
+  expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });

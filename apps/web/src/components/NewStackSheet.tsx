@@ -20,6 +20,10 @@ export function NewStackSheet({ open, onClose, onCreated, onToast }: NewStackShe
 
   useEffect(() => {
     if (!open) return;
+    // Each open starts empty: a name or colour from a closed, unsaved sheet does not stay.
+    // (The reset is on open, not on close, so the closing sheet keeps its content during its exit.)
+    setNewName('');
+    setNewColor('accent');
     if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
       const raf = window.requestAnimationFrame(() => nameInputRef.current?.focus());
       return () => window.cancelAnimationFrame(raf);

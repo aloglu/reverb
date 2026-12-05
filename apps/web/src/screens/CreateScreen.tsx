@@ -5,7 +5,7 @@ import { playClick } from '../lib/sound';
 import { ImageSlot } from '../components/ImageSlot';
 import { CardPreview } from '../components/CardPreview';
 import { useMediaQuery } from '../lib/useMediaQuery';
-import { Swap } from '../components/Swap';
+import { SIDE, Swap } from '../components/Swap';
 
 const NEW_STACK_VALUE = '__new__';
 
@@ -336,7 +336,7 @@ export function CreateScreen({
   }
 
   return (
-    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
+    <section className="w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div className="flex items-center gap-2.5">
           <button
@@ -383,7 +383,8 @@ export function CreateScreen({
         )}
       </div>
 
-      <Swap id={mode === 'manual' || !aiEnabled ? 'manual' : 'ai'}>
+      {/* Manual and AI Assist are keys side by side: the form slides toward the key that was clicked. */}
+      <Swap id={mode === 'manual' || !aiEnabled ? 'manual' : 'ai'} motion={(_, to) => SIDE(to === 'ai' ? 1 : -1)}>
       {mode === 'manual' || !aiEnabled ? (
         <div className="create-split">
         <div

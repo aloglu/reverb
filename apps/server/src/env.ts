@@ -9,6 +9,8 @@ export interface ServerConfig {
   isHttps: boolean;
   dataDir: string;
   dbPath: string;
+  /** Where backups are saved (BACKUP_DIR, default <DATA_DIR>/backups). */
+  backupDir: string;
   keys: DerivedKeys;
   /** Reverse proxies in front of reverb (TRUST_PROXY_HOPS, default 1; 0 = no proxy). Used to find client addresses. */
   trustProxyHops: number;
@@ -47,6 +49,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
 
   const dataDir = path.resolve(env.DATA_DIR?.trim() || './data');
   const dbPath = path.join(dataDir, 'reverb.db');
+  // Backups can live on another disk (a second volume): BACKUP_DIR. By default, inside the data folder.
+  const backupDir = path.resolve(env.BACKUP_DIR?.trim() || path.join(dataDir, 'backups'));
   const keys = deriveSubkeys(rawSecret);
 
   return {
@@ -57,6 +61,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     isHttps: appUrl.protocol === 'https:',
     dataDir,
     dbPath,
+    backupDir,
     keys,
     trustProxyHops,
   };

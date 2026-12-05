@@ -181,7 +181,7 @@ test('rating keys show 1-4 where there is a keyboard, not on touch screens', asy
   await page.keyboard.press('Space');
   const good = page.locator('.r-key', { hasText: 'Good' });
   await expect(good).toHaveAttribute('aria-keyshortcuts', '3');
-  // The keys show only their names: the numbers are in the Guide's shortcut list.
+  // The keys show only their names: the numbers are in the shortcut list in Help.
   await expect(good).toHaveText(/^\s*Good/);
   await expect(good).not.toContainText('3');
   void info;

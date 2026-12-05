@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 
 interface SettingsNavProps {
-  sections: { id: string; label: string }[];
+  /** Sections to scroll to. An item with `open` is a link to another page instead (Help). */
+  sections: { id: string; label: string; open?: () => void }[];
 }
 
 /** Keys that scroll the page. A press of one of them ends a click's hold on the menu. */
@@ -23,7 +24,7 @@ export function SettingsNav({ sections }: SettingsNavProps) {
   // The clicked section, and whether the scroll that the click started has stopped.
   const clickedRef = useRef<{ id: string; settled: boolean } | null>(null);
   const settleTimer = useRef(0);
-  const ids = sections.map((s) => s.id).join(',');
+  const ids = sections.filter((s) => !s.open).map((s) => s.id).join(',');
 
   useEffect(() => {
     const list = ids.split(',');
@@ -89,7 +90,14 @@ export function SettingsNav({ sections }: SettingsNavProps) {
   return (
     <nav className="settings-nav" aria-label="Settings sections">
       <span className="settings-nav-thumb" style={{ transform: `translateY(${activeIndex * 100}%)` }} aria-hidden="true" />
-      {sections.map((s) => (
+      {sections.map((s) =>
+        s.open ? (
+          // Opens another page: the arrow says so, and it is never the marked section.
+          <button key={s.id} type="button" className="settings-nav-link settings-nav-out" onClick={s.open}>
+            {s.label}
+            <span aria-hidden="true">↗</span>
+          </button>
+        ) : (
         <a
           key={s.id}
           href={`#${s.id}`}
@@ -113,7 +121,8 @@ export function SettingsNav({ sections }: SettingsNavProps) {
         >
           {s.label}
         </a>
-      ))}
+        ),
+      )}
     </nav>
   );
 }

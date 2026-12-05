@@ -21,6 +21,9 @@ import { createTransferRoutes } from './routes/transfer.js';
 import { createAiRoutes } from './routes/ai.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
+import { createBackupRoutes } from './routes/backups.js';
+import { scheduleBackups } from './services/backupSchedule.js';
+import { restoreGate } from './services/restoreMode.js';
 import type { DraftGeneratorFn } from './services/ai.js';
 import { RateLimiter } from './services/rateLimit.js';
 import { clientIp } from './auth/clientIp.js';
@@ -76,6 +79,9 @@ export function createApp(
     }
   });
 
+  // While a restore swaps the data, other API requests wait outside (503).
+  app.use('/api/*', restoreGate);
+
   // Sign-in, setup and invite/recovery links work without a session, so limit
   // them by client address: 30 requests in 5 minutes is far more than a person needs.
   const signInLimit = opts?.signInLimit ?? new RateLimiter(30, 5 * 60 * 1000);
@@ -112,8 +118,9 @@ export function createApp(
   app.use('/api/media/*', bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ error: 'Image must be smaller than 5 MB.' }, 413) }));
   app.use('/api/transfer/*', bodyLimit({ maxSize: 6 * 1024 * 1024, onError: (c) => c.json({ error: 'Import file is too large.' }, 413) }));
   app.use('/api/*', async (c, next) => {
-    // Media and transfer have their own, larger limits (above).
-    if (c.req.path.startsWith('/api/media') || c.req.path.startsWith('/api/transfer')) {
+    // Media and transfer have their own, larger limits (above). A backup upload
+    // streams to disk and has its own limit (routes/backups.ts).
+    if (c.req.path.startsWith('/api/media') || c.req.path.startsWith('/api/transfer') || c.req.path === '/api/backups/inspect') {
       return next();
     }
     return bodyLimit({ maxSize: 1024 * 1024, onError: (ctx) => ctx.json({ error: 'Request body too large.' }, 413) })(c, next);
@@ -144,6 +151,7 @@ export function createApp(
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator, opts?.draftLimit));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
+  app.route('/api/backups', createBackupRoutes(dbHandle, config));
 
   // Unmatched API paths return JSON 404 rather than SPA HTML
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
@@ -158,19 +166,39 @@ export function createApp(
   return app;
 }
 
+/** A connection with no data in either direction for this long closes. */
+export const IDLE_LIMIT_MS = 2 * 60 * 1000;
+
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) {
   const config = loadConfig();
   const dbHandle = openDatabase(config.dbPath);
   const app = createApp(config, dbHandle);
   const stopCleanup = scheduleCleanup(dbHandle, config);
+  const stopBackups = scheduleBackups(dbHandle, config);
 
-  const server = serve({ fetch: app.fetch, port: config.port, hostname: '0.0.0.0' }, (info) => {
-    console.log(`reverb listening on http://0.0.0.0:${info.port} (APP_URL=${config.origin})`);
-  });
+  const server = serve(
+    {
+      fetch: app.fetch,
+      port: config.port,
+      hostname: '0.0.0.0',
+      // No time limit for a whole request: a large backup upload can take longer
+      // than Node's default of 5 minutes. The headers keep a 60 s limit (set here:
+      // Node's default for it would follow requestTimeout down to 0, no limit).
+      serverOptions: { requestTimeout: 0, headersTimeout: 60_000 },
+    },
+    (info) => {
+      console.log(`reverb listening on http://0.0.0.0:${info.port} (APP_URL=${config.origin})`);
+    },
+  );
+  // A connection that sends and gets nothing for 2 minutes closes: a phone
+  // that lost its signal, or an upload that stopped. (A whole request has no
+  // time limit, so a large upload that still sends data can go on.)
+  server.setTimeout(IDLE_LIMIT_MS);
 
   const shutdown = () => {
     stopCleanup();
+    stopBackups();
     const forceTimer = setTimeout(() => {
       dbHandle.close();
       process.exit(0);

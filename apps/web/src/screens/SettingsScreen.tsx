@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useScreenReady } from '../components/ScreenStage';
 import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
 import { formatGrouped, NumberField, parseGrouped, Reveal, UsageMeter } from '../components/Field';
 import { startRegistration } from '@simplewebauthn/browser';
@@ -18,6 +19,7 @@ import { SheetModal } from '../components/ModalPortal';
 import { ThemePicker } from '../components/ThemePicker';
 import { SettingsNav } from '../components/SettingsNav';
 import { Swap } from '../components/Swap';
+import { BackupsSection } from '../components/BackupsSection';
 import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
 
 interface AiConfigState {
@@ -49,7 +51,8 @@ interface SettingsScreenProps {
   adminUsers: AdminUserItem[];
   onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
   onRefreshAccount: () => Promise<void>;
-  onOpenHelp: () => void;
+  /** Opens Help; with a topic, at that entry. */
+  onOpenHelp: (topic?: string) => void;
   /** 0: signed out. More than 0: unsent answers, not signed out. -1: no connection. */
   onLogout: (force?: boolean) => Promise<number>;
   onToast: (msg: string) => void;
@@ -80,6 +83,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
       live = false;
     };
   }, [ready]);
+  useScreenReady(ready);
   if (!ready) return <div className="flex-1" />;
   return <SettingsContent {...props} />;
 }
@@ -466,17 +470,12 @@ function SettingsContent({
     { id: 'settings-data', label: 'Data' },
     { id: 'settings-account', label: 'Account' },
     ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
-    ...(versionInfo ? [{ id: 'settings-about', label: 'About' }] : []),
+    { id: 'settings-about', label: 'About' },
   ];
 
   return (
-    <section className="screen-in w-full max-w-[680px] lg:max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
-      <div className="flex items-center justify-between gap-3">
-        <h1 className="text-lg font-bold tracking-tight">Settings</h1>
-        <button className="t-btn" onClick={onOpenHelp}>
-          Guide &amp; FAQ
-        </button>
-      </div>
+    <section className="w-full max-w-[680px] lg:max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
+      <h1 className="text-lg font-bold tracking-tight">Settings</h1>
 
       <div className="settings-layout">
       <SettingsNav sections={navSections} />
@@ -585,7 +584,7 @@ function SettingsContent({
 
       {/* Study options presets */}
       {/* Load the presets again when stacks change: their stack counts change. */}
-      <StudyPresetsSection onToast={onToast} stacksVersion={stacks} />
+      <StudyPresetsSection onToast={onToast} stacksVersion={stacks} onOpenHelp={() => onOpenHelp('presets')} />
 
       {/* 2. AI */}
       {aiCfg && (
@@ -745,7 +744,11 @@ function SettingsContent({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="px-4 py-3 text-sm" style={{ color: 'var(--ink-2)' }}>
+          {user.role === 'admin' && <BackupsSection onToast={onToast} />}
+          <div
+            className={`px-4 py-3 text-sm ${user.role === 'admin' ? 'border-t' : ''}`}
+            style={{ color: 'var(--ink-2)', borderColor: 'var(--line)' }}
+          >
             To import or export one stack as JSON or CSV, open the stack and use its ⋯ menu.
           </div>
         </div>
@@ -845,7 +848,7 @@ function SettingsContent({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5">
             <span className="text-sm font-semibold">Other Devices</span>
-            <Swap id={confirmSignOutOthers ? 'confirm' : 'idle'} align="end">
+            <Swap id={confirmSignOutOthers ? 'confirm' : 'idle'}>
             {!confirmSignOutOthers ? (
               <div>
                 <button className="t-btn" onClick={() => setConfirmSignOutOthers(true)}>
@@ -941,16 +944,17 @@ function SettingsContent({
         </div>
       )}
 
-      {/* 6. About */}
-      {versionInfo && (
+      {/* 6. About: the version, Check for Updates and Help. */}
         <div id="settings-about" className="settings-section">
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
             About
           </div>
           <div
-            className="rounded-2xl px-4 py-3.5 flex items-center justify-between gap-4 flex-wrap"
+            className="rounded-2xl overflow-hidden"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
+          <div className="px-4 py-3.5 flex items-center justify-between gap-4 flex-wrap">
+            {versionInfo ? (
             <div>
               <div className="text-sm font-semibold tabular-nums">
                 <a
@@ -962,9 +966,6 @@ function SettingsContent({
                 >
                   reverb{versionInfo.currentVersion ? ` v${versionInfo.currentVersion}` : ''}
                 </a>
-              </div>
-              <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
-                by Abdullah Aloğlu
               </div>
               {versionInfo.updateAvailable && versionInfo.latestVersion && (
                 <div className="text-xs mt-1">
@@ -980,12 +981,22 @@ function SettingsContent({
                 </div>
               )}
             </div>
-            <button className="t-btn" disabled={checkingVersion} onClick={handleCheckUpdates}>
-              {checkingVersion ? 'Checking…' : 'Check for Updates'}
-            </button>
+            ) : (
+              <div />
+            )}
+            <div className="flex items-center gap-2">
+              {versionInfo && (
+                <button className="t-btn" disabled={checkingVersion} onClick={handleCheckUpdates}>
+                  {checkingVersion ? 'Checking…' : 'Check for Updates'}
+                </button>
+              )}
+              <button className="t-btn" onClick={() => onOpenHelp()}>
+                Help
+              </button>
+            </div>
+          </div>
           </div>
         </div>
-      )}
 
       </div>
       </div>

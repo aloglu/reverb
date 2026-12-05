@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiFetch, exportStackFile, extractPastedImage, uploadMediaFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
+import { useScreenReady } from '../components/ScreenStage';
 import { MenuButton } from '../components/MenuButton';
 import { ClozeText } from '../components/CardFace';
 import { useMediaQuery } from '../lib/useMediaQuery';
@@ -55,6 +56,9 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   const panel = usePresence(wide && editingCard !== null, 240);
   const panelCard = useHeld(editingCard, editingCard !== null);
   const reqSeqRef = useRef(0);
+  // False until the first list arrives: the page then comes in with its cards, and never says "No cards" by mistake.
+  const [loaded, setLoaded] = useState(false);
+  useScreenReady(loaded);
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQuery(query.trim()), 200);
@@ -69,9 +73,11 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
       const data = await apiFetch<{ cards: CardItem[] }>(`/api/cards?${params.toString()}`);
       if (seq === reqSeqRef.current) {
         setCards(data.cards);
+        setLoaded(true);
       }
     } catch (err) {
       if (seq === reqSeqRef.current) {
+        setLoaded(true);
         onToast(err instanceof Error ? err.message : 'Could not load cards');
       }
     }
@@ -417,7 +423,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   }
 
   return (
-    <section className="screen-in w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-24 flex flex-col gap-4">
+    <section className="w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-24 flex flex-col gap-4">
       <div className="flex items-center gap-2">
         <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -492,7 +498,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
         className="rounded-2xl overflow-hidden"
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
       >
-        {cards.length === 0 ? (
+        {!loaded ? null : cards.length === 0 ? (
           <div className="p-8 text-center flex flex-col items-center gap-3">
             <div className="text-sm" style={{ color: 'var(--ink-2)' }}>
               {debouncedQuery ? 'No matching cards.' : 'No cards in this stack yet.'}
@@ -597,7 +603,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
       )}
       </div>
 
-      {/* Floating bottom batch dock portaled to body so transform on .screen-in never traps position:fixed */}
+      {/* Floating bottom batch dock portaled to body so a transform on the page layer never traps position:fixed */}
       {typeof document !== 'undefined' &&
         createPortal(
           <div className="fixed inset-x-0 bottom-0 z-40 pointer-events-none px-4 pb-[calc(var(--bottom-bar-space,0px)+max(1rem,env(safe-area-inset-bottom)))]">

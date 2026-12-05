@@ -52,16 +52,28 @@ echo "ok: app page loads with a CSP"
 curl -fsS "http://127.0.0.1:$PORT/api/auth/status" | grep -q '"initialized":false' || fail "API did not answer"
 echo "ok: API answers"
 
-# 4. The CLI works inside the container, and the backup is a complete database.
+# 4. The CLI works inside the container, and the backup is one zip file with a sound database.
 docker exec "$NAME" reverb backup --keep 1 | grep -q "Backup saved" || fail "reverb backup failed"
-docker exec "$NAME" sh -c 'node -e "
-  const { DatabaseSync } = require(\"node:sqlite\");
-  const dir = require(\"node:fs\").readdirSync(\"/data/backups\")[0];
-  const db = new DatabaseSync(\"/data/backups/\" + dir + \"/reverb.db\", { readOnly: true });
-  const r = db.prepare(\"PRAGMA integrity_check\").get();
-  if (r.integrity_check !== \"ok\") process.exit(1);
-"' || fail "backup database is not valid"
-echo "ok: reverb backup makes a valid database"
+docker exec -w /app "$NAME" sh -c 'node -e "
+  (async () => {
+    const fs = require(\"node:fs\");
+    const yauzl = require(\"yauzl\");
+    const { DatabaseSync } = require(\"node:sqlite\");
+    const name = fs.readdirSync(\"/data/backups\").find((n) => n.endsWith(\".zip\"));
+    const zip = await yauzl.openPromise(\"/data/backups/\" + name, { lazyEntries: true });
+    const names = [];
+    for await (const entry of zip.eachEntry()) {
+      names.push(entry.fileName);
+      if (entry.fileName !== \"reverb.db\") continue;
+      const stream = await zip.openReadStreamPromise(entry);
+      await new Promise((ok, bad) => stream.pipe(fs.createWriteStream(\"/tmp/check.db\")).on(\"finish\", ok).on(\"error\", bad));
+    }
+    if (!names.includes(\"manifest.json\")) process.exit(1);
+    const db = new DatabaseSync(\"/tmp/check.db\", { readOnly: true });
+    if (db.prepare(\"PRAGMA integrity_check\").get().integrity_check !== \"ok\") process.exit(1);
+  })().catch(() => process.exit(1));
+"' || fail "backup file is not valid"
+echo "ok: reverb backup makes a valid backup file"
 
 
 echo "PASS: $IMAGE"

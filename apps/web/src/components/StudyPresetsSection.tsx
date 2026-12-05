@@ -10,7 +10,7 @@ type NameMode = 'add' | 'clone' | 'rename' | null;
  * Study options presets: each stack uses one preset, and a change
  * here changes every stack that uses it. The Default preset cannot be deleted.
  */
-export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg: string) => void; stacksVersion?: unknown }) {
+export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { onToast: (msg: string) => void; stacksVersion?: unknown; onOpenHelp?: () => void }) {
   // Settings loads the presets before it opens (lib/settingsData), so the section shows at once.
   const [presets, setPresets] = useState<StudyPreset[]>(() => settingsData().presets ?? []);
   const [selectedId, setSelectedId] = useState(() => settingsData().presets?.[0]?.id ?? '');
@@ -135,6 +135,26 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
             Preset
           </label>
           <div className="flex items-center gap-1.5 min-w-0">
+            {/* The actions sit before the list: they act on the preset the list shows. */}
+            <MenuButton
+              label="Preset actions"
+              className="icon-only"
+              align="start"
+              items={[
+                { label: 'New Preset…', onSelect: () => startName('add') },
+                { label: `Copy “${selected.name}”…`, onSelect: () => startName('clone') },
+                { label: 'Rename…', onSelect: () => startName('rename') },
+                ...(selected.isDefault
+                  ? []
+                  : [{ label: 'Delete…', onSelect: () => { setNameMode(null); setConfirmDelete(true); }, danger: true }]),
+              ]}
+            >
+              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <circle cx="5" cy="12" r="1.9" />
+                <circle cx="12" cy="12" r="1.9" />
+                <circle cx="19" cy="12" r="1.9" />
+              </svg>
+            </MenuButton>
             <select
               id="preset-select"
               className="t-select setting-select preset-select"
@@ -151,24 +171,6 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
                 </option>
               ))}
             </select>
-            <MenuButton
-              label="Preset actions"
-              className="icon-only"
-              items={[
-                { label: 'New Preset…', onSelect: () => startName('add') },
-                { label: `Copy “${selected.name}”…`, onSelect: () => startName('clone') },
-                { label: 'Rename…', onSelect: () => startName('rename') },
-                ...(selected.isDefault
-                  ? []
-                  : [{ label: 'Delete…', onSelect: () => { setNameMode(null); setConfirmDelete(true); }, danger: true }]),
-              ]}
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <circle cx="5" cy="12" r="1.9" />
-                <circle cx="12" cy="12" r="1.9" />
-                <circle cx="19" cy="12" r="1.9" />
-              </svg>
-            </MenuButton>
           </div>
         </div>
 
@@ -268,8 +270,12 @@ export function StudyPresetsSection({ onToast, stacksVersion }: { onToast: (msg:
           onSave={(v) => saveOption({ maximumIntervalDays: v })}
         />
         <p className="px-4 py-3 text-xs" style={{ color: 'var(--ink-3)' }}>
-          Stacks with the same preset share these options. Choose a stack&rsquo;s preset, or set limits for one stack, in Edit Stack. New cards also count toward the review limit. Study All uses the Default limits for
-          its total. A new day starts at 4 AM.
+          Stacks with the same preset share these options.{' '}
+          {onOpenHelp && (
+            <button type="button" className="text-link" onClick={onOpenHelp}>
+              How presets work
+            </button>
+          )}
         </p>
       </div>
     </div>

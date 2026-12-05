@@ -166,3 +166,24 @@ async function checkSignOut(page: Page) {
   const overlap = name.x < add.x + add.width && add.x < name.x + name.width && name.y < add.y + add.height && add.y < name.y + name.height;
   expect(overlap).toBe(false);
 }
+
+test('New Stack: a closed, unsaved sheet does not keep its name or colour', async ({ page }) => {
+  await page.goto('/');
+  await page.waitForTimeout(800);
+  const nav = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true });
+  const open = async () => {
+    await nav.getByRole('button', { name: 'Add', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Stack' }).click();
+    await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
+  };
+  await open();
+  await page.getByLabel('Name', { exact: true }).fill('Not saved');
+  const second = page.getByRole('button', { name: /^Tag color / }).nth(1);
+  await second.click();
+  await expect(second).toHaveAttribute('aria-pressed', 'true');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(500);
+  await open();
+  await expect(page.getByLabel('Name', { exact: true })).toHaveValue('');
+  await expect(second).toHaveAttribute('aria-pressed', 'false');
+});
