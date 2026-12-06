@@ -598,3 +598,68 @@ test('Manual: back to Manual before AI Assist is in, the card and Add Card stay 
   await expect(front(page)).toHaveText('What holds the DNA?');
   await expect(addKey(page)).toBeEnabled();
 });
+
+test('Manual: adding a card from the front keeps the flip motion on the next card', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  await stackKey(page).selectOption(stack.id);
+  await front(page).click();
+  await page.keyboard.type('First card');
+  await addKey(page).click();
+  await expect(front(page)).toHaveText('');
+  await expect(addKey(page)).toBeDisabled();
+  // Flipping to Back on the next card must still animate (transition was not left off by fill()).
+  await page.getByRole('radio', { name: 'Back' }).click();
+  const animations = await page.locator('.ac-card').evaluate((el) => el.getAnimations().length);
+  expect(animations).toBeGreaterThan(0);
+});
+
+test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not wipe the new card', async ({ page }) => {
+  await withAi(page, null);
+  const stack = await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  await stackKey(page).selectOption(stack.id);
+  await front(page).click();
+  await page.keyboard.type('First card');
+  await page.route('**/api/cards', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 900));
+    await route.continue();
+  });
+  await addKey(page).click();
+  await page.getByRole('radio', { name: 'AI Assist' }).click();
+  await expect(page.getByLabel('Notes or topic')).toBeVisible();
+  await page.getByRole('radio', { name: 'Manual' }).click();
+  await expect(front(page)).toBeVisible();
+  await front(page).click();
+  await page.keyboard.type('Second card');
+  await expect.poll(async () => (await serverCards(page, stack.id)).length).toBe(2);
+  await expect(front(page)).toHaveText('Second card');
+  await expect(addKey(page)).toBeEnabled();
+});
+
+test('Manual: an image that finishes uploading while AI Assist is open comes back with Manual', async ({ page }) => {
+  await withAi(page, null);
+  await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  let releaseUpload!: () => void;
+  const uploadDone = new Promise<void>((r) => {
+    releaseUpload = r;
+  });
+  await page.route('**/api/media', async (route) => {
+    if (route.request().method() === 'POST') await uploadDone;
+    await route.continue();
+  });
+  const imageKey = page.getByRole('button', { name: 'Image', exact: true });
+  await choosePicture(page, () => imageKey.click(), file('a.png', PNG_A));
+  // Switch to AI Assist while the upload is still in flight.
+  await page.getByRole('radio', { name: 'AI Assist' }).click();
+  await expect(page.getByLabel('Notes or topic')).toBeVisible();
+  // Let the upload finish while AI Assist is open.
+  const uploaded = page.waitForResponse((res) => res.url().includes('/api/media') && res.request().method() === 'POST');
+  releaseUpload();
+  await uploaded;
+  // Back to Manual: the uploaded image is attached and Add Card is enabled.
+  await page.getByRole('radio', { name: 'Manual' }).click();
+  await expect(page.locator('.ac-face.front img.ac-pic')).toBeVisible();
+  await expect(addKey(page)).toBeEnabled();
+});

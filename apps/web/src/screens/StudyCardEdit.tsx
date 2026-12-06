@@ -41,11 +41,6 @@ export function StudyCardEdit({
   const [flash, setFlash] = useState(false);
   const flashTimer = useRef<number | null>(null);
 
-  useLayoutEffect(() => {
-    editor.current?.fill(card);
-    // Only on first show: after that the card belongs to the user.
-  }, []);
-
   // Leaving without Close (Back, another page) saves what is not saved yet.
   // A layout cleanup runs while the card editor is still there to read.
   const leaveRef = useRef<() => void>(() => undefined);
@@ -120,6 +115,7 @@ export function StudyCardEdit({
       </div>
       <CardEditor
         ref={editor}
+        initial={card}
         onError={onToast}
         onEdit={() => {
           if (timer.current) window.clearTimeout(timer.current);

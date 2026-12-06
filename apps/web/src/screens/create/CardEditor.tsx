@@ -64,6 +64,7 @@ export function CardEditor({
   onChange,
   onError,
   onEdit,
+  onImageUploaded,
   initial,
 }: {
   ref?: Ref<CardEditorHandle>;
@@ -73,6 +74,8 @@ export function CardEditor({
   onError: (msg: string) => void;
   /** Called after each change the user makes (words, pictures, hidden words, hint), for a card that saves on its own. */
   onEdit?: () => void;
+  /** Called when an image upload finishes (even if the editor unmounted while it was uploading). */
+  onImageUploaded?: (side: 0 | 1, id: string) => void;
 }) {
   const [side, setSide] = useState<0 | 1>(0);
   const [images, setImages] = useState<[string | null, string | null]>([null, null]);
@@ -88,8 +91,19 @@ export function CardEditor({
   const cardRef = useRef<HTMLDivElement>(null);
   // A filled card shows its front at once (no flip motion under a card that is being dealt).
   const instantFlip = useRef(false);
+  const sideRef = useRef<0 | 1>(side);
+  sideRef.current = side;
   const imagesRef = useRef(images);
   imagesRef.current = images;
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
+  const onImageUploadedRef = useRef(onImageUploaded);
+  onImageUploadedRef.current = onImageUploaded;
 
   const report = (imgs = imagesRef.current) => {
     const f = front.current ? readField(front.current) : '';
@@ -120,8 +134,10 @@ export function CardEditor({
     }),
     fill: (card) => {
       put(card);
-      instantFlip.current = true;
-      setSide(0);
+      if (sideRef.current !== 0) {
+        instantFlip.current = true;
+        setSide(0);
+      }
     },
     stage: () => stageRef.current,
     focus: () => front.current?.focus({ preventScroll: true }),
@@ -158,12 +174,14 @@ export function CardEditor({
     setLoading((l) => (s === 0 ? [true, l[1]] : [l[0], true]));
     try {
       const id = await uploadImage(file);
+      onImageUploadedRef.current?.(s, id);
+      if (!mounted.current) return;
       playClick(460);
       setImage(s, id);
     } catch (err) {
-      onError(err instanceof Error ? err.message : 'Could not add the image');
+      if (mounted.current) onError(err instanceof Error ? err.message : 'Could not add the image');
     } finally {
-      setLoading((l) => (s === 0 ? [false, l[1]] : [l[0], false]));
+      if (mounted.current) setLoading((l) => (s === 0 ? [false, l[1]] : [l[0], false]));
     }
   };
   const choose = async (s: 0 | 1) => {

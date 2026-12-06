@@ -127,6 +127,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   };
 
   const checkFile = async (file: File) => {
+    const previousId = checked?.id ?? null;
     setChecking(true);
     try {
       const res = await fetch('/api/backups/inspect', {
@@ -137,6 +138,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'The backup could not be checked.');
+      if (previousId) void apiFetch(`/api/backups/inspect/${previousId}`, { method: 'DELETE' }).catch(() => undefined);
       setChecked({ ...(data as Omit<Checked, 'fileName'>), fileName: file.name });
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'The backup could not be checked.');

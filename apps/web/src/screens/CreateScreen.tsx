@@ -54,6 +54,8 @@ const plural = (n: number) => `${n} Card${n === 1 ? '' : 's'}`;
  */
 export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
+  const modeRef = useRef(mode);
+  modeRef.current = mode;
   const [stackId, setStackId] = useState(initialStackId || defaultStackId(stacks) || NEW_STACK);
   // A stack that does not exist yet (named in the key, or suggested by AI). `id` is NEW_STACK until it is made.
   const [pending, setPending] = useState<{ id: string; name: string } | null>(null);
@@ -143,11 +145,14 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   const [canAdd, setCanAdd] = useState(false);
   // The Manual card waits here while AI Assist is open; the next Manual editor starts with it.
   const parked = useRef<CardData | null>(null);
+  // Incremented when leaving Manual, so an in-flight addCard() never wipes a newer Manual editor.
+  const editorGen = useRef(0);
   const [saving, setSaving] = useState(false);
 
   async function addCard() {
     const card = editor.current?.read() ?? EMPTY_CARD;
     if (!card.front && !card.frontImageId) return;
+    const gen = editorGen.current;
     setSaving(true);
     try {
       const target = await targetStack();
@@ -173,24 +178,40 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       // The card flies while it saves; it lands when both are done.
       const flight = face && cardEl && stackKey.current ? flyCopyInto(face, stackKey.current, cardEl) : Promise.resolve();
       const [result] = await Promise.allSettled([save, flight]);
+      const sameEditor = editorGen.current === gen;
       if (result.status === 'rejected') {
         // The card did not save: it comes back as it was.
         setHeld((h) => ({ ...h, [target]: before }));
-        parked.current = card; // Also if AI Assist opened meanwhile: Manual brings it back.
-        editor.current?.fill(card);
+        if (sameEditor) {
+          parked.current = card;
+          editor.current?.fill(card);
+        } else if (modeRef.current === 'ai') {
+          // AI Assist opened meanwhile: Manual brings the failed card back.
+          parked.current = card;
+        } else {
+          // Back in Manual already: only restore if the user has not started a new card.
+          const cur = editor.current?.read();
+          if (!cur || (!cur.front && !cur.back && !cur.hint && !cur.frontImageId && !cur.backImageId)) {
+            editor.current?.fill(card);
+          }
+        }
         onToast(result.reason instanceof Error ? result.reason.message : 'Could not save the card');
       } else {
         land(target, before, 1);
-        parked.current = null;
-        editor.current?.fill(EMPTY_CARD);
         void onCardAdded();
+        if (sameEditor) {
+          parked.current = null;
+          editor.current?.fill(EMPTY_CARD);
+        }
       }
-      // A card is dealt onto the empty place.
-      cardEl?.style.removeProperty('visibility');
-      if (stage && !motionReduced()) {
-        stage.animate([{ opacity: 0, transform: 'translateY(14px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: EASE.spring });
+      // A card is dealt onto the empty place (only if still on that same Manual editor).
+      if (sameEditor) {
+        cardEl?.style.removeProperty('visibility');
+        if (stage && !motionReduced()) {
+          stage.animate([{ opacity: 0, transform: 'translateY(14px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: EASE.spring });
+        }
+        editor.current?.focus();
       }
-      editor.current?.focus();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save the card');
     } finally {
@@ -346,7 +367,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   // The drafts area comes in after the drafts arrive; the head of the list fades in with the first rows.
   const headRef = useRef<HTMLDivElement>(null);
   // Drafts come in and go: the AI area grows and shrinks to them, so the main key under it never jumps.
-  useHeightChange(headRef, `${hasDrafts}:${batch}`);
+  useHeightChange(headRef, `${drafts.length}:${batch}`);
   useLayoutEffect(() => {
     const head = headRef.current?.querySelector<HTMLElement>('.ac-dhead');
     if (head && batch > 0) dealIn([head]);
@@ -377,7 +398,9 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
               if (m !== mode && mode === 'manual') {
                 // A card that is being added is not kept: it is in the stack already.
                 parked.current = saving ? null : (editor.current?.read() ?? null);
+                editorGen.current += 1;
               }
+              modeRef.current = m;
               // Back to Manual: the card that comes back decides Add Card (the
               // same editor can come back before its exit ends, and not report).
               if (m === 'manual') setCanAdd(!!parked.current && (parked.current.front.trim() !== '' || parked.current.frontImageId !== null));
@@ -406,7 +429,17 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       {/* Manual and AI Assist are keys side by side: the content slides toward the key that was clicked. */}
       <Swap id={mode} motion={(_, to) => SIDE(to === 'ai' ? 1 : -1)} className="ac-body" layerClassName="ac-body-layer">
         {mode === 'manual' ? (
-          <CardEditor ref={editor} initial={parked.current} onChange={setCanAdd} onError={onToast} />
+          <CardEditor
+            ref={editor}
+            initial={parked.current}
+            onChange={setCanAdd}
+            onError={onToast}
+            onImageUploaded={(s, id) => {
+              if (modeRef.current !== 'manual' && parked.current) {
+                parked.current = s === 0 ? { ...parked.current, frontImageId: id } : { ...parked.current, backImageId: id };
+              }
+            }}
+          />
         ) : (
           <div ref={headRef}>
             <div className="ac-notes">
