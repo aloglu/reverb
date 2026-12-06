@@ -14,6 +14,31 @@ export function getMediaDir(config: ServerConfig): string {
   return path.join(config.dataDir, 'media');
 }
 
+/** The image types reverb keeps, as detectImageFormat finds them. */
+const MEDIA_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp' };
+
+/**
+ * The file name of an image in the media folder, or null if the database row
+ * is not one that reverb made. Rows from a restored backup are not trusted:
+ * a name with "/" or ".." would point outside the media folder.
+ */
+export function mediaFileName(row: { id: string; ext: string }): string | null {
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(row.id) || !(row.ext in MEDIA_TYPES)) return null;
+  return `${row.id}.${row.ext}`;
+}
+
+/** True if a file name in the media folder is an image as reverb names it. */
+export function isMediaFile(name: string): boolean {
+  const dot = name.lastIndexOf('.');
+  return dot > 0 && mediaFileName({ id: name.slice(0, dot), ext: name.slice(dot + 1) }) === name;
+}
+
+/** True if a media row from a database is one that reverb made (name and type). */
+export function mediaRowOk(row: { id: string; ext: string; mime_type?: string; mimeType?: string }): boolean {
+  const mime = row.mime_type ?? row.mimeType;
+  return mediaFileName(row) !== null && mime === MEDIA_TYPES[row.ext];
+}
+
 /**
  * Detect actual image format from file magic bytes (never trust client MIME headers).
  */
@@ -101,9 +126,9 @@ export async function cleanupOrphanedMedia(
     if (rows.length === 0) continue;
 
     const row = rows[0];
-    const filePath = path.join(getMediaDir(config), `${row.id}.${row.ext}`);
+    const name = mediaFileName(row);
     try {
-      fs.unlinkSync(filePath);
+      if (name) fs.unlinkSync(path.join(getMediaDir(config), name));
     } catch {
       // Ignore already-removed file
     }
@@ -190,7 +215,9 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
     if (found.length === 0) return c.json({ error: 'Image not found.' }, 404);
 
     const row = found[0];
-    const filePath = path.join(getMediaDir(config), `${row.id}.${row.ext}`);
+    const name = mediaFileName(row);
+    if (!name || !mediaRowOk(row)) return c.json({ error: 'Image not found.' }, 404);
+    const filePath = path.join(getMediaDir(config), name);
     if (!fs.existsSync(filePath)) return c.json({ error: 'Image file missing.' }, 404);
 
     const data = fs.readFileSync(filePath);
@@ -228,9 +255,9 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       .set({ backImageId: null })
       .where(and(eq(cards.userId, session.user.id), eq(cards.backImageId, row.id)));
 
-    const filePath = path.join(getMediaDir(config), `${row.id}.${row.ext}`);
+    const name = mediaFileName(row);
     try {
-      fs.unlinkSync(filePath);
+      if (name) fs.unlinkSync(path.join(getMediaDir(config), name));
     } catch {
       // Ignore already-deleted file
     }

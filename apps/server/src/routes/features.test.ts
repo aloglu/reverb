@@ -370,3 +370,40 @@ test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origi
     handle.close();
   }
 });
+
+test('a changed front sets the card type: no hidden words makes a basic card, hidden words a cloze card', async () => {
+  const handle = openDatabase(':memory:');
+  const cfg = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_c', displayName: 'C', role: 'admin', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES), aiAccessMode: 'off', createdAt: Date.now(),
+    });
+    const sess = await createSession(handle.db, cfg, 'usr_c');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` };
+    const app = createApp(cfg, handle);
+    const stack = (await (await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Cells' }) })).json()) as { id: string };
+    const made = await app.request('/api/cards', {
+      method: 'POST', headers, body: JSON.stringify({ stackId: stack.id, cardType: 'cloze', front: 'The {{nucleus}} holds DNA', back: '' }),
+    });
+    const { id } = (await made.json()) as { id: string };
+    const typeOf = async () => (await handle.sqlite.prepare('SELECT card_type t FROM cards WHERE id = ?').get(id) as { t: string }).t;
+    assert.equal(await typeOf(), 'cloze');
+
+    const patch = (body: object) => app.request(`/api/cards/${id}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+    assert.equal((await patch({ back: 'a part of a cell' })).status, 200);
+    assert.equal(await typeOf(), 'cloze', 'a change to the back keeps the type');
+    assert.equal((await patch({ front: 'The nucleus holds DNA' })).status, 200);
+    assert.equal(await typeOf(), 'basic', 'no hidden words left: basic');
+    assert.equal((await patch({ front: 'The {{nucleus}} holds DNA' })).status, 200);
+    assert.equal(await typeOf(), 'cloze', 'a hidden word again: cloze');
+    // The same rule when a card is made: the front decides, not the type sent.
+    const plain = await app.request('/api/cards', {
+      method: 'POST', headers, body: JSON.stringify({ stackId: stack.id, cardType: 'cloze', front: 'Mitochondria', back: '' }),
+    });
+    assert.equal(((await plain.json()) as { cardType: string }).cardType, 'basic');
+    assert.equal((await patch({ cardType: 'basic', front: 'The {{x}} holds DNA' })).status, 200);
+    assert.equal(await typeOf(), 'cloze', 'hidden words make a cloze card, whatever type is sent');
+  } finally {
+    handle.close();
+  }
+});

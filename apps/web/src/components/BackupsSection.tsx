@@ -85,6 +85,13 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   const [restoring, setRestoring] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+    };
+  }, []);
 
   const load = () =>
     apiFetch<BackupList>('/api/backups')
@@ -146,14 +153,36 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   const restore = async () => {
     if (!checked) return;
     setRestoring(true);
+    let res: Response | null = null;
     try {
-      await apiFetch(`/api/backups/restore/${checked.id}`, { method: 'POST' });
-      // Everyone is signed out now: start again at the sign-in page.
-      window.location.assign('/');
-    } catch (err) {
-      setRestoring(false);
-      onToast(err instanceof Error ? err.message : 'The restore failed.');
+      res = await fetch(`/api/backups/restore/${checked.id}`, { method: 'POST', credentials: 'same-origin' });
+    } catch {
+      // No answer: the connection closed (a proxy time limit, a lost signal).
     }
+    const data = res ? await res.json().catch(() => null) : null;
+    // A clear answer from reverb: done, or a reason why not.
+    if (res?.ok) return window.location.assign('/'); // Everyone is signed out: start again at sign-in.
+    // A refusal (a bad file, busy, or the session ended): the restore did not start.
+    if (res && [400, 401, 403, 409].includes(res.status)) {
+      setRestoring(false);
+      return onToast(typeof data?.error === 'string' && res.status !== 401 ? data.error : 'Sign in again, then restore the backup.');
+    }
+    // No clear answer: the restore may still run. Ask until it ends. The
+    // server is in restore mode for all of a restore, so:
+    // 503: still restoring. 401: done, everyone signed out. 200: no change.
+    let unchanged = false;
+    for (let i = 0; i < 900; i++) {
+      await new Promise((r) => window.setTimeout(r, 2000));
+      if (!mounted.current) return; // The page closed: nobody waits for the answer.
+      const now = await fetch('/api/backups', { credentials: 'same-origin' }).catch(() => null);
+      // 502, 503, 504 and 52x come from a proxy (or reverb's restore mode): ask again.
+      if (!now || [502, 503, 504].includes(now.status) || (now.status >= 520 && now.status <= 529)) continue;
+      if (now.status === 401) return window.location.assign('/');
+      unchanged = now.ok;
+      break;
+    }
+    setRestoring(false);
+    onToast(unchanged ? 'The restore failed. Your data did not change.' : 'The restore failed. Check the server log.');
   };
 
   const settings = list?.settings;

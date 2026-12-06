@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
-import { createCardSchema, cardTypeSchema, hasClozeBlanks, LEECH_THRESHOLD } from '@reverb/shared';
+import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, media, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -104,7 +104,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
 
     const now = Date.now();
     const id = `crd_${crypto.randomUUID()}`;
-    const detectedType = hasClozeBlanks(parsed.data.front) ? 'cloze' : parsed.data.cardType;
+    const detectedType = cardTypeOf(parsed.data.front);
     const fsrsFields = createInitialFsrsFields(now);
 
     await db.insert(cards).values({
@@ -159,8 +159,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     }
 
     const nextFront = parsed.data.front ?? cur.front;
-    const nextType =
-      parsed.data.cardType ?? (hasClozeBlanks(nextFront) ? 'cloze' : cur.cardType);
+    // The front decides the type (cardTypeOf), as when a card is made.
+    const nextType = cardTypeOf(nextFront);
 
     const nextFrontImageId = parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId;
     const nextBackImageId = parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId;

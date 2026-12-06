@@ -46,9 +46,19 @@ export function StudyCardEdit({
     // Only on first show: after that the card belongs to the user.
   }, []);
 
+  // Leaving without Close (Back, another page) saves what is not saved yet.
+  // A layout cleanup runs while the card editor is still there to read.
+  const leaveRef = useRef<() => void>(() => undefined);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (timer.current) leaveRef.current();
+    };
+  }, []);
   useEffect(
     () => () => {
-      if (timer.current) window.clearTimeout(timer.current);
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
     },
     [],
@@ -69,6 +79,7 @@ export function StudyCardEdit({
       await apiFetch(`/api/cards/${encodeURIComponent(cardId)}`, { method: 'PATCH', body: JSON.stringify(body) });
       saved.current = { ...s, ...body };
       onSaved(body);
+      if (!mounted.current) return; // Saved after the sheet went: nothing to show.
       setFlash(true);
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
       flashTimer.current = window.setTimeout(() => setFlash(false), 1400);
@@ -83,13 +94,13 @@ export function StudyCardEdit({
     if (now) queue.current = queue.current.then(() => send(now));
   };
 
-  useImperativeHandle(ref, () => ({
-    leave: () => {
-      const now = editor.current?.read();
-      if (now && !frontOk(now)) onToast('The front was empty, so the card kept its old front.');
-      saveNow();
-    },
-  }));
+  const leave = () => {
+    const now = editor.current?.read();
+    if (now && !frontOk(now)) onToast('The front was empty, so the card kept its old front.');
+    saveNow();
+  };
+  leaveRef.current = leave;
+  useImperativeHandle(ref, () => ({ leave }));
 
   return (
     <div className="ac-sheet-card">

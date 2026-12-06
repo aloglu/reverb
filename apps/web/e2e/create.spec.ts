@@ -527,3 +527,74 @@ test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens i
     expect((await page.request.patch('/api/me/preferences', { data: { defaultRecall: before } })).ok()).toBe(true);
   }
 });
+
+test('Manual: the card waits while AI Assist is open, and comes back with Manual', async ({ page }) => {
+  await withAi(page, null);
+  await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  await front(page).click();
+  await page.keyboard.type('What holds the DNA?');
+  await expect(addKey(page)).toBeEnabled();
+  await page.getByRole('radio', { name: 'AI Assist' }).click();
+  await expect(page.getByLabel('Notes or topic')).toBeVisible();
+  await page.getByRole('radio', { name: 'Manual' }).click();
+  await expect(front(page)).toHaveText('What holds the DNA?');
+  await expect(addKey(page)).toBeEnabled();
+});
+
+test('AI Assist: a kept draft with an empty front is not counted, not added, and stays in the list', async ({ page }) => {
+  await withAi(page, null);
+  const stack = await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  await stackKey(page).selectOption(stack.id);
+  await page.getByRole('radio', { name: 'AI Assist' }).click();
+  await page.getByLabel('Notes or topic').fill('Cell organelles and what they do');
+  await addKey(page).click();
+  await expect(page.locator('.ac-d')).toHaveCount(4);
+  await expect(addKey(page)).toHaveText('Add 4 Cards');
+  const first = page.locator('.ac-d').first();
+  await first.locator('.ac-f').click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Backspace');
+  await expect(addKey(page)).toHaveText('Add 3 Cards');
+  await addKey(page).click();
+  await expect(page.getByText('1 draft has no front, so it was not added.')).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id)).length).toBe(4);
+  // The draft stays, with its back, to be finished.
+  await expect(page.locator('.ac-d')).toHaveCount(1);
+  await expect(page.locator('.ac-d').first()).toBeVisible();
+});
+
+test('Manual: AI Assist opened while a card is being added does not bring the added card back', async ({ page }) => {
+  await withAi(page, null);
+  const stack = await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  await stackKey(page).selectOption(stack.id);
+  await front(page).click();
+  await page.keyboard.type('Capital of France');
+  // A slow save: AI Assist opens while the card is still being added.
+  await page.route('**/api/cards', async (route) => {
+    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 800));
+    await route.continue();
+  });
+  await addKey(page).click();
+  await page.getByRole('radio', { name: 'AI Assist' }).click();
+  await expect(page.getByLabel('Notes or topic')).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id)).length).toBe(2);
+  await page.getByRole('radio', { name: 'Manual' }).click();
+  await expect(front(page)).toHaveText('');
+  await expect(addKey(page)).toBeDisabled();
+});
+
+test('Manual: back to Manual before AI Assist is in, the card and Add Card stay as they were', async ({ page }) => {
+  await withAi(page, null);
+  await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+  await front(page).click();
+  await page.keyboard.type('What holds the DNA?');
+  await expect(addKey(page)).toBeEnabled();
+  await page.getByRole('radio', { name: 'AI Assist' }).click();
+  await page.getByRole('radio', { name: 'Manual' }).click();
+  await expect(front(page)).toHaveText('What holds the DNA?');
+  await expect(addKey(page)).toBeEnabled();
+});

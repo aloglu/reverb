@@ -6,6 +6,23 @@ import { LABEL, Swap } from '../components/Swap';
 import { EditRow, useRowFollow, type RowCard } from './create/EditRow';
 import { Icon } from './create/icons';
 
+/** Row saves that have not ended yet, from every row on the page. */
+const pendingSaves = new Set<Promise<void>>();
+/** For each row on the page: send its waiting change now (an edit in its short pause). */
+const flushers = new Set<() => void>();
+
+/**
+ * Wait until the open row has saved. A row leaves (and saves) one moment
+ * after it loses focus, so this waits that moment first. For a batch action:
+ * it must not run before the change that the row still sends.
+ */
+export async function rowSavesDone(): Promise<void> {
+  await new Promise((r) => window.setTimeout(r, 0));
+  // A row that did not leave (its image menu was open) still has a change in its pause.
+  for (const flush of flushers) flush();
+  await Promise.all([...pendingSaves]);
+}
+
 const toRow = (c: CardItem): RowCard => ({
   front: c.front,
   back: c.back,
@@ -93,7 +110,9 @@ function CardRow({
   const saveNow = () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
-    queue.current = queue.current.then(send);
+    const p = (queue.current = queue.current.then(send));
+    pendingSaves.add(p);
+    void p.finally(() => pendingSaves.delete(p));
   };
   const saveSoon = () => {
     if (timer.current) window.clearTimeout(timer.current);
@@ -108,16 +127,20 @@ function CardRow({
     else saveSoon();
   };
 
-  // Leaving the page saves what is not saved yet.
+  // Leaving the page saves what is not saved yet. A batch action does too (rowSavesDone).
   const saveRef = useRef(saveNow);
   saveRef.current = saveNow;
-  useEffect(
-    () => () => {
+  useEffect(() => {
+    const flush = () => {
       if (timer.current) saveRef.current();
+    };
+    flushers.add(flush);
+    return () => {
+      flushers.delete(flush);
+      flush();
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
-    },
-    [],
-  );
+    };
+  }, []);
 
   const leave = () => {
     setAsking(false);

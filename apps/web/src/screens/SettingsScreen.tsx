@@ -13,6 +13,7 @@ import type {
   SoundPack,
   UserPreferences,
 } from '@reverb/shared';
+import { thisDevice } from '../lib/thisDevice';
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
@@ -420,7 +421,7 @@ function SettingsContent({
       const response = await startRegistration({ optionsJSON: options });
       await apiFetch('/api/auth/passkeys/verify', {
         method: 'POST',
-        body: JSON.stringify({ response }),
+        body: JSON.stringify({ response, deviceLabel: thisDevice() }),
       });
       playClick(500);
       onToast('Passkey added');

@@ -38,6 +38,15 @@ export function hasClozeBlanks(input: string): boolean {
   return parseCloze(input).some((seg) => seg.type === 'blank');
 }
 
+/**
+ * The type of a card, from its front: hidden words make a cloze card, no
+ * hidden words a basic card. One rule for every way a card is made or changed
+ * (a cloze card with no hidden word would show nothing to recall).
+ */
+export function cardTypeOf(front: string): 'basic' | 'cloze' {
+  return hasClozeBlanks(front) ? 'cloze' : 'basic';
+}
+
 export function extractClozeAnswers(input: string): string[] {
   return parseCloze(input)
     .filter((seg) => seg.type === 'blank')

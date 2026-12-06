@@ -4,6 +4,7 @@ import type {
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
+import { thisDevice } from '../lib/thisDevice';
 import { apiFetch } from '../lib/api';
 
 interface AuthScreenProps {
@@ -47,7 +48,7 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
       const response = await startRegistration({ optionsJSON: options });
       await apiFetch('/api/auth/setup/verify', {
         method: 'POST',
-        body: JSON.stringify({ displayName, response }),
+        body: JSON.stringify({ displayName, response, deviceLabel: thisDevice() }),
       });
       onAuthenticated();
     } catch (err) {
@@ -96,6 +97,7 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
         body: JSON.stringify({
           displayName: displayName || undefined,
           response,
+          deviceLabel: thisDevice(),
           removeOtherPasskeys: tokenInfo.type === 'recovery' && removeOtherPasskeys,
         }),
       });

@@ -16,6 +16,7 @@ import {
 import { aiProviderSchema, DEFAULT_USER_PREFERENCES, deviceName } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, reviewLogs, sessions, stacks, users } from '../db/schema.js';
+import { mediaFileName } from '../routes/media.js';
 import type { ServerConfig } from '../env.js';
 import { encryptSecret } from '../services/crypto.js';
 import { DEFAULT_MODELS } from '../services/ai.js';
@@ -655,7 +656,8 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
     const mediaDir = path.join(config.dataDir, 'media');
     for (const m of userMedia) {
       try {
-        fs.unlinkSync(path.join(mediaDir, `${m.id}.${m.ext}`));
+        const name = mediaFileName(m);
+        if (name) fs.unlinkSync(path.join(mediaDir, name));
       } catch {
         // Ignore already-deleted file
       }

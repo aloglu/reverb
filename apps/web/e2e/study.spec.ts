@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardBack, cardFront, makeStack, ratingKey, serverCard } from './helpers';
+import { cardBack, cardFront, makeStack, ratingKey, serverCard, serverCards } from './helpers';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
@@ -273,4 +273,54 @@ test('line breaks show on the card, and an edit keeps them', async ({ page }) =>
   await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
   await expect.poll(async () => (await serverCard(page, stack.id, 'line one\nline two!')).back).toBe('answer');
+});
+
+test('an edit made just before Back is still saved', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Capitol of France', back: 'Paris' }]);
+  await page.goto('/');
+  // Into the study page inside the app, so Back stays in the app.
+  await page.evaluate((slug) => {
+    history.pushState(null, '', `/study/${slug}`);
+    dispatchEvent(new PopStateEvent('popstate'));
+  }, stack.slug);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Edit Card' });
+  const front = sheet.getByRole('textbox', { name: 'Front' });
+  await expect(front).toHaveText('Capitol of France');
+  await front.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('Capital of France');
+  // Back at once, before the short pause that saves.
+  await page.goBack();
+  await expect(page).not.toHaveURL(/\/study\//);
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => `${c.front}|${c.back}`)).toEqual(['Capital of France|Paris']);
+});
+
+test('a card edited to hide a word becomes a cloze card at once: its front hides the word', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'The nucleus holds DNA', back: 'cell part' }]);
+  await page.goto(`/study/${stack.slug}`);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Edit Card' });
+  const front = sheet.getByRole('textbox', { name: 'Front' });
+  await front.click();
+  await page.evaluate(() => {
+    const el = document.querySelector('[role="dialog"] [aria-label="Front"]')!;
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+      const at = (n.textContent ?? '').indexOf('nucleus');
+      if (at < 0) continue;
+      const r = document.createRange();
+      r.setStart(n, at);
+      r.setEnd(n, at + 'nucleus'.length);
+      getSelection()!.removeAllRanges();
+      getSelection()!.addRange(r);
+      return;
+    }
+  });
+  await sheet.getByRole('button', { name: 'Hide word' }).click();
+  await expect(sheet.getByText('Saved')).toBeVisible();
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(cardFront(page)).not.toContainText('{{');
+  await expect(cardFront(page)).not.toContainText('nucleus');
 });

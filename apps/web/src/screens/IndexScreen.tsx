@@ -12,7 +12,7 @@ import type { ShowToast } from '../lib/toast';
 import { SheetModal } from '../components/ModalPortal';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 import { Icon } from './create/icons';
-import { StackCardList, type CardPatch } from './StackCardList';
+import { rowSavesDone, StackCardList, type CardPatch } from './StackCardList';
 
 /** Rows that leave fade (0.14s), then their room closes (0.3s): see .ix-rw.gone. */
 const ROW_OUT_MS = 460;
@@ -246,6 +246,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
     (document.activeElement as HTMLElement | null)?.blur();
     setBusy(true);
     try {
+      await rowSavesDone();
       await apiFetch('/api/cards/batch', { method: 'POST', body: JSON.stringify(body) });
       playClick(action === 'delete' ? 260 : 460);
       setSelected({});

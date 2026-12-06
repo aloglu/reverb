@@ -3,6 +3,7 @@ import path from 'node:path';
 import { and, eq, lt, notExists, or } from 'drizzle-orm';
 import type { DatabaseHandle } from '../db/client.js';
 import { authTokens, cards, media, sessions } from '../db/schema.js';
+import { mediaFileName } from '../routes/media.js';
 import type { ServerConfig } from '../env.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -76,7 +77,8 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
     if (deleted.length === 0) continue; // A card started to use it a moment ago.
     result.media++;
     try {
-      fs.unlinkSync(path.join(mediaDir, `${row.id}.${row.ext}`));
+      const name = mediaFileName(row);
+      if (name) fs.unlinkSync(path.join(mediaDir, name));
     } catch {
       // Already gone.
     }

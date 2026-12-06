@@ -3,8 +3,11 @@
  * example "Firefox on Linux". The member can rename it in Settings. Without a
  * known browser or system, the name is "Passkey".
  */
-export function deviceName(userAgent: string | undefined | null): string {
+export function deviceName(userAgent: string | undefined | null, touchPoints = 0): string {
   const ua = userAgent ?? '';
+  // Safari on an iPad (iPadOS 13 and later) says it is a Mac. A browser can
+  // tell by touch: a Mac has no touch screen.
+  const touchMac = touchPoints > 1 && /Macintosh/.test(ua);
   const browser =
     /Edg(e|A|iOS)?\//.test(ua) ? 'Edge'
     : /OPR\/|Opera/.test(ua) ? 'Opera'
@@ -15,7 +18,7 @@ export function deviceName(userAgent: string | undefined | null): string {
     : null;
   const system =
     /iPhone/.test(ua) ? 'iPhone'
-    : /iPad/.test(ua) ? 'iPad'
+    : /iPad/.test(ua) || touchMac ? 'iPad'
     : /Android/.test(ua) ? 'Android'
     : /Windows/.test(ua) ? 'Windows'
     : /Macintosh|Mac OS X/.test(ua) ? 'Mac'

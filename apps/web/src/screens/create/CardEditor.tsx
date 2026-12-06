@@ -64,8 +64,11 @@ export function CardEditor({
   onChange,
   onError,
   onEdit,
+  initial,
 }: {
   ref?: Ref<CardEditorHandle>;
+  /** A card to show when the editor first appears (read once, on mount). */
+  initial?: CardData | null;
   onChange?: (canAdd: boolean) => void;
   onError: (msg: string) => void;
   /** Called after each change the user makes (words, pictures, hidden words, hint), for a card that saves on its own. */
@@ -94,6 +97,19 @@ export function CardEditor({
   };
   const edited = () => onEdit?.();
 
+  const put = (card: CardData) => {
+    if (front.current) fillField(front.current, card.front, true);
+    if (back.current) fillField(back.current, card.back, false);
+    setImages([card.frontImageId, card.backImageId]);
+    setHint(card.hint);
+    setHintOpen(card.hint !== '');
+    report([card.frontImageId, card.backImageId]);
+  };
+  // The first card, once: it is on the front face already, so nothing flips.
+  useLayoutEffect(() => {
+    if (initial) put(initial);
+  }, []);
+
   useImperativeHandle(ref, () => ({
     read: () => ({
       front: front.current ? readField(front.current) : '',
@@ -103,14 +119,9 @@ export function CardEditor({
       backImageId: imagesRef.current[1],
     }),
     fill: (card) => {
-      if (front.current) fillField(front.current, card.front, true);
-      if (back.current) fillField(back.current, card.back, false);
-      setImages([card.frontImageId, card.backImageId]);
-      setHint(card.hint);
-      setHintOpen(card.hint !== '');
+      put(card);
       instantFlip.current = true;
       setSide(0);
-      report([card.frontImageId, card.backImageId]);
     },
     stage: () => stageRef.current,
     focus: () => front.current?.focus({ preventScroll: true }),

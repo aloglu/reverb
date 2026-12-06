@@ -6,6 +6,7 @@ import {
   type RecallMode,
   type StudyMode,
   type TypedRecallResult,
+  hasClozeBlanks,
 } from '@reverb/shared';
 import { apiFetch, type StudyCardItem } from '../lib/api';
 import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
@@ -956,7 +957,9 @@ export function StudyScreen({
             onClose={closeQuickEdit}
             onSaved={(patch) => {
               const id = current.id;
-              setQueue((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+              // A new front decides the type, as on the server: hidden words make a cloze card.
+              const type = patch.front !== undefined ? { cardType: hasClozeBlanks(patch.front) ? ('cloze' as const) : ('basic' as const) } : {};
+              setQueue((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch, ...type } : c)));
             }}
           />
         )}

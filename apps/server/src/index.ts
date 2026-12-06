@@ -23,7 +23,7 @@ import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
 import { createBackupRoutes } from './routes/backups.js';
 import { scheduleBackups } from './services/backupSchedule.js';
-import { restoreGate } from './services/restoreMode.js';
+import { isRestoring, restoreGate } from './services/restoreMode.js';
 import type { DraftGeneratorFn } from './services/ai.js';
 import { RateLimiter } from './services/rateLimit.js';
 import { clientIp } from './auth/clientIp.js';
@@ -127,6 +127,9 @@ export function createApp(
   });
 
   app.get('/api/health', (c) => {
+    // A restore closes the database for a moment, on purpose. The server is
+    // healthy: a health check must not report an error, or restart it.
+    if (isRestoring()) return c.json({ status: 'restoring', db: 'restoring' });
     try {
       const row = dbHandle.sqlite.prepare('SELECT 1 as ok').get() as { ok: number } | undefined;
       if (row?.ok !== 1) return c.json({ status: 'error', db: 'error' }, 503);

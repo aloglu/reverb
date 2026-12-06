@@ -1,8 +1,9 @@
 import fs from 'node:fs';
+import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import type { DatabaseHandle } from '../db/client.js';
 import type { ServerConfig } from '../env.js';
@@ -39,6 +40,24 @@ export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig)
     await next();
   });
 
+  /**
+   * A backup, a check or a restore can work for minutes and send nothing
+   * meanwhile. The 2-minute idle limit of the server (index.ts) must not close
+   * the connection under it. It comes back when the answer is sent. (Not
+   * while an upload comes in: an upload that stopped must still close.)
+   */
+  const noIdleLimit = async <T>(c: Context, work: () => Promise<T>): Promise<T> => {
+    const socket = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming?.socket;
+    if (!socket) return work();
+    const limit = socket.timeout ?? 0;
+    socket.setTimeout(0);
+    try {
+      return await work();
+    } finally {
+      socket.setTimeout(limit);
+    }
+  };
+
   app.get('/', (c) =>
     c.json({
       backups: listBackups(config.backupDir),
@@ -56,7 +75,7 @@ export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig)
 
   app.post('/', async (c) => {
     const { keep } = readBackupSettings(config);
-    const result = await alone(() => createBackup(handle, config.dataDir, config.backupDir, { keep }));
+    const result = await noIdleLimit(c, () => alone(() => createBackup(handle, config.dataDir, config.backupDir, { keep })));
     if (!result) return c.json(BUSY, 409);
     return c.json({ name: result.name, bytes: result.bytes });
   });
@@ -106,7 +125,7 @@ export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig)
           },
         });
         await pipeline(Readable.fromWeb(body as import('node:stream/web').ReadableStream), limit, fs.createWriteStream(staging.upload));
-        return await inspectBackup(config.dataDir, staging.id);
+        return await noIdleLimit(c, () => inspectBackup(config.dataDir, staging.id));
       } catch (err) {
         discardStaging(config.dataDir, staging.id);
         throw err;
@@ -125,7 +144,7 @@ export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig)
 
   /** Replace all data with a checked backup. Everyone signs in again after it. */
   app.post('/restore/:id', async (c) => {
-    const result = await alone(() => applyRestore(handle, config.dataDir, config.backupDir, c.req.param('id'))).catch(
+    const result = await noIdleLimit(c, () => alone(() => applyRestore(handle, config.dataDir, config.backupDir, c.req.param('id')))).catch(
       (err: unknown) => (err instanceof BackupFileError || err instanceof RestoreBusyError ? { error: err.message } : Promise.reject(err)),
     );
     if (!result) return c.json(BUSY, 409);

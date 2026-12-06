@@ -426,7 +426,8 @@ test('a failed restore whose old data does not open keeps the old files, and rev
     const kept = fs.readdirSync(dataDir).find((n) => n.startsWith('restore-old-'));
     assert.ok(kept, 'the old files have their own folder');
     assert.ok(fs.existsSync(path.join(dataDir, kept!, 'reverb.db')));
-    assert.ok(fs.existsSync(path.join(dataDir, kept!, 'media', 'med_a.png')));
+    const keptMedia = fs.readdirSync(path.join(dataDir, 'media')).find((n) => n.startsWith('.restore-old-'));
+    assert.ok(keptMedia && fs.existsSync(path.join(dataDir, 'media', keptMedia, 'med_a.png')), 'the old images wait in the media folder');
     assert.ok(fs.existsSync(path.join(dataDir, 'RESTORE-FAILED.txt')));
     assert.throws(() => openDatabase(dbPath), /does not start/);
     assert.doesNotThrow(() => handle.close(), 'a second close does nothing');
@@ -486,8 +487,10 @@ test('a restore whose undo put the old files back leaves no note and no extra fo
     await assert.rejects(applyRestore(undoing, dataDir, path.join(dataDir, 'backups'), staging.id));
     assert.equal(fs.existsSync(path.join(dataDir, 'RESTORE-FAILED.txt')), false);
     assert.deepEqual(fs.readdirSync(dataDir).filter((n) => n.startsWith('restore-old-')), []);
+    assert.deepEqual(fs.readdirSync(path.join(dataDir, 'media')).filter((n) => n.startsWith('.restore-')), [], 'no folders left in media');
     const again = openDatabase(dbPath);
     assert.equal((await again.db.select().from(cards)).length, 50, 'the old data is in place and opens');
+    assert.ok(fs.existsSync(path.join(dataDir, 'media', 'med_a.png')), 'the old images are back in place');
     again.close();
   } finally {
     fs.rmSync(dataDir, { recursive: true, force: true });
@@ -533,4 +536,88 @@ test('a restore does not wait for AI requests, which can take a long time', asyn
   assert.equal(await inRestoreMode(async () => 'restored', 50), 'restored');
   finish();
   await ai;
+});
+
+test('a backup with an image name that points outside the media folder is refused', async () => {
+  const dataDir = tempDir();
+  const handle = openDatabase(path.join(dataDir, 'reverb.db'));
+  try {
+    await seed(handle, dataDir);
+    await handle.db
+      .insert(media)
+      .values({ id: 'med_x', userId: 'u1', mimeType: 'text/plain', ext: 'x/../../../etc/passwd', sizeBytes: 1, createdAt: 1 });
+    // The backup itself works: it only skips the bad name.
+    const backup = await createBackup(handle, dataDir, path.join(dataDir, 'backups'));
+    const staging = newStaging(dataDir);
+    fs.copyFileSync(backup.file, staging.upload);
+    await assert.rejects(inspectBackup(dataDir, staging.id), /an image that reverb did not make/);
+  } finally {
+    handle.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('the health check says "restoring" during a restore, not a database error', async () => {
+  const cfg = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
+  const handle = openDatabase(':memory:');
+  try {
+    const app = createApp(cfg, handle);
+    const during = await inRestoreMode(async () => {
+      // As in the swap: the database is closed for a moment.
+      handle.close();
+      const res = await app.request('/api/health');
+      return { status: res.status, body: await res.json() };
+    });
+    assert.equal(during.status, 200);
+    assert.deepEqual(during.body, { status: 'restoring', db: 'restoring' });
+  } finally {
+    handle.close();
+  }
+});
+
+test('a restore moves only image files: other entries of the media folder stay, and no temporary folder is left', async () => {
+  const dataDir = tempDir();
+  const handle = openDatabase(path.join(dataDir, 'reverb.db'));
+  try {
+    await seed(handle, dataDir);
+    const backup = await createBackup(handle, dataDir, path.join(dataDir, 'backups'));
+    // As on a disk of its own: lost+found, and a file that is not an image.
+    fs.mkdirSync(path.join(dataDir, 'media', 'lost+found'));
+    fs.writeFileSync(path.join(dataDir, 'media', 'notes.txt'), 'keep');
+    // A folder that a restore stopped long ago left behind.
+    fs.mkdirSync(path.join(dataDir, 'media', '.restore-new-1'));
+    const staging = newStaging(dataDir);
+    fs.copyFileSync(backup.file, staging.upload);
+    await inspectBackup(dataDir, staging.id);
+    await applyRestore(handle, dataDir, path.join(dataDir, 'backups'), staging.id);
+    assert.deepEqual(fs.readdirSync(path.join(dataDir, 'media')).sort(), ['lost+found', 'med_a.png', 'notes.txt']);
+    assert.equal(fs.readFileSync(path.join(dataDir, 'media', 'notes.txt'), 'utf8'), 'keep');
+  } finally {
+    handle.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('if the note cannot be written, nothing moves, and the checked backup still restores with its images', async () => {
+  const dataDir = tempDir();
+  const handle = openDatabase(path.join(dataDir, 'reverb.db'));
+  try {
+    await seed(handle, dataDir);
+    const backup = await createBackup(handle, dataDir, path.join(dataDir, 'backups'));
+    const staging = newStaging(dataDir);
+    fs.copyFileSync(backup.file, staging.upload);
+    await inspectBackup(dataDir, staging.id);
+    fs.rmSync(path.join(dataDir, 'media', 'med_a.png'));
+    // A folder in the note's place: the note cannot be written.
+    const note = path.join(dataDir, 'RESTORE-FAILED.txt');
+    fs.mkdirSync(note);
+    await assert.rejects(applyRestore(handle, dataDir, path.join(dataDir, 'backups'), staging.id));
+    assert.deepEqual(fs.readdirSync(path.join(dataDir, 'media')).filter((n) => n.startsWith('.restore-')), []);
+    fs.rmdirSync(note);
+    await applyRestore(handle, dataDir, path.join(dataDir, 'backups'), staging.id);
+    assert.ok(fs.existsSync(path.join(dataDir, 'media', 'med_a.png')), 'the image came back with the restore');
+  } finally {
+    handle.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
 });

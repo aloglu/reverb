@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { cardTypeSchema, hasClozeBlanks, type CardType } from '@reverb/shared';
+import { cardTypeOf, cardTypeSchema, type CardType } from '@reverb/shared';
 
 export interface TransferCard {
   front: string;
@@ -63,7 +63,7 @@ export const jsonTransferAdapter: TransferAdapter = {
       front: c.front.trim().slice(0, 4000),
       back: c.back.trim().slice(0, 4000),
       hint: c.hint.trim().slice(0, 500),
-      cardType: c.cardType ?? (hasClozeBlanks(c.front) ? 'cloze' : 'basic'),
+      cardType: cardTypeOf(c.front),
     }));
   },
 };
@@ -156,9 +156,7 @@ export const csvTransferAdapter: TransferAdapter = {
       if (!front) continue;
       const back = (cols[1] ?? '').trim().slice(0, 4000);
       const hint = (cols[2] ?? '').trim().slice(0, 500);
-      const rawType = (cols[3] ?? '').trim().toLowerCase();
-      const cardType: CardType =
-        rawType === 'cloze' || hasClozeBlanks(front) ? 'cloze' : 'basic';
+      const cardType: CardType = cardTypeOf(front);
 
       result.push({ front, back, hint, cardType });
     }

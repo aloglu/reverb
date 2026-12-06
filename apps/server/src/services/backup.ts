@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import yazl from 'yazl';
 import { SCHEMA_VERSION, type DatabaseHandle } from '../db/client.js';
 import { CURRENT_VERSION } from '../routes/version.js';
+import { mediaFileName } from '../routes/media.js';
 
 /**
  * A reverb backup is one zip file:
@@ -225,7 +226,10 @@ export async function createBackup(
       const check = integrityCheck(copy);
       if (check !== 'ok') throw new Error(`The database copy failed its check: ${check}`);
       counts = countData(copy);
-      names = (copy.prepare('SELECT id, ext FROM media').all() as { id: string; ext: string }[]).map((m) => `${m.id}.${m.ext}`);
+      // Only names that reverb makes: a row with another name is not a file in the media folder.
+      names = (copy.prepare('SELECT id, ext FROM media').all() as { id: string; ext: string }[])
+        .map(mediaFileName)
+        .filter((n): n is string => n !== null);
     } finally {
       copy.close();
     }

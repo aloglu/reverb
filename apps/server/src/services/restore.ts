@@ -8,6 +8,7 @@ import zlib from 'node:zlib';
 import yauzl from 'yauzl';
 import { openDatabase, RESTORE_FAILED_NOTE, SCHEMA_VERSION, type DatabaseHandle } from '../db/client.js';
 import { inRestoreMode } from './restoreMode.js';
+import { isMediaFile, mediaFileName, mediaRowOk } from '../routes/media.js';
 import {
   BACKUP_FORMAT,
   BACKUP_FORMAT_VERSION,
@@ -201,7 +202,10 @@ export async function inspectBackup(dataDir: string, id: string): Promise<Inspec
     })();
     if (check !== 'ok') throw new BackupFileError('The database in the backup is damaged.');
     counts = countData(db);
-    imageNames = (db.prepare('SELECT id, ext FROM media').all() as { id: string; ext: string }[]).map((m) => `${m.id}.${m.ext}`);
+    const rows = db.prepare('SELECT id, ext, mime_type FROM media').all() as { id: string; ext: string; mime_type: string }[];
+    // reverb names each image itself. Another name (with "/" or "..") would point outside the media folder.
+    if (!rows.every(mediaRowOk)) throw new BackupFileError('The backup has an image that reverb did not make.');
+    imageNames = rows.map((m) => mediaFileName(m)!);
   } catch (err) {
     if (err instanceof BackupFileError) throw err;
     throw new BackupFileError('The database in the backup is not a reverb database.');
@@ -231,24 +235,25 @@ export async function applyRestore(
   const data = path.join(dir, 'data');
   const stagedDb = path.join(data, 'reverb.db');
 
-  // Prepare the restored database first, while members still study: current
-  // schema, no old sessions, sign-in links or keys.
-  const staged = openDatabase(stagedDb);
-  try {
-    staged.sqlite.exec('DELETE FROM sessions; DELETE FROM auth_tokens; DELETE FROM ai_keys;');
-    staged.sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);');
-  } finally {
-    staged.close();
-  }
-  for (const ext of ['-wal', '-shm']) fs.rmSync(stagedDb + ext, { force: true });
-
-  // Restore mode: other requests wait outside, and the running ones finish
-  // first. So nothing changes between the safety backup and the swap.
-  // Room for the safety backup on the backup disk (BACKUP_DIR can be another disk).
-  fs.mkdirSync(backupDir, { recursive: true });
-  checkSpace(backupDir, dataBytes(dataDir));
-
+  // Restore mode for all the work: other requests wait outside, and the
+  // running ones finish first. So nothing changes between the safety backup
+  // and the swap, and a page that lost the answer can ask how it ended
+  // (503 while it runs).
   return inRestoreMode(async () => {
+    // The restored database: current schema, no old sessions, sign-in links or keys.
+    const staged = openDatabase(stagedDb);
+    try {
+      staged.sqlite.exec('DELETE FROM sessions; DELETE FROM auth_tokens; DELETE FROM ai_keys;');
+      staged.sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+    } finally {
+      staged.close();
+    }
+    for (const ext of ['-wal', '-shm']) fs.rmSync(stagedDb + ext, { force: true });
+
+    // Room for the safety backup on the backup disk (BACKUP_DIR can be another disk).
+    fs.mkdirSync(backupDir, { recursive: true });
+    checkSpace(backupDir, dataBytes(dataDir));
+
     // The current data, saved first: this restore can be undone.
     const safety = await createBackup(handle, dataDir, backupDir, { kind: 'before-restore' });
 
@@ -275,27 +280,65 @@ export async function applyRestore(
     // so an undo reverses only the moves that happened.
     const live = path.join(dataDir, 'reverb.db');
     const liveMedia = path.join(dataDir, 'media');
-    const old = path.join(dataDir, `restore-old-${Date.now()}`);
+    const stamp = Date.now();
+    const old = path.join(dataDir, `restore-old-${stamp}`);
+
+    // The media folder can be its own mount (a second disk), and a mount point
+    // cannot be renamed. So the images move in and out of it one by one,
+    // through two folders inside it, where each rename stays on its disk.
+    // The restored images go to the first folder now, before the swap.
+    // Only reverb's image files move: other entries of the folder (such as
+    // lost+found on its own disk) stay where they are.
+    fs.mkdirSync(liveMedia, { recursive: true });
+    const newMedia = path.join(liveMedia, `.restore-new-${stamp}`);
+    const oldMedia = path.join(liveMedia, `.restore-old-${stamp}`);
+    // A folder of new images that a stopped restore left (it never reached the
+    // swap, or reverb would not start): its images are in the backup.
+    for (const n of fs.readdirSync(liveMedia)) {
+      if (n.startsWith('.restore-new-')) fs.rmSync(path.join(liveMedia, n), { recursive: true, force: true });
+    }
+    const stagedMedia = path.join(data, 'media');
+    fs.mkdirSync(stagedMedia, { recursive: true });
+    // The note goes first, before anything moves: if the process stops from
+    // here on (power failure, killed), reverb does not start with a
+    // half-swapped or empty database, and the note says what to do. It goes
+    // when the swap ends one way or the other.
+    const note = path.join(dataDir, RESTORE_FAILED_NOTE);
+    fs.writeFileSync(note, failedNote(dataDir, old, oldMedia, safety.name));
+    let renamed = false;
+    try {
+      try {
+        fs.renameSync(stagedMedia, newMedia);
+        renamed = true;
+      } catch (err) {
+        // Another mount (even on the same disk): copy the images.
+        if ((err as NodeJS.ErrnoException).code !== 'EXDEV') throw err;
+        fs.mkdirSync(newMedia);
+        for (const n of fs.readdirSync(stagedMedia)) if (isMediaFile(n)) fs.copyFileSync(path.join(stagedMedia, n), path.join(newMedia, n));
+      }
+    } catch (err) {
+      // Nothing was swapped: the staged images go back, so the checked backup can be restored again.
+      if (renamed) fs.renameSync(newMedia, stagedMedia);
+      else fs.rmSync(newMedia, { recursive: true, force: true });
+      fs.rmSync(note, { force: true });
+      throw err;
+    }
     const moves: [from: string, to: string][] = [];
     const move = (from: string, to: string) => {
       if (!fs.existsSync(from)) return;
       fs.renameSync(from, to);
       moves.push([from, to]);
     };
-    // The note goes first: if the process stops in the middle of the swap
-    // (power failure, killed), reverb does not start with a half-swapped or
-    // empty database. It goes when the swap ends one way or the other.
-    const note = path.join(dataDir, RESTORE_FAILED_NOTE);
-    fs.writeFileSync(note, failedNote(dataDir, old, safety.name));
     let undone = false;
     try {
       await handle.replaceFiles(
         () => {
           fs.mkdirSync(old, { recursive: true });
           for (const f of [live, `${live}-wal`, `${live}-shm`]) move(f, path.join(old, path.basename(f)));
-          move(liveMedia, path.join(old, 'media'));
+          fs.mkdirSync(oldMedia);
+          for (const n of fs.readdirSync(liveMedia)) if (isMediaFile(n)) move(path.join(liveMedia, n), path.join(oldMedia, n));
           move(stagedDb, live);
-          move(path.join(data, 'media'), liveMedia);
+          for (const n of fs.readdirSync(newMedia)) if (isMediaFile(n)) move(path.join(newMedia, n), path.join(liveMedia, n));
         },
         () => {
           // The new database may have made -wal and -shm files: they belong to it.
@@ -310,8 +353,7 @@ export async function applyRestore(
       if (undone) {
         // The old files are back in place: reverb may start on them.
         fs.rmSync(note, { force: true });
-        fs.rmSync(old, { recursive: true, force: true });
-        fs.rmSync(dir, { recursive: true, force: true });
+        for (const d of [old, oldMedia, newMedia, dir]) fs.rmSync(d, { recursive: true, force: true });
         if (!handle.isOpen()) console.error('Restore failed. The old data is back in place, but it did not open. Restart reverb.');
       } else {
         console.error(fs.readFileSync(note, 'utf8'));
@@ -319,21 +361,25 @@ export async function applyRestore(
       throw err;
     }
     fs.rmSync(note, { force: true });
-    fs.rmSync(old, { recursive: true, force: true });
-    fs.rmSync(dir, { recursive: true, force: true });
+    for (const d of [old, oldMedia, newMedia, dir]) fs.rmSync(d, { recursive: true, force: true });
     return { safetyBackup: safety.name };
   });
 }
 
 /** What the note says: where the data from before the restore is, and how to put it back. */
-function failedNote(dataDir: string, old: string, safetyBackup: string): string {
+function failedNote(dataDir: string, old: string, oldMedia: string, safetyBackup: string): string {
+  const media = path.join(dataDir, 'media');
   return [
     'A restore did not end. reverb does not start while this file is here.',
     '',
-    `The data from before the restore is in: ${old}`,
-    `It is also in the backup ${safetyBackup}.`,
+    `The database from before the restore is in: ${old}`,
+    `The images from before the restore are in: ${oldMedia}`,
+    `All of it is also in the backup ${safetyBackup}.`,
     '',
-    `To go back to that data: delete reverb.db, reverb.db-wal, reverb.db-shm and the media folder in ${dataDir}.`,
-    `Then move all files and folders from ${old} into ${dataDir}. Then delete this file and start reverb.`,
+    'To go back to that data:',
+    `1. If ${old} has a reverb.db: delete reverb.db, reverb.db-wal and reverb.db-shm in ${dataDir}, then move all files from ${old} into ${dataDir}.`,
+    `2. Move all files from ${oldMedia} into ${media}. Replace files that have the same name. (Images of the backup that stay there are not in the old database: reverb deletes them on its own later.)`,
+    `3. Delete the folders in ${media} whose names start with ".restore-".`,
+    '4. Delete this file and start reverb.',
   ].join('\n');
 }

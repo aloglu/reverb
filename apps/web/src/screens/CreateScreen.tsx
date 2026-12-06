@@ -7,7 +7,7 @@ import { EASE, useHeightChange } from '../lib/motion';
 import { Segmented } from '../components/Segmented';
 import { NEW_STACK, StackPicker, type StackChoice } from '../components/StackPicker';
 import { LABEL, RISE, SIDE, Swap } from '../components/Swap';
-import { CardEditor, EMPTY_CARD, type CardEditorHandle } from './create/CardEditor';
+import { CardEditor, EMPTY_CARD, type CardData, type CardEditorHandle } from './create/CardEditor';
 import { DraftList, type Draft } from './create/DraftList';
 import { Icon } from './create/icons';
 import { dealIn, dealOut, flyCopyInto, flyRowsInto } from './create/motion';
@@ -141,6 +141,8 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   // ---------- Manual ----------
   const editor = useRef<CardEditorHandle>(null);
   const [canAdd, setCanAdd] = useState(false);
+  // The Manual card waits here while AI Assist is open; the next Manual editor starts with it.
+  const parked = useRef<CardData | null>(null);
   const [saving, setSaving] = useState(false);
 
   async function addCard() {
@@ -174,10 +176,12 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       if (result.status === 'rejected') {
         // The card did not save: it comes back as it was.
         setHeld((h) => ({ ...h, [target]: before }));
+        parked.current = card; // Also if AI Assist opened meanwhile: Manual brings it back.
         editor.current?.fill(card);
         onToast(result.reason instanceof Error ? result.reason.message : 'Could not save the card');
       } else {
         land(target, before, 1);
+        parked.current = null;
         editor.current?.fill(EMPTY_CARD);
         void onCardAdded();
       }
@@ -202,7 +206,8 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   const [drafting, setDrafting] = useState(false);
   const [committing, setCommitting] = useState(false);
   const listRef = useRef<HTMLDivElement>(null);
-  const kept = drafts.filter((d) => !d.off).length;
+  // Only drafts with a front (text or image) can be added: the key counts those.
+  const kept = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId)).length;
 
   const updateDraft = useCallback((id: string, patch: Partial<Draft>) => {
     setDrafts((list) => list.map((d) => (d.id === id ? { ...d, ...patch } : d)));
@@ -277,13 +282,18 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
         }
       })();
       playClick(540);
+      // The rows are in the order of the drafts. A kept draft with no front
+      // is not added: its row stays where it is, so it can be finished.
       const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.ac-d') ?? []);
+      const adding = new Set(toAdd.map((d) => d.id));
+      const stays = rows.filter((_, i) => drafts[i] && !drafts[i].off && !adding.has(drafts[i].id));
       const vh = window.innerHeight;
       const fly = rows.filter((el) => {
         const r = el.getBoundingClientRect();
-        return !el.classList.contains('off') && r.bottom > 0 && r.top < vh;
+        return !el.classList.contains('off') && !stays.includes(el) && r.bottom > 0 && r.top < vh;
       });
-      const flight = stackKey.current ? flyRowsInto(fly, rows.filter((el) => !fly.includes(el)), stackKey.current) : Promise.resolve();
+      const hide = rows.filter((el) => !fly.includes(el) && !stays.includes(el));
+      const flight = stackKey.current ? flyRowsInto(fly, hide, stackKey.current) : Promise.resolve();
       const [result] = await Promise.allSettled([saveAll, flight]);
       land(target, before, saved.length);
       void onCardAdded();
@@ -293,6 +303,12 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
         setBatch((n) => n + 1);
         rows.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
         onToast(result.reason instanceof Error ? result.reason.message : 'Could not save all the cards');
+        return;
+      }
+      if (stays.length > 0) {
+        // Only the drafts with no front are left, to be finished.
+        setDrafts((list) => list.filter((d) => !d.off && !adding.has(d.id)));
+        onToast(stays.length === 1 ? '1 draft has no front, so it was not added.' : `${stays.length} drafts have no front, so they were not added.`);
         return;
       }
       // The empty list closes (useHeightChange) while the page goes back up with it.
@@ -358,6 +374,13 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
             value={mode}
             onChange={(m) => {
               playClick(340, 0.022);
+              if (m !== mode && mode === 'manual') {
+                // A card that is being added is not kept: it is in the stack already.
+                parked.current = saving ? null : (editor.current?.read() ?? null);
+              }
+              // Back to Manual: the card that comes back decides Add Card (the
+              // same editor can come back before its exit ends, and not report).
+              if (m === 'manual') setCanAdd(!!parked.current && (parked.current.front.trim() !== '' || parked.current.frontImageId !== null));
               setMode(m);
             }}
             options={[
@@ -383,7 +406,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       {/* Manual and AI Assist are keys side by side: the content slides toward the key that was clicked. */}
       <Swap id={mode} motion={(_, to) => SIDE(to === 'ai' ? 1 : -1)} className="ac-body" layerClassName="ac-body-layer">
         {mode === 'manual' ? (
-          <CardEditor ref={editor} onChange={setCanAdd} onError={onToast} />
+          <CardEditor ref={editor} initial={parked.current} onChange={setCanAdd} onError={onToast} />
         ) : (
           <div ref={headRef}>
             <div className="ac-notes">
