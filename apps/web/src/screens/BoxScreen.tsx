@@ -155,8 +155,14 @@ const backCount = (state: PileState, due: number) => (state === 'due' ? Math.min
  * starts from the old count and folds to the new one.
  */
 let lastShown: { state: PileState; due: number } | null = null;
-/** How long the pile takes to arrive (folderEnter) before its cards move. */
+/** How long the pile takes to arrive (folderEnter) before its number rolls. */
 const ARRIVE_MS = 260;
+/**
+ * When the back cards start to fan out: while the pile still rises in, so the
+ * two make one motion. (After the arrival, the pile came to rest first, then
+ * moved again: a near stop in the middle.)
+ */
+const FAN_MS = 40;
 
 /** A spring keeps its speed when its target changes, so quick changes blend. */
 interface Spring {
@@ -219,12 +225,17 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   // rolls to today's count and a cleared day settles. So every change is seen.
   const startView = useRef(lastShown);
   const [arrived, setArrived] = useState(false);
+  const [fanned, setFanned] = useState(false);
   // The arrival counts from when the page shows, not from when it mounts behind the old page.
   const shown = useScreenShown();
   useEffect(() => {
     if (!shown) return;
     const timer = window.setTimeout(() => setArrived(true), motionReduced() ? 0 : ARRIVE_MS);
-    return () => window.clearTimeout(timer);
+    const fan = window.setTimeout(() => setFanned(true), motionReduced() ? 0 : FAN_MS);
+    return () => {
+      window.clearTimeout(timer);
+      window.clearTimeout(fan);
+    };
   }, [shown]);
   const before = !arrived && startView.current;
   const state: PileState = before ? startView.current!.state : liveState;
@@ -233,6 +244,8 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   const carrierRef = useRef<HTMLDivElement>(null);
   const topRef = useRef<HTMLDivElement>(null);
   const numRef = useRef<HTMLSpanElement>(null);
+  const unitRef = useRef<HTMLSpanElement>(null);
+  const estRef = useRef<HTMLSpanElement>(null);
   const { make, kick } = useSpringLoop();
   const angles = useRef<Spring[]>([]);
   const carrier = useRef<Spring | null>(null);
@@ -247,7 +260,8 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   /** Move every card to where the current state, pointer and screen size put it. */
   const settle = useCallback(
     (stagger: boolean) => {
-      const n = arrived ? backCount(state, totalDue) : 0;
+      // The fan goes straight to today's cards: it starts before the number rolls (FAN_MS).
+      const n = fanned ? backCount(liveState, liveDue) : 0;
       const { hover, press } = pointer.current;
       const mult = (press ? 0.72 : hover ? 1.35 : 1) * scale();
       const from = shownBacks.current;
@@ -271,7 +285,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
       }
       shownBacks.current = n;
     },
-    [arrived, kick, state, totalDue],
+    [fanned, kick, liveState, liveDue],
   );
 
   // Build the springs once. The back cards start closed; they fan out on arrival.
@@ -353,6 +367,16 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
       ? `Start review: ${liveDue} ${liveDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`
       : 'All clear. Practice anyway';
 
+  // The words beside the number and the time line belong to this effect too: when the count
+  // changes, the words that change roll with the number (see rollWords), in the same frame.
+  const unitText = shownDue === 1 ? 'card due' : 'cards due';
+  const estText = estimate ?? 'Due now';
+  useLayoutEffect(() => {
+    if (state !== 'due') return;
+    if (unitRef.current) rollWords(unitRef.current, unitText);
+    if (estRef.current) rollWords(estRef.current, estText);
+  }, [state, unitText, estText]);
+
   return (
     <button
       type="button"
@@ -391,7 +415,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
             <>
               <span className="flex items-baseline gap-2">
                 <span className="pile-num tabular-nums" ref={numRef} />
-                <span className="pile-unit">{shownDue === 1 ? 'card due' : 'cards due'}</span>
+                <span className="pile-unit pile-words" ref={unitRef} />
               </span>
               <span className="pile-meta" style={{ marginTop: 6 }}>
                 {from}
@@ -407,7 +431,11 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
         </Swap>
         <span className="pile-foot">
           <Swap as="span" id={state}>
-            <span className="pile-meta">{state === 'due' ? (estimate ?? 'Due now') : reviewed > 0 ? `You reviewed ${reviewed} today` : ''}</span>
+            {state === 'due' ? (
+              <span className="pile-meta pile-words" ref={estRef} />
+            ) : (
+              <span className="pile-meta">{reviewed > 0 ? `You reviewed ${reviewed} today` : ''}</span>
+            )}
           </Swap>
           <span className={`pile-key ${state === 'clear' ? 'plain' : ''}`} aria-hidden="true">
             {state === 'due' ? 'Start Review' : 'Practice'}
@@ -419,6 +447,57 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
 }
 
 /** The old count slides up and out while the new one rises in. Quick changes blend: every old count leaves. */
+const wordSpans = (words: string[]) =>
+  words.map((w) => {
+    const sp = document.createElement('span');
+    sp.textContent = w;
+    return sp;
+  });
+const shownWords = (el: HTMLElement) =>
+  [...el.children]
+    .map((c) => (c.classList.contains('roll') ? (c.lastElementChild?.textContent ?? '') : (c.textContent ?? '')))
+    .join(' ')
+    .split(' ')
+    .filter(Boolean);
+
+/**
+ * Words that change with the count ("cards due" to "card due", "About 3 minutes"
+ * to "About 2 minutes"). Only the words that change roll, exactly as the number
+ * rolls (rollNumber: the same distance, curves and times, in the same frame).
+ * The words that stay do not roll: the ones after a change slide to their new
+ * place at the number's pace. An empty element gets its words at once.
+ */
+function rollWords(el: HTMLElement, text: string) {
+  const b = text.split(' ').filter(Boolean);
+  const a = shownWords(el);
+  if (a.join(' ') === b.join(' ')) return;
+  if (a.length === 0 || motionReduced()) {
+    el.replaceChildren(...wordSpans(b));
+    return;
+  }
+  let pre = 0;
+  while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
+  let suf = 0;
+  while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
+  // The same words before and after the change (they do not move on their own), and one box for the words that change.
+  const roll = document.createElement('span');
+  roll.className = 'roll';
+  const old = document.createElement('span');
+  old.textContent = a.slice(pre, a.length - suf).join(' ');
+  roll.append(old);
+  el.replaceChildren(...wordSpans(b.slice(0, pre)), roll, ...wordSpans(b.slice(b.length - suf)));
+  const w0 = roll.getBoundingClientRect().width;
+  const next = document.createElement('span');
+  next.textContent = b.slice(pre, b.length - suf).join(' ');
+  roll.append(next);
+  const w1 = next.getBoundingClientRect().width;
+  if (Math.abs(w1 - w0) > 0.5) roll.animate([{ width: `${w0}px` }, { width: `${w1}px` }], { duration: 380, easing: EASE.even });
+  old.style.opacity = '0';
+  old.animate([{ transform: 'none', opacity: 1 }, { transform: 'translateY(-70%)', opacity: 0 }], { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' })
+    .finished.then(() => old.remove(), () => old.remove());
+  next.animate([{ transform: 'translateY(70%)', opacity: 0 }, { transform: 'none', opacity: 1 }], { duration: 380, easing: 'cubic-bezier(0.34, 1.4, 0.64, 1)' });
+}
+
 function rollNumber(el: HTMLElement, to: number) {
   const olds = [...el.children] as HTMLElement[];
   const w0 = el.getBoundingClientRect().width;

@@ -421,12 +421,16 @@ test('Settings: Data is for the admin only, with no notes; Help explains backups
     options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
   });
   await gp.goto(url);
+  // No Device Label: the passkey is named by the browser and system, and can be renamed in Settings.
+  await expect(gp.getByLabel('Display Name')).toBeVisible();
+  await expect(gp.getByText('Device Label')).toHaveCount(0);
   await gp.getByLabel('Display Name').fill(`Data ${Date.now().toString(36)}`);
   const joined = gp.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
   await gp.getByRole('button', { name: 'Register Passkey' }).click();
   await joined;
   await gp.goto('/settings');
   await expect(gp.locator('#settings-account')).toBeVisible();
+  await expect(gp.getByRole('list', { name: 'Your passkeys' }).locator('.item-title').first()).toHaveText(/^Chrome on /);
   await expect(gp.locator('#settings-data')).toHaveCount(0);
   await expect(gp.getByRole('link', { name: 'Data', exact: true })).toHaveCount(0);
   await guest.close();

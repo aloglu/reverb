@@ -46,10 +46,10 @@ export function ListItem({
         {icon}
       </span>
       <div className="item-body">
-        <div className="min-w-0 flex-1" title={titleAttr}>
+        <div className="item-main min-w-0 flex-1" title={titleAttr}>
           {main ?? <ItemLines title={title} detail={detail} />}
         </div>
-        {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
+        {actions && <div className="item-keys flex items-center gap-1.5 shrink-0">{actions}</div>}
       </div>
     </li>
   );

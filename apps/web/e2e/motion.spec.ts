@@ -161,7 +161,8 @@ test('motion: back on Today after a review, the cards fan out and the number rol
   await page.waitForTimeout(500);
   await page.keyboard.press('4');
   await page.waitForTimeout(1000);
-  const f = await record(page, ['.pile-top', '.pile-num', '.pile-card-1'], async () => {
+  const DUE = '.pile-unit > span:last-child';
+  const f = await record(page, ['.pile-top', '.pile-num', '.pile-card-1', DUE], async () => {
     const top = nav(page).getByRole('button', { name: /Today/ });
     if (await top.count()) await top.first().click();
     else await page.getByRole('button', { name: 'Back to Today' }).first().click();
@@ -172,6 +173,11 @@ test('motion: back on Today after a review, the cards fan out and the number rol
   expect(shown[change].s['.pile-top']!.op, 'the pile is visible when the number rolls').toBeGreaterThan(0.9);
   const xs = f.filter((x) => x.s['.pile-card-1']).map((x) => Math.round(x.s['.pile-card-1']!.x));
   expect(new Set(xs).size, 'the back card moves to its place').toBeGreaterThanOrEqual(3);
+  // The cards fan out while the pile still rises in: one motion, with no near stop between the two.
+  expect(stalls(f, '.pile-card-1'), 'the pile comes in and fans out in one motion').toEqual([]);
+  // Only the words that change roll with the number: "due" never rolls. It keeps its height on the card.
+  const dueY = f.filter((x) => x.s[DUE] && x.s['.pile-top']).map((x) => x.s[DUE]!.y - x.s['.pile-top']!.y);
+  expect(Math.max(...dueY) - Math.min(...dueY), '"due" does not roll').toBeLessThan(0.5);
 });
 
 test('motion: pages change in sequence, sideways between Today, Stats and Settings, and up and down to a stack page', async ({ page }, info) => {
@@ -418,4 +424,23 @@ test('motion: a stack row opens and closes with no cut; a deleted row fades, the
   const faded = f.findIndex((x) => !x.s[one] || x.s[one]!.op < 0.1 || !x.s[one]!.text.includes('Motion row one'));
   expect(rises, 'the next row moves up').toBeGreaterThan(0);
   expect(faded, 'the deleted row has faded before its room closes').toBeLessThanOrEqual(rises);
+});
+
+test('motion: renaming a passkey, the field and its keys rise in on one path, and the row keeps its height', async ({ page }) => {
+  await page.goto('/settings');
+  const row = page.getByRole('list', { name: 'Your passkeys' }).locator('.item-row').first();
+  await row.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(400);
+  const h0 = (await row.boundingBox())!.height;
+  const ROW = '.item-list[aria-label="Your passkeys"] .item-row:first-child';
+  const FIELD = `${ROW} .item-field`;
+  const KEY = `${ROW} .item-keys .t-btn:first-child`;
+  const f = await record(page, [FIELD, KEY], () => row.getByRole('button', { name: /^Rename / }).click(), 700);
+  const both = f.filter((x) => x.s[FIELD] && x.s[KEY]);
+  expect(both.length, 'the field and the keys are recorded').toBeGreaterThan(5);
+  const last = both[both.length - 1];
+  const apart = both.map((x) => Math.abs(x.s[FIELD]!.y - last.s[FIELD]!.y - (x.s[KEY]!.y - last.s[KEY]!.y)));
+  expect(Math.max(...apart), 'the field and the keys are the same distance from their places in every frame').toBeLessThan(0.5);
+  expect((await row.boundingBox())!.height, 'the row keeps its height').toBeCloseTo(h0, 0);
+  await page.keyboard.press('Escape');
 });

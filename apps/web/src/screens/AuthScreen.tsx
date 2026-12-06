@@ -4,7 +4,6 @@ import type {
   PublicKeyCredentialCreationOptionsJSON,
   PublicKeyCredentialRequestOptionsJSON,
 } from '@simplewebauthn/browser';
-import { deviceName } from '@reverb/shared';
 import { apiFetch } from '../lib/api';
 
 interface AuthScreenProps {
@@ -19,12 +18,9 @@ interface TokenInfo {
   expiresAt: number;
 }
 
-/** The same name that reverb gives a passkey added in Settings, for example "Firefox on Linux". */
-const defaultDeviceLabel = () => deviceName(navigator.userAgent);
 
 export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('');
-  const [deviceLabel, setDeviceLabel] = useState(defaultDeviceLabel);
   const [removeOtherPasskeys, setRemoveOtherPasskeys] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<TokenInfo | null>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
@@ -51,7 +47,7 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
       const response = await startRegistration({ optionsJSON: options });
       await apiFetch('/api/auth/setup/verify', {
         method: 'POST',
-        body: JSON.stringify({ displayName, deviceLabel, response }),
+        body: JSON.stringify({ displayName, response }),
       });
       onAuthenticated();
     } catch (err) {
@@ -99,7 +95,6 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
         method: 'POST',
         body: JSON.stringify({
           displayName: displayName || undefined,
-          deviceLabel,
           response,
           removeOtherPasskeys: tokenInfo.type === 'recovery' && removeOtherPasskeys,
         }),
@@ -190,20 +185,6 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
                 </div>
               )}
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor="auth-device-label" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  Device Label
-                </label>
-                <input
-                  id="auth-device-label"
-                  className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                  style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                  value={deviceLabel}
-                  onChange={(e) => setDeviceLabel(e.target.value)}
-                  required
-                />
-              </div>
-
               {tokenInfo.type === 'recovery' && (
                 <label className="flex items-start gap-3 py-1.5 text-xs cursor-pointer" style={{ color: 'var(--ink-2)' }}>
                   <input
@@ -253,20 +234,6 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
                 value={displayName}
                 onChange={(e) => setDisplayName(e.target.value)}
                 placeholder="Your name"
-                required
-              />
-            </div>
-
-            <div className="flex flex-col gap-1">
-              <label htmlFor="auth-device-label-2" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Device Label
-              </label>
-              <input
-                id="auth-device-label-2"
-                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                value={deviceLabel}
-                onChange={(e) => setDeviceLabel(e.target.value)}
                 required
               />
             </div>

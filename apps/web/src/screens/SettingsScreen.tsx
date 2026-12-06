@@ -869,8 +869,9 @@ function SettingsContent({
                     main={
                       <Swap id={editing ? 'edit' : 'view'}>
                         {editing ? (
+                          <label className="item-field-hit">
                           <input
-                            className="t-input w-full"
+                            className="t-input item-field w-full"
                             aria-label="Passkey name"
                             maxLength={60}
                             autoFocus
@@ -881,6 +882,7 @@ function SettingsContent({
                               if (e.key === 'Escape') setRenaming(null);
                             }}
                           />
+                          </label>
                         ) : (
                           <ItemLines title={pk.deviceLabel} detail={passkeyDates(pk)} />
                         )}

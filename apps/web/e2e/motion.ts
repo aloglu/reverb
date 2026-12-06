@@ -89,7 +89,15 @@ export async function stopRecording(page: Page): Promise<Frame[]> {
     // REVERB_STALL_SURVEY=1 lists every motion that nearly stops in the middle, then moves again.
     // (Not a failure here: some motions still do this. Tests ask for stalls() where it must not happen.)
     if (process.env.REVERB_STALL_SURVEY)
-      for (const sel of sels) stalls(frames, sel).forEach((c) => console.log(`STALL [${test.info().project.name}] ${test.info().title} :: ${c}`));
+      for (const sel of sels)
+        stalls(frames, sel).forEach((c) => {
+          console.log(`STALL [${test.info().project.name}] ${test.info().title} :: ${c}`);
+          const rows = frames.map((f) => {
+            const b = f.s[sel];
+            return b ? `${f.t}:x${b.x.toFixed(1)} y${b.y.toFixed(1)} w${b.w.toFixed(1)} h${b.h.toFixed(1)} op${b.op.toFixed(2)}` : `${f.t}:-`;
+          });
+          console.log(`    ${rows.join('\n    ')}`);
+        });
     return frames;
   });
 }
