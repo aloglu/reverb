@@ -31,7 +31,7 @@
   - FSRS-scheduled daily review (default) + Free Practice mode (does not alter SRS state).
   - Flip-and-rate recall (default) + optional **Typed recall** mode (normalized case/punctuation with visual character diff; user always picks final FSRS rating).
   - Optional **Show Next Interval** toggle in Settings (`in 1m`, `in 12h`, `in 3d`, `in 8d`).
-- **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), quick slide-up inline edit sheet during review and in Stack Index, and clean batch editing in Stack Index (multi-select, move, suspend, delete).
+- **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), a slide-up edit sheet during review with the Manual card editor, cards changed in place in their rows in Stack Index (as the AI Assist drafts), both saving on their own, and clean batch editing in Stack Index (multi-select, move with undo, suspend, delete).
 - **Stats:** Learning stats view backed by an append-only `review_logs` table (retention rate, daily reviews/streak, 7-day forecast, card maturity breakdown, 4-week activity heatmap, and per-stack health).
 - **Data portability:** JSON and CSV import/export per stack behind a clean adapter boundary. reverb has its own data formats and design; it does not import or export Anki packages, and its design does not follow Anki.
 

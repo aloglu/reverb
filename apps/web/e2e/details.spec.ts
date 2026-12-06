@@ -253,10 +253,10 @@ test('phone: one stack folder per row, at full width', async ({ page }, info) =>
 test('stack page: hidden words show marked, without {{ }}', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Mitochondria are the {{powerhouse}} of the cell', cardType: 'cloze' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  const row = page.getByRole('button', { name: /Mitochondria are the/ });
+  const row = page.locator('[data-card]', { hasText: 'Mitochondria are the' });
   await expect(row).toContainText('Mitochondria are the powerhouse of the cell');
   await expect(row).not.toContainText('{{');
-  await expect(row.locator('.cloze-mark')).toHaveText('powerhouse');
+  await expect(row.locator('.blank')).toHaveText('powerhouse');
 });
 
 test('stack page: the selection bar is on the theme surface, not dark', async ({ page }) => {

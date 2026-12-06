@@ -1,3 +1,4 @@
+import { EASE } from '../lib/motion';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { type StackSummary, type TodaySummary } from '../lib/api';
 import { playClick } from '../lib/sound';
@@ -420,6 +421,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
 /** The old count slides up and out while the new one rises in. Quick changes blend: every old count leaves. */
 function rollNumber(el: HTMLElement, to: number) {
   const olds = [...el.children] as HTMLElement[];
+  const w0 = el.getBoundingClientRect().width;
   const next = document.createElement('span');
   next.textContent = String(to);
   el.append(next);
@@ -427,6 +429,11 @@ function rollNumber(el: HTMLElement, to: number) {
     for (const o of olds) o.remove();
     return;
   }
+  // A number with fewer or more digits: the box changes width with the roll, so the words
+  // beside it slide (as RollNumber does), instead of moving in one frame when the old digits go.
+  el.getAnimations().forEach((a) => a.cancel());
+  const w1 = next.getBoundingClientRect().width;
+  if (Math.abs(w1 - w0) > 0.5) el.animate([{ width: `${w0}px` }, { width: `${w1}px` }], { duration: 380, easing: EASE.even });
   for (const o of olds) {
     o.getAnimations().forEach((a) => a.cancel());
     o.style.opacity = '0';

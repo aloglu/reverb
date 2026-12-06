@@ -1,0 +1,328 @@
+import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { extractPastedImage } from '../../lib/api';
+import { playClick } from '../../lib/sound';
+import { AnchoredMenu, type AnchoredMenuItem } from '../../components/AnchoredMenu';
+import { Reveal } from '../../components/Field';
+import { Segmented } from '../../components/Segmented';
+import { Swap } from '../../components/Swap';
+import { fillField, makePill, readField } from './cloze';
+import { Icon } from './icons';
+import { mediaUrl, pickImageFile, uploadImage } from './media';
+import { pillIn, pillOut } from './motion';
+
+export interface CardData {
+  front: string;
+  back: string;
+  hint: string;
+  frontImageId: string | null;
+  backImageId: string | null;
+}
+
+export const EMPTY_CARD: CardData = { front: '', back: '', hint: '', frontImageId: null, backImageId: null };
+
+export interface CardEditorHandle {
+  read: () => CardData;
+  /** Fills the card (empty, or a card to bring back) and shows the front. */
+  fill: (card: CardData) => void;
+  /** The card on screen, for the flight into the stack key. */
+  stage: () => HTMLElement | null;
+  focus: () => void;
+}
+
+/** Empties a field that holds only the browser's leftover line break, so its placeholder shows again. */
+function tidy(el: HTMLElement) {
+  if (readField(el) === '' && el.querySelector('.blank') === null) el.replaceChildren();
+}
+
+/** Wraps the selected words of `field` in a hidden-word pill. Returns false if nothing in the field is selected. */
+export function hideSelection(field: HTMLElement): boolean {
+  const sel = getSelection();
+  if (!sel || !sel.rangeCount || sel.isCollapsed || !field.contains(sel.anchorNode)) {
+    field.focus();
+    return false;
+  }
+  const range = sel.getRangeAt(0);
+  const raw = range.toString();
+  const word = raw.trim();
+  if (!word) return false;
+  const span = makePill(word);
+  range.deleteContents();
+  range.insertNode(span);
+  sel.removeAllRanges();
+  if (raw.endsWith(' ')) span.after(' ');
+  if (raw.startsWith(' ')) span.before(' ');
+  pillIn(span);
+  return true;
+}
+
+/**
+ * The card you write on, at study size: Front and Back are its two faces.
+ * Keys under the card: Front | Back (flips the card), Hide word, Image, Hint.
+ */
+export function CardEditor({
+  ref,
+  onChange,
+  onError,
+  onEdit,
+}: {
+  ref?: Ref<CardEditorHandle>;
+  onChange?: (canAdd: boolean) => void;
+  onError: (msg: string) => void;
+  /** Called after each change the user makes (words, pictures, hidden words, hint), for a card that saves on its own. */
+  onEdit?: () => void;
+}) {
+  const [side, setSide] = useState<0 | 1>(0);
+  const [images, setImages] = useState<[string | null, string | null]>([null, null]);
+  const [loading, setLoading] = useState<[boolean, boolean]>([false, false]);
+  const [hintOpen, setHintOpen] = useState(false);
+  const [hint, setHint] = useState('');
+  const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const front = useRef<HTMLDivElement>(null);
+  const back = useRef<HTMLDivElement>(null);
+  const hintField = useRef<HTMLInputElement>(null);
+  const imageKey = useRef<HTMLButtonElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  // A filled card shows its front at once (no flip motion under a card that is being dealt).
+  const instantFlip = useRef(false);
+  const imagesRef = useRef(images);
+  imagesRef.current = images;
+
+  const report = (imgs = imagesRef.current) => {
+    const f = front.current ? readField(front.current) : '';
+    onChange?.(f !== '' || imgs[0] !== null);
+  };
+  const edited = () => onEdit?.();
+
+  useImperativeHandle(ref, () => ({
+    read: () => ({
+      front: front.current ? readField(front.current) : '',
+      back: back.current ? readField(back.current) : '',
+      hint: hintOpen ? hint.trim() : '',
+      frontImageId: imagesRef.current[0],
+      backImageId: imagesRef.current[1],
+    }),
+    fill: (card) => {
+      if (front.current) fillField(front.current, card.front, true);
+      if (back.current) fillField(back.current, card.back, false);
+      setImages([card.frontImageId, card.backImageId]);
+      setHint(card.hint);
+      setHintOpen(card.hint !== '');
+      instantFlip.current = true;
+      setSide(0);
+      report([card.frontImageId, card.backImageId]);
+    },
+    stage: () => stageRef.current,
+    focus: () => front.current?.focus({ preventScroll: true }),
+  }));
+
+  useLayoutEffect(() => {
+    const el = cardRef.current;
+    if (!instantFlip.current || !el) return;
+    instantFlip.current = false;
+    el.style.transition = 'none';
+    void el.offsetWidth;
+    el.style.transition = '';
+  }, [side]);
+
+  // A flip puts the caret on the face that comes up (not on first show: a phone would open its keyboard).
+  const flipped = useRef(false);
+  useEffect(() => {
+    if (!flipped.current) {
+      flipped.current = true;
+      return;
+    }
+    (side === 0 ? front : back).current?.focus({ preventScroll: true });
+  }, [side]);
+
+  const setImage = (s: 0 | 1, id: string | null) => {
+    const next: [string | null, string | null] = [...imagesRef.current] as [string | null, string | null];
+    next[s] = id;
+    setImages(next);
+    report(next);
+    edited();
+  };
+
+  const upload = async (s: 0 | 1, file: File) => {
+    setLoading((l) => (s === 0 ? [true, l[1]] : [l[0], true]));
+    try {
+      const id = await uploadImage(file);
+      playClick(460);
+      setImage(s, id);
+    } catch (err) {
+      onError(err instanceof Error ? err.message : 'Could not add the image');
+    } finally {
+      setLoading((l) => (s === 0 ? [false, l[1]] : [l[0], false]));
+    }
+  };
+  const choose = async (s: 0 | 1) => {
+    const file = await pickImageFile();
+    if (file) await upload(s, file);
+  };
+
+  const menuItems: AnchoredMenuItem[] = [
+    { label: 'Replace Image…', icon: <Icon name="upload" />, onSelect: () => void choose(side) },
+    { label: 'Remove Image', icon: <Icon name="trash" />, danger: true, onSelect: () => setImage(side, null) },
+  ];
+  const openImageMenu = () => {
+    if (!images[side]) return void choose(side);
+    setMenuAt((cur) => (cur ? null : imageKey.current));
+  };
+
+  const onPaste = (s: 0 | 1) => (e: React.ClipboardEvent) => {
+    const img = extractPastedImage(e);
+    if (!img) return;
+    e.preventDefault();
+    void upload(s, img);
+  };
+
+  const picture = (s: 0 | 1) => {
+    const id = images[s];
+    const state = loading[s] ? 'loading' : id ? `img:${id}` : 'none';
+    return (
+      <Swap id={state} className="ac-slot">
+        {state === 'loading' ? (
+          <div className="ac-pic ac-shim" />
+        ) : id ? (
+          <img className="ac-pic" src={mediaUrl(id)} alt="" onClick={openImageMenu} />
+        ) : null}
+      </Swap>
+    );
+  };
+
+  return (
+    <>
+      <div className="ac-stage" ref={stageRef}>
+        <div ref={cardRef} className={`ac-card ${side === 1 ? 'flipped' : ''}`}>
+          <div className="ac-face front" onPaste={onPaste(0)}>
+            <div className="ac-fc">
+              {picture(0)}
+              <div
+                ref={front}
+                id="create-front"
+                className="ac-ed"
+                contentEditable
+                suppressContentEditableWarning
+                role="textbox"
+                aria-multiline="true"
+                aria-label="Front"
+                data-ph="Write the front"
+                onInput={(e) => {
+                  tidy(e.currentTarget);
+                  report();
+                  edited();
+                }}
+                onClick={(e) => {
+                  const blank = (e.target as HTMLElement).closest('.blank');
+                  if (blank instanceof HTMLElement)
+                    void pillOut(blank).then(() => {
+                      report();
+                      edited();
+                    });
+                }}
+              />
+            </div>
+          </div>
+          <div className="ac-face back" onPaste={onPaste(1)}>
+            <div className="ac-fc">
+              {picture(1)}
+              <div
+                ref={back}
+                id="create-back"
+                className="ac-ed"
+                contentEditable="plaintext-only"
+                suppressContentEditableWarning
+                role="textbox"
+                aria-multiline="true"
+                aria-label="Back"
+                data-ph="Write the back"
+                onInput={(e) => {
+                  tidy(e.currentTarget);
+                  edited();
+                }}
+              />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="ac-tools">
+        <Segmented
+          ariaLabel="Card side"
+          value={side === 0 ? 'front' : 'back'}
+          onChange={(v) => {
+            setMenuAt(null);
+            setSide(v === 'front' ? 0 : 1);
+          }}
+          options={[
+            { value: 'front', label: 'Front' },
+            { value: 'back', label: 'Back' },
+          ]}
+        />
+        <div className="ac-keys">
+          <button
+            type="button"
+            className="t-btn icon-only ac-key"
+            aria-label="Hide word"
+            title="Hide word: select a word first"
+            disabled={side === 1}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              if (front.current && hideSelection(front.current)) {
+                playClick(460);
+                report();
+                edited();
+              }
+            }}
+          >
+            <Icon name="hide" />
+          </button>
+          <button
+            ref={imageKey}
+            type="button"
+            className={`t-btn icon-only ac-key ${images[side] ? 'active' : ''}`}
+            aria-label="Image"
+            title="Image"
+            aria-haspopup={images[side] ? 'menu' : undefined}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={openImageMenu}
+          >
+            <Icon name="image" />
+          </button>
+          <button
+            type="button"
+            className={`t-btn icon-only ac-key ${hintOpen ? 'active' : ''}`}
+            aria-label="Hint"
+            aria-pressed={hintOpen}
+            title="Hint"
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => {
+              const open = !hintOpen;
+              setHintOpen(open);
+              edited();
+              // On: the hint row shows. Off: it hides and keeps its words for later.
+              if (open) requestAnimationFrame(() => hintField.current?.focus({ preventScroll: true }));
+            }}
+          >
+            <Icon name="hint" />
+          </button>
+        </div>
+      </div>
+      <Reveal open={hintOpen} className="reveal-even">
+        <input
+          ref={hintField}
+          id="create-hint"
+          className="ac-hint"
+          value={hint}
+          onChange={(e) => {
+            setHint(e.target.value);
+            edited();
+          }}
+          placeholder="Hint, shown only when you ask for it"
+          aria-label="Hint"
+        />
+      </Reveal>
+      <AnchoredMenu label="Image" anchor={menuAt} items={menuItems} onClose={() => setMenuAt(null)} />
+    </>
+  );
+}

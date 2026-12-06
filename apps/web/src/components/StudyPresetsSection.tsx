@@ -3,6 +3,7 @@ import { rememberPresets, settingsData } from '../lib/settingsData';
 import { apiFetch, type StudyPreset } from '../lib/api';
 import { MenuButton } from './MenuButton';
 import { NumberField, Reveal } from './Field';
+import { Select } from './Select';
 
 type NameMode = 'add' | 'clone' | 'rename' | null;
 
@@ -155,22 +156,21 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
                 <circle cx="19" cy="12" r="1.9" />
               </svg>
             </MenuButton>
-            <select
+            <Select
               id="preset-select"
-              className="t-select setting-select preset-select"
+              className="preset-select"
               value={selected.id}
-              onChange={(e) => {
-                setSelectedId(e.target.value);
+              onChange={(v) => {
+                setSelectedId(v);
                 setNameMode(null);
                 setConfirmDelete(false);
               }}
-            >
-              {presets.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} ({p.stackCount} stack{p.stackCount === 1 ? '' : 's'})
-                </option>
-              ))}
-            </select>
+              options={presets.map((p) => ({
+                value: p.id,
+                label: p.name,
+                detail: `${p.stackCount} stack${p.stackCount === 1 ? '' : 's'}`,
+              }))}
+            />
           </div>
         </div>
 
@@ -247,18 +247,16 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
           <label className="text-sm font-semibold" htmlFor="preset-retention">
             Desired Retention
           </label>
-          <select
+          <Select
             id="preset-retention"
-            className="t-select setting-select"
             value={String(selected.desiredRetention)}
-            onChange={(e) => saveOption({ desiredRetention: Number(e.target.value) })}
-          >
-            {retentionChoices.map((r) => (
-              <option key={r} value={String(r)}>
-                {Math.round(r * 100)}%{r === 0.9 ? ' (default)' : ''}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => saveOption({ desiredRetention: Number(v) })}
+            options={retentionChoices.map((r) => ({
+              value: String(r),
+              label: `${Math.round(r * 100)}%`,
+              detail: r === 0.9 ? 'default' : undefined,
+            }))}
+          />
         </div>
         <NumberSetting
           key={`${selected.id}-interval`}

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { makeStack } from './helpers';
-import { instantEntries, instantExits, jumps, recordFromLoad, startRecording, stopRecording, type Frame } from './motion';
+import { cuts, instantEntries, instantExits, jumps, recordFromLoad, startRecording, stopRecording, type Frame, stalls } from './motion';
 
 // Motion rules, checked frame by frame (e2e/motion.ts records each animation frame):
 // everything that comes in animates; everything that goes animates out;
@@ -237,7 +237,7 @@ test('motion: the stack page comes in with its cards, never with "No cards" firs
   });
   const IN = '.screen-layer:not(.screen-layer-pending):not([inert])';
   const empty = `${IN} .index-split .p-8`;
-  const row = `${IN} .index-split button`;
+  const row = `${IN} .index-split [data-card]`;
   const f = await record(page, [empty, row], () => page.getByRole('button', { name: `Edit ${name}` }).click(), 1200);
   expect(f.filter((x) => (x.s[empty]?.op ?? 0) > 0).map((x) => x.t), '"No cards" shows').toEqual([]);
   expect(f.some((x) => x.s[row]), 'the card list shows').toBe(true);
@@ -259,7 +259,9 @@ test('motion: Today key opens room before the badge pops, and the badge goes bef
   expect(firstBadge, 'the badge shows').toBeGreaterThan(0);
   expect(f[firstBadge].t - f[0].t, 'the badge waits for the room').toBeGreaterThanOrEqual(150);
   expect(grown).toBeLessThanOrEqual(firstBadge + 3);
+  expect(cuts(f, key), 'the key never changes size in one frame').toEqual([]);
   f = await record(page, [key, badge], () => nav(page).getByRole('button', { name: /Today/ }).click(), 1100);
+  expect(cuts(f, key), 'the key never changes size in one frame').toEqual([]);
   const w0 = f[0].s[key]!.w;
   const shrinkStart = f.findIndex((x) => x.s[key]!.w < w0 - 1);
   const badgeGone = f.findIndex((x) => !x.s[badge] || x.s[badge]!.w < 2);
@@ -363,6 +365,7 @@ test('motion: the line under Automatic Backups closes when set to Off and opens 
     for (const [name, f] of [['off', off], ['on', on]] as const) {
       expect(movingFrames(f, line), `${name}: the line fades, not cuts`).toBeGreaterThan(3);
       expect(jumps(f, keep), `${name}: the rows below move smoothly`).toEqual([]);
+      expect(cuts(f, keep), `${name}: the rows below never move in one frame`).toEqual([]);
     }
     expect(off[off.length - 1].s[line]?.op ?? 0, 'closed at the end').toBeLessThan(0.02);
     expect(on[on.length - 1].s[line]!.op, 'open at the end').toBeGreaterThan(0.98);
@@ -384,4 +387,35 @@ test('motion: renaming a passkey swaps its lines and the name field with motion,
   const close = await record(page, [lines, field], () => acct.getByRole('button', { name: 'Cancel' }).click(), 700);
   expect(instantExits(close, field), 'the field leaves with motion').toEqual([]);
   expect(instantEntries(close, lines), 'the name comes back with motion').toEqual([]);
+});
+
+test('motion: a stack row opens and closes with no cut; a deleted row fades, then its room closes', async ({ page }, info) => {
+  await wideScreen(page, info);
+  const st = await makeStack(page, [{ front: 'Motion row one', back: 'a' }, { front: 'Motion row two', back: 'b' }]);
+  await page.goto(`/stacks/${st.slug}/edit`);
+  await expect(page.getByText('Motion row two')).toBeVisible();
+  await page.waitForTimeout(600);
+  const one = '.ix-rw:nth-child(1)';
+  const oneRow = '.ix-rw:nth-child(1) .ac-d';
+  const two = '.ix-rw:nth-child(2) .ac-d';
+  // Open: the row grows and the row under it moves down smoothly (stopRecording checks for cuts).
+  let f = await record(page, [oneRow, two], () => page.getByText('Motion row one').click(), 900);
+  expect(movingFrames(f, two), 'the next row moves down over several frames').toBeGreaterThan(3);
+  expect([...stalls(f, oneRow), ...stalls(f, two)], 'the row opens in one motion').toEqual([]);
+  // Close (Escape): the reverse, with no cut, and in one motion: the line space must not
+  // shrink first and the key row after it, with a near stop in between.
+  f = await record(page, [oneRow, two], () => page.keyboard.press('Escape'), 900);
+  expect(movingFrames(f, two), 'the next row moves back up over several frames').toBeGreaterThan(3);
+  expect([...stalls(f, oneRow), ...stalls(f, two)], 'the row closes in one motion').toEqual([]);
+
+  await page.getByText('Motion row one').click();
+  await page.waitForTimeout(500);
+  await page.locator(oneRow).getByRole('button', { name: 'Delete card' }).click();
+  await page.waitForTimeout(400);
+  f = await record(page, [one, two], () => page.locator(oneRow).getByRole('button', { name: 'Delete', exact: true }).click(), 1200);
+  const y0 = f[0].s[two]!.y;
+  const rises = f.findIndex((x) => x.s[two] && x.s[two]!.y < y0 - 1);
+  const faded = f.findIndex((x) => !x.s[one] || x.s[one]!.op < 0.1 || !x.s[one]!.text.includes('Motion row one'));
+  expect(rises, 'the next row moves up').toBeGreaterThan(0);
+  expect(faded, 'the deleted row has faded before its room closes').toBeLessThanOrEqual(rises);
 });

@@ -16,7 +16,7 @@ test('phone: form fields are at least 16px, so iPhone Safari does not zoom in', 
   await page.goto('/create');
   await expect(page.locator('#create-front')).toBeVisible();
   const sizes = await page
-    .locator('input:not([type=checkbox]):not([type=color]):not([type=file]), textarea, select')
+    .locator('input:not([type=checkbox]):not([type=color]):not([type=file]), textarea, select, [contenteditable]:not([contenteditable=false])')
     .evaluateAll((els) =>
       els
         .filter((el) => el.getClientRects().length > 0)
@@ -44,27 +44,25 @@ test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…
   // After a save to a stack, the next visit starts at that stack.
   await picker.selectOption(stack.id);
   await page.locator('#create-front').fill('Remember me');
-  await page.locator('#create-back').fill('b');
-  await page.getByRole('button', { name: 'Add & New' }).click();
-  await expect(page.locator('#create-front')).toHaveValue('');
+  await page.getByRole('button', { name: 'Add Card' }).click();
+  await expect(page.locator('#create-front')).toBeEmpty();
+  await expect.poll(async () => (await (await page.request.get(`/api/cards?stackId=${stack.id}`)).json()).cards.length).toBe(2);
   await page.goto('/create');
   await expect(page.getByRole('combobox', { name: 'Stack' })).toHaveValue(stack.id);
 });
 
-test('edit sheet: a named dialog, labels linked to fields, focus kept inside', async ({ page }) => {
-  // From 1024px the card opens in a side panel (see layout.spec.ts); below, in this sheet.
-  if ((page.viewportSize()?.width ?? 0) >= 1024) await page.setViewportSize({ width: 900, height: 800 });
+test('Study edit sheet: a named dialog with the card in it, focus kept inside', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Sheet card', back: 'Sheet back', hint: 'Sheet hint' }]);
-  await page.goto(`/stacks/${stack.slug}/edit`);
-  const opener = page.getByRole('button', { name: /Sheet card/ });
+  await page.goto(`/study/${stack.slug}`);
+  const opener = page.getByRole('button', { name: 'Edit', exact: true });
   await opener.click();
 
   const dialog = page.getByRole('dialog', { name: 'Edit Card' });
   await expect(dialog).toBeVisible();
   await expect(dialog).toHaveAttribute('aria-modal', 'true');
-  await expect(dialog.getByLabel('Front')).toHaveValue('Sheet card');
-  await expect(dialog.getByLabel('Back')).toHaveValue('Sheet back');
-  await expect(dialog.getByLabel('Hint')).toHaveValue('Sheet hint');
+  await expect(dialog.getByRole('textbox', { name: 'Front' })).toHaveText('Sheet card');
+  await expect(dialog.getByRole('textbox', { name: 'Back' })).toHaveText('Sheet back');
+  await expect(dialog.getByRole('textbox', { name: 'Hint' })).toHaveValue('Sheet hint');
 
   // Focus moves into the dialog and Tab does not leave it.
   await expect.poll(() => dialog.evaluate((d) => d.contains(document.activeElement))).toBe(true);

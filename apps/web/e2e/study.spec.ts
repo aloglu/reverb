@@ -187,13 +187,23 @@ test('cloze card hides the word on the front and shows it on the back; hints ope
   await expect(page.getByRole('button', { name: 'Hint' })).toHaveCount(0);
 });
 
-test('edit a card during review: the change shows at once and is saved', async ({ page }) => {
+test('edit a card during review: the Manual card, saved on its own, and the change shows at once', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Capitol of France', back: 'Paris' }]);
   await page.goto(`/study/${stack.slug}`);
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  const sheet = page.locator('.sheet-backdrop');
-  await sheet.getByRole('textbox').first().fill('Capital of France');
-  await sheet.getByRole('button', { name: 'Save Changes' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Edit Card' });
+  // The card you write on, as in Add Cards: no Save key.
+  await expect(sheet.locator('.ac-stage')).toBeVisible();
+  await expect(sheet.getByRole('button', { name: /^Save/ })).toHaveCount(0);
+  const front = sheet.getByRole('textbox', { name: 'Front' });
+  await expect(front).toHaveText('Capitol of France');
+  await front.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.type('Capital of France');
+  // A short pause in typing saves it, and says so.
+  await expect(sheet.getByText('Saved')).toBeVisible();
+  await expect.poll(async () => (await serverCard(page, stack.id, 'Capital of France')).back).toBe('Paris');
+  await sheet.getByRole('button', { name: 'Close' }).click();
   await expect(sheet).toHaveCount(0);
 
   await expect(cardFront(page)).toContainText('Capital of France');
@@ -253,13 +263,14 @@ test('line breaks show on the card, and an edit keeps them', async ({ page }) =>
   expect(text).toBe('line one\nline two');
 
   await page.getByRole('button', { name: 'Edit', exact: true }).click();
-  const sheet = page.locator('.sheet-backdrop');
+  const sheet = page.getByRole('dialog', { name: 'Edit Card' });
   // Type in the field: a one-line field would drop the line break here.
-  const field = sheet.getByRole('textbox').first();
+  const field = sheet.getByRole('textbox', { name: 'Front' });
   await field.click();
   await field.press('ControlOrMeta+End');
   await field.pressSequentially('!');
-  await sheet.getByRole('button', { name: 'Save Changes' }).click();
+  // Closing saves at once.
+  await page.keyboard.press('Escape');
   await expect(sheet).toHaveCount(0);
   await expect.poll(async () => (await serverCard(page, stack.id, 'line one\nline two!')).back).toBe('answer');
 });

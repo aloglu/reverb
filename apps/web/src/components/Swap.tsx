@@ -1,9 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { motionReduced } from '../lib/presence';
+import { EASE } from '../lib/motion';
 
-const SPRING = 'cubic-bezier(0.22, 1, 0.36, 1)';
-const SPRING_BACK = 'cubic-bezier(0.64, 0, 0.78, 0)';
-const EASE_OUT = 'cubic-bezier(0.55, 0, 0.75, 0.2)';
+const SPRING = EASE.spring;
+const SPRING_BACK = EASE.springBack;
+const EASE_OUT = EASE.out;
 
 type Frame = { opacity: string; transform: string };
 /** One half of a swap: the frame the content leaves to (exit) or comes from (entry). */
@@ -27,6 +28,11 @@ export const SIDE = (dir: 1 | -1): SwapMotion => ({
   exit: { ms: 140, easing: SPRING_BACK, frame: { opacity: '0', transform: `translate(${-16 * dir}px, 0px)` } },
   enter: { ms: 260, easing: SPRING, frame: { opacity: '0', transform: `translate(${16 * dir}px, 0px)` } },
 });
+/** The words in a key change: the old words rise out, then the new words rise in from below. */
+export const LABEL: SwapMotion = {
+  exit: { ms: 110, easing: EASE_OUT, frame: { opacity: '0', transform: 'translate(0px, -6px)' } },
+  enter: { ms: 240, easing: SPRING, frame: { opacity: '0', transform: 'translate(0px, 6px)' } },
+};
 /** A study card going back into the stack (undeal) and a card being dealt. */
 export const UNDEAL: SwapStep = { ms: 180, easing: SPRING_BACK, frame: { opacity: '0', transform: 'translate3d(0px, 12px, 0px) scale(0.975)' } };
 export const DEAL: SwapStep = { ms: 300, easing: SPRING, frame: { opacity: '0', transform: 'translate3d(0px, 12px, 0px) scale(0.975)' } };
@@ -39,8 +45,8 @@ const REST: Frame = { opacity: '1', transform: 'none' };
  * Swaps one content for another in sequence: the old content plays its exit,
  * then the new content plays its entry at once, with no pause between. The
  * two never show in the same space at the same time. The box keeps the old
- * height during the exit, then grows or shrinks to the new height during the
- * entry, so nothing below it jumps.
+ * size during the exit, then grows or shrinks to the new size during the
+ * entry, so nothing below it (or beside it, with size "width") jumps.
  *
  * `id` names the content: a new id starts a swap. On first render nothing
  * moves. A change back during the exit brings the old content back from
@@ -54,6 +60,7 @@ export function Swap({
   motion,
   as: Tag = 'div',
   layerClassName = '',
+  size = 'height',
 }: {
   id: string;
   children: ReactNode;
@@ -65,6 +72,8 @@ export function Swap({
   as?: 'div' | 'span';
   /** Classes for the content layer, for example to keep a flex layout. */
   layerClassName?: string;
+  /** The size that follows the new content: height (a block), width (words in a key), or both. */
+  size?: 'height' | 'width' | 'both';
 }) {
   // `shown`: the id of the content on screen. During an exit it is the old id.
   const [shown, setShown] = useState(id);
@@ -72,7 +81,7 @@ export function Swap({
   const lastNode = useRef<ReactNode>(children);
   const box = useRef<HTMLElement>(null);
   const layer = useRef<HTMLElement>(null);
-  const heightBefore = useRef<number | null>(null);
+  const sizeBefore = useRef<{ w: number; h: number } | null>(null);
   const plan = useRef<SwapMotion>(RISE(ms));
   const exitAnim = useRef<Animation | null>(null);
   const reduced = motionReduced();
@@ -119,7 +128,9 @@ export function Swap({
     let live = true;
     const next = () => {
       if (!live) return;
-      heightBefore.current = box.current?.offsetHeight ?? null;
+      const b = box.current;
+      // Layout sizes, not screen sizes: a parent that scales (a sheet that opens) must not change them.
+      sizeBefore.current = b ? { w: b.offsetWidth, h: b.offsetHeight } : null;
       setShown(prevId.current);
       setPhase('enter');
     };
@@ -141,19 +152,33 @@ export function Swap({
       el.getAnimations().forEach((a) => a.cancel());
       if (enter.frame && enter.ms > 0) el.animate([enter.frame, REST], { duration: enter.ms, easing: enter.easing });
     }
-    const was = heightBefore.current;
-    const h = b?.offsetHeight ?? 0;
-    if (b && was !== null && Math.abs(was - h) > 0.5) {
-      b.getAnimations().forEach((a) => a.cancel());
-      b.style.overflow = 'clip';
-      b.style.setProperty('overflow-clip-margin', '6px');
-      const anim = b.animate([{ height: `${was}px` }, { height: `${h}px` }], { duration: Math.max(enter.ms, 200), easing: SPRING });
-      const done = () => {
-        if (b.getAnimations().length > 0) return;
-        b.style.overflow = '';
-        b.style.removeProperty('overflow-clip-margin');
-      };
-      anim.finished.then(done, done);
+    // The box goes from the old content's size to the new content's size, so nothing beside or below it jumps.
+    const was = sizeBefore.current;
+    if (b && was) {
+      const r = { width: b.offsetWidth, height: b.offsetHeight };
+      const from: Keyframe = {};
+      const to: Keyframe = {};
+      if (size !== 'width' && Math.abs(was.h - r.height) > 0.5) {
+        from.height = `${was.h}px`;
+        to.height = `${r.height}px`;
+      }
+      if (size !== 'height' && Math.abs(was.w - r.width) > 0.5) {
+        from.width = `${was.w}px`;
+        to.width = `${r.width}px`;
+      }
+      if (Object.keys(from).length > 0) {
+        b.getAnimations().forEach((a) => a.cancel());
+        b.style.overflow = 'clip';
+        b.style.setProperty('overflow-clip-margin', '6px');
+        // A room that changes size moves what is around it: even pace (see EASE.even).
+        const anim = b.animate([from, to], { duration: Math.max(enter.ms, 200), easing: EASE.even });
+        const done = () => {
+          if (b.getAnimations().length > 0) return;
+          b.style.overflow = '';
+          b.style.removeProperty('overflow-clip-margin');
+        };
+        anim.finished.then(done, done);
+      }
     }
     const t = window.setTimeout(() => setPhase('idle'), enter.ms);
     return () => window.clearTimeout(t);

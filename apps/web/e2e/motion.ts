@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
 /**
  * A frame recorder for motion checks. On each animation frame it samples the
@@ -69,6 +69,28 @@ export async function stopRecording(page: Page): Promise<Frame[]> {
     const w = window as unknown as { __rec: { frames: Frame[]; on: boolean } };
     w.__rec.on = false;
     return w.__rec.frames;
+  }).then((frames) => {
+    // Every recording is also a check: nothing that can be seen changes size or place in one
+    // frame. (REVERB_CUT_SURVEY=1 lists the cuts with their frames instead of failing.)
+    const found: string[] = [];
+    const sels = new Set(frames.flatMap((f) => Object.keys(f.s)));
+    for (const sel of sels)
+      for (const c of cuts(frames, sel)) {
+        const t = Number(/at (\d+)ms/.exec(c)![1]);
+        const i = frames.findIndex((f) => f.t === t);
+        const ctx = frames.slice(Math.max(0, i - 2), i + 3).map((f) => {
+          const b = f.s[sel];
+          return b ? `${f.t}:x${b.x.toFixed(1)} y${b.y.toFixed(1)} w${b.w.toFixed(1)} h${b.h.toFixed(1)} op${b.op.toFixed(2)}` : `${f.t}:-`;
+        });
+        found.push(`${c}\n    ${ctx.join('\n    ')}`);
+      }
+    if (process.env.REVERB_CUT_SURVEY) found.forEach((c) => console.log(`CUT [${test.info().project.name}] ${test.info().title} :: ${c}`));
+    else expect(found, 'nothing that can be seen moves or changes size in one frame').toEqual([]);
+    // REVERB_STALL_SURVEY=1 lists every motion that nearly stops in the middle, then moves again.
+    // (Not a failure here: some motions still do this. Tests ask for stalls() where it must not happen.)
+    if (process.env.REVERB_STALL_SURVEY)
+      for (const sel of sels) stalls(frames, sel).forEach((c) => console.log(`STALL [${test.info().project.name}] ${test.info().title} :: ${c}`));
+    return frames;
   });
 }
 
@@ -83,6 +105,71 @@ export function jumps(frames: Frame[], sel: string, maxPx = 24): string[] {
     if (!a || !b || a.op < 0.05 || b.op < 0.05) continue;
     const d = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
     if (d > maxPx) out.push(`${sel} jumps ${Math.round(d)}px at ${frames[i].t}ms`);
+  }
+  return out;
+}
+
+/**
+ * A cut: the element changes size or place by more than `minPx` in one frame
+ * while it is still in the frames before and after. A small cut (a few px)
+ * passes the jump check above, but the eye sees it.
+ */
+export function cuts(frames: Frame[], sel: string, minPx = 2): string[] {
+  const out: string[] = [];
+  const step = (i: number) => {
+    const a = frames[i - 1]?.s[sel];
+    const b = frames[i]?.s[sel];
+    // Only what can be seen: a change while the element is transparent is not a cut.
+    if (!a || !b || a.op < 0.05 || b.op < 0.05) return null;
+    return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
+  };
+  for (let i = 1; i < frames.length; i++) {
+    const d = step(i);
+    if (d === null || d <= minPx) continue;
+    const before = step(i - 1) ?? 0;
+    const after = step(i + 1) ?? 0;
+    if (before < 1 && after < 1) out.push(`${sel} cuts ${Math.round(d * 10) / 10}px at ${frames[i].t}ms`);
+  }
+  return out;
+}
+
+/**
+ * A motion that nearly stops in the middle, then moves again (a "bump"):
+ * two motions in sequence, where the first ends before the second starts.
+ * The steps of one smooth motion rise once and fall once. Here a step falls
+ * under a third of the largest step before it and of the largest step after
+ * it, and both of those are real motion (over 1px a frame, and at least a
+ * quarter of the largest step). Only what can be seen counts.
+ */
+export function stalls(frames: Frame[], sel: string): string[] {
+  const out: string[] = [];
+  // Each direction on its own: a key that is pressed (y) and then grows (w) makes two motions on purpose.
+  for (const k of ['x', 'y', 'w', 'h'] as const) {
+    const d: number[] = [];
+    const ts: number[] = [];
+    for (let i = 1; i < frames.length; i++) {
+      const a = frames[i - 1].s[sel];
+      const b = frames[i].s[sel];
+      d.push(!a || !b || a.op < 0.05 || b.op < 0.05 ? -1 : Math.abs(a[k] - b[k]));
+      ts.push(frames[i].t);
+    }
+    // Look at each run of frames in which the element can be seen.
+    let start = 0;
+    for (let end = 0; end <= d.length; end++) {
+      if (end < d.length && d[end] >= 0) continue;
+      const run = d.slice(start, end);
+      const max = Math.max(0, ...run);
+      for (let i = 1; i < run.length - 1; i++) {
+        const before = Math.max(...run.slice(0, i));
+        const after = Math.max(...run.slice(i + 1));
+        const real = Math.min(before, after);
+        if (real > 1 && real >= max / 4 && run[i] < before / 3 && run[i] < after / 3) {
+          out.push(`${sel} ${k} nearly stops at ${ts[start + i]}ms (${run[i].toFixed(1)}px a frame, between ${before.toFixed(1)} and ${after.toFixed(1)})`);
+          break;
+        }
+      }
+      start = end + 1;
+    }
   }
   return out;
 }

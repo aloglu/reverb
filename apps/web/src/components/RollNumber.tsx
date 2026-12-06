@@ -1,8 +1,9 @@
 import { useLayoutEffect, useRef } from 'react';
 import { motionReduced } from '../lib/presence';
+import { EASE } from '../lib/motion';
 
 const ROLL_MS = 460;
-const SPRING = 'cubic-bezier(0.22, 1, 0.36, 1)';
+const SPRING = EASE.spring;
 
 /**
  * A number that rolls when it changes: up when it grows, down when it

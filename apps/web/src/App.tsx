@@ -17,6 +17,7 @@ import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from 
 import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { motionReduced } from './lib/presence';
+import type { ToastAction } from './lib/toast';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
 
 import { TopBar, type ScreenName } from './components/TopBar';
@@ -140,7 +141,7 @@ export function App() {
     stackSlug: null,
   });
   const [createMode, setCreateMode] = useState<'manual' | 'ai'>('manual');
-  const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error' } | null>(null);
+  const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error'; action?: ToastAction } | null>(null);
   const [toastVisible, setToastVisible] = useState(false);
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
   const toastTimerRef = useRef<number | null>(null);
@@ -174,17 +175,23 @@ export function App() {
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
 
-  const showToast = useCallback((msg: string, tone?: 'info' | 'success' | 'error') => {
+  const hideToast = useCallback(() => {
+    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    setToastVisible(false);
+    toastUnmountRef.current = window.setTimeout(() => setToast(null), 220);
+  }, []);
+  /** A short message at the bottom. With an action (Undo), it stays longer, so there is time to tap it. */
+  const showToast = useCallback((msg: string, tone?: 'info' | 'success' | 'error', action?: ToastAction) => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     if (toastUnmountRef.current) window.clearTimeout(toastUnmountRef.current);
-    setToast({ msg, tone: tone ?? inferToastTone(msg) });
+    setToast({ msg, tone: tone ?? inferToastTone(msg), action });
     window.requestAnimationFrame(() => {
       window.requestAnimationFrame(() => setToastVisible(true));
     });
     toastTimerRef.current = window.setTimeout(() => {
       setToastVisible(false);
       toastUnmountRef.current = window.setTimeout(() => setToast(null), 220);
-    }, 2600);
+    }, action ? 5000 : 2600);
   }, []);
 
   useEffect(() => {
@@ -583,6 +590,19 @@ export function App() {
           }
         >
           <span>{toast.msg}</span>
+          {toast.action && (
+            <button
+              type="button"
+              className="toast-act"
+              onClick={() => {
+                const run = toast.action?.run;
+                hideToast();
+                run?.();
+              }}
+            >
+              {toast.action.label}
+            </button>
+          )}
         </div>
       )}
     </div>

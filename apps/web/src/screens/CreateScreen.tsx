@@ -1,13 +1,16 @@
-import { useEffect, useRef, useState } from 'react';
-import { hasClozeBlanks, type CardType } from '@reverb/shared';
-import { apiFetch, extractPastedImage, uploadMediaFile, type StackSummary } from '../lib/api';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { hasClozeBlanks } from '@reverb/shared';
+import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
-import { ImageSlot } from '../components/ImageSlot';
-import { CardPreview } from '../components/CardPreview';
-import { useMediaQuery } from '../lib/useMediaQuery';
-import { SIDE, Swap } from '../components/Swap';
-
-const NEW_STACK_VALUE = '__new__';
+import { motionReduced } from '../lib/presence';
+import { EASE, useHeightChange } from '../lib/motion';
+import { Segmented } from '../components/Segmented';
+import { NEW_STACK, StackPicker, type StackChoice } from '../components/StackPicker';
+import { LABEL, RISE, SIDE, Swap } from '../components/Swap';
+import { CardEditor, EMPTY_CARD, type CardEditorHandle } from './create/CardEditor';
+import { DraftList, type Draft } from './create/DraftList';
+import { Icon } from './create/icons';
+import { dealIn, dealOut, flyCopyInto, flyRowsInto } from './create/motion';
 
 interface CreateScreenProps {
   stacks: StackSummary[];
@@ -19,16 +22,7 @@ interface CreateScreenProps {
   onToast: (msg: string) => void;
 }
 
-interface StagedCard {
-  id: string;
-  cardType: CardType;
-  front: string;
-  back: string;
-  hint: string;
-  imageQuery?: string;
-  frontImageId?: string | null;
-  kept: boolean;
-}
+type Style = 'mixed' | 'basic' | 'cloze';
 
 const LAST_STACK_KEY = 'reverb.lastStack';
 
@@ -51,27 +45,24 @@ function defaultStackId(stacks: { id: string }[]): string | undefined {
   return stacks.find((s) => s.id === last)?.id ?? stacks[0]?.id;
 }
 
-export function CreateScreen({
-  stacks,
-  initialStackId,
-  initialMode = 'manual',
-  aiEnabled,
-  onBack,
-  onCardAdded,
-  onToast,
-}: CreateScreenProps) {
+const plural = (n: number) => `${n} Card${n === 1 ? '' : 's'}`;
+
+/**
+ * Add Cards. One column: the stack key at the top, then the card (Manual) or
+ * the notes and drafts (AI Assist), and the main key at the bottom.
+ * An added card flies into the stack key, and the key's count rolls up.
+ */
+export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
-  // Wide screens show a live preview of the card beside the form.
-  const wide = useMediaQuery('(min-width: 1024px)');
-  const [previewSide, setPreviewSide] = useState<'front' | 'back'>('front');
-  const [stackId, setStackId] = useState(
-    initialStackId || defaultStackId(stacks) || (stacks.length === 0 ? NEW_STACK_VALUE : ''),
-  );
-  const [newStackName, setNewStackName] = useState('');
+  const [stackId, setStackId] = useState(initialStackId || defaultStackId(stacks) || NEW_STACK);
+  // A stack that does not exist yet (named in the key, or suggested by AI). `id` is NEW_STACK until it is made.
+  const [pending, setPending] = useState<{ id: string; name: string } | null>(null);
+  // Counts the key shows instead of the server's while cards fly (so the count rolls when they land).
+  const [held, setHeld] = useState<Record<string, number>>({});
+  const stackKey = useRef<HTMLElement | null>(null);
   const lastInitialStackRef = useRef<string | null | undefined>(initialStackId);
-  // True once the stack comes from the user, the route or an AI suggestion. Until then, the picker
-  // follows the stack list: on a fresh page load the list is empty at first, and "+ New Stack…"
-  // must not stay selected when the stacks arrive.
+  // True once the stack comes from the user, the route or an AI suggestion. Until then, the key
+  // follows the stack list: on a fresh page load the list is empty at first.
   const stackChosenRef = useRef(Boolean(initialStackId));
 
   useEffect(() => {
@@ -85,176 +76,172 @@ export function CreateScreen({
   useEffect(() => {
     if (stackChosenRef.current) return;
     const fallback = defaultStackId(stacks);
-    if (fallback && stackId !== fallback && !stacks.some((s) => s.id === stackId)) {
-      setStackId(fallback);
-    }
+    if (fallback && stackId !== fallback && !stacks.some((s) => s.id === stackId)) setStackId(fallback);
   }, [stackId, stacks]);
-  const [front, setFront] = useState('');
-  const [back, setBack] = useState('');
-  const [hint, setHint] = useState('');
-  const [frontImageId, setFrontImageId] = useState<string | null>(null);
-  const [backImageId, setBackImageId] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
 
-  // AI Assist state
-  const [notes, setNotes] = useState('');
-  const [style, setStyle] = useState<'mixed' | 'basic' | 'cloze'>('mixed');
-  const [drafting, setDrafting] = useState(false);
-  const [staged, setStaged] = useState<StagedCard[]>([]);
-  const [committing, setCommitting] = useState(false);
-
-  const frontRef = useRef<HTMLTextAreaElement>(null);
-  const modeRailRef = useRef<HTMLDivElement>(null);
-  const modeThumbRef = useRef<HTMLDivElement>(null);
-  const hasModePositionedRef = useRef(false);
-
+  // A made stack is in the server's list now: the list's own entry takes over.
   useEffect(() => {
-    const position = () => {
-      const rail = modeRailRef.current;
-      const thumb = modeThumbRef.current;
-      if (!rail || !thumb) return;
-      const active = rail.querySelector<HTMLButtonElement>('.seg-tab.active');
-      if (!active) return;
-      if (!hasModePositionedRef.current) {
-        thumb.style.transition = 'none';
-      }
-      thumb.style.width = `${active.offsetWidth}px`;
-      thumb.style.transform = `translateX(${active.offsetLeft - 3}px)`;
-      if (!hasModePositionedRef.current) {
-        void thumb.offsetWidth;
-        thumb.style.transition = '';
-        hasModePositionedRef.current = true;
-      }
-    };
-    position();
-    window.addEventListener('resize', position);
-    return () => window.removeEventListener('resize', position);
-  }, [mode, aiEnabled]);
+    if (pending && pending.id !== NEW_STACK && stacks.some((s) => s.id === pending.id)) setPending(null);
+  }, [pending, stacks]);
+  // A held count ends when the server's count has caught up.
+  useEffect(() => {
+    const done = Object.entries(held).filter(([id, n]) => stacks.find((s) => s.id === id)?.totalCards === n);
+    if (done.length === 0) return;
+    setHeld((h) => {
+      const next = { ...h };
+      for (const [id] of done) delete next[id];
+      return next;
+    });
+  }, [held, stacks]);
 
-  function wrapSelectionAsCloze() {
-    const el = frontRef.current;
-    if (!el) return;
-    const start = el.selectionStart ?? front.length;
-    const end = el.selectionEnd ?? front.length;
-    if (start === end) {
-      const insert = '{{word}}';
-      const next = `${front.slice(0, start)}${insert}${front.slice(end)}`;
-      setFront(next);
-      playClick(460);
-      window.requestAnimationFrame(() => {
-        el.focus();
-        el.setSelectionRange(start + 2, start + 6);
-      });
-      return;
-    }
-    const selected = front.slice(start, end);
-    setFront(`${front.slice(0, start)}{{${selected}}}${front.slice(end)}`);
-    playClick(460);
-  }
+  const countOf = (id: string) => held[id] ?? stacks.find((s) => s.id === id)?.totalCards ?? 0;
+  const choices: StackChoice[] = [
+    ...(pending && !stacks.some((s) => s.id === pending.id) ? [{ id: pending.id, name: pending.name, count: countOf(pending.id), isNew: pending.id === NEW_STACK }] : []),
+    ...stacks.map((s) => ({ id: s.id, name: s.name, count: countOf(s.id) })),
+  ];
 
-  function chooseStack(id: string) {
+  const chooseStack = (id: string) => {
     stackChosenRef.current = true;
     setStackId(id);
-  }
+  };
+  const nameStack = (name: string) => {
+    stackChosenRef.current = true;
+    setPending(name ? { id: NEW_STACK, name } : null);
+    setStackId(NEW_STACK);
+  };
 
-  async function ensureTargetStack(): Promise<string> {
-    if (stackId && stackId !== NEW_STACK_VALUE) {
+  /** The stack to add to: made now if it is new. Null (with a message) if it has no name. */
+  async function targetStack(): Promise<string | null> {
+    if (stackId !== NEW_STACK) {
       rememberStack(stackId);
       return stackId;
     }
-    const name = newStackName.trim() || 'General';
-    const created = await apiFetch<{ id: string }>('/api/stacks', {
-      method: 'POST',
-      body: JSON.stringify({ name, tabColor: 'accent' }),
-    });
+    const name = pending?.name.trim() ?? '';
+    if (!name) {
+      onToast('Enter a name for the new stack');
+      return null;
+    }
+    const created = await apiFetch<{ id: string }>('/api/stacks', { method: 'POST', body: JSON.stringify({ name, tabColor: 'accent' }) });
+    setHeld((h) => ({ ...h, [created.id]: 0 }));
+    setPending({ id: created.id, name });
     chooseStack(created.id);
-    setNewStackName('');
     rememberStack(created.id);
     return created.id;
   }
 
-  async function saveCard(keepOpen: boolean) {
-    if (!front.trim() && !frontImageId) {
-      onToast('Enter the front of the card first');
-      return;
+  /** The key's count rolls up by `n` (the cards have landed). */
+  const land = (id: string, from: number, n: number) => {
+    setHeld((h) => ({ ...h, [id]: from + n }));
+    const key = stackKey.current;
+    if (key && !motionReduced()) {
+      key.animate([{ transform: 'none' }, { transform: 'translateY(2px) scale(1.05)', offset: 0.4 }, { transform: 'none' }], { duration: 420, easing: 'cubic-bezier(0.34, 1.4, 0.64, 1)' });
     }
-    if (stackId === NEW_STACK_VALUE && !newStackName.trim()) {
-      onToast('Enter a name for the new stack');
-      return;
-    }
+  };
+
+  // ---------- Manual ----------
+  const editor = useRef<CardEditorHandle>(null);
+  const [canAdd, setCanAdd] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function addCard() {
+    const card = editor.current?.read() ?? EMPTY_CARD;
+    if (!card.front && !card.frontImageId) return;
     setSaving(true);
     try {
-      const targetStackId = await ensureTargetStack();
-      await apiFetch('/api/cards', {
+      const target = await targetStack();
+      if (!target) return;
+      const before = countOf(target);
+      setHeld((h) => ({ ...h, [target]: before }));
+      const stage = editor.current?.stage();
+      const cardEl = stage?.querySelector<HTMLElement>('.ac-card') ?? null;
+      const face = cardEl?.querySelector<HTMLElement>(cardEl.classList.contains('flipped') ? '.ac-face.back' : '.ac-face.front') ?? null;
+      const save = apiFetch('/api/cards', {
         method: 'POST',
         body: JSON.stringify({
-          stackId: targetStackId,
-          cardType: hasClozeBlanks(front) ? 'cloze' : 'basic',
-          front: front.trim(),
-          back: back.trim(),
-          hint: hint.trim(),
-          frontImageId,
-          backImageId,
+          stackId: target,
+          cardType: hasClozeBlanks(card.front) ? 'cloze' : 'basic',
+          front: card.front,
+          back: card.back,
+          hint: card.hint,
+          frontImageId: card.frontImageId,
+          backImageId: card.backImageId,
         }),
       });
       playClick(520);
-      setFront('');
-      setBack('');
-      setHint('');
-      setFrontImageId(null);
-      setBackImageId(null);
-      await onCardAdded();
-      if (keepOpen) {
-        onToast('Card added — ready for next');
-        frontRef.current?.focus();
+      // The card flies while it saves; it lands when both are done.
+      const flight = face && cardEl && stackKey.current ? flyCopyInto(face, stackKey.current, cardEl) : Promise.resolve();
+      const [result] = await Promise.allSettled([save, flight]);
+      if (result.status === 'rejected') {
+        // The card did not save: it comes back as it was.
+        setHeld((h) => ({ ...h, [target]: before }));
+        editor.current?.fill(card);
+        onToast(result.reason instanceof Error ? result.reason.message : 'Could not save the card');
       } else {
-        onToast('Card added');
-        onBack();
+        land(target, before, 1);
+        editor.current?.fill(EMPTY_CARD);
+        void onCardAdded();
       }
+      // A card is dealt onto the empty place.
+      cardEl?.style.removeProperty('visibility');
+      if (stage && !motionReduced()) {
+        stage.animate([{ opacity: 0, transform: 'translateY(14px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: EASE.spring });
+      }
+      editor.current?.focus();
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not save card');
+      onToast(err instanceof Error ? err.message : 'Could not save the card');
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleGenerateDrafts() {
+  // ---------- AI Assist ----------
+  const [notes, setNotes] = useState('');
+  const [style, setStyle] = useState<Style>('mixed');
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [batch, setBatch] = useState(0);
+  const [drafting, setDrafting] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const listRef = useRef<HTMLDivElement>(null);
+  const kept = drafts.filter((d) => !d.off).length;
+
+  const updateDraft = useCallback((id: string, patch: Partial<Draft>) => {
+    setDrafts((list) => list.map((d) => (d.id === id ? { ...d, ...patch } : d)));
+  }, []);
+
+  async function draftCards() {
     if (notes.trim().length < 3) {
-      onToast('Paste some notes or a topic first');
+      onToast('Paste some notes or name a topic first');
       return;
     }
     setDrafting(true);
     try {
       const res = await apiFetch<{
         suggestedStackName: string | null;
-        cards: Omit<StagedCard, 'id' | 'kept'>[];
-      }>('/api/ai/draft', {
-        method: 'POST',
-        body: JSON.stringify({ notes: notes.trim(), style, count: 5 }),
-      });
+        cards: { cardType: string; front: string; back: string; hint: string }[];
+      }>('/api/ai/draft', { method: 'POST', body: JSON.stringify({ notes: notes.trim(), style, count: 5 }) });
+      // Draft Again replaces every draft: the old ones leave first, then the new ones come in.
+      if (listRef.current) await dealOut(Array.from(listRef.current.querySelectorAll<HTMLElement>('.ac-d')));
       playClick(520);
-      setStaged(
+      const stamp = Date.now();
+      setDrafts(
         res.cards.map((c, i) => ({
-          ...c,
-          id: `stg_${Date.now()}_${i}`,
-          kept: true,
+          id: `d${stamp}_${i}`,
+          front: c.front,
+          back: c.back,
+          hint: c.hint ?? '',
+          hintOn: Boolean(c.hint),
+          frontImageId: null,
+          backImageId: null,
+          off: false,
         })),
       );
-
-      // Smart case-insensitive stack matching or auto-creation prefill
+      setBatch((n) => n + 1);
       if (res.suggestedStackName) {
-        const needle = res.suggestedStackName.trim().toLowerCase();
-        const match = stacks.find((s) => s.name.trim().toLowerCase() === needle);
-        if (match) {
-          chooseStack(match.id);
-          setNewStackName('');
-        } else {
-          chooseStack(NEW_STACK_VALUE);
-          setNewStackName(res.suggestedStackName.trim());
-        }
+        const name = res.suggestedStackName.trim();
+        const match = stacks.find((s) => s.name.trim().toLowerCase() === name.toLowerCase());
+        if (match) chooseStack(match.id);
+        else nameStack(name);
       }
-
-      onToast(`Drafted ${res.cards.length} cards to staging queue`);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Drafting failed');
     } finally {
@@ -262,399 +249,185 @@ export function CreateScreen({
     }
   }
 
-  async function handleCommitDrafts() {
-    const keptCards = staged.filter((c) => c.kept && c.front.trim());
-    if (keptCards.length === 0) return;
-    if (stackId === NEW_STACK_VALUE && !newStackName.trim()) {
-      onToast('Enter a name for the new stack');
-      return;
-    }
-
+  async function addDrafts() {
+    const toAdd = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId));
+    if (toAdd.length === 0) return;
     setCommitting(true);
-    let savedCount = 0;
     try {
-      const targetStackId = await ensureTargetStack();
-      for (const c of keptCards) {
-        await apiFetch('/api/cards', {
-          method: 'POST',
-          body: JSON.stringify({
-            stackId: targetStackId,
-            cardType: hasClozeBlanks(c.front) ? 'cloze' : c.cardType,
-            front: c.front.trim(),
-            back: c.back.trim(),
-            hint: c.hint.trim(),
-            frontImageId: c.frontImageId ?? null,
-          }),
-        });
-        savedCount++;
-        setStaged((prev) => prev.filter((item) => item.id !== c.id));
-      }
+      const target = await targetStack();
+      if (!target) return;
+      const before = countOf(target);
+      setHeld((h) => ({ ...h, [target]: before }));
+      const saved: string[] = [];
+      const saveAll = (async () => {
+        for (const d of toAdd) {
+          await apiFetch('/api/cards', {
+            method: 'POST',
+            body: JSON.stringify({
+              stackId: target,
+              cardType: hasClozeBlanks(d.front) ? 'cloze' : 'basic',
+              front: d.front.trim(),
+              back: d.back.trim(),
+              hint: d.hintOn ? d.hint.trim() : '',
+              frontImageId: d.frontImageId,
+              backImageId: d.backImageId,
+            }),
+          });
+          saved.push(d.id);
+        }
+      })();
       playClick(540);
-      setStaged([]);
-      await onCardAdded();
-      onToast(`Saved ${savedCount} card${savedCount === 1 ? '' : 's'}`);
-      onBack();
+      const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.ac-d') ?? []);
+      const vh = window.innerHeight;
+      const fly = rows.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return !el.classList.contains('off') && r.bottom > 0 && r.top < vh;
+      });
+      const flight = stackKey.current ? flyRowsInto(fly, rows.filter((el) => !fly.includes(el)), stackKey.current) : Promise.resolve();
+      const [result] = await Promise.allSettled([saveAll, flight]);
+      land(target, before, saved.length);
+      void onCardAdded();
+      if (result.status === 'rejected') {
+        // Some cards did not save: those stay as drafts, and come back.
+        setDrafts((list) => list.filter((d) => !saved.includes(d.id)));
+        setBatch((n) => n + 1);
+        rows.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
+        onToast(result.reason instanceof Error ? result.reason.message : 'Could not save all the cards');
+        return;
+      }
+      // The empty list closes (useHeightChange) while the page goes back up with it.
+      window.scrollTo({ top: 0, behavior: motionReduced() ? 'auto' : 'smooth' });
+      setDrafts([]);
+      setNotes('');
     } catch (err) {
-      if (savedCount > 0) await onCardAdded().catch(() => {});
-      onToast(err instanceof Error ? err.message : 'Could not save all drafted cards');
+      onToast(err instanceof Error ? err.message : 'Could not save the cards');
     } finally {
       setCommitting(false);
     }
   }
 
-  const keptCount = staged.filter((c) => c.kept).length;
+  const hasDrafts = drafts.length > 0;
+  // The main key at the bottom: what it does now, in its words.
+  const dockLabel =
+    mode === 'manual'
+      ? 'Add Card'
+      : !hasDrafts
+        ? drafting
+          ? 'Drafting…'
+          : 'Draft Cards'
+        : committing
+          ? 'Adding…'
+          : kept
+            ? `Add ${plural(kept)}`
+            : 'No Cards to Add';
+  const dockDisabled = mode === 'manual' ? !canAdd || saving : hasDrafts ? kept === 0 || committing || drafting : drafting;
+  const onDock = () => {
+    if (mode === 'manual') void addCard();
+    else if (hasDrafts) void addDrafts();
+    else void draftCards();
+  };
 
-  function renderStackPicker() {
-    return (
-      <div className="flex items-center gap-2 flex-wrap min-w-0 max-w-full">
-        <select
-          className="t-select min-w-0 max-w-full sm:max-w-[16rem]"
-          aria-label="Stack"
-          value={stackId}
-          onChange={(e) => chooseStack(e.target.value)}
-        >
-          {stacks.map((s) => (
-            <option key={s.id} value={s.id}>
-              {s.name}
-            </option>
-          ))}
-          <option value={NEW_STACK_VALUE}>+ New Stack…</option>
-        </select>
-
-        {stackId === NEW_STACK_VALUE && (
-          <input
-            className="t-input w-44 max-w-full"
-            aria-label="New stack name"
-            value={newStackName}
-            onChange={(e) => setNewStackName(e.target.value)}
-            placeholder="New stack name…"
-            autoFocus
-          />
-        )}
-      </div>
-    );
-  }
+  // The drafts area comes in after the drafts arrive; the head of the list fades in with the first rows.
+  const headRef = useRef<HTMLDivElement>(null);
+  // Drafts come in and go: the AI area grows and shrinks to them, so the main key under it never jumps.
+  useHeightChange(headRef, `${hasDrafts}:${batch}`);
+  useLayoutEffect(() => {
+    const head = headRef.current?.querySelector<HTMLElement>('.ac-dhead');
+    if (head && batch > 0) dealIn([head]);
+  }, [batch]);
 
   return (
-    <section className="w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-4">
-      <div className="flex items-center justify-between gap-3 flex-wrap">
-        <div className="flex items-center gap-2.5">
-          <button
-            type="button"
-            className="t-btn icon-only"
-            onClick={() => {
-              playClick(320, 0.024);
-              onBack();
-            }}
-            title="Back"
-            aria-label="Back"
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-          <h1 className="text-lg font-bold tracking-tight">Create Cards</h1>
-        </div>
-
+    <section className="ac-screen">
+      <div className="ac-top">
+        <button
+          type="button"
+          className="t-btn icon-only"
+          onClick={() => {
+            playClick(320, 0.024);
+            onBack();
+          }}
+          title="Back"
+          aria-label="Back"
+        >
+          <Icon name="back" className="w-4 h-4" />
+        </button>
+        <h1>Add Cards</h1>
         {aiEnabled && (
-          <div className="seg-rail" ref={modeRailRef}>
-            <div className="seg-thumb" ref={modeThumbRef} />
-            <button
-              className={`seg-tab ${mode === 'manual' ? 'active' : ''}`}
-              onClick={() => {
-                if (mode === 'manual') return;
-                playClick(340, 0.022);
-                setMode('manual');
-              }}
-            >
-              Manual
-            </button>
-            <button
-              className={`seg-tab ${mode === 'ai' ? 'active' : ''}`}
-              onClick={() => {
-                if (mode === 'ai') return;
-                playClick(340, 0.022);
-                setMode('ai');
-              }}
-            >
-              AI Assist
-            </button>
-          </div>
+          <Segmented
+            ariaLabel="How to add"
+            value={mode}
+            onChange={(m) => {
+              playClick(340, 0.022);
+              setMode(m);
+            }}
+            options={[
+              { value: 'manual', label: 'Manual' },
+              { value: 'ai', label: 'AI Assist' },
+            ]}
+          />
         )}
       </div>
 
-      {/* Manual and AI Assist are keys side by side: the form slides toward the key that was clicked. */}
-      <Swap id={mode === 'manual' || !aiEnabled ? 'manual' : 'ai'} motion={(_, to) => SIDE(to === 'ai' ? 1 : -1)}>
-      {mode === 'manual' || !aiEnabled ? (
-        <div className="create-split">
-        <div
-          className="rounded-2xl p-5 flex flex-col gap-4"
-          style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-        >
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="create-front" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Front
-              </label>
-              <div className="flex items-center gap-2">
-                <ImageSlot imageId={frontImageId} label="Image" compact onChange={setFrontImageId} onError={onToast} />
-                <button
-                  type="button"
-                  className="t-btn"
-                  style={{ height: 28, fontSize: 12, padding: '0 9px' }}
-                  onClick={wrapSelectionAsCloze}
-                  title="Highlight text, then click Hide word to turn it into a fill-in-the-blank"
-                >
-                  Hide word
-                </button>
-              </div>
-            </div>
-            <textarea
-              id="create-front"
-              ref={frontRef}
-              className="t-input w-full resize-none"
-              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
-              rows={2}
-              value={front}
-              onFocus={() => setPreviewSide('front')}
-              onChange={(e) => setFront(e.target.value)}
-              onPaste={async (e) => {
-                const img = extractPastedImage(e);
-                if (!img) return;
-                e.preventDefault();
-                try {
-                  const uploaded = await uploadMediaFile(img);
-                  setFrontImageId(uploaded.id);
-                  playClick(460);
-                  onToast('Front image pasted');
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'Could not paste image');
-                }
-              }}
-              placeholder="Question, term, or sentence with {{hidden word}}…"
-            />
-          </div>
+      <div className="ac-stackrow">
+        <StackPicker
+          choices={choices}
+          value={stackId}
+          onChoose={chooseStack}
+          onName={nameStack}
+          keyRef={stackKey}
+          fieldOnly={stacks.length === 0 && !(pending && pending.id !== NEW_STACK)}
+          fieldValue={pending?.id === NEW_STACK ? pending.name : ''}
+        />
+      </div>
 
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="create-back" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Back
-              </label>
-              <ImageSlot imageId={backImageId} label="Image" compact onChange={setBackImageId} onError={onToast} />
-            </div>
-            <textarea
-              id="create-back"
-              className="t-input w-full resize-none"
-              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
-              rows={4}
-              value={back}
-              onFocus={() => setPreviewSide('back')}
-              onChange={(e) => setBack(e.target.value)}
-              onPaste={async (e) => {
-                const img = extractPastedImage(e);
-                if (!img) return;
-                e.preventDefault();
-                try {
-                  const uploaded = await uploadMediaFile(img);
-                  setBackImageId(uploaded.id);
-                  playClick(460);
-                  onToast('Back image pasted');
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'Could not paste image');
-                }
-              }}
-              placeholder="Answer, meaning, or explanation"
-            />
-          </div>
-
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="create-hint" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-              Hint (optional)
-            </label>
-            <input
-              id="create-hint"
-              className="t-input w-full"
-              value={hint}
-              onChange={(e) => setHint(e.target.value)}
-              placeholder="Optional clue shown on demand"
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-            {renderStackPicker()}
-
-            <div className="flex items-center gap-2">
-              <button className="t-btn" disabled={saving} onClick={() => saveCard(true)}>
-                Add &amp; New
-              </button>
-              <button className="t-btn primary" disabled={saving} onClick={() => saveCard(false)}>
-                Add Card
-              </button>
-            </div>
-          </div>
-        </div>
-        {wide && (
-          <CardPreview
-            card={{
-              cardType: hasClozeBlanks(front) ? 'cloze' : 'basic',
-              front,
-              back,
-              frontImageId,
-              backImageId,
-            }}
-            side={previewSide}
-            onSideChange={setPreviewSide}
-          />
-        )}
-        </div>
-      ) : (
-        <div className="flex flex-col gap-4">
-          {/* Source Notes Panel */}
-          <div
-            className="rounded-2xl p-5 flex flex-col gap-4"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-          >
-            <div className="flex flex-col gap-1">
-              <label htmlFor="create-notes-or-topic" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Notes or Topic
-              </label>
+      {/* Manual and AI Assist are keys side by side: the content slides toward the key that was clicked. */}
+      <Swap id={mode} motion={(_, to) => SIDE(to === 'ai' ? 1 : -1)} className="ac-body" layerClassName="ac-body-layer">
+        {mode === 'manual' ? (
+          <CardEditor ref={editor} onChange={setCanAdd} onError={onToast} />
+        ) : (
+          <div ref={headRef}>
+            <div className="ac-notes">
               <textarea
                 id="create-notes-or-topic"
-                className="w-full rounded-xl px-3 py-2.5 text-sm outline-none"
-                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
-                rows={4}
+                aria-label="Notes or topic"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
-                placeholder="Paste study notes, an article excerpt, or describe a topic…"
+                placeholder="Paste notes or an article, or name a topic"
               />
             </div>
-
-            <div className="flex items-center justify-between gap-2 flex-wrap">
-              <select
-                className="t-select"
+            <div className="ac-tools">
+              <Segmented
+                ariaLabel="Card style"
                 value={style}
-                onChange={(e) => setStyle(e.target.value as 'mixed' | 'basic' | 'cloze')}
-              >
-                <option value="mixed">Basic &amp; Cloze</option>
-                <option value="basic">Basic only</option>
-                <option value="cloze">Cloze only</option>
-              </select>
-
-              <button className="t-btn primary" disabled={drafting} onClick={handleGenerateDrafts}>
-                {drafting ? 'Drafting…' : 'Generate Drafts'}
-              </button>
+                onChange={setStyle}
+                options={[
+                  { value: 'mixed', label: 'Both' },
+                  { value: 'basic', label: 'Basic' },
+                  { value: 'cloze', label: 'Cloze' },
+                ]}
+              />
+              <Swap id={hasDrafts ? 'again' : 'none'} as="span" motion={() => RISE(200)} size="width">
+                {hasDrafts ? (
+                  <button type="button" className="t-btn" disabled={drafting || committing} onClick={() => void draftCards()}>
+                    <Swap as="span" id={drafting ? 'drafting' : 'again'} motion={() => LABEL} size="width">
+                      {drafting ? 'Drafting…' : 'Draft Again'}
+                    </Swap>
+                  </button>
+                ) : null}
+              </Swap>
             </div>
+            {hasDrafts && <DraftList drafts={drafts} batch={batch} update={updateDraft} onError={onToast} listRef={listRef} />}
           </div>
-
-          {/* Full-Width Staging Review Queue */}
-          <div
-            className="rounded-2xl p-5 flex flex-col gap-3.5"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-          >
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="text-sm font-bold">Staging Queue</div>
-              {staged.length > 0 && (
-                <div className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                  {keptCount} of {staged.length} kept
-                </div>
-              )}
-            </div>
-
-            {staged.length === 0 ? (
-              <div className="text-xs py-5 text-center" style={{ color: 'var(--ink-3)' }}>
-                No drafts yet.
-              </div>
-            ) : (
-              <div className="flex flex-col gap-2.5">
-                {staged.map((item) => (
-                  <div
-                    key={item.id}
-                    className="rounded-xl p-3.5 flex items-start justify-between gap-3"
-                    style={{
-                      background: 'var(--surface-2)',
-                      border: '1px solid var(--line)',
-                      opacity: item.kept ? 1 : 0.45,
-                    }}
-                  >
-                    <div className="flex-1 flex flex-col gap-1.5 min-w-0">
-                      <input
-                        className="w-full bg-transparent text-sm font-semibold outline-none"
-                        style={{ color: 'var(--ink)' }}
-                        value={item.front}
-                        onChange={(e) =>
-                          setStaged((prev) =>
-                            prev.map((s) => (s.id === item.id ? { ...s, front: e.target.value } : s)),
-                          )
-                        }
-                      />
-                      <input
-                        className="w-full bg-transparent text-xs outline-none"
-                        style={{ color: 'var(--ink-2)' }}
-                        value={item.back}
-                        onChange={(e) =>
-                          setStaged((prev) =>
-                            prev.map((s) => (s.id === item.id ? { ...s, back: e.target.value } : s)),
-                          )
-                        }
-                      />
-                      {(item.imageQuery || item.frontImageId) && (
-                        <div className="flex items-center justify-between gap-2 flex-wrap pt-1">
-                          {item.imageQuery && !item.frontImageId && (
-                            <span
-                              className="text-[11px] font-medium px-2 py-0.5 rounded-md"
-                              style={{ background: 'var(--well)', color: 'var(--ink-2)' }}
-                            >
-                              Visual suggestion: {item.imageQuery}
-                            </span>
-                          )}
-                          <ImageSlot
-                            imageId={item.frontImageId ?? null}
-                            label="Attach image"
-                            compact
-                            onChange={(id) =>
-                              setStaged((prev) =>
-                                prev.map((s) => (s.id === item.id ? { ...s, frontImageId: id } : s)),
-                              )
-                            }
-                            onError={onToast}
-                          />
-                        </div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      className="t-btn icon-only"
-                      style={{ height: 28, width: 28, minWidth: 28, fontSize: 12 }}
-                      onClick={() => {
-                        playClick(item.kept ? 260 : 480);
-                        setStaged((prev) =>
-                          prev.map((s) => (s.id === item.id ? { ...s, kept: !s.kept } : s)),
-                        );
-                      }}
-                      title={item.kept ? 'Drop card' : 'Keep card'}
-                    >
-                      {item.kept ? '✓' : '+'}
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center justify-between gap-3 flex-wrap pt-1">
-              {renderStackPicker()}
-
-              <button
-                className="t-btn primary"
-                disabled={keptCount === 0 || committing}
-                onClick={handleCommitDrafts}
-              >
-                {committing ? 'Saving…' : `Keep ${keptCount} Card${keptCount === 1 ? '' : 's'}`}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+        )}
       </Swap>
+
+      <div className="ac-dock">
+        <button type="button" className="t-btn primary ac-main" disabled={dockDisabled} onClick={onDock}>
+          <Swap as="span" id={dockLabel} motion={() => LABEL}>
+            {dockLabel}
+          </Swap>
+        </button>
+      </div>
     </section>
   );
 }

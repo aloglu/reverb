@@ -7,13 +7,13 @@ import {
   type StudyMode,
   type TypedRecallResult,
 } from '@reverb/shared';
-import { apiFetch, extractPastedImage, uploadMediaFile, type StudyCardItem } from '../lib/api';
+import { apiFetch, type StudyCardItem } from '../lib/api';
 import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
 import { useScreenReady } from '../components/ScreenStage';
 import { SheetModal } from '../components/ModalPortal';
-import { ImageSlot } from '../components/ImageSlot';
+import { StudyCardEdit, type StudyCardEditHandle } from './StudyCardEdit';
 import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
 import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
@@ -111,13 +111,9 @@ export function StudyScreen({
   const [undoing, setUndoing] = useState(false);
   const [dragOffset, setDragOffset] = useState({ x: 0, y: 0, dragging: false });
   const [editing, setEditing] = useState(false);
+  const editRef = useRef<StudyCardEditHandle>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const [savingEdit, setSavingEdit] = useState(false);
-  const [editFront, setEditFront] = useState('');
-  const [editBack, setEditBack] = useState('');
-  const [editHint, setEditHint] = useState('');
-  const [editFrontImageId, setEditFrontImageId] = useState<string | null>(null);
-  const [editBackImageId, setEditBackImageId] = useState<string | null>(null);
+
 
   const cardShownAtRef = useRef<number>(Date.now());
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -449,52 +445,14 @@ export function StudyScreen({
 
   function openQuickEdit() {
     if (!current) return;
-    setEditFront(current.front);
-    setEditBack(current.back);
-    setEditHint(current.hint);
-    setEditFrontImageId(current.frontImageId);
-    setEditBackImageId(current.backImageId);
     setEditing(true);
     playClick(420);
   }
 
-  async function saveQuickEdit(e: React.FormEvent) {
-    e.preventDefault();
-    if (!current || savingEdit) return;
-    setSavingEdit(true);
-    try {
-      await apiFetch(`/api/cards/${encodeURIComponent(current.id)}`, {
-        method: 'PATCH',
-        body: JSON.stringify({
-          front: editFront,
-          back: editBack,
-          hint: editHint,
-          frontImageId: editFrontImageId,
-          backImageId: editBackImageId,
-        }),
-      });
-      setQueue((prev) =>
-        prev.map((c, i) =>
-          i === idx
-            ? {
-                ...c,
-                front: editFront,
-                back: editBack,
-                hint: editHint,
-                frontImageId: editFrontImageId,
-                backImageId: editBackImageId,
-              }
-            : c,
-        ),
-      );
-      setEditing(false);
-      playClick(520);
-      onToast('Card updated');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not update card');
-    } finally {
-      setSavingEdit(false);
-    }
+  /** Closing Edit Card saves what is not saved yet. */
+  function closeQuickEdit() {
+    editRef.current?.leave();
+    setEditing(false);
   }
 
   // Swipe stamp calculation
@@ -986,100 +944,22 @@ export function StudyScreen({
         </div>
       </SheetModal>
 
-      {/* Slide-Up Quick Inline Edit Sheet */}
-      <SheetModal open={editing} ariaLabel="Edit Card" onClose={() => setEditing(false)} maxWidthClass="max-w-md">
-        <form className="flex flex-col gap-4" onSubmit={saveQuickEdit}>
-          <div className="flex items-center justify-between gap-2">
-            <div className="text-base font-bold">Edit Card</div>
-            <button
-              type="button"
-              className="t-btn icon-only"
-              style={{ height: 30, width: 30, minWidth: 30 }}
-              onClick={() => setEditing(false)}
-              title="Close"
-              aria-label="Close"
-            >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M18 6 6 18" />
-                <path d="m6 6 12 12" />
-              </svg>
-            </button>
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="study-edit-front" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Front
-              </label>
-              <ImageSlot imageId={editFrontImageId} label="Image" compact onChange={setEditFrontImageId} onError={onToast} />
-            </div>
-            <textarea
-              id="study-edit-front"
-              className="t-input w-full resize-none"
-              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
-              rows={2}
-              value={editFront}
-              onChange={(e) => setEditFront(e.target.value)}
-              onPaste={async (e) => {
-                const img = extractPastedImage(e);
-                if (!img) return;
-                e.preventDefault();
-                try {
-                  const uploaded = await uploadMediaFile(img);
-                  setEditFrontImageId(uploaded.id);
-                  playClick(460);
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'Could not paste image');
-                }
-              }}
-              required={!editFrontImageId}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between gap-2">
-              <label htmlFor="study-edit-back" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Back
-              </label>
-              <ImageSlot imageId={editBackImageId} label="Image" compact onChange={setEditBackImageId} onError={onToast} />
-            </div>
-            <textarea
-              id="study-edit-back"
-              className="t-input w-full resize-none"
-              style={{ height: 'auto', paddingTop: 10, paddingBottom: 10 }}
-              rows={4}
-              value={editBack}
-              onChange={(e) => setEditBack(e.target.value)}
-              onPaste={async (e) => {
-                const img = extractPastedImage(e);
-                if (!img) return;
-                e.preventDefault();
-                try {
-                  const uploaded = await uploadMediaFile(img);
-                  setEditBackImageId(uploaded.id);
-                  playClick(460);
-                } catch (err) {
-                  onToast(err instanceof Error ? err.message : 'Could not paste image');
-                }
-              }}
-            />
-          </div>
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="study-edit-hint" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-              Hint
-            </label>
-            <input
-              id="study-edit-hint"
-              className="t-input w-full"
-              value={editHint}
-              onChange={(e) => setEditHint(e.target.value)}
-              placeholder="Optional hint"
-            />
-          </div>
-          <div className="flex justify-end pt-1">
-            <button type="submit" className="t-btn primary" disabled={savingEdit}>
-              {savingEdit ? 'Saving…' : 'Save Changes'}
-            </button>
-          </div>
-        </form>
+      {/* Edit Card: the card you write on, as in Add Cards. It saves on its own. */}
+      <SheetModal open={editing} ariaLabel="Edit Card" onClose={closeQuickEdit} maxWidthClass="max-w-md">
+        {current && (
+          <StudyCardEdit
+            key={current.id}
+            ref={editRef}
+            cardId={current.id}
+            card={{ front: current.front, back: current.back, hint: current.hint, frontImageId: current.frontImageId, backImageId: current.backImageId }}
+            onToast={onToast}
+            onClose={closeQuickEdit}
+            onSaved={(patch) => {
+              const id = current.id;
+              setQueue((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
+            }}
+          />
+        )}
       </SheetModal>
     </section>
     )}

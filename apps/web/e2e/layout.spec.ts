@@ -86,12 +86,10 @@ test('phone: the bar does not cover the page end or the messages', async ({ page
   const dock = page.getByRole('button', { name: /^Delete/ }).last();
   await expect(dock).toBeVisible();
   await expect.poll(async () => (await dock.boundingBox())!.y + (await dock.boundingBox())!.height).toBeLessThanOrEqual(await barTop());
-  await page.getByRole('checkbox', { name: 'Select Toast card' }).uncheck();
 
   // A message (toast) sits above the bar.
-  await page.getByText('Toast card').click();
-  await page.getByRole('dialog', { name: 'Edit Card' }).getByRole('button', { name: 'Save Changes' }).click();
-  const toast = page.getByText('Card updated');
+  await page.getByRole('toolbar', { name: 'Selected cards' }).getByRole('button', { name: 'Pause' }).click();
+  const toast = page.getByText('Paused 1 card');
   await expect(toast).toBeVisible();
   const box = (await toast.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(await barTop());
@@ -158,27 +156,28 @@ test('stack page: Study starts this stack, Add Card opens Create for it', async 
   await expect(page.getByLabel('Stack', { exact: true })).toHaveValue(stack.id);
 });
 
-test('stack page: Delete Card asks first, as the other edit windows do', async ({ page }) => {
+test('stack page: Delete asks first, in place of the row keys', async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Keep this card', back: 'x' },
     { front: 'Delete this card', back: 'y' },
   ]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByText('Delete this card').click();
-  await page.getByRole('button', { name: 'Delete Card' }).click();
-  // The first click only asks, in place of the Save row.
-  await expect(page.getByText('Delete this card?')).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Save Changes' })).toHaveCount(0);
+  const row = page.locator('[data-card]', { hasText: 'Delete this card' });
+  await row.getByText('Delete this card').click();
+  await row.getByRole('button', { name: 'Delete card' }).click();
+  // The first click only asks: the question takes the place of the keys.
+  await expect(row.getByText('Delete this card?')).toBeVisible();
+  await expect(row.getByRole('button', { name: 'Pause card' })).toHaveCount(0);
   expect((await serverCards(page, stack.id)).length).toBe(2);
-  // Keep goes back without a change.
-  await page.getByRole('button', { name: 'Keep', exact: true }).click();
-  await expect(page.getByRole('button', { name: 'Save Changes' })).toBeVisible();
+  // Cancel goes back without a change.
+  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
+  await expect(row.getByRole('button', { name: 'Pause card' })).toBeVisible();
   expect((await serverCards(page, stack.id)).length).toBe(2);
-  await page.getByRole('button', { name: 'Delete Card' }).click();
-  await page.getByRole('button', { name: 'Delete', exact: true }).click();
+  await row.getByRole('button', { name: 'Delete card' }).click();
+  await row.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.getByText('Card deleted')).toBeVisible();
   await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Keep this card']);
-  await expect(page.getByText('Delete this card', { exact: true })).toHaveCount(0);
+  await expect(page.locator('[data-card]', { hasText: 'Delete this card' })).toHaveCount(0);
 });
 
 test('stack page: the ⋯ menu works with the keyboard', async ({ page }) => {
@@ -241,72 +240,80 @@ test('Help: JSON and CSV transfer points to the stack menu', async ({ page }) =>
   await expect(page.locator('#help-backups').getByText(/use the menu beside Add Card/)).toBeVisible();
 });
 
-test('desktop: a card opens in a panel beside the list, not over it', async ({ page }, info) => {
-  desktopOnly(info);
+test('stack page: a card changes in its own row, with no window, and saves on its own', async ({ page }) => {
   const stack = await makeStack(page, [
-    { front: 'Panel one', back: 'a' },
-    { front: 'Panel two', back: 'b' },
+    { front: 'Row one', back: 'a' },
+    { front: 'Row two', back: 'b' },
   ]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByText('Panel one').click();
-  const panel = page.getByRole('region', { name: 'Edit Card' });
-  await expect(panel).toBeVisible();
+  const row = page.locator('[data-card]', { hasText: 'Row two' });
+  await row.getByText('b', { exact: true }).click();
+  await expect(row).toHaveClass(/\bfocus\b/);
   await expect(page.getByRole('dialog')).toHaveCount(0);
-  await expect(page.locator('#index-front')).toHaveValue('Panel one');
-
-  // The list stays usable: a click on another card shows it in the panel.
-  const listBox = (await page.getByText('Panel two').boundingBox())!;
-  const panelBox = (await panel.boundingBox())!;
-  expect(panelBox.x).toBeGreaterThan(listBox.x + listBox.width);
-  await page.getByText('Panel two').click();
-  await expect(page.locator('#index-front')).toHaveValue('Panel two');
-
-  await page.locator('#index-back').fill('b, changed');
-  await panel.getByRole('button', { name: 'Save Changes' }).click();
-  await expect(page.getByText('Card updated')).toBeVisible();
-  await expect(panel).toHaveCount(0);
-  await expect.poll(async () => (await serverCards(page, stack.id)).find((c) => c.front === 'Panel two')?.back).toBe('b, changed');
-});
-
-test('phone: a card opens in a sheet', async ({ page }, info) => {
-  phoneOnly(info);
-  const stack = await makeStack(page, [{ front: 'Sheet card', back: 'a' }]);
-  await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByText('Sheet card').click();
-  await expect(page.getByRole('dialog', { name: 'Edit Card' })).toBeVisible();
   await expect(page.getByRole('region', { name: 'Edit Card' })).toHaveCount(0);
+  await page.keyboard.press('End');
+  await page.keyboard.type(', changed');
+  // A short pause in typing saves it, and the row says so where its due tag is.
+  await expect(row.getByText('Saved')).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id)).find((c) => c.front === 'Row two')?.back).toBe('b, changed');
+  // Another row opens; the first one closes.
+  await page.locator('[data-card]', { hasText: 'Row one' }).getByText('Row one').click();
+  await expect(row).not.toHaveClass(/\bfocus\b/);
 });
 
-// ---------- Create: live preview ----------
+test('stack page: a front left empty is not saved; the old front comes back', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Never empty', back: 'x' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  // The row is found by its place: its words change during the test.
+  const front = page.locator('[data-card]').first().getByRole('textbox', { name: 'Front' });
+  await front.click();
+  await page.keyboard.press('ControlOrMeta+A');
+  await page.keyboard.press('Delete');
+  await expect(front).toHaveText('');
+  await page.keyboard.press('Escape');
+  await expect(page.getByText('The front was empty, so the card kept its old front.')).toBeVisible();
+  await expect(front).toHaveText('Never empty');
+  expect((await serverCards(page, stack.id))[0].front).toBe('Never empty');
+});
 
-test('desktop: Create shows a live preview that follows the field in use', async ({ page }, info) => {
+test('stack page: Pause in a row is an icon key that stays pressed', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Pause me', back: 'x' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  const row = page.locator('[data-card]', { hasText: 'Pause me' });
+  await row.getByText('Pause me').click();
+  const pause = row.getByRole('button', { name: 'Pause card' });
+  await expect(pause).toHaveText('');
+  await pause.click();
+  await expect(pause).toHaveAttribute('aria-pressed', 'true');
+  await expect(row.getByText('paused', { exact: true })).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id))[0].suspended).toBe(true);
+  // The keys in the row have one gap between every two of them.
+  const gaps = await row.locator('.ac-rk').evaluate((rk) => {
+    const keys = Array.from(rk.querySelectorAll('button'));
+    return keys.slice(1).map((k, i) => {
+      const prev = keys[i].getBoundingClientRect();
+      return Math.round(k.getBoundingClientRect().left - prev.right);
+    });
+  });
+  expect(gaps.filter((g) => g < 20)).toEqual([6, 6, 6]);
+});
+
+// ---------- Add Cards: one column ----------
+
+test('desktop: Add Cards is one column, with the card at study size in the middle', async ({ page }, info) => {
   desktopOnly(info);
   await makeStack(page, [{ front: 'x', back: 'y' }]);
   await page.goto('/create');
-  const preview = page.getByRole('complementary', { name: 'Card preview' });
-  await expect(preview).toBeVisible();
-  await expect(preview.locator('.card-front')).toContainText('Your card');
-
-  await page.locator('#create-front').fill('The {{heart}} pumps blood');
-  // Front side: the hidden word is a blank, as in study.
-  await expect(preview.locator('.card-front .cloze-slot')).toHaveCount(1);
-  await expect(preview.locator('.card-front')).not.toContainText('heart');
-
-  await page.locator('#create-back').fill('Circulation');
-  await expect(preview.locator('.card-flipper')).toHaveClass(/flipped/);
-  await expect(preview.locator('.card-back')).toContainText('heart');
-  await expect(preview.locator('.card-back')).toContainText('Circulation');
-
-  // The Front switch turns it back.
-  await preview.getByRole('button', { name: 'Front', exact: true }).click();
-  await expect(preview.locator('.card-flipper')).not.toHaveClass(/flipped/);
-});
-
-test('phone: Create has no preview (the form needs the space)', async ({ page }, info) => {
-  phoneOnly(info);
-  await makeStack(page, [{ front: 'x', back: 'y' }]);
-  await page.goto('/create');
-  await expect(page.locator('#create-front')).toBeVisible();
+  const card = page.locator('.ac-stage');
+  await expect(card).toBeVisible();
+  const box = (await card.boundingBox())!;
+  // Centred under the header (the page keeps room for a scroll bar, so not the window's centre).
+  const header = (await page.locator('header').boundingBox())!;
+  expect(box.width).toBeLessThanOrEqual(600);
+  expect(Math.abs(box.x + box.width / 2 - (header.x + header.width / 2))).toBeLessThan(2);
+  // The screen is no taller than the window: nothing to scroll.
+  // (Polled: while the page rises in, its motion adds a few pixels.)
+  await expect.poll(() => page.evaluate(() => document.documentElement.scrollHeight - innerHeight)).toBeLessThanOrEqual(0);
   await expect(page.getByRole('complementary', { name: 'Card preview' })).toHaveCount(0);
 });
 
@@ -316,7 +323,8 @@ test('desktop: wide pages line up with the header', async ({ page }, info) => {
   desktopOnly(info);
   const stack = await makeStack(page, [{ front: 'Width card', back: 'x' }]);
   const headerLeft = async () => (await page.locator('header').boundingBox())!.x;
-  for (const path of ['/', '/stats', `/stacks/${stack.slug}/edit`, '/create']) {
+  // Add Cards is a one-column view of its own (600px), so it is not in this list.
+  for (const path of ['/', '/stats', `/stacks/${stack.slug}/edit`]) {
     await page.goto(path);
     const section = page.locator('main section').first();
     await expect(section).toBeVisible();
@@ -366,18 +374,55 @@ test('phone: the bar steps aside while the keyboard is open', async ({ page }, i
   await expect(nav).toHaveAttribute('data-hidden', 'false');
 });
 
-test('desktop: a batch action on the open card closes the panel, so Save cannot undo it', async ({ page }, info) => {
-  desktopOnly(info);
-  const stack = await makeStack(page, [{ front: 'Batch open card', back: 'x' }]);
+test('stack page: a batch action saves the open row first', async ({ page }) => {
+  const stack = await makeStack(page, [
+    { front: 'Open row', back: 'x' },
+    { front: 'Other row', back: 'y' },
+  ]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByText('Batch open card').click();
-  const panel = page.getByRole('region', { name: 'Edit Card' });
-  await expect(panel).toBeVisible();
-  await page.getByRole('checkbox', { name: 'Select Batch open card' }).check();
-  await page.getByRole('button', { name: /^Delete/ }).last().click();
-  await page.getByRole('dialog', { name: 'Delete Cards' }).getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Updated 1 card')).toBeVisible();
-  await expect(panel).toHaveCount(0);
+  const row = page.locator('[data-card]', { hasText: 'Open row' });
+  await row.getByText('Open row').click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' typed');
+  await page.getByRole('checkbox', { name: 'Select Other row' }).check();
+  await page.getByRole('toolbar', { name: 'Selected cards' }).getByRole('button', { name: 'Pause' }).click();
+  await expect(page.getByText('Paused 1 card')).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => `${c.front}|${c.suspended}`).sort()).toEqual([
+    'Open row typed|false',
+    'Other row|true',
+  ]);
+});
+
+test('stack page: batch Move has an Undo; batch Delete asks in the bar', async ({ page }) => {
+  const stack = await makeStack(page, [
+    { front: 'Batch one', back: 'x' },
+    { front: 'Batch two', back: 'y' },
+  ]);
+  const other = await makeStack(page, [{ front: 'Elsewhere', back: 'z' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  const bar = page.getByRole('toolbar', { name: 'Selected cards' });
+  await page.getByRole('checkbox', { name: 'Select Batch one' }).check();
+  // The count shows once: in the list header, not in the bar.
+  await expect(page.getByText('1 of 2 selected')).toBeVisible();
+  await expect(bar).not.toContainText('selected');
+
+  await bar.getByRole('button', { name: 'Move' }).click();
+  await page.getByRole('menu', { name: 'Move to stack' }).getByRole('menuitem', { name: other.name }).click();
+  await expect(page.getByText(`Moved 1 card to ${other.name}`)).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Batch two']);
+  await page.getByRole('button', { name: 'Undo' }).click();
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front).sort()).toEqual(['Batch one', 'Batch two']);
+  await expect(page.locator('[data-card]', { hasText: 'Batch one' })).toBeVisible();
+
+  await page.getByRole('checkbox', { name: 'Select Batch two' }).check();
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  await expect(bar.getByText('Delete 1 card and its review history?')).toBeVisible();
+  expect((await serverCards(page, stack.id)).length).toBe(2);
+  await bar.getByRole('button', { name: 'Cancel' }).click();
+  await bar.getByRole('button', { name: 'Delete' }).click();
+  await bar.getByRole('button', { name: 'Delete', exact: true }).click();
+  await expect(page.getByText('Deleted 1 card')).toBeVisible();
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Batch one']);
 });
 
 test('the Add key opens a stack of Cards and Stack, and closes it the way it opened', async ({ page }) => {
@@ -417,12 +462,12 @@ test('confirmations leave with an exit, not at once', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Exit check', back: 'x' }]);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByRole('button', { name: /Exit check/ }).click();
-  await page.getByRole('button', { name: 'Delete Card' }).click();
+  await page.getByText('Exit check').click();
+  await page.getByRole('button', { name: 'Delete card' }).click();
   await expect(page.getByText('Delete this card?')).toBeVisible();
-  await page.getByRole('button', { name: 'Keep' }).click();
-  // The question plays its exit first (Swap), then the buttons come back.
+  await page.getByRole('button', { name: 'Cancel' }).click();
+  // The question plays its exit first (Swap), then the keys come back.
   await expect(page.locator('.swap-layer[data-leaving]', { hasText: 'Delete this card?' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Delete Card' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Delete card' })).toBeVisible();
   await expect(page.getByText('Delete this card?')).toHaveCount(0);
 });

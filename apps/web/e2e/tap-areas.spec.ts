@@ -19,8 +19,13 @@ async function tooSmall(page: Page): Promise<string[]> {
     // The middle of the screen: not under the tab bar at the bottom.
     await el.evaluate((n) => n.scrollIntoView({ block: 'center' }));
     const miss = await el.evaluate((node) => {
-      const e = node as HTMLElement;
+      // The key inside a restyled dropdown is part of its <select>: a tap anywhere on the select opens it.
+      const e = ((node as HTMLElement).closest('select') ?? node) as HTMLElement;
       if (e.closest('[aria-hidden="true"], [inert]')) return null;
+      // The tab bar slides away while a text field is in use; an open sheet covers the page under it.
+      if (e.closest('[data-hidden="true"]')) return null;
+      const modal = document.querySelector('[aria-modal="true"]');
+      if (modal && !modal.contains(e)) return null;
       // File fields are hidden behind their button; hidden fields have no box.
       if (getComputedStyle(e).display === 'none' || (e as HTMLInputElement).type === 'file') return null;
       const r = e.getBoundingClientRect();
@@ -52,6 +57,17 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
     ['stack page', `/stacks/${stack.slug}/edit`],
     ['stack page, cards selected', `/stacks/${stack.slug}/edit`, async () => {
       await page.getByRole('checkbox', { name: 'Select all cards' }).check();
+    }],
+    ['stack page, a row open', `/stacks/${stack.slug}/edit`, async () => {
+      await page.getByText('Tap area card').tap();
+    }],
+    ['stack page, a row asks before a delete', `/stacks/${stack.slug}/edit`, async () => {
+      await page.getByText('Tap area card').tap();
+      await page.getByRole('button', { name: 'Delete card' }).tap();
+    }],
+    ['study, Edit Card', `/study/${stack.slug}`, async () => {
+      await page.getByRole('button', { name: 'Edit', exact: true }).tap();
+      await expect(page.getByRole('dialog', { name: 'Edit Card' })).toBeVisible();
     }],
     ['stats', '/stats'],
     ['settings', '/settings'],

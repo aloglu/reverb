@@ -19,6 +19,7 @@ import { SheetModal } from '../components/ModalPortal';
 import { ThemePicker } from '../components/ThemePicker';
 import { SettingsNav } from '../components/SettingsNav';
 import { Swap } from '../components/Swap';
+import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
 import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
@@ -90,6 +91,14 @@ function lastReviewText(at: number | null): string {
 }
 
 /** Settings shows once its data is ready, complete, so no section appears late. */
+
+const AI_PROVIDER_OPTIONS: SelectOption[] = [
+  { value: 'openrouter', label: 'OpenRouter' },
+  { value: 'anthropic', label: 'Anthropic' },
+  { value: 'openai', label: 'OpenAI' },
+  { value: 'google', label: 'Google Gemini' },
+];
+
 export function SettingsScreen(props: SettingsScreenProps) {
   const [ready, setReady] = useState(settingsReady);
   useEffect(() => {
@@ -538,47 +547,50 @@ function SettingsContent({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Appearance</div>
-            <select
-              className="t-select setting-select"
+            <Select
+              ariaLabel="Appearance"
               value={preferences.appearance}
-              onChange={(e) => onUpdatePreferences({ appearance: e.target.value as Appearance })}
-            >
-              <option value="light">Light</option>
-              <option value="dark">Dark</option>
-              <option value="system">System</option>
-            </select>
+              onChange={(v) => onUpdatePreferences({ appearance: v as Appearance })}
+              options={[
+                { value: 'light', label: 'Light' },
+                { value: 'dark', label: 'Dark' },
+                { value: 'system', label: 'System' },
+              ]}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Sound Pack</div>
-            <select
-              className="t-select setting-select"
+            <Select
+              ariaLabel="Sound Pack"
               value={preferences.soundPack}
-              onChange={(e) => {
-                const pack = e.target.value as SoundPack;
+              onChange={(v) => {
+                const pack = v as SoundPack;
                 if (pack !== 'off') playPaperFlip(pack);
                 onUpdatePreferences({ soundPack: pack, sound: pack !== 'off' });
               }}
-            >
-              <option value="paper">Paper</option>
-              <option value="chime">Chime</option>
-              <option value="droplet">Droplet</option>
-              <option value="mechanical">Mechanical</option>
-              <option value="wood">Wood</option>
-              <option value="off">Off</option>
-            </select>
+              options={[
+                { value: 'paper', label: 'Paper' },
+                { value: 'chime', label: 'Chime' },
+                { value: 'droplet', label: 'Droplet' },
+                { value: 'mechanical', label: 'Mechanical' },
+                { value: 'wood', label: 'Wood' },
+                { value: 'off', label: 'Off' },
+              ]}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Default Recall Mode</div>
-            <select
-              className="t-select setting-select"
+            <Select
+              ariaLabel="Default Recall Mode"
               value={preferences.defaultRecall}
-              onChange={(e) => onUpdatePreferences({ defaultRecall: e.target.value as RecallMode })}
-            >
-              <option value="flip">Flip</option>
-              <option value="type">Typed</option>
-            </select>
+              onChange={(v) => onUpdatePreferences({ defaultRecall: v as RecallMode })}
+              options={[
+                { value: 'flip', label: 'Flip' },
+                { value: 'type', label: 'Typed' },
+              ]}
+            />
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
@@ -602,15 +614,16 @@ function SettingsContent({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3">
             <div className="text-sm font-semibold">Reduced Motion</div>
-            <select
-              className="t-select setting-select"
+            <Select
+              ariaLabel="Reduced Motion"
               value={preferences.reducedMotion}
-              onChange={(e) => onUpdatePreferences({ reducedMotion: e.target.value as ReducedMotion })}
-            >
-              <option value="system">System</option>
-              <option value="on">On</option>
-              <option value="off">Off</option>
-            </select>
+              onChange={(v) => onUpdatePreferences({ reducedMotion: v as ReducedMotion })}
+              options={[
+                { value: 'system', label: 'System' },
+                { value: 'on', label: 'On' },
+                { value: 'off', label: 'Off' },
+              ]}
+            />
           </div>
         </div>
       </div>
@@ -634,32 +647,32 @@ function SettingsContent({
               style={{ borderColor: 'var(--line)' }}
             >
               <div className="text-sm font-semibold">Key Source</div>
-              <select
-                className="t-select setting-select"
+              <Select
+                ariaLabel="Key Source"
                 value={aiCfg.aiAccessMode}
-                onChange={(e) => handleAiModeChange(e.target.value as AiAccessMode)}
-              >
-                <option value="off">Disabled</option>
-                <option value="shared" disabled={!aiCfg.sharedAllowed && aiCfg.aiAccessMode !== 'shared'}>
-                  {aiCfg.sharedAllowed ? 'Server Shared Key' : 'Server Shared Key (not enabled)'}
-                </option>
-                <option value="byok">My Own Key (BYOK)</option>
-              </select>
+                onChange={(v) => handleAiModeChange(v as AiAccessMode)}
+                options={[
+                  { value: 'off', label: 'Disabled' },
+                  {
+                    value: 'shared',
+                    label: aiCfg.sharedAllowed ? 'Server Shared Key' : 'Server Shared Key (not enabled)',
+                    disabled: !aiCfg.sharedAllowed && aiCfg.aiAccessMode !== 'shared',
+                  },
+                  { value: 'byok', label: 'My Own Key (BYOK)' },
+                ]}
+              />
             </div>
 
             <Reveal open={aiCfg.aiAccessMode === 'byok'}>
               <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <select
-                    className="t-select"
+                  <Select
+                    kind="field"
+                    ariaLabel="Provider"
                     value={byokProvider}
-                    onChange={(e) => setByokProvider(e.target.value as AiProvider)}
-                  >
-                    <option value="openrouter">OpenRouter</option>
-                    <option value="anthropic">Anthropic</option>
-                    <option value="openai">OpenAI</option>
-                    <option value="google">Google Gemini</option>
-                  </select>
+                    onChange={(v) => setByokProvider(v as AiProvider)}
+                    options={AI_PROVIDER_OPTIONS}
+                  />
                   <input
                     className="t-input"
                     type="text"
@@ -710,16 +723,13 @@ function SettingsContent({
                 {user.role === 'admin' && (
                   <>
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <select
-                        className="t-select"
+                      <Select
+                        kind="field"
+                        ariaLabel="Server Provider"
                         value={srvProvider}
-                        onChange={(e) => setSrvProvider(e.target.value as AiProvider)}
-                      >
-                        <option value="openrouter">OpenRouter</option>
-                        <option value="anthropic">Anthropic</option>
-                        <option value="openai">OpenAI</option>
-                        <option value="google">Google Gemini</option>
-                      </select>
+                        onChange={(v) => setSrvProvider(v as AiProvider)}
+                        options={AI_PROVIDER_OPTIONS}
+                      />
                       <input
                         className="t-input"
                         type="text"

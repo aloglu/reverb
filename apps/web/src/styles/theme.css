@@ -4,6 +4,10 @@
   /* DM Sans ships with the app (@fontsource-variable/dm-sans): no requests to outside font servers. */
   --font: 'DM Sans Variable', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
   --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  /* Rooms that open and close (anything that moves what is around it): an even pace, soft at both
+     ends. A spring moves most in its first frame, so a short room change under it looks like a cut.
+     The JS twin: EASE.even in lib/motion.ts. */
+  --even: cubic-bezier(0.45, 0, 0.2, 1);
   --spring-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
   --spring-flip: cubic-bezier(0.25, 0.9, 0.3, 1);
 }
@@ -412,10 +416,12 @@ body::before {
    (badgeWait holds the badge hidden while the room opens). On close the badge shrinks first,
    then the room closes. The key's gap is inside the room, so the label slides smoothly. */
 .t-btn.nav-key { gap: 0; }
-.badge-room { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.3s var(--spring) 0.26s; }
+.badge-room { display: inline-grid; grid-template-columns: 0fr; transition: grid-template-columns 0.3s var(--even) 0.26s; }
 .badge-room[data-open="true"] { grid-template-columns: 1fr; transition-delay: 0s; }
-.badge-room > span { min-width: 0; display: inline-flex; padding-left: 6px; }
-.badge-room[data-open="false"] > span:empty { padding-left: 0; }
+/* The gap before the badge is part of the badge (its margin), so it opens and closes with the
+   room. (A gap switched on and off with the badge made the key jump 6px at both ends.) */
+.badge-room > span { min-width: 0; display: inline-flex; }
+.badge-room .count-badge { margin-left: 6px; }
 .t-btn.nav-key .count-badge { animation: badgeWait 0.2s step-end, badgePop 0.46s var(--spring-pop) 0.2s backwards; }
 @keyframes badgeWait { from { visibility: hidden; } to { visibility: hidden; } }
 
@@ -758,7 +764,8 @@ body::before {
   letter-spacing: -0.04em;
   line-height: 0.9;
 }
-.pile-num > span { grid-area: 1 / 1; }
+/* Each number keeps its own width (start), so the new number's width can be measured. */
+.pile-num > span { grid-area: 1 / 1; justify-self: start; }
 .pile-unit { font-size: 15px; font-weight: 600; color: var(--ink-2); }
 .pile-title { font-size: 19px; font-weight: 700; letter-spacing: -0.02em; line-height: 1.3; }
 .pile-meta { font-size: 12px; font-weight: 500; color: var(--ink-3); }
@@ -988,7 +995,7 @@ body::before {
   transform: translateY(-4px);
   pointer-events: none;
   transition:
-    grid-template-rows 0.24s var(--spring),
+    grid-template-rows 0.24s var(--even),
     opacity 0.18s ease,
     transform 0.24s var(--spring),
     visibility 0s linear 0.24s;
@@ -1014,14 +1021,14 @@ body::before {
    first, then the room closes. */
 .reveal-box.reveal-even {
   transition:
-    grid-template-rows 0.3s cubic-bezier(0.45, 0, 0.2, 1) 0.12s,
+    grid-template-rows 0.3s var(--even) 0.12s,
     opacity 0.12s ease,
     transform 0.12s ease,
     visibility 0s linear 0.42s;
 }
 .reveal-box.reveal-even[data-open="true"] {
   transition:
-    grid-template-rows 0.34s cubic-bezier(0.45, 0, 0.2, 1),
+    grid-template-rows 0.34s var(--even),
     opacity 0.18s ease 0.22s,
     transform 0.24s var(--spring) 0.22s,
     visibility 0s linear 0s;
@@ -1237,6 +1244,24 @@ body::before {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
 }
+/* A toast with a key (Undo) takes taps while it shows. */
+.toast-pill[data-state="open"]:has(.toast-act) { pointer-events: auto; }
+.toast-act {
+  position: relative;
+  margin: -2px -6px -2px 4px;
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--well);
+  color: var(--accent);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+/* A 44px tap area around the small key. */
+.toast-act::after { content: ''; position: absolute; inset: -8px -6px; }
+.toast-act:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 :root[data-motion="reduced"] *,
 :root[data-motion="reduced"] *::before,
@@ -1591,98 +1616,67 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 .menu-item.danger { color: var(--c-again); }
 .menu-item:disabled { opacity: 0.45; cursor: default; }
 
-/* ---------- Stack page: list and, on wide screens, the edit panel ---------- */
-.index-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
-@media (min-width: 1024px) {
-  .index-split.with-panel { grid-template-columns: minmax(0, 1fr) 380px; }
-}
-.edit-panel {
-  position: sticky;
-  top: 16px;
-  max-height: calc(100dvh - 32px);
-  overflow-y: auto;
-  border-radius: 16px;
-  padding: 20px;
-  background: var(--surface);
-  border: 1px solid var(--line-strong);
-  box-shadow: var(--card-shadow);
-  animation: editPanelIn 0.42s var(--spring) both;
-}
-@keyframes editPanelIn {
-  from { opacity: 0; transform: translateX(18px); }
-  to { opacity: 1; transform: none; }
-}
-/* A new card in the open panel: the form settles in again, so the change is visible. */
-.edit-panel-body { animation: editPanelSwap 0.32s var(--spring) both; }
-@keyframes editPanelSwap {
-  from { opacity: 0.35; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
-}
+/* ---------- Edit Card in Study: the Manual card in a sheet ---------- */
+.ac-sheet-card { --stage-h: 280px; --pic-h: 120px; }
+.ac-sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+.ac-sheet-saved { flex: 1; font-size: 12.5px; font-weight: 600; }
 
-/* ---------- Create: form and, on wide screens, the live preview ---------- */
-.create-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
-@media (min-width: 1024px) {
-  .create-split { grid-template-columns: minmax(0, 1fr) 340px; }
+/* ---------- Stack page: the card list ---------- */
+.index-split { display: grid; grid-template-columns: minmax(0, 1fr); }
+
+/* A card row leaves: it fades, then its room closes. It comes back the reverse way. */
+.ix-rw { display: grid; grid-template-rows: 1fr; transition: grid-template-rows 0.3s var(--even), opacity 0.2s ease 0.2s; }
+.ix-rw > div { overflow: hidden; min-height: 0; }
+.ix-rw.gone { grid-template-rows: 0fr; opacity: 0; pointer-events: none; transition: grid-template-rows 0.3s var(--even) 0.14s, opacity 0.14s ease; }
+.ix-rw.arrive { animation: ixArrive 0.5s var(--even) both; }
+@keyframes ixArrive {
+  0% { grid-template-rows: 0fr; opacity: 0; }
+  60% { grid-template-rows: 1fr; opacity: 0; }
+  100% { grid-template-rows: 1fr; opacity: 1; }
 }
-.card-preview {
-  position: sticky;
-  top: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  animation: editPanelIn 0.42s var(--spring) both;
+.ix-rw + .ix-rw .ix-row { border-top: 1px solid var(--line); }
+
+/* A card on the stack page: the shared row (.ac-d), set flat in the list box. */
+.ac-d.ix-row {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  border-radius: 0;
+  box-shadow: none;
+  background: transparent;
+  padding: 12px 14px 12px 16px;
+  transition: background 0.25s ease, box-shadow 0.28s var(--spring), border-radius 0.28s var(--spring);
 }
-.card-preview-stage {
-  display: block;
-  position: relative;
-  width: 100%;
-  height: 400px;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  cursor: pointer;
-  perspective: 1400px;
+/* Selected: a tint (colour). Open: a ring (shape). A row can be both, and you can tell. */
+.ac-d.ix-row.sel { background: var(--accent-soft); }
+.ac-d.ix-row.focus { border-radius: 12px; box-shadow: inset 0 0 0 2px color-mix(in srgb, var(--accent) 42%, transparent); }
+.ix-row .ac-bar { grid-column: 2 / -1; }
+/* The checkbox and the tags stay on the first line while the open row gives its lines more room. */
+.ix-row .ix-check { margin: -12px; transition: margin-top 0.3s var(--even) 0.12s; }
+.ix-row .ix-tags { display: flex; gap: 8px; align-items: center; padding-top: 1px; transition: padding-top 0.3s var(--even) 0.12s; }
+.ix-row.focus .ix-check { transition: margin-top 0.28s var(--spring); }
+.ix-row.focus .ix-tags { transition: padding-top 0.28s var(--spring); }
+.ix-row.focus .ix-check { margin-top: -7px; }
+.ix-row.focus .ix-tags { padding-top: 6px; }
+@media (pointer: coarse) {
+  .ix-row.focus .ix-check { margin-top: -6px; }
+  .ix-row.focus .ix-tags { padding-top: 7px; }
 }
-.card-preview-stage:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 24px; }
-.card-preview-stage .card-face { cursor: pointer; }
-.card-preview .card-face.is-empty { color: var(--ink-3); }
-.preview-side {
-  position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  padding: 3px;
-  border-radius: 10px;
-  background: var(--well);
-  border: 1px solid var(--line);
-}
-.preview-side-thumb {
-  position: absolute;
-  top: 3px;
-  bottom: 3px;
-  left: 3px;
-  width: calc(50% - 3px);
-  border-radius: 7px;
-  background: var(--surface);
-  box-shadow: 0 1px 0 var(--line-strong);
-  transition: transform 0.38s var(--spring);
-}
-.preview-side[data-side="back"] .preview-side-thumb { transform: translateX(100%); }
-.preview-side-tab {
-  position: relative;
-  min-width: 56px;
-  height: 28px;
-  padding: 0 10px;
-  border: 0;
-  background: none;
-  color: var(--ink-2);
-  font: inherit;
-  font-size: 12px;
-  font-weight: 600;
-  cursor: pointer;
-}
-.preview-side-tab.active { color: var(--ink); }
+.ix-tag, .ix-leech { font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ix-tag { color: var(--ink-3); }
+.ix-tag.due { color: var(--accent); }
+.ix-leech { color: var(--c-again); }
+.ix-saved { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-2); }
+.ix-saved svg { width: 13px; height: 13px; }
+.t-btn.ix-del { color: var(--c-again); }
+.t-btn.primary.danger-fill { background: var(--c-again); --btn-lip: color-mix(in srgb, var(--c-again) 74%, #000); }
+
+/* The batch bar: keys for the selected cards. */
+.ix-dock { border-radius: 16px; padding: 8px; background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); box-shadow: var(--card-shadow-air); }
+.ix-dock-row { display: flex; align-items: center; gap: 6px; min-height: 40px; }
+.ix-dock-row .t-btn { gap: 6px; padding: 0 12px; }
+.ix-dock-row .t-btn.icon-only { padding: 0; }
+.ix-dock-row .t-btn svg { width: 16px; height: 16px; }
+.ix-dock-q { flex: 1; min-width: 0; padding-left: 6px; font-size: 13px; font-weight: 600; line-height: 1.3; color: var(--ink-2); }
 
 /* ---------- Phone bottom tab bar ---------- */
 /* Space the bar takes; fixed elements at the bottom (toast, selection bar) sit above it. */
@@ -1793,7 +1787,7 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
    Text fields and dropdowns cannot have such a layer, so they grow to 44px. */
 @media (pointer: coarse) {
   .t-btn, .index-link, .tap-44 { position: relative; }
-  .t-btn::after, .index-link::after, .tap-44::after, .switch::before {
+  .t-btn::after, .index-link::after, .tap-44::after, .switch::before, .seg-tab::after {
     content: '';
     position: absolute;
     left: 50%;
@@ -1992,12 +1986,6 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
   to { opacity: 0; transform: scale(0.9) translateY(-6px); }
 }
 
-/* The stack page's edit panel slides back out to the right. */
-.edit-panel.edit-panel-out { animation: editPanelOut 0.2s var(--spring-back) both; pointer-events: none; }
-@keyframes editPanelOut {
-  from { opacity: 1; transform: none; }
-  to { opacity: 0; transform: translateX(18px); }
-}
 
 /* ---------- Guide: keyboard shortcuts ---------- */
 .shortcut-list {
@@ -2056,7 +2044,7 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 @keyframes pageIn { from { opacity: 0; transform: translate(var(--page-dx), var(--page-dy)); } }
 
 /* RollNumber: room for two digits; the old number rolls out over the new one. */
-.roll-number { position: relative; display: inline-block; overflow: hidden; height: 1.3em; line-height: 1.3em; vertical-align: bottom; transition: width 0.46s var(--spring); }
+.roll-number { position: relative; display: inline-block; overflow: hidden; height: 1.3em; line-height: 1.3em; vertical-align: bottom; transition: width 0.46s var(--even); }
 .roll-number[data-align="end"] { text-align: right; }
 .roll-digit { display: block; }
 .roll-digit-out { position: absolute; inset: 0; }
@@ -2094,3 +2082,400 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 .item-detail { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item-list-more { display: block; padding: 2px 0 10px 60px; }
 .row-count { font-size: 13px; font-weight: 500; color: var(--ink-3); margin-left: 6px; }
+
+/* ---------- Dropdowns (components/Select.tsx) ----------
+   Every dropdown is the browser's own <select> with a new look ("customizable
+   select"). Browsers without it show the plain .t-select above.
+   Motion: the list grows out of its key and goes back the same way; the
+   key's words change in sequence (Swap, LABEL) while the key's width follows. */
+@property --fu { syntax: '<number>'; inherits: false; initial-value: 1; }
+@property --fd { syntax: '<number>'; inherits: false; initial-value: 1; }
+@supports (appearance: base-select) {
+  select.dd, select.dd::picker(select) { appearance: base-select; }
+  select.dd {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-family: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ink);
+    cursor: pointer;
+    outline: none;
+  }
+  select.dd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  select.dd:disabled { opacity: 0.55; cursor: default; }
+  /* The key fills the whole dropdown, so every tap on it opens the list. */
+  select.dd > .dd-key { all: unset; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; align-self: stretch; }
+  .dd-val-box { display: inline-flex; min-width: 0; flex: 1; }
+  .dd-val { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .dd-val .dd-nm { overflow: hidden; text-overflow: ellipsis; }
+  select.dd::picker-icon {
+    content: '';
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+    background: var(--ink-3);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+    transition: rotate 0.28s var(--spring);
+  }
+  select.dd:open::picker-icon { rotate: 180deg; }
+
+  /* The list: it grows from the key; it closes with the same motion backwards. */
+  select.dd::picker(select) {
+    background: var(--surface);
+    color: var(--ink);
+    border: 0;
+    border-radius: 16px;
+    padding: 6px;
+    margin-block: 8px;
+    box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--line);
+    overflow: hidden;
+    opacity: 0;
+    transform: translateY(-6px) scale(0.96);
+    transform-origin: 50% 0;
+    transition: opacity 0.2s ease, transform 0.24s var(--spring), overlay 0.24s allow-discrete, display 0.24s allow-discrete;
+  }
+  select.dd:open::picker(select) { opacity: 1; transform: none; }
+  @starting-style { select.dd:open::picker(select) { opacity: 0; transform: translateY(-6px) scale(0.96); } }
+
+  select.dd option {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 42px;
+    padding: 0 12px;
+    border-radius: 10px;
+    font-family: inherit;
+    font-size: 14.5px;
+    font-weight: 500;
+    color: var(--ink);
+    cursor: pointer;
+    outline: none;
+    background: none;
+  }
+  select.dd option:hover, select.dd option:focus-visible { background: var(--surface-2); }
+  select.dd option:checked { font-weight: 650; background: none; }
+  select.dd option:checked:hover, select.dd option:checked:focus-visible { background: var(--surface-2); }
+  select.dd option:disabled { color: var(--ink-3); cursor: default; }
+  select.dd option::checkmark { order: -1; width: 16px; color: var(--accent); content: '✓'; font-weight: 700; }
+  select.dd option:not(:checked)::checkmark { visibility: hidden; }
+  select.dd option .dd-nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .dd-ct { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; font-weight: 500; }
+  .dd-tag { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; }
+
+  /* The items scroll in their own box; our scroll bar sits beside them. */
+  .dd-scr { position: relative; }
+  .dd-opts {
+    display: grid;
+    gap: 1px;
+    max-height: min(330px, 52vh);
+    overflow: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: none;
+    --fu: 0;
+    --fd: 0;
+    transition: --fu 0.2s, --fd 0.2s;
+    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, calc(1 - var(--fu))), #000 22px, #000 calc(100% - 22px), rgba(0, 0, 0, calc(1 - var(--fd))));
+    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, calc(1 - var(--fu))), #000 22px, #000 calc(100% - 22px), rgba(0, 0, 0, calc(1 - var(--fd))));
+  }
+  .dd-opts::-webkit-scrollbar { display: none; }
+  .dd-opts.up { --fu: 1; }
+  .dd-opts.down { --fd: 1; }
+  .dd-bar { position: absolute; top: 6px; right: -4px; width: 14px; opacity: 0; pointer-events: none; transition: opacity 0.4s ease; touch-action: none; }
+  .dd-bar.on { opacity: 1; pointer-events: auto; transition-duration: 0.15s; }
+  .dd-bar i { position: absolute; right: 3px; top: 0; width: 4px; border-radius: 4px; background: color-mix(in srgb, var(--ink) 30%, transparent); transition: width 0.2s var(--spring), background-color 0.2s; }
+  @media (hover: hover) { .dd-bar:hover i, .dd-bar.drag i { width: 8px; background: color-mix(in srgb, var(--ink) 46%, transparent); } }
+  .dd-bar.drag i { background: color-mix(in srgb, var(--ink) 46%, transparent); }
+
+  /* The action at the foot of the list (New Stack…) stays in view below the items. */
+  select.dd option.dd-action { color: var(--ink-2); margin: 6px -6px -6px; padding: 0 18px; height: 50px; border-radius: 0 0 16px 16px; background: var(--surface); border-top: 1px solid var(--line); }
+  select.dd option.dd-action:hover, select.dd option.dd-action:focus-visible { background: var(--surface-2); }
+  select.dd option.dd-action::checkmark { content: '+'; visibility: visible; color: var(--accent); font-weight: 500; font-size: 17px; }
+
+  /* A key in a Settings row: one width with the other row controls (number fields). */
+  select.dd-setting {
+    height: 34px;
+    width: 184px;
+    max-width: 58%;
+    flex-shrink: 0;
+    border-radius: 10px;
+    padding: 0 9px 0 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    transition: border-color 0.14s;
+  }
+  select.dd-setting.preset-select { max-width: none; }
+  select.dd-setting:hover, select.dd-setting:open { border-color: var(--line-strong); }
+  /* The list's right edge stays on the key's right edge, below the key or, with no room there, above it. */
+  select.dd-setting::picker(select) { min-width: max(anchor-size(width), 200px); position-area: block-end span-inline-start; position-try-fallbacks: flip-block; transform-origin: 90% 0; }
+  select.dd-setting option { height: 38px; font-size: 13.5px; }
+
+  /* A full-width form field. */
+  select.dd-field {
+    height: 34px;
+    border-radius: 10px;
+    padding: 0 9px 0 11px;
+    background: var(--surface-2);
+    border: 1px solid var(--line);
+    transition: border-color 0.14s;
+  }
+  select.dd-field:hover, select.dd-field:open { border-color: var(--line-strong); }
+  select.dd-field::picker(select) { min-width: anchor-size(width); position-try-fallbacks: flip-block; }
+  select.dd-field option { height: 38px; font-size: 13.5px; }
+
+  /* The big stack key in Add Cards. */
+  select.dd-stack {
+    height: 44px;
+    max-width: 100%;
+    padding: 0 12px 0 12px;
+    border-radius: 12px;
+    border: 1px solid var(--key-edge);
+    background: var(--key-face);
+    box-shadow: 0 2px 0 var(--key-edge);
+    font-size: 14px;
+    transition: transform 0.12s var(--spring), box-shadow 0.12s var(--spring);
+  }
+  select.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
+  select.dd-stack .dd-ct { font-size: 14px; }
+  select.dd-stack::picker(select) { width: min(300px, calc(100vw - 32px)); position-area: block-end; position-try-fallbacks: flip-block; }
+  /* Touch screens: dropdowns grow to the 44px tap area, as text fields do. */
+  @media (pointer: coarse) {
+    select.dd-setting, select.dd-field { height: 44px; }
+  }
+}
+/* Pseudo-elements of the list are not covered by the "*" rules for reduced motion. */
+:root[data-motion="reduced"] select.dd::picker(select),
+:root[data-motion="reduced"] select.dd::picker-icon { transition-duration: 0.01ms !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) select.dd::picker(select),
+  :root:not([data-motion="full"]) select.dd::picker-icon { transition-duration: 0.01ms !important; }
+}
+
+/* ---------- Add Cards (screens/CreateScreen.tsx) ----------
+   One column, 600px at most: the stack key at the top, the card or the notes
+   in the middle, the main key at the bottom (sticky on phones). */
+.ac-screen {
+  width: 100%;
+  max-width: 632px;
+  margin: 0 auto;
+  padding: 8px 16px 0;
+  display: flex;
+  flex-direction: column;
+  /* The window less the page's top gap (main: 12px on phones), so the main key rests exactly where
+     it stays pinned when the content grows: drafts coming in never move it. */
+  min-height: calc(100dvh - 12px);
+  container-type: inline-size;
+  --stage-h: clamp(300px, 46cqw + 120px, 400px);
+  --pic-h: 150px;
+}
+@container (min-width: 560px) { .ac-body { --stage-h: 360px; --pic-h: 190px; } }
+/* Wide screens: the main key sits right under the content (the screen is only as tall as it). */
+@media (min-width: 640px) { .ac-screen { min-height: 0; } }
+.ac-top { display: flex; align-items: center; gap: 10px; }
+.ac-top h1 { flex: 1; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.ac-stackrow { display: flex; justify-content: center; margin: 18px 0 14px; position: relative; z-index: 9; }
+.ac-body { flex: 1; display: flex; flex-direction: column; }
+.ac-body-layer { display: flex; flex-direction: column; }
+.ac-ico { width: 17px; height: 17px; flex-shrink: 0; }
+
+/* The stack key and its name field share one place. */
+/* minmax(0, auto) and min-width 0: a long stack name shortens with "…" inside the row, never wider than it. */
+.stack-slot { display: inline-grid; grid-template-columns: minmax(0, auto); max-width: 100%; }
+.stack-slot > * { grid-area: 1 / 1; justify-self: center; min-width: 0; max-width: 100%; }
+.stack-keybox { display: inline-flex; max-width: 100%; }
+.stack-keybox[data-hidden] { pointer-events: none; }
+/* While the name field shows (and while it turns back into the key), the key floats in the same
+   place: only the field sets the slot's width, so a key with a longer name never moves the field. */
+.stack-slot { position: relative; }
+/* It keeps its own width (as in the row: at most the row's width, 600px or the phone's width less
+   its margins), centred on the slot. */
+.stack-keybox[data-float] { position: absolute; top: 0; left: 50%; translate: -50% 0; width: max-content; max-width: min(600px, calc(100vw - 32px)); }
+.stack-pile { position: relative; width: 22px; height: 16px; flex-shrink: 0; color: var(--ink-2); }
+.stack-pile i { position: absolute; inset: 0; border-radius: 4px; border: 1.6px solid currentColor; background: var(--key-face); }
+.stack-pile i:nth-child(1) { transform: translate(3px, -3px); opacity: 0.5; }
+.stack-pile i:nth-child(2) { transform: translate(1.5px, -1.5px); opacity: 0.75; }
+.stack-namefield {
+  height: 44px;
+  width: min(240px, 100%);
+  border-radius: 12px;
+  border: 1px solid var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--surface);
+  padding: 0 13px;
+  font: inherit;
+  font-size: 16px;
+  font-weight: 500;
+  color: var(--ink);
+  outline: none;
+  overflow: hidden;
+}
+/* The plain dropdown (no new look): the stack key still looks like a key. */
+select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--key-edge); background: var(--key-face); max-width: 100%; }
+
+/* The card you write on, at study size. */
+.ac-stage { position: relative; height: var(--stage-h); perspective: 1400px; }
+.ac-card { position: absolute; inset: 0; transform-style: preserve-3d; transition: transform 0.55s var(--spring); }
+.ac-card.flipped { transform: rotateY(180deg); }
+.ac-face {
+  position: absolute;
+  inset: 0;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+  background: var(--surface);
+  border-radius: 22px;
+  box-shadow: var(--card-shadow);
+  display: flex;
+  padding: 28px;
+}
+.ac-face.back { transform: rotateY(180deg); }
+.ac-fc { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.ac-slot { flex-shrink: 0; }
+.ac-pic { display: block; height: var(--pic-h); width: auto; max-width: 100%; border-radius: 12px; border: 1px solid var(--line); object-fit: cover; cursor: pointer; }
+.ac-shim { background: linear-gradient(100deg, var(--well) 30%, var(--surface-2) 50%, var(--well) 70%); background-size: 300% 100%; animation: acShim 1.3s linear infinite; border: 1px solid var(--line); }
+.ac-slot .ac-shim { width: calc(var(--pic-h) * 1.5); max-width: 100%; height: var(--pic-h); border-radius: 12px; }
+@keyframes acShim { from { background-position: 100% 0; } to { background-position: -50% 0; } }
+.ac-ed {
+  align-self: stretch;
+  max-height: 100%;
+  overflow: auto;
+  outline: none;
+  text-align: center;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  text-wrap: balance;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+}
+.ac-face.back .ac-ed { font-size: 18px; font-weight: 500; color: var(--ink-2); }
+.ac-ed:empty::before, .ac-fld:empty::before { content: attr(data-ph); color: var(--ink-3); opacity: 0.75; font-weight: 500; }
+.blank {
+  display: inline;
+  padding: 0.04em 0.16em;
+  border-radius: 0.32em;
+  background: var(--accent-soft);
+  color: var(--accent);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 55%, transparent);
+  text-decoration-thickness: 1.5px;
+  text-underline-offset: 0.22em;
+  cursor: pointer;
+}
+.ac-tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 16px; }
+.ac-keys { display: flex; gap: 8px; }
+.t-btn.ac-key { width: 38px; height: 38px; border-radius: 11px; }
+.t-btn.ac-key.active, .ac-rowkeys .t-btn.active { color: var(--accent); background: var(--surface-2); transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); }
+.ac-hint {
+  width: 100%;
+  margin-top: 12px;
+  height: 42px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  padding: 0 12px;
+  font: inherit;
+  font-size: 16px;
+  color: var(--ink);
+  outline: none;
+}
+.ac-hint:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.anchored-menu .menu-item { gap: 10px; }
+.anchored-menu .menu-item svg { width: 16px; height: 16px; color: var(--ink-3); }
+.anchored-menu .menu-item.danger svg { color: var(--c-again); }
+
+/* The main key: at the bottom of the screen on phones, right under the content on wide screens. */
+.ac-dock { position: sticky; bottom: 0; z-index: 4; margin-top: auto; padding: 16px 0 18px; background: linear-gradient(to bottom, transparent, var(--desk) 30%); }
+@container (min-width: 560px) { .ac-dock { margin-top: 22px; padding-bottom: 24px; } }
+.t-btn.ac-main { width: 100%; height: 48px; font-size: 15px; border-radius: 13px; box-shadow: 0 3px 0 var(--btn-lip); }
+.t-btn.ac-main:active { box-shadow: 0 0 0 var(--btn-lip); transform: translateY(3px); }
+.t-btn.ac-main:disabled { opacity: 0.45; cursor: default; transform: none; }
+
+/* AI Assist */
+.ac-notes { height: var(--stage-h); background: var(--surface); border-radius: 22px; box-shadow: var(--card-shadow); display: flex; flex-direction: column; overflow: hidden; }
+.ac-notes textarea { flex: 1; display: block; width: 100%; resize: none; border: 0; outline: none; background: none; padding: 24px; font: inherit; font-size: 16px; line-height: 1.6; color: var(--ink); }
+.ac-notes textarea::placeholder { color: var(--ink-3); opacity: 0.8; }
+.ac-drafts { margin-top: 26px; }
+.ac-dhead { display: flex; align-items: baseline; justify-content: space-between; margin: 0 4px 10px; }
+.ac-dhead b { font-size: 14px; }
+.ac-dhead span { font-size: 12.5px; color: var(--ink-3); }
+.ac-dl { display: flex; flex-direction: column; gap: 10px; }
+.ac-tail { flex-shrink: 0; }
+/* A draft in the list: you edit it where it is. */
+.ac-d {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: 12px;
+  align-items: center;
+  background: var(--surface);
+  border-radius: 16px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07), 0 6px 14px -8px rgba(0, 0, 0, 0.14), 0 0 0 0 transparent;
+  padding: 14px 10px 14px 16px;
+  cursor: text;
+  transition: background 0.28s var(--spring), box-shadow 0.28s var(--spring);
+}
+.ac-d.focus { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07), 0 10px 24px -10px rgba(0, 0, 0, 0.22), 0 0 0 2px color-mix(in srgb, var(--accent) 30%, transparent); }
+.ac-txt { display: grid; min-width: 0; transition: opacity 0.28s var(--spring); }
+.ac-fld { outline: none; border-radius: 6px; white-space: pre-wrap; overflow-wrap: anywhere; min-height: 1.4em; transition: padding 0.3s var(--even) 0.12s; }
+/* One motion each way. Opening: the lines get their room at once (spring), while the key row opens.
+   Closing: the keys fade first (0.12s), then the lines and the key row shrink together (0.3s, even).
+   A line space that shrank at once would end just as the key row starts: the row would nearly stop in between. */
+.ac-d.focus .ac-fld, .ac-d.focus .ac-m { transition: padding 0.28s var(--spring); }
+.ac-d.focus .ac-m svg { transition: margin 0.28s var(--spring); }
+/* An open draft gives each line a taller tap band. The words keep their size; only the space around them grows.
+   Touch: about 44px a line. Mouse: about 30px. A tap between two lines goes to the nearer line. */
+.ac-d.focus .ac-fld { padding: 5px 0; }
+.ac-f { font-weight: 600; font-size: 14.5px; line-height: 1.4; color: var(--ink); }
+.ac-b { font-size: 13.5px; color: var(--ink-2); line-height: 1.45; padding-top: 4px; }
+.ac-m { display: flex; gap: 6px; align-items: flex-start; font-size: 12.5px; line-height: 1.4; color: var(--ink-3); padding-top: 6px; transition: padding 0.3s var(--even) 0.12s; }
+.ac-m svg { width: 14px; height: 14px; margin-top: 1px; flex-shrink: 0; transition: margin 0.3s var(--even) 0.12s; }
+.ac-m .ac-fld { flex: 1; }
+.ac-d.focus .ac-m { padding-top: 0; }
+.ac-d.focus .ac-m svg { margin-top: 6px; }
+@media (pointer: coarse) {
+  .ac-d.focus .ac-fld { padding: 11px 0; }
+  .ac-d.focus .ac-f { padding: 6px 0 11px; }
+  .ac-d.focus .ac-m svg { margin-top: 12px; }
+}
+/* Padding, not a margin on the picture: the Swap measures the layer, and a margin that sticks out
+   of it was not counted, so the slot grew 8px in one frame at the end. */
+.ac-pw-box > .swap-layer { padding: 2px 0 8px; }
+.ac-pw img, .ac-pw .ac-shim { display: block; height: 84px; width: auto; max-width: min(150px, 100%); border-radius: 9px; border: 1px solid var(--line); object-fit: cover; }
+.ac-pw .ac-shim { width: 126px; }
+.ac-pw img { cursor: pointer; }
+/* The X sits beside the first line and stays there while the draft grows. */
+.t-btn.ac-x { width: 34px; height: 34px; border-radius: 10px; align-self: start; margin-top: -7px; }
+.ac-x-ic, .ac-x-ic > .swap-layer { display: grid; place-items: center; }
+.ac-bar { grid-column: 1 / -1; }
+/* The room clips at its edges: leave space for the keys' borders and their 2px edge.
+   One gap (6px) between every two keys in the row. Each key is 38px wide: with the 6px gap, every key keeps its own 44px tap area (half a gap on each side).
+   The 6px under the keys keeps the bottom of that tap area inside the room, which clips.
+   The room is 4px wider than the keys on each side, so the tap areas of the first and last key fit in it too. */
+.ac-bar > .reveal-box { margin-inline: -4px; }
+.ac-rowkeys { margin: 12px 4px 0; padding: 12px 0 6px; border-top: 1px solid var(--line); }
+.ac-rk { display: flex; align-items: center; gap: 6px; }
+.ac-rowkeys .t-btn { height: 34px; border-radius: 10px; }
+.ac-rowkeys .t-btn.icon-only { width: 38px; padding: 0; }
+.ac-sp { flex: 1; }
+/* A question that takes the place of the keys (before a delete). */
+.ac-q { min-width: 0; padding-left: 2px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-d.off { background: color-mix(in srgb, var(--well) 55%, transparent); box-shadow: inset 0 1px 3px rgba(0, 0, 0, 0.1), 0 0 0 1px var(--line); cursor: default; }
+.ac-d.off .ac-txt { opacity: 0.42; }
+.ac-d.off .blank { background: none; }
+.ac-d.off .ac-x { color: var(--ink-2); }
+
+/* iOS Safari zooms in on a field under 16px (see the block above): the new
+   dropdowns and the draft lines follow the same rule on phones. Keep LAST. */
+@media (max-width: 639px), (hover: none) and (pointer: coarse) {
+  select.dd,
+  .ac-fld,
+  .ac-ed {
+    font-size: 16px;
+  }
+  .ac-face .ac-ed { font-size: 22px; }
+  .ac-face.back .ac-ed { font-size: 18px; }
+}

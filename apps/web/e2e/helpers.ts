@@ -13,6 +13,7 @@ export interface ServerCard {
   back: string;
   due: number;
   isDue: boolean;
+  suspended: boolean;
 }
 
 let counter = 0;

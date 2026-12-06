@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { Reveal } from './Field';
+import { Select } from './Select';
 import { ItemList, ListIcons, ListItem } from './ItemList';
 
 interface BackupInfo {
@@ -200,39 +201,35 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
       <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
         <div className="min-w-0">
           <div className="text-sm font-semibold">Automatic Backups</div>
-          <Reveal open={settings?.frequency !== 'off'}>
+          {/* Even pace: only the top of this line's room moves the rows below (the dropdown holds the
+              row's height), and a spring would make that part one frame. */}
+          <Reveal open={settings?.frequency !== 'off'} className="reveal-even">
             <div className="text-xs pt-0.5" style={{ color: 'var(--ink-3)' }}>
               Saved on this server at 3&nbsp;AM.
             </div>
           </Reveal>
         </div>
-        <select
-          className="t-select setting-select"
-          aria-label="Automatic Backups"
+        <Select
+          ariaLabel="Automatic Backups"
           value={settings?.frequency ?? 'daily'}
           disabled={!settings}
-          onChange={(e) => settings && saveSettings({ ...settings, frequency: e.target.value as BackupSettings['frequency'] })}
-        >
-          <option value="daily">Daily</option>
-          <option value="weekly">Weekly</option>
-          <option value="off">Off</option>
-        </select>
+          onChange={(v) => settings && saveSettings({ ...settings, frequency: v as BackupSettings['frequency'] })}
+          options={[
+            { value: 'daily', label: 'Daily' },
+            { value: 'weekly', label: 'Weekly' },
+            { value: 'off', label: 'Off' },
+          ]}
+        />
       </div>
       <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
         <div className="text-sm font-semibold">Keep</div>
-        <select
-          className="t-select setting-select"
-          aria-label="Keep"
-          value={settings?.keep ?? 7}
+        <Select
+          ariaLabel="Keep"
+          value={String(settings?.keep ?? 7)}
           disabled={!settings}
-          onChange={(e) => settings && saveSettings({ ...settings, keep: Number(e.target.value) })}
-        >
-          {(list?.keepChoices ?? [7]).map((k) => (
-            <option key={k} value={k}>
-              {k} newest
-            </option>
-          ))}
-        </select>
+          onChange={(v) => settings && saveSettings({ ...settings, keep: Number(v) })}
+          options={(list?.keepChoices ?? [7]).map((k) => ({ value: String(k), label: `${k} newest` }))}
+        />
       </div>
 
       <div className="flex items-center justify-between gap-4 px-4 py-3">
