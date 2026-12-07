@@ -134,9 +134,10 @@ export function cuts(frames: Frame[], sel: string, minPx = 2): string[] {
   for (let i = 1; i < frames.length; i++) {
     const d = step(i);
     if (d === null || d <= minPx) continue;
-    const before = step(i - 1) ?? 0;
+    const before = step(i - 1);
     const after = step(i + 1) ?? 0;
-    if (before < 1 && after < 1) out.push(`${sel} cuts ${Math.round(d * 10) / 10}px at ${frames[i].t}ms`);
+    // If the element just appeared at i - 1 (before === null), it was not standing still before.
+    if (before !== null && before < 1 && after < 1) out.push(`${sel} cuts ${Math.round(d * 10) / 10}px at ${frames[i].t}ms`);
   }
   return out;
 }
