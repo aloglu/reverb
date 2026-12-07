@@ -1698,10 +1698,10 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
   background: var(--surface);
   border-top: 1px solid var(--line);
   padding: 4px 6px max(8px, env(safe-area-inset-bottom));
-  transform: translateY(0);
-  transition: transform 0.34s var(--spring);
+  transform: translate3d(0, 0, 0);
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
 }
-.bottom-bar[data-hidden="true"] { transform: translateY(110%); }
 .bottom-bar-row {
   position: relative;
   display: grid;

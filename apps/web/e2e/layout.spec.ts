@@ -361,17 +361,30 @@ test('phone: at the end of a long page, the last control is above the bar', asyn
     .toBe(true);
 });
 
-test('phone: the bar steps aside while the keyboard is open', async ({ page }, info) => {
+test('phone: the bar stays visible when using fields and dropdowns', async ({ page }, info) => {
   phoneOnly(info);
   const stack = await makeStack(page, [{ front: 'Keyboard card', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   const nav = mainNav(page);
-  await expect(nav).toHaveAttribute('data-hidden', 'false');
+  const inViewport = async () => {
+    const box = await nav.boundingBox();
+    const vp = page.viewportSize()!;
+    return !!box && box.y >= 0 && box.y + box.height <= vp.height + 1;
+  };
+  await expect.poll(inViewport).toBe(true);
+  expect(await nav.evaluate((el) => el.parentElement === document.body)).toBe(true);
+
   await page.getByPlaceholder(/Search/).tap();
-  await expect(nav).toHaveAttribute('data-hidden', 'true');
-  // A checkbox is not a text field: the bar comes back.
-  await page.getByRole('checkbox', { name: 'Select Keyboard card' }).tap();
-  await expect(nav).toHaveAttribute('data-hidden', 'false');
+  await expect.poll(inViewport).toBe(true);
+
+  await page.goto('/settings');
+  await page.getByLabel('Appearance').focus();
+  await expect.poll(inViewport).toBe(true);
+
+  // Closing an inline rename input keeps the bar visible.
+  await page.locator('#settings-account').getByRole('button', { name: /Rename/i }).first().click();
+  await page.keyboard.press('Escape');
+  await expect.poll(inViewport).toBe(true);
 });
 
 test('stack page: a batch action saves the open row first', async ({ page }) => {

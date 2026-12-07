@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { navTarget, type ScreenName } from './TopBar';
 import { AddMenu } from './AddMenu';
 import { useHeld, usePresence } from '../lib/presence';
@@ -49,13 +50,11 @@ const TABS: Tab[] = [
 
 /**
  * Phone navigation, within thumb reach. Hidden from 640px up (the top bar
- * serves there), during study and on Create (both have their own Back), and
- * while the keyboard is open.
+ * serves there), and during study and on Create (both have their own Back).
  */
 export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
   const tabTarget = navTarget(activeScreen);
   const activeSlot = TABS.findIndex((t) => t.screen === tabTarget);
-  const typing = useKeyboardOpen();
   // The Today screen shows the due count itself: the badge shows only elsewhere.
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
   // The badge shrinks away the way it popped in, showing its last count.
@@ -70,8 +69,8 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNe
     lastDue.current = dueCount;
   }, [dueCount]);
 
-  return (
-    <nav aria-label="Main" className="bottom-bar sm:hidden" data-hidden={typing ? 'true' : 'false'}>
+  return createPortal(
+    <nav aria-label="Main" className="bottom-bar sm:hidden">
       <div className="bottom-bar-row">
         {activeSlot >= 0 && (
           <div className="bottom-bar-thumb" style={{ transform: `translateX(${activeSlot * 100}%)` }} aria-hidden="true" />
@@ -105,26 +104,7 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNe
           <AddMenu placement="up" className="w-full flex justify-center" keyClassName="bottom-bar-add" onAddCards={() => onNavigate('create')} onNewStack={onNewStack} />
         </div>
       </div>
-    </nav>
+    </nav>,
+    document.body,
   );
-}
-
-/** True while a text field has focus on a touch screen: the on-screen keyboard is then open. */
-function useKeyboardOpen() {
-  const [open, setOpen] = useState(false);
-  useEffect(() => {
-    const isField = (el: Element | null) =>
-      !!el && (el.matches('textarea, select, [contenteditable="true"]') || (el.matches('input') && !el.matches('[type=checkbox], [type=radio], [type=button], [type=color], [type=file]')));
-    const coarse = () => window.matchMedia?.('(pointer: coarse)').matches ?? false;
-    const update = () => setOpen(coarse() && isField(document.activeElement));
-    // On focusout, the next field (if any) has focus only after the event.
-    const later = () => window.setTimeout(update, 0);
-    document.addEventListener('focusin', update);
-    document.addEventListener('focusout', later);
-    return () => {
-      document.removeEventListener('focusin', update);
-      document.removeEventListener('focusout', later);
-    };
-  }, []);
-  return open;
 }
