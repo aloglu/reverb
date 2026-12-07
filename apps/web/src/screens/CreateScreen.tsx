@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { hasClozeBlanks } from '@reverb/shared';
+import { hasClozeBlanks, MAX_DRAFT_CARDS } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { motionReduced } from '../lib/presence';
@@ -241,10 +241,28 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
     }
     setDrafting(true);
     try {
+      const excludeFronts = drafts
+        .map((d) => d.front.trim())
+        .filter(Boolean)
+        .slice(0, MAX_DRAFT_CARDS);
       const res = await apiFetch<{
         suggestedStackName: string | null;
         cards: { cardType: string; front: string; back: string; hint: string }[];
-      }>('/api/ai/draft', { method: 'POST', body: JSON.stringify({ notes: notes.trim(), style, count: 5 }) });
+        skippedDuplicates?: number;
+      }>('/api/ai/draft', {
+        method: 'POST',
+        body: JSON.stringify({
+          notes: notes.trim(),
+          style,
+          count: 5,
+          ...(stackId !== NEW_STACK ? { stackId } : {}),
+          ...(excludeFronts.length > 0 ? { excludeFronts } : {}),
+        }),
+      });
+      if (res.cards.length === 0) {
+        onToast('All drafted cards were already in this stack. Try a more specific prompt.');
+        return;
+      }
       // Draft Again replaces every draft: the old ones leave first, then the new ones come in.
       if (listRef.current) await dealOut(Array.from(listRef.current.querySelectorAll<HTMLElement>('.ac-d')));
       playClick(520);
@@ -264,9 +282,17 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       setBatch((n) => n + 1);
       if (res.suggestedStackName) {
         const name = res.suggestedStackName.trim();
-        const match = stacks.find((s) => s.name.trim().toLowerCase() === name.toLowerCase());
+        const fold = (v: string) => v.replace(/\u0130/g, 'i').normalize('NFC').trim().toLowerCase().replace(/\u0307/g, '');
+        const match = stacks.find((s) => fold(s.name) === fold(name));
         if (match) chooseStack(match.id);
         else nameStack(name);
+      }
+      if ((res.skippedDuplicates ?? 0) > 0) {
+        onToast(
+          res.skippedDuplicates === 1
+            ? 'Skipped 1 duplicate already in this stack'
+            : `Skipped ${res.skippedDuplicates} duplicates already in this stack`,
+        );
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Drafting failed');

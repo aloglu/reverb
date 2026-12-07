@@ -4,9 +4,17 @@ import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../env.js';
 import { openDatabase } from '../db/client.js';
 import { createApp } from '../index.js';
-import { aiKeys, aiUsageLogs, cards, users } from '../db/schema.js';
+import { aiKeys, aiUsageLogs, cards, stacks, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
-import { DraftGenerationError, toDraftUsage, type DraftGeneratorFn } from '../services/ai.js';
+import {
+  buildDraftPrompts,
+  DraftGenerationError,
+  filterDuplicateDrafts,
+  normalizeCardKey,
+  selectExistingCardFronts,
+  toDraftUsage,
+  type DraftGeneratorFn,
+} from '../services/ai.js';
 
 const testConfig = loadConfig({
   REVERB_SECRET: '0123456789abcdef0123456789abcdef',
@@ -287,6 +295,178 @@ test('a model that stops before any answer is logged once and not retried', asyn
     assert.equal(calls, 1);
     const logs = await handle.db.select().from(aiUsageLogs);
     assert.deepEqual(logs.map((l) => l.costMicroUsd), [2070]);
+  } finally {
+    handle.close();
+  }
+});
+
+test('normalizeCardKey handles Turkish letters, cloze markers, and punctuation', () => {
+  assert.equal(normalizeCardKey('İstanbul'), normalizeCardKey('istanbul'));
+  assert.equal(normalizeCardKey('{{mitokondri}}de enerji üretilir.'), normalizeCardKey('mitokondride enerji üretilir'));
+  assert.notEqual(normalizeCardKey('ol'), normalizeCardKey('öl'));
+  assert.notEqual(normalizeCardKey('şeker'), normalizeCardKey('seker'));
+});
+
+test('selectExistingCardFronts returns all cards for small stacks and balances keyword, oldest, and newest for large stacks', () => {
+  const small = [
+    { front: 'What is a resistor?', createdAt: 10 },
+    { front: '   ', createdAt: 15 },
+    { front: 'What is a resistor?', createdAt: 20 },
+    { front: 'What is PWM?', createdAt: 30 },
+  ];
+  assert.deepEqual(selectExistingCardFronts(small, 'electronics', 500), [
+    'What is a resistor?',
+    'What is PWM?',
+  ]);
+
+  const large = Array.from({ length: 60 }, (_, i) => ({
+    front: i === 30 ? 'Dirençler devrede akımı sınırlar' : `Card number ${String(i).padStart(2, '0')} about basic circuits`,
+    createdAt: 1000 + i,
+  }));
+  const picked = selectExistingCardFronts(large, 'direnç hakkında pratik kartlar', 320);
+  const totalChars = picked.reduce((sum, line) => sum + line.length + 1, 0);
+  assert.ok(totalChars <= 320);
+  // Keyword prefix match ("direnç" -> "dirençler"), oldest card (00), and newest card (59) all appear.
+  assert.ok(picked.some((line) => line.includes('Dirençler')));
+  assert.ok(picked.some((line) => line.includes('Card number 00')));
+  assert.ok(picked.some((line) => line.includes('Card number 59')));
+});
+
+test('filterDuplicateDrafts drops stack duplicates and within-batch duplicates', () => {
+  const res = filterDuplicateDrafts(
+    [
+      { front: 'İstanbul hangi kıtadadır?' },
+      { front: '{{Arduino}} nedir?' },
+      { front: 'Arduino nedir' },
+      { front: 'ESP32 nedir?' },
+    ],
+    ['istanbul hangi kıtadadır'],
+  );
+  assert.equal(res.skippedDuplicates, 2);
+  assert.deepEqual(res.cards.map((c) => c.front), ['{{Arduino}} nedir?', 'ESP32 nedir?']);
+});
+
+test('buildDraftPrompts separates instructions from user cards and includes language and stack rules', () => {
+  const { system, prompt } = buildDraftPrompts({
+    provider: 'openrouter',
+    apiKey: 'sk-test',
+    model: 'anthropic/claude-haiku-5.5',
+    notes: 'Elektronik hakkında 5 kart yap, yeni deste adı Pratik Elektronik olsun',
+    style: 'mixed',
+    count: 5,
+    existingStackNames: ['Elektronik'],
+    selectedStackName: 'Elektronik',
+    existingCardFronts: ['LED nedir?'],
+    excludeFronts: ['Ohm kanunu nedir?'],
+  });
+  assert.match(system, /same language/i);
+  assert.match(system, /deste/i);
+  assert.ok(!system.includes('LED nedir?'));
+  assert.match(prompt, /<existing_cards>\nLED nedir\?\n<\/existing_cards>/);
+  assert.match(prompt, /<previous_drafts>\nOhm kanunu nedir\?\n<\/previous_drafts>/);
+  assert.match(prompt, /<notes>/);
+});
+
+test('POST /api/ai/draft sends selected stack cards, enforces ownership, and filters slipped duplicates', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    const now = Date.now();
+    await handle.db.insert(users).values([
+      memberRow('usr_a', 'admin', { aiAccessMode: 'shared' }),
+      memberRow('usr_b', 'member', { aiAccessMode: 'off' }),
+    ]);
+    await handle.db.insert(stacks).values([
+      { id: 'stk_a', userId: 'usr_a', name: 'Electronics', slug: 'electronics', tabColor: 'accent', createdAt: now, updatedAt: now },
+      { id: 'stk_b', userId: 'usr_b', name: 'Secret Stack', slug: 'secret-stack', tabColor: 'accent', createdAt: now, updatedAt: now },
+    ]);
+    await handle.db.insert(cards).values([
+      { id: 'crd_a1', stackId: 'stk_a', userId: 'usr_a', cardType: 'basic', front: 'What is a resistor?', back: 'Limits current.', hint: '', due: now, createdAt: now, updatedAt: now },
+      { id: 'crd_b1', stackId: 'stk_b', userId: 'usr_b', cardType: 'basic', front: 'Private card', back: 'Secret', hint: '', due: now, createdAt: now, updatedAt: now },
+    ]);
+
+    const sesA = await createSession(handle.db, testConfig, 'usr_a');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${sesA.rawToken}` };
+
+    let seenParams: Parameters<DraftGeneratorFn>[0] | null = null;
+    let nextResponse: { suggestedStackName?: string; cards: { cardType: 'basic' | 'cloze'; front: string; back: string; hint: string }[] } = {
+      cards: [
+        { cardType: 'basic', front: 'what is a resistor', back: 'Limits current', hint: '' },
+        { cardType: 'basic', front: 'What is a breadboard?', back: 'Solderless prototyping board.', hint: '' },
+      ],
+    };
+    const generator: DraftGeneratorFn = async (params) => {
+      seenParams = params;
+      return {
+        ...nextResponse,
+        inputTokens: 300,
+        outputTokens: 200,
+        costMicroUsd: 100,
+        estimated: true,
+      };
+    };
+
+    const app = createApp(testConfig, handle, { aiGenerator: generator });
+    await app.request('/api/admin/ai-key', {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-secret-provider-key-999' }),
+    });
+
+    // 1. Passes selected stack cards and excludeFronts, and filters slipped duplicate
+    const res1 = await app.request('/api/ai/draft', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        notes: 'More beginner electronics cards',
+        stackId: 'stk_a',
+        excludeFronts: ['What is an LED?'],
+      }),
+    });
+    assert.equal(res1.status, 200);
+    const body1 = (await res1.json()) as { cards: { front: string }[]; skippedDuplicates: number };
+    assert.deepEqual(seenParams!.existingCardFronts, ['What is a resistor?']);
+    assert.deepEqual(seenParams!.excludeFronts, ['What is an LED?']);
+    assert.equal(body1.skippedDuplicates, 1);
+    assert.deepEqual(body1.cards.map((c) => c.front), ['What is a breadboard?']);
+
+    // 2. Another user's stackId is ignored so their cards never leak
+    const res2 = await app.request('/api/ai/draft', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ notes: 'More electronics', stackId: 'stk_b' }),
+    });
+    assert.equal(res2.status, 200);
+    assert.deepEqual(seenParams!.existingCardFronts, []);
+
+    // 3. Suggesting a brand-new stack does not filter against the old stack
+    nextResponse = {
+      suggestedStackName: 'Brand New Stack',
+      cards: [{ cardType: 'basic', front: 'What is a resistor?', back: 'Limits current.', hint: '' }],
+    };
+    const res3 = await app.request('/api/ai/draft', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ notes: 'Make a new stack called Brand New Stack', stackId: 'stk_a' }),
+    });
+    assert.equal(res3.status, 200);
+    const body3 = (await res3.json()) as { suggestedStackName: string; cards: { front: string }[]; skippedDuplicates: number };
+    assert.equal(body3.suggestedStackName, 'Brand New Stack');
+    assert.equal(body3.skippedDuplicates, 0);
+    assert.equal(body3.cards.length, 1);
+
+    // 4. All duplicates returns empty cards list cleanly
+    nextResponse = {
+      cards: [{ cardType: 'basic', front: 'What is a resistor?', back: 'Limits current.', hint: '' }],
+    };
+    const res4 = await app.request('/api/ai/draft', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ notes: 'More electronics', stackId: 'stk_a' }),
+    });
+    assert.equal(res4.status, 200);
+    const body4 = (await res4.json()) as { cards: { front: string }[]; skippedDuplicates: number };
+    assert.equal(body4.cards.length, 0);
+    assert.equal(body4.skippedDuplicates, 1);
   } finally {
     handle.close();
   }

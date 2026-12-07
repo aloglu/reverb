@@ -149,17 +149,33 @@ export const createCardSchema = z.object({
 });
 
 export const generatedCardSchema = z.object({
-  cardType: cardTypeSchema,
-  front: z.string().min(1),
-  back: z.string(),
-  hint: z.string().optional().default(''),
-  imageQuery: z.string().trim().max(120).optional(),
+  cardType: cardTypeSchema.describe('"basic" for front/back Q&A, or "cloze" for a sentence with {{blank}} markers.'),
+  front: z
+    .string()
+    .min(1)
+    .describe('For basic cards: one clear, specific question or prompt. For cloze cards: a complete sentence with {{key term}} hidden.'),
+  back: z
+    .string()
+    .describe('For basic cards: a short, direct answer. For cloze cards: leave empty unless a brief extra note genuinely helps.'),
+  hint: z
+    .string()
+    .optional()
+    .default('')
+    .describe('Optional short clue that helps recall without giving away the answer. Leave empty when not needed.'),
 });
 
 /** The most cards one AI draft request can return. */
 export const MAX_DRAFT_CARDS = 25;
 
 export const generatedCardsBatchSchema = z.object({
-  suggestedStackName: z.string().trim().min(1).max(80).optional(),
+  suggestedStackName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(80)
+    .optional()
+    .describe(
+      'Set ONLY if the user explicitly names a stack or deck to create or add to (in any language, e.g. "stack", "deck", "deste", "yığın", "set"). Reuse exact casing if it matches an existing stack; otherwise omit.',
+    ),
   cards: z.array(generatedCardSchema).min(1).max(MAX_DRAFT_CARDS),
 });

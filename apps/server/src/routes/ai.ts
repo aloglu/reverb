@@ -5,15 +5,18 @@ import { and, eq, isNull } from 'drizzle-orm';
 import { aiAccessModeSchema, aiProviderSchema, MAX_DRAFT_CARDS } from '@reverb/shared';
 import { RateLimiter } from '../services/rateLimit.js';
 import type { ReverbDb } from '../db/client.js';
-import { aiKeys, aiUsageLogs, stacks, users } from '../db/schema.js';
+import { aiKeys, aiUsageLogs, cards, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { decryptSecret, encryptSecret } from '../services/crypto.js';
 import {
   DEFAULT_MODELS,
   DraftGenerationError,
+  filterDuplicateDrafts,
   generateFlashcards,
   getMonthlyUsage,
+  normalizeCardKey,
+  selectExistingCardFronts,
   type DraftGeneratorFn,
   type DraftUsage,
 } from '../services/ai.js';
@@ -29,6 +32,8 @@ const draftRequestSchema = z.object({
   notes: z.string().trim().min(3).max(12000),
   style: z.enum(['mixed', 'basic', 'cloze']).default('mixed'),
   count: z.number().int().min(1).max(MAX_DRAFT_CARDS).default(5),
+  stackId: z.string().trim().min(1).max(120).optional(),
+  excludeFronts: z.array(z.string().trim().min(1).max(400)).max(MAX_DRAFT_CARDS).optional(),
 });
 
 function formatFriendlyAiError(err: unknown): { message: string; status: 401 | 429 | 502; retry?: false } {
@@ -214,9 +219,22 @@ export function createAiRoutes(
     }
 
     const userStacks = await db
-      .select({ name: stacks.name })
+      .select({ id: stacks.id, name: stacks.name })
       .from(stacks)
       .where(eq(stacks.userId, session.user.id));
+
+    const selectedStack = parsed.data.stackId
+      ? userStacks.find((s) => s.id === parsed.data.stackId) ?? null
+      : null;
+
+    const selectedStackCards = selectedStack
+      ? await db
+          .select({ front: cards.front, createdAt: cards.createdAt })
+          .from(cards)
+          .where(and(eq(cards.stackId, selectedStack.id), eq(cards.userId, session.user.id)))
+      : [];
+
+    const existingCardFronts = selectExistingCardFronts(selectedStackCards, parsed.data.notes);
 
     let draft;
     const genParams = {
@@ -227,6 +245,9 @@ export function createAiRoutes(
       style: parsed.data.style,
       count: parsed.data.count,
       existingStackNames: userStacks.map((s) => s.name),
+      selectedStackName: selectedStack?.name,
+      existingCardFronts,
+      excludeFronts: parsed.data.excludeFronts,
     };
     // Log every attempt that used tokens, also a failed one, so that the
     // monthly limits count all of the spend.
@@ -281,9 +302,32 @@ export function createAiRoutes(
       if (isShared) inFlightSharedUsers.delete(session.user.id);
     }
 
+    // Filter slipped duplicates against the destination stack (and within the batch).
+    let dedupeFronts: string[] = [];
+    if (draft.suggestedStackName) {
+      const targetKey = normalizeCardKey(draft.suggestedStackName);
+      const matched = userStacks.find((s) => normalizeCardKey(s.name) === targetKey) ?? null;
+      if (matched) {
+        if (selectedStack && matched.id === selectedStack.id) {
+          dedupeFronts = selectedStackCards.map((card) => card.front);
+        } else {
+          const matchedCards = await db
+            .select({ front: cards.front })
+            .from(cards)
+            .where(and(eq(cards.stackId, matched.id), eq(cards.userId, session.user.id)));
+          dedupeFronts = matchedCards.map((card) => card.front);
+        }
+      }
+    } else if (selectedStack) {
+      dedupeFronts = selectedStackCards.map((card) => card.front);
+    }
+
+    const filtered = filterDuplicateDrafts(draft.cards, dedupeFronts);
+
     return c.json({
       suggestedStackName: draft.suggestedStackName ?? null,
-      cards: draft.cards,
+      cards: filtered.cards,
+      skippedDuplicates: filtered.skippedDuplicates,
       usage: {
         inputTokens: draft.inputTokens,
         outputTokens: draft.outputTokens,

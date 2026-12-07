@@ -41,6 +41,13 @@ const KNOWN_MODEL_RATES: Record<string, TokenRates> = {
 // that an unknown, expensive model does not spend past a budget unnoticed.
 const UNKNOWN_MODEL_RATES: TokenRates = { input: 3, output: 15 };
 
+/** Max total characters of existing card fronts sent to the AI model. */
+export const EXISTING_CARDS_CHAR_BUDGET = 5000;
+/** Max characters kept per existing card front line. */
+export const EXISTING_CARD_MAX_CHARS = 80;
+/** Prefix length used for word matching so inflected words (e.g. Turkish suffixes) still match. */
+const KEYWORD_PREFIX_LEN = 5;
+
 export interface DraftGenerationParams {
   provider: AiProvider;
   apiKey: string;
@@ -49,6 +56,9 @@ export interface DraftGenerationParams {
   style: 'mixed' | 'basic' | 'cloze';
   count: number;
   existingStackNames?: string[];
+  selectedStackName?: string;
+  existingCardFronts?: string[];
+  excludeFronts?: string[];
 }
 
 export interface DraftUsage {
@@ -66,8 +76,157 @@ export interface DraftGenerationResult extends DraftUsage {
     front: string;
     back: string;
     hint: string;
-    imageQuery?: string;
   }[];
+}
+
+/**
+ * Normalize a card front for duplicate comparison.
+ * Unwraps {{cloze}} blanks, handles Turkish dotted capital İ cleanly,
+ * keeps Unicode letters/numbers intact, and strips punctuation/extra spaces.
+ */
+export function normalizeCardKey(text: string): string {
+  return text
+    .replace(/\{\{([^}]+)\}\}/g, '$1')
+    .replace(/\u0130/g, 'i')
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/\u0307/g, '')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/** Trim a front to one compact line for prompt context. */
+export function compactCardFront(front: string, maxChars = EXISTING_CARD_MAX_CHARS): string {
+  const clean = front.replace(/\s+/g, ' ').trim();
+  if (clean.length <= maxChars) return clean;
+  return `${clean.slice(0, maxChars - 1).trimEnd()}…`;
+}
+
+function extractSearchTerms(text: string): Set<string> {
+  const terms = new Set<string>();
+  const normalized = normalizeCardKey(text);
+  if (!normalized) return terms;
+  for (const word of normalized.split(' ')) {
+    if (word.length < 3) continue;
+    terms.add(word);
+    if (word.length >= KEYWORD_PREFIX_LEN) {
+      terms.add(word.slice(0, KEYWORD_PREFIX_LEN));
+    }
+  }
+  return terms;
+}
+
+/**
+ * Pick compact existing card fronts that fit within `charBudget`.
+ * Small stacks send every card; large stacks balance keyword matches,
+ * oldest cards (most common concepts AI repeats first), and newest cards.
+ */
+export function selectExistingCardFronts(
+  existingCards: { front: string; createdAt: number }[],
+  notes: string,
+  charBudget = EXISTING_CARDS_CHAR_BUDGET,
+): string[] {
+  const unique: { line: string; key: string; createdAt: number }[] = [];
+  const seenKeys = new Set<string>();
+  for (const card of existingCards) {
+    const line = compactCardFront(card.front);
+    if (!line) continue;
+    const key = normalizeCardKey(line);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    unique.push({ line, key, createdAt: card.createdAt });
+  }
+  if (unique.length === 0) return [];
+
+  unique.sort((a, b) => a.createdAt - b.createdAt);
+  const totalChars = unique.reduce((sum, item) => sum + item.line.length + 1, 0);
+  if (totalChars <= charBudget) {
+    return unique.map((item) => item.line);
+  }
+
+  const chosen: string[] = [];
+  const chosenKeys = new Set<string>();
+  let usedChars = 0;
+
+  const tryAdd = (item: { line: string; key: string }, limit: number): boolean => {
+    if (chosenKeys.has(item.key)) return false;
+    const cost = item.line.length + 1;
+    if (usedChars + cost > limit) return false;
+    chosenKeys.add(item.key);
+    chosen.push(item.line);
+    usedChars += cost;
+    return true;
+  };
+
+  // 1. Keyword matches (up to 40% of budget)
+  const noteTerms = extractSearchTerms(notes);
+  if (noteTerms.size > 0) {
+    const scored = unique
+      .map((item) => {
+        let score = 0;
+        for (const term of extractSearchTerms(item.line)) {
+          if (noteTerms.has(term)) score += 1;
+        }
+        return { item, score };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || b.item.createdAt - a.item.createdAt);
+
+    const keywordLimit = Math.floor(charBudget * 0.4);
+    for (const { item } of scored) {
+      if (usedChars >= keywordLimit) break;
+      tryAdd(item, keywordLimit);
+    }
+  }
+
+  // 2. Oldest cards (up to 30% of budget on top of what keyword matches used)
+  const oldestLimit = Math.min(charBudget, usedChars + Math.floor(charBudget * 0.3));
+  for (const item of unique) {
+    if (usedChars >= oldestLimit) break;
+    tryAdd(item, oldestLimit);
+  }
+
+  // 3. Newest cards (fill remaining budget)
+  for (let i = unique.length - 1; i >= 0; i--) {
+    if (usedChars >= charBudget) break;
+    tryAdd(unique[i], charBudget);
+  }
+
+  // 4. If any room remains, add more oldest cards
+  for (const item of unique) {
+    if (usedChars >= charBudget) break;
+    tryAdd(item, charBudget);
+  }
+
+  return chosen;
+}
+
+/**
+ * Drop generated cards that match any existing card front or an earlier card
+ * in the same batch after normalization.
+ */
+export function filterDuplicateDrafts<T extends { front: string }>(
+  drafts: T[],
+  existingFronts: string[],
+): { cards: T[]; skippedDuplicates: number } {
+  const seen = new Set<string>();
+  for (const front of existingFronts) {
+    const key = normalizeCardKey(front);
+    if (key) seen.add(key);
+  }
+
+  const kept: T[] = [];
+  let skippedDuplicates = 0;
+  for (const card of drafts) {
+    const key = normalizeCardKey(card.front);
+    if (key && seen.has(key)) {
+      skippedDuplicates += 1;
+      continue;
+    }
+    if (key) seen.add(key);
+    kept.push(card);
+  }
+  return { cards: kept, skippedDuplicates };
 }
 
 export type DraftGeneratorFn = (params: DraftGenerationParams) => Promise<DraftGenerationResult>;
@@ -160,8 +319,7 @@ function buildLanguageModel(provider: AiProvider, apiKey: string, model: string)
   }
 }
 
-export async function generateFlashcards(params: DraftGenerationParams): Promise<DraftGenerationResult> {
-  const model = buildLanguageModel(params.provider, params.apiKey, params.model);
+export function buildDraftPrompts(params: DraftGenerationParams): { system: string; prompt: string } {
   const styleInstruction =
     params.style === 'cloze'
       ? 'Generate ONLY cloze cards using {{word}} double-curly-brace syntax for blanks.'
@@ -169,26 +327,69 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
         ? 'Generate ONLY basic front/back question-and-answer cards.'
         : 'Mix basic front/back cards and cloze cards (using {{word}} double-curly-brace syntax for blanks).';
 
-  const existingHint =
+  const existingStacksLine =
     params.existingStackNames && params.existingStackNames.length > 0
-      ? `The user currently has these stacks: ${params.existingStackNames.join(', ')}.`
+      ? `Existing stacks: ${params.existingStackNames.join(', ')}.`
       : 'The user has no stacks yet.';
+
+  const system = [
+    'You create concise, high-clarity spaced repetition flashcards.',
+    '',
+    'AUDIENCE & FOCUS:',
+    '- Strictly follow the user’s stated skill level, practical or theoretical focus, and any topics to include or avoid.',
+    '- Never pad larger batches with off-level academic trivia or equations unless the user asks for them.',
+    '- When notes are pasted, stick to the facts in those notes. When only a topic is named, pick concrete, useful facts.',
+    '- Each card must test one clear, self-contained concept. Avoid long paragraphs.',
+    '',
+    'LANGUAGE:',
+    '- Write every card (front, back, and hint) in the same language as the user’s notes, unless they ask for another language or a translation deck.',
+    '',
+    'CARD STYLE & QUALITY:',
+    `- ${styleInstruction}`,
+    '- Basic cards: write one specific, unambiguous question or prompt on the front, and a short, direct answer on the back.',
+    '- Cloze cards: hide ONLY the single key term, name, or number using {{word}} (1-3 words, usually 1 blank per card). Never hide vague words, generic verbs, or long phrases that have many valid answers. A knowledgeable learner must be able to deduce the exact missing word from the sentence alone; if not, rewrite the sentence or use a basic card when style allows. In agglutinative languages such as Turkish, keep suffixes outside {{...}} when natural. Leave back empty unless a brief extra note genuinely helps.',
+    '- Hints: leave hint empty unless a short clue genuinely helps recall without giving away the answer.',
+    `- Count: if the user specifies a card count (up to ${MAX_DRAFT_CARDS}), follow that count; otherwise generate around ${params.count} cards.`,
+    '',
+    'AVOIDING DUPLICATES:',
+    '- If <existing_cards> is provided, those cards are already in the selected stack. Do not repeat or rephrase them; cover new concepts, facts, or angles instead.',
+    '- If <previous_drafts> is provided, do not repeat those previous drafts either.',
+    '- If the user’s notes clearly ask for a different or brand-new stack, ignore <existing_cards>.',
+    '',
+    'STACK NAME:',
+    `- ${existingStacksLine}`,
+    '- If the user explicitly names a stack or deck to create or add to — in ANY language (for example "stack", "deck", "deste", "yığın", "set", "new stack called X", "X adlı deste") — even inside a long prompt, set suggestedStackName to that name (reusing the exact casing of an existing stack if it matches case-insensitively). Otherwise omit suggestedStackName.',
+  ].join('\n');
+
+  const promptParts: string[] = [];
+  if (params.selectedStackName) {
+    promptParts.push(`<selected_stack>${params.selectedStackName}</selected_stack>`);
+  }
+  if (params.existingCardFronts && params.existingCardFronts.length > 0) {
+    promptParts.push(`<existing_cards>\n${params.existingCardFronts.join('\n')}\n</existing_cards>`);
+  }
+  if (params.excludeFronts && params.excludeFronts.length > 0) {
+    const cleaned = params.excludeFronts.map((f) => compactCardFront(f)).filter(Boolean);
+    if (cleaned.length > 0) {
+      promptParts.push(`<previous_drafts>\n${cleaned.join('\n')}\n</previous_drafts>`);
+    }
+  }
+  promptParts.push(`<notes>\n${params.notes}\n</notes>`);
+
+  return { system, prompt: promptParts.join('\n\n') };
+}
+
+export async function generateFlashcards(params: DraftGenerationParams): Promise<DraftGenerationResult> {
+  const model = buildLanguageModel(params.provider, params.apiKey, params.model);
+  const { system, prompt } = buildDraftPrompts(params);
 
   let result;
   try {
     result = await generateText({
       model,
       output: Output.object({ schema: generatedCardsBatchSchema }),
-      system: [
-        'You create concise, high-clarity spaced repetition flashcards.',
-        'Each card should test one clear concept. Avoid long paragraphs.',
-        styleInstruction,
-        `If the user specifies a card count in their prompt (up to ${MAX_DRAFT_CARDS}), follow that count; otherwise generate around ${params.count} cards.`,
-        existingHint,
-        'If the user asks to place the cards in a specific deck or stack (or mentions a clear stack name), set suggestedStackName to that name (reusing the exact casing of an existing stack if it matches case-insensitively). Otherwise omit suggestedStackName.',
-        'Only set imageQuery (a short 2-5 word search phrase) when the concept is genuinely visual and clearly benefits from a picture (such as anatomy, geography, flags, architecture, art, plants, or animals). For vocabulary, grammar, code, math, or abstract concepts, ALWAYS omit imageQuery.',
-      ].join(' '),
-      prompt: params.notes,
+      system,
+      prompt,
     });
   } catch (err) {
     // A wrong-format answer still used tokens: the error carries the usage.
@@ -215,7 +416,6 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
       front: c.front.trim(),
       back: c.back.trim(),
       hint: (c.hint ?? '').trim(),
-      imageQuery: c.imageQuery?.trim() || undefined,
     })),
     ...usage,
   };
