@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   appearanceSchema,
   DEFAULT_USER_PREFERENCES,
@@ -565,46 +566,48 @@ export function App() {
 
       <NewStackSheet open={newStackOpen} onClose={() => setNewStackOpen(false)} onCreated={loadStacks} onToast={showToast} />
 
-      {toast && (
-        <div
-          className="toast-pill fixed bottom-[calc(var(--bottom-bar-space,0px)+max(1.5rem,env(safe-area-inset-bottom)))] left-1/2 -translate-x-1/2 z-50 min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
-          data-state={toastVisible ? 'open' : 'closed'}
-          style={
-            toast.tone === 'success'
-              ? {
-                  background: 'color-mix(in srgb, var(--c-good) 16%, var(--surface))',
-                  color: 'var(--c-good)',
-                  border: '1px solid color-mix(in srgb, var(--c-good) 45%, transparent)',
-                }
-              : toast.tone === 'error'
+      {toast &&
+        createPortal(
+          <div
+            className="toast-pill fixed bottom-[calc(var(--bottom-bar-space,0px)+max(1.5rem,env(safe-area-inset-bottom)))] left-1/2 -translate-x-1/2 z-[60] min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
+            data-state={toastVisible ? 'open' : 'closed'}
+            style={
+              toast.tone === 'success'
                 ? {
-                    background: 'color-mix(in srgb, var(--c-again) 16%, var(--surface))',
-                    color: 'var(--c-again)',
-                    border: '1px solid color-mix(in srgb, var(--c-again) 45%, transparent)',
+                    background: 'color-mix(in srgb, var(--c-good) 16%, var(--surface))',
+                    color: 'var(--c-good)',
+                    border: '1px solid color-mix(in srgb, var(--c-good) 45%, transparent)',
                   }
-                : {
-                    background: 'var(--surface)',
-                    color: 'var(--ink)',
-                    border: '1px solid var(--line-strong)',
-                  }
-          }
-        >
-          <span>{toast.msg}</span>
-          {toast.action && (
-            <button
-              type="button"
-              className="toast-act"
-              onClick={() => {
-                const run = toast.action?.run;
-                hideToast();
-                run?.();
-              }}
-            >
-              {toast.action.label}
-            </button>
-          )}
-        </div>
-      )}
+                : toast.tone === 'error'
+                  ? {
+                      background: 'color-mix(in srgb, var(--c-again) 16%, var(--surface))',
+                      color: 'var(--c-again)',
+                      border: '1px solid color-mix(in srgb, var(--c-again) 45%, transparent)',
+                    }
+                  : {
+                      background: 'var(--surface)',
+                      color: 'var(--ink)',
+                      border: '1px solid var(--line-strong)',
+                    }
+            }
+          >
+            <span>{toast.msg}</span>
+            {toast.action && (
+              <button
+                type="button"
+                className="toast-act"
+                onClick={() => {
+                  const run = toast.action?.run;
+                  hideToast();
+                  run?.();
+                }}
+              >
+                {toast.action.label}
+              </button>
+            )}
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

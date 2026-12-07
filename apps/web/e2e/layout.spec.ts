@@ -471,3 +471,33 @@ test('confirmations leave with an exit, not at once', async ({ page }) => {
   await expect(page.getByRole('button', { name: 'Delete card' })).toBeVisible();
   await expect(page.getByText('Delete this card?')).toHaveCount(0);
 });
+
+test('toasts stay above an open modal on phone and desktop', async ({ page }) => {
+  await page.goto('/settings');
+  await page.locator('#settings-members').getByRole('button', { name: 'Edit' }).first().click();
+  const dialog = page.getByRole('dialog', { name: 'Edit Member' });
+  await expect(dialog).toBeVisible();
+
+  const shared = dialog.getByRole('switch', { name: 'Server Shared Key' });
+  if ((await shared.getAttribute('aria-checked')) !== 'true') await shared.click();
+  await dialog.locator('#member-tokens').fill('200000000');
+  await dialog.getByRole('button', { name: 'Save Changes' }).click();
+
+  const toast = page.locator('.toast-pill');
+  await expect(toast).toContainText('Enter a token limit from 0 to 100,000,000');
+  await expect(toast).toHaveAttribute('data-state', 'open');
+
+  const stacking = await page.evaluate(() => {
+    const t = document.querySelector('.toast-pill');
+    const s = document.querySelector('.sheet-backdrop');
+    if (!t || !s) return null;
+    return {
+      toastParentIsBody: t.parentElement === document.body,
+      toastZ: Number(getComputedStyle(t).zIndex),
+      sheetZ: Number(getComputedStyle(s).zIndex),
+    };
+  });
+  expect(stacking).not.toBeNull();
+  expect(stacking!.toastParentIsBody).toBe(true);
+  expect(stacking!.toastZ).toBeGreaterThan(stacking!.sheetZ);
+});
