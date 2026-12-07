@@ -192,8 +192,10 @@ export function StudyScreen({
   // The Free Practice badge pops in beside the stack name and shrinks back out.
   const practiceBadge = usePresence(studyMode === 'free', 260);
   useEffect(() => {
-    if (recallMode === 'type' && !flipped) typedRef.current?.focus({ preventScroll: true });
-  }, [recallMode, flipped]);
+    if (recallMode === 'type' && !flipped && !optionsOpen && !editing) {
+      typedRef.current?.focus({ preventScroll: true });
+    }
+  }, [recallMode, flipped, optionsOpen, editing]);
 
   /** Put a waiting card at queue position `at`, if one is due (or may be shown early there). */
   const insertWaitingAt = useCallback(
@@ -760,7 +762,7 @@ export function StudyScreen({
                         value={typedInput}
                         onChange={(e) => setTypedInput(e.target.value)}
                         placeholder="Type your recall & press Enter…"
-                        autoFocus={recallMode === 'type'}
+                        autoFocus={recallMode === 'type' && !optionsOpen && !editing}
                       />
                     </form>
                   </Reveal>

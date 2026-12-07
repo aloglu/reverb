@@ -324,3 +324,25 @@ test('a card edited to hide a word becomes a cloze card at once: its front hides
   await expect(cardFront(page)).not.toContainText('{{');
   await expect(cardFront(page)).not.toContainText('nucleus');
 });
+
+test('switching to Typed Recall waits until Study Options closes before focusing the field', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Capital of Turkey', back: 'Ankara' }]);
+  await page.goto(`/study/${stack.slug}`);
+
+  const showBtn = page.getByRole('button', { name: 'Show Answer' });
+  await expect(showBtn).toBeVisible();
+  const box = (await showBtn.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
+
+  await page.getByRole('button', { name: 'Study options' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Study Options' });
+  await expect(sheet).toBeVisible();
+  await sheet.getByRole('button', { name: 'Typed Recall' }).click();
+
+  const typed = page.getByPlaceholder(/Type your recall/i);
+  await expect(typed).not.toBeFocused();
+
+  await sheet.getByRole('button', { name: 'Close' }).click();
+  await expect(sheet).toHaveCount(0);
+  await expect(typed).toBeFocused();
+});
