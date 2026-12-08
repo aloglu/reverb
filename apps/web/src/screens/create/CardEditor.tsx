@@ -1,8 +1,10 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
+import { cardTypeOf, hasMarkdownFormatting } from '@reverb/shared';
 import { extractPastedImage } from '../../lib/api';
-import { canAutoFocus } from '../../lib/presence';
+import { canAutoFocus, usePresence } from '../../lib/presence';
 import { playClick } from '../../lib/sound';
 import { AnchoredMenu, type AnchoredMenuItem } from '../../components/AnchoredMenu';
+import { CardBackContent, CardFrontContent } from '../../components/CardFace';
 import { Reveal } from '../../components/Field';
 import { Segmented } from '../../components/Segmented';
 import { Swap } from '../../components/Swap';
@@ -83,6 +85,10 @@ export function CardEditor({
   const [loading, setLoading] = useState<[boolean, boolean]>([false, false]);
   const [hintOpen, setHintOpen] = useState(false);
   const [hint, setHint] = useState('');
+  const [hasMd, setHasMd] = useState(false);
+  const [preview, setPreview] = useState(false);
+  const [snapshot, setSnapshot] = useState<{ front: string; back: string }>({ front: '', back: '' });
+  const previewBtn = usePresence(hasMd, 180);
   const [menuAt, setMenuAt] = useState<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement>(null);
   const front = useRef<HTMLDivElement>(null);
@@ -106,9 +112,18 @@ export function CardEditor({
   const onImageUploadedRef = useRef(onImageUploaded);
   onImageUploadedRef.current = onImageUploaded;
 
+  const syncMarkdown = () => {
+    const f = front.current ? readField(front.current) : '';
+    const b = back.current ? readField(back.current) : '';
+    const md = hasMarkdownFormatting(f) || hasMarkdownFormatting(b);
+    setHasMd(md);
+    if (!md) setPreview(false);
+  };
+
   const report = (imgs = imagesRef.current) => {
     const f = front.current ? readField(front.current) : '';
     onChange?.(f !== '' || imgs[0] !== null);
+    syncMarkdown();
   };
   const edited = () => onEdit?.();
 
@@ -118,6 +133,7 @@ export function CardEditor({
     setImages([card.frontImageId, card.backImageId]);
     setHint(card.hint);
     setHintOpen(card.hint !== '');
+    setPreview(false);
     report([card.frontImageId, card.backImageId]);
   };
   // The first card, once: it is on the front face already, so nothing flips.
@@ -259,18 +275,32 @@ export function CardEditor({
     edited();
   };
 
+  const previewCard = {
+    cardType: cardTypeOf(snapshot.front),
+    front: snapshot.front,
+    back: snapshot.back,
+    frontImageId: images[0],
+    backImageId: images[1],
+  };
+
   return (
     <>
       <div className="ac-stage" ref={stageRef}>
         <div ref={cardRef} className={`ac-card ${side === 1 ? 'flipped' : ''}`}>
           <div className="ac-face front" onPaste={onPaste(0)}>
             <div className="ac-fc">
-              {picture(0)}
+              {preview && (
+                <div className="ac-preview" onClick={() => setPreview(false)}>
+                  <CardFrontContent card={previewCard} />
+                </div>
+              )}
+              {!preview && picture(0)}
               <div
                 ref={front}
                 id="create-front"
                 className="ac-ed"
-                contentEditable
+                hidden={preview}
+                contentEditable={!preview}
                 suppressContentEditableWarning
                 role="textbox"
                 aria-multiline="true"
@@ -295,12 +325,18 @@ export function CardEditor({
           </div>
           <div className="ac-face back" onPaste={onPaste(1)}>
             <div className="ac-fc">
-              {picture(1)}
+              {preview && (
+                <div className="ac-preview" onClick={() => setPreview(false)}>
+                  <CardBackContent card={previewCard} />
+                </div>
+              )}
+              {!preview && picture(1)}
               <div
                 ref={back}
                 id="create-back"
                 className="ac-ed"
-                contentEditable="plaintext-only"
+                hidden={preview}
+                contentEditable={preview ? false : 'plaintext-only'}
                 suppressContentEditableWarning
                 role="textbox"
                 aria-multiline="true"
@@ -309,6 +345,7 @@ export function CardEditor({
                 onKeyDown={onFormatKey}
                 onInput={(e) => {
                   tidy(e.currentTarget);
+                  syncMarkdown();
                   edited();
                 }}
               />
@@ -331,12 +368,36 @@ export function CardEditor({
           ]}
         />
         <div className="ac-keys">
+          {previewBtn.mounted && (
+            <button
+              type="button"
+              className={`t-btn icon-only ac-key study-action ${preview ? 'active' : ''} ${previewBtn.leaving ? 'study-action-out' : ''}`}
+              aria-label="Preview formatting"
+              aria-pressed={preview}
+              aria-hidden={previewBtn.leaving || undefined}
+              disabled={previewBtn.leaving}
+              title="Preview formatting"
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={() => {
+                playClick(420);
+                if (!preview) {
+                  setSnapshot({
+                    front: front.current ? readField(front.current) : '',
+                    back: back.current ? readField(back.current) : '',
+                  });
+                }
+                setPreview((p) => !p);
+              }}
+            >
+              <Icon name="eye" />
+            </button>
+          )}
           <button
             type="button"
             className="t-btn icon-only ac-key"
             aria-label="Hide word"
             title="Hide word: select a word first"
-            disabled={side === 1}
+            disabled={side === 1 || preview}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               if (front.current && hideSelection(front.current)) {

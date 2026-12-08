@@ -4,6 +4,7 @@ import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { canAutoFocus, motionReduced } from '../lib/presence';
 import { EASE, useHeightChange } from '../lib/motion';
+import { Reveal } from '../components/Field';
 import { Segmented } from '../components/Segmented';
 import { NEW_STACK, StackPicker, type StackChoice } from '../components/StackPicker';
 import { LABEL, RISE, SIDE, Swap } from '../components/Swap';
@@ -107,8 +108,15 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
 
   const chooseStack = (id: string) => {
     stackChosenRef.current = true;
+    if (id !== NEW_STACK && pending?.id === NEW_STACK) setPending(null);
     setStackId(id);
   };
+  const discardPending = () => {
+    playClick(300, 0.02);
+    setPending(null);
+    setStackId(defaultStackId(stacks) ?? NEW_STACK);
+  };
+  const showDiscardPending = stackId === NEW_STACK && pending?.id === NEW_STACK && stacks.length > 0;
   const nameStack = (name: string) => {
     stackChosenRef.current = true;
     setPending(name ? { id: NEW_STACK, name } : null);
@@ -437,6 +445,19 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
           fieldValue={pending?.id === NEW_STACK ? pending.name : ''}
         />
       </div>
+      <Reveal open={showDiscardPending} className="reveal-even">
+        <div className="flex justify-center -mt-2 mb-1">
+          <button
+            type="button"
+            className="text-link text-xs"
+            aria-label="Discard new stack"
+            tabIndex={showDiscardPending ? 0 : -1}
+            onClick={discardPending}
+          >
+            Discard unused stack
+          </button>
+        </div>
+      </Reveal>
 
       {/* Manual and AI Assist are keys side by side: the content slides toward the key that was clicked. */}
       <Swap id={mode} motion={(_, to) => SIDE(to === 'ai' ? 1 : -1)} className="ac-body" layerClassName="ac-body-layer">

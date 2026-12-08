@@ -29,7 +29,7 @@ export function CardFrontContent({ card }: { card: CardFaceData }) {
     return (
       <div className="w-full flex flex-col items-center gap-3">
         {img}
-        <RichText text={card.front} className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug" />
+        <RichText text={card.front} className="max-w-[38ch] text-2xl sm:text-[28px] font-medium tracking-tight leading-snug" />
       </div>
     );
   }
@@ -85,7 +85,7 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
             <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
             {backImg}
             {card.back && (
-              <RichText text={card.back} className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug" />
+              <RichText text={card.back} className="max-w-[42ch] text-[17px] sm:text-xl font-medium leading-snug" />
             )}
           </>
         )}
@@ -101,7 +101,7 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
       <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
       {backImg}
       {card.back && (
-        <RichText text={card.back} className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" />
+        <RichText text={card.back} className="max-w-[40ch] text-xl sm:text-2xl font-medium tracking-tight leading-snug" />
       )}
     </div>
   );

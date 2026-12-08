@@ -625,7 +625,8 @@ test('desktop Settings sidebar marks Preferences immediately when opening from T
 
 test('Add Cards stack dropdown aligns stack name and card count vertically', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Align', back: 'x' }]);
-  await page.goto(`/create/${stack.slug}`);
+  await page.goto('/create');
+  await page.getByRole('combobox', { name: 'Stack' }).selectOption(stack.id);
   const nm = page.locator('select.dd-stack .dd-val .dd-nm');
   const ct = page.locator('select.dd-stack .dd-val .dd-ct');
   if ((await nm.count()) === 0) test.skip();

@@ -148,7 +148,7 @@ test('Manual: a card that fails to save comes back as it was, with a message', a
   await expect.poll(() => keyCount(page)).toBe('1');
 });
 
-test('New Stack: the list closes, the key turns into a name field in its place; Enter keeps the name', async ({ page }) => {
+test('New Stack: the list closes, the key turns into a name field in its place; Enter keeps the name', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -158,7 +158,12 @@ test('New Stack: the list closes, the key turns into a name field in its place; 
   const fieldSel = '.stack-namefield';
   const f = await record(page, [keySel, fieldSel], () => stackKey(page).selectOption({ label: 'New Stack…' }), 900);
   const field = page.getByLabel('New stack name');
-  await expect(field).toBeFocused();
+  await expect(field).toBeVisible();
+  if (info.project.name === 'phone') {
+    await expect(field).not.toBeFocused();
+  } else {
+    await expect(field).toBeFocused();
+  }
   // The field is where the key was (same centre).
   const fb = (await field.boundingBox())!;
   expect(Math.abs(fb.x + fb.width / 2 - (keyBox.x + keyBox.width / 2))).toBeLessThan(2);
@@ -173,7 +178,9 @@ test('New Stack: the list closes, the key turns into a name field in its place; 
   await expect(field).toHaveCount(0);
   await expect(keyText(page)).toContainText(name);
   await expect(keyText(page)).toContainText('New');
-  await expect(stackKey(page)).toBeFocused();
+  if (info.project.name !== 'phone') {
+    await expect(stackKey(page)).toBeFocused();
+  }
 
   // The stack is made with its first card.
   await front(page).click();
@@ -187,13 +194,18 @@ test('New Stack: the list closes, the key turns into a name field in its place; 
   await expect.poll(made).toBe(1);
 });
 
-test('New Stack: a name longer than the field turns back into the key without a cut', async ({ page }) => {
+test('New Stack: a name longer than the field turns back into the key without a cut', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
   await stackKey(page).selectOption({ label: 'New Stack…' });
   const field = page.getByLabel('New stack name');
-  await expect(field).toBeFocused();
+  await expect(field).toBeVisible();
+  if (info.project.name === 'phone') {
+    await expect(field).not.toBeFocused();
+  } else {
+    await expect(field).toBeFocused();
+  }
   await page.waitForTimeout(400);
   await field.fill(`A much longer stack name for this ${Date.now().toString(36)}`);
   const key = '.stack-keybox select';
@@ -209,13 +221,18 @@ test('New Stack: a name longer than the field turns back into the key without a 
   await expect(keyText(page)).toContainText('A much longer');
 });
 
-test('New Stack: Esc brings the key back with the stack it had', async ({ page }) => {
+test('New Stack: Esc brings the key back with the stack it had', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
   await stackKey(page).selectOption({ label: 'New Stack…' });
   const field = page.getByLabel('New stack name');
-  await expect(field).toBeFocused();
+  await expect(field).toBeVisible();
+  if (info.project.name === 'phone') {
+    await expect(field).not.toBeFocused();
+  } else {
+    await expect(field).toBeFocused();
+  }
   await field.fill('Never mind');
   await field.press('Escape');
   await expect(field).toHaveCount(0);
@@ -664,4 +681,53 @@ test('Manual: an image that finishes uploading while AI Assist is open comes bac
   await page.getByRole('radio', { name: 'Manual' }).click();
   await expect(page.locator('.ac-face.front img.ac-pic')).toBeVisible();
   await expect(addKey(page)).toBeEnabled();
+});
+
+test('Manual: Preview button appears only when Markdown is present and shows clear bold contrast', async ({ page }) => {
+  await makeStack(page, [{ front: 'x' }]);
+  await page.goto('/create');
+
+  const front = page.getByRole('textbox', { name: 'Front' });
+  const previewBtn = page.getByRole('button', { name: 'Preview formatting' });
+  await front.click();
+  await page.keyboard.type('Plain text only');
+  await expect(previewBtn).toHaveCount(0);
+
+  await page.keyboard.type(' with **bold** and *italic*');
+  await expect(previewBtn).toBeVisible();
+  await previewBtn.click();
+
+  const strong = page.locator('.ac-face.front .ac-preview strong');
+  const em = page.locator('.ac-face.front .ac-preview em');
+  await expect(strong).toHaveText('bold');
+  await expect(em).toHaveText('italic');
+
+  const weights = await page.evaluate(() => {
+    const p = document.querySelector('.ac-face.front .ac-preview .md-p');
+    const b = document.querySelector('.ac-face.front .ac-preview strong');
+    return {
+      base: p ? Number(getComputedStyle(p).fontWeight) : 0,
+      bold: b ? Number(getComputedStyle(b).fontWeight) : 0,
+    };
+  });
+  expect(weights.base).toBeLessThanOrEqual(500);
+  expect(weights.bold).toBeGreaterThanOrEqual(700);
+});
+
+test('Add Cards: pending New stack can be discarded directly', async ({ page }) => {
+  const existing = await makeStack(page, [{ front: 'x' }], `Existing ${Date.now().toString(36)}`);
+  await page.goto('/create');
+  await stackKey(page).selectOption(existing.id);
+
+  await stackKey(page).selectOption({ label: 'New Stack…' });
+  const field = page.getByLabel('New stack name');
+  await expect(field).toBeVisible();
+  await field.fill('Temp Stack');
+  await field.press('Enter');
+
+  const discardBtn = page.getByRole('button', { name: 'Discard new stack' });
+  await expect(discardBtn).toBeVisible();
+  await discardBtn.click();
+  await expect(discardBtn).toBeHidden();
+  await expect(keyText(page)).not.toContainText('Temp Stack');
 });

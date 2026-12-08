@@ -218,6 +218,16 @@ export function hasStructuredBlocks(blocks: MarkdownBlock[]): boolean {
   return blocks.some((b) => b.type === 'list' || b.type === 'code');
 }
 
+/** True when text contains any Markdown formatting (bold, italic, strike, code, link, list, or code block). */
+export function hasMarkdownFormatting(input: string): boolean {
+  if (!input) return false;
+  const blocks = parseMarkdownBlocks(input);
+  return blocks.some((b) => {
+    if (b.type === 'list' || b.type === 'code') return true;
+    return b.children.some((n) => n.type !== 'text');
+  });
+}
+
 /** Strips Markdown syntax into plain text for forgiving Typed Recall comparison. */
 export function stripMarkdownSyntax(input: string): string {
   const blocks = parseMarkdownBlocks(input);

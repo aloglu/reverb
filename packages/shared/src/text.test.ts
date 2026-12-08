@@ -82,3 +82,13 @@ test('diffTypedRecall ignores Markdown formatting symbols', () => {
   const res = diffTypedRecall('angry and bitter', '**Angry** and *bitter*');
   assert.equal(res.exactMatch, true);
 });
+
+test('hasMarkdownFormatting detects formatting and ignores plain text', async () => {
+  const { hasMarkdownFormatting } = await import('./markdown.js');
+  assert.equal(hasMarkdownFormatting('Plain text\nwith a line break'), false);
+  assert.equal(hasMarkdownFormatting('Cloze {{word}} only'), false);
+  assert.equal(hasMarkdownFormatting('With **bold** text'), true);
+  assert.equal(hasMarkdownFormatting('With *italic* text'), true);
+  assert.equal(hasMarkdownFormatting('With `code`'), true);
+  assert.equal(hasMarkdownFormatting('- Bullet item'), true);
+});
