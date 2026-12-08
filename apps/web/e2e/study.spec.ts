@@ -312,3 +312,24 @@ test('switching to Typed Recall waits until Study Options closes before focusing
   await expect(sheet).toHaveCount(0);
   await expect(typed).toBeFocused();
 });
+
+test('Study locks outer scroll on phone and displays readable hint text', async ({ page }, info) => {
+  const stack = await makeStack(page, [{ front: 'Acrimonious', back: 'Angry and bitter', hint: 'Starts with acri-' }]);
+  await page.goto(`/study/${stack.slug}`);
+  await expect(cardFront(page)).toContainText('Acrimonious');
+
+  if (info.project.name === 'phone') {
+    const scrollState = await page.evaluate(() => ({
+      locked: document.documentElement.classList.contains('study-locked'),
+      overflow: getComputedStyle(document.body).overflowY,
+    }));
+    expect(scrollState.locked).toBe(true);
+    expect(scrollState.overflow).toBe('hidden');
+  }
+
+  await page.getByRole('button', { name: 'Hint' }).click();
+  const hint = page.getByText('Starts with acri-');
+  await expect(hint).toBeVisible();
+  const fontSize = await hint.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(fontSize).toBeGreaterThanOrEqual(14);
+});

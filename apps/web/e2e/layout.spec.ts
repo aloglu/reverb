@@ -514,3 +514,59 @@ test('toasts stay above an open modal on phone and desktop', async ({ page }) =>
   expect(stacking!.toastParentIsBody).toBe(true);
   expect(stacking!.toastZ).toBeGreaterThan(stacking!.sheetZ);
 });
+
+test('opening a sheet locks background scroll and restores scroll position on close', async ({ page }) => {
+  await page.goto('/settings');
+  await expect(page.locator('#settings-members')).toBeVisible();
+  await expect(page.locator('.screen-layer-clip')).toHaveCount(0);
+  const editBtn = page.locator('#settings-members').getByRole('button', { name: 'Edit' }).first();
+  await editBtn.scrollIntoViewIfNeeded();
+  const beforeY = await page.evaluate(() => window.scrollY);
+  expect(beforeY).toBeGreaterThan(200);
+
+  await editBtn.click();
+  const dialog = page.getByRole('dialog', { name: 'Edit Member' });
+  await expect(dialog).toBeVisible();
+
+  const locked = await page.evaluate(() => ({
+    bodyPosition: document.body.style.position,
+    bodyOverflow: document.body.style.overflow,
+    htmlOverflow: document.documentElement.style.overflow,
+  }));
+  expect(locked.bodyPosition).toBe('fixed');
+  expect(locked.bodyOverflow).toBe('hidden');
+  expect(locked.htmlOverflow).toBe('hidden');
+
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  const afterY = await page.evaluate(() => window.scrollY);
+  expect(Math.abs(afterY - beforeY)).toBeLessThanOrEqual(2);
+});
+
+test('landscape guard shows on short phone landscape viewports and stays hidden on tablet and desktop', async ({ page }, info) => {
+  await page.goto('/');
+  const guard = page.locator('.landscape-guard');
+  await expect(guard).toBeHidden();
+
+  if (info.project.name === 'phone') {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await expect(guard).toBeVisible();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(guard).toBeHidden();
+  }
+});
+
+test('Stats opens immediately from cache on revisit', async ({ page }, info) => {
+  await page.goto('/');
+  const nav = info.project.name === 'phone' ? page.locator('nav.bottom-bar') : page.locator('header nav');
+  await nav.getByRole('button', { name: 'Stats' }).click();
+  await expect(page.getByText('7-Day Forecast')).toBeVisible();
+
+  const todayBtn = nav.getByRole('button', { name: /Today/ });
+  await todayBtn.click();
+  await expect(todayBtn).toHaveAttribute('aria-current', 'page');
+
+  await nav.getByRole('button', { name: 'Stats' }).click();
+  await expect(page.getByText('Loading stats…')).toHaveCount(0);
+  await expect(page.getByText('7-Day Forecast')).toBeVisible();
+});
