@@ -18,7 +18,7 @@ import { StudyCardEdit, type StudyCardEditHandle } from './StudyCardEdit';
 import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
 import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
-import { usePresence } from '../lib/presence';
+import { canAutoFocus, usePresence } from '../lib/presence';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 
 interface StudyScreenProps {
@@ -189,7 +189,7 @@ export function StudyScreen({
   // The Free Practice badge pops in beside the stack name and shrinks back out.
   const practiceBadge = usePresence(studyMode === 'free', 260);
   useEffect(() => {
-    if (recallMode === 'type' && !flipped && !optionsOpen && !editing) {
+    if (canAutoFocus() && recallMode === 'type' && !flipped && !optionsOpen && !editing) {
       typedRef.current?.focus({ preventScroll: true });
     }
   }, [recallMode, flipped, optionsOpen, editing]);
@@ -452,7 +452,7 @@ export function StudyScreen({
     setEditing(false);
   }
 
-  const exitDistance = typeof window !== 'undefined' ? Math.max(360, Math.round(window.innerWidth * 0.65)) : 560;
+  const exitDistance = typeof window !== 'undefined' ? Math.max(280, Math.round(window.innerWidth * 0.62)) : 520;
   const moverTransform =
     exitingDir !== null
       ? `translate3d(${Math.round(exitingDir * exitDistance)}px, -24px, 0) rotate(${exitingDir * 16}deg)`
@@ -686,7 +686,7 @@ export function StudyScreen({
                   opacity: exitingDir !== null ? 0 : 1,
                   transition:
                     exitingDir !== null
-                      ? 'transform 0.44s var(--spring), opacity 0.26s ease 0.16s'
+                      ? 'transform 0.38s var(--spring-flip), opacity 0.24s ease 0.1s'
                       : 'transform 0.32s var(--spring), opacity 0.2s ease',
                 }}
                 onClick={(e) => {
@@ -713,7 +713,7 @@ export function StudyScreen({
                         value={typedInput}
                         onChange={(e) => setTypedInput(e.target.value)}
                         placeholder="Type your recall & press Enter…"
-                        autoFocus={recallMode === 'type' && !optionsOpen && !editing}
+                        autoFocus={canAutoFocus() && recallMode === 'type' && !optionsOpen && !editing}
                       />
                     </form>
                   </Reveal>

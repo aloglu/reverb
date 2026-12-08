@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { apiFetch, exportStackFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
+import { rememberPresets, settingsData } from '../lib/settingsData';
 import { useScreenReady } from '../components/ScreenStage';
 import { MenuButton } from '../components/MenuButton';
 import { Swap } from '../components/Swap';
@@ -35,7 +36,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [selected, setSelected] = useState<Record<string, boolean>>({});
   const [editingStack, setEditingStack] = useState(false);
-  const [presets, setPresets] = useState<StudyPreset[]>([]);
+  const [presets, setPresets] = useState<StudyPreset[]>(() => settingsData().presets ?? []);
   const [stackPresetId, setStackPresetId] = useState('');
   // Limit fields hold text, so an empty field means "not set".
   const [limitFields, setLimitFields] = useState({ newLimit: '', reviewLimit: '', newLimitToday: '', reviewLimitToday: '' });
@@ -164,8 +165,11 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
     });
     setEditingStack(true);
     apiFetch<{ presets: StudyPreset[] }>('/api/presets')
-      .then((res) => setPresets(res.presets))
-      .catch(() => setPresets([]));
+      .then((res) => {
+        rememberPresets(res.presets);
+        setPresets(res.presets);
+      })
+      .catch(() => {});
   }
 
   async function handleSaveStack(e: React.FormEvent) {

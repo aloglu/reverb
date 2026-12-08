@@ -611,3 +611,28 @@ test('Settings labels stay on one line on a 375px phone and backup rows stack ve
   const detailBox = (await row.locator('.item-detail').boundingBox())!;
   expect(detailBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
 });
+
+test('desktop Settings sidebar marks Preferences immediately when opening from Today', async ({ page }, info) => {
+  if (info.project.name !== 'desktop') test.skip();
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.goto('/');
+  await page.locator('header nav').getByRole('button', { name: 'Settings' }).click();
+  const nav = page.locator('nav.settings-nav');
+  await expect(nav).toBeVisible();
+  await expect(nav.getByRole('link', { name: 'Preferences' })).toHaveAttribute('aria-current', 'location');
+  await expect(nav.getByRole('link', { name: 'AI' })).not.toHaveAttribute('aria-current', 'location');
+});
+
+test('Add Cards stack dropdown aligns stack name and card count vertically', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Align', back: 'x' }]);
+  await page.goto(`/create/${stack.slug}`);
+  const nm = page.locator('select.dd-stack .dd-val .dd-nm');
+  const ct = page.locator('select.dd-stack .dd-val .dd-ct');
+  if ((await nm.count()) === 0) test.skip();
+  await expect(nm).toBeVisible();
+  const nmBox = (await nm.boundingBox())!;
+  const ctBox = (await ct.boundingBox())!;
+  const nmMid = nmBox.y + nmBox.height / 2;
+  const ctMid = ctBox.y + ctBox.height / 2;
+  expect(Math.abs(nmMid - ctMid)).toBeLessThanOrEqual(2.5);
+});

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { useScreenShown } from './ScreenStage';
 
 interface SettingsNavProps {
   /** Sections to scroll to. An item with `open` is a link to another page instead (Help). */
@@ -21,6 +22,7 @@ const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home
  *   so the position alone would mark a different section after the scroll.
  */
 export function SettingsNav({ sections }: SettingsNavProps) {
+  const shown = useScreenShown();
   const [active, setActive] = useState(sections[0]?.id ?? '');
   // The clicked section, and whether the scroll that the click started has stopped.
   const clickedRef = useRef<{ id: string; settled: boolean } | null>(null);
@@ -28,6 +30,7 @@ export function SettingsNav({ sections }: SettingsNavProps) {
   const ids = sections.filter((s) => !s.open).map((s) => s.id).join(',');
 
   useEffect(() => {
+    if (!shown) return;
     const list = ids.split(',');
     const pick = () => {
       const clicked = clickedRef.current;
@@ -88,7 +91,7 @@ export function SettingsNav({ sections }: SettingsNavProps) {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('pointerdown', onPointer);
     };
-  }, [ids]);
+  }, [ids, shown]);
 
   const activeIndex = Math.max(0, sections.findIndex((s) => s.id === active));
 

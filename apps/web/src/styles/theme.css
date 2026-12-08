@@ -374,17 +374,19 @@ body {
   }
 }
 
-/* Solid safe-area shield behind iOS PWA status bar */
-body::before {
-  content: '';
+/* Real fixed DOM shield at the top edge so modern iOS WebKit paints a solid status bar with no frosted blur bleed. */
+.status-shield {
   position: fixed;
   top: 0;
   left: 0;
   right: 0;
-  height: env(safe-area-inset-top);
+  height: max(8px, env(safe-area-inset-top));
   background: var(--desk);
   z-index: 40;
   pointer-events: none;
+}
+@media (min-width: 640px) {
+  .status-shield { display: none; }
 }
 
 /* Universal Zero-Blur Tactile Button */
@@ -988,7 +990,8 @@ body::before {
   height: 100%;
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
-  transition: transform 0.52s var(--spring);
+  will-change: transform;
+  transition: transform 0.54s var(--spring-flip);
 }
 
 .card-flipper.flipped { transform: rotateY(180deg); }
@@ -1616,9 +1619,13 @@ body::before {
 }
 
 .t-input:focus,
-.t-field:focus-within,
-.t-select:focus {
+.t-field:focus-within {
   border-color: var(--line-strong);
+}
+@media (hover: hover) and (pointer: fine) {
+  .t-select:focus-visible {
+    border-color: var(--line-strong);
+  }
 }
 
 /* A due count in a desktop navigation key: same look as the phone badge, but inline. */
@@ -1829,12 +1836,19 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
   text-align: left;
   cursor: pointer;
 }
-.menu-item:hover, .menu-item:focus-visible { background: var(--well); outline: none; }
+.menu-item:focus-visible { background: var(--well); outline: none; }
+@media (hover: hover) {
+  .menu-item:hover { background: var(--well); }
+}
 .menu-item.danger { color: var(--c-again); }
 .menu-item:disabled { opacity: 0.45; cursor: default; }
 
 /* ---------- Edit Card in Study: the Manual card in a sheet ---------- */
-.ac-sheet-card { --stage-h: 280px; --pic-h: 120px; }
+/* Stage height flexes cleanly to the live visual viewport so the toolbar stays reachable above the mobile keyboard. */
+.ac-sheet-card {
+  --stage-h: clamp(132px, calc(var(--sheet-vp-h, 100dvh) * 0.9 - 190px), 280px);
+  --pic-h: clamp(64px, calc(var(--stage-h) * 0.42), 120px);
+}
 .ac-sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .ac-sheet-saved { flex: 1; font-size: 12.5px; font-weight: 600; }
 
@@ -2261,18 +2275,18 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 .screen-layer-pending { position: absolute; inset: 0 0 auto 0; max-height: 100dvh; overflow: hidden; opacity: 0; pointer-events: none; }
 /* A waiting page's own entries (lists, tiles) hold at their start, and play when the page shows. */
 .screen-layer-pending * { animation-play-state: paused !important; }
-.page-out-fade { animation: pageOut 0.16s var(--spring-back) both; --page-dx: 0px; --page-dy: 8px; }
-.page-out-left { animation: pageOut 0.14s var(--spring-back) both; --page-dx: -16px; --page-dy: 0px; }
-.page-out-right { animation: pageOut 0.14s var(--spring-back) both; --page-dx: 16px; --page-dy: 0px; }
-.page-out-up { animation: pageOut 0.14s var(--spring-back) both; --page-dx: 0px; --page-dy: -16px; }
-.page-out-down { animation: pageOut 0.14s var(--spring-back) both; --page-dx: 0px; --page-dy: 16px; }
-.page-in-fade { animation: pageIn 0.28s var(--spring) both; --page-dx: 0px; --page-dy: 8px; }
-.page-in-right { animation: pageIn 0.26s var(--spring) both; --page-dx: 16px; --page-dy: 0px; }
-.page-in-left { animation: pageIn 0.26s var(--spring) both; --page-dx: -16px; --page-dy: 0px; }
-.page-in-up { animation: pageIn 0.26s var(--spring) both; --page-dx: 0px; --page-dy: 16px; }
-.page-in-down { animation: pageIn 0.26s var(--spring) both; --page-dx: 0px; --page-dy: -16px; }
-@keyframes pageOut { to { opacity: 0; transform: translate(var(--page-dx), var(--page-dy)); } }
-@keyframes pageIn { from { opacity: 0; transform: translate(var(--page-dx), var(--page-dy)); } }
+.page-out-fade { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
+.page-out-left { animation: pageOut 0.18s var(--spring-back) both; --page-dx: -16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-out-right { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-out-up { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 0px; --page-dy: -16px; will-change: transform, opacity; }
+.page-out-down { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 0px; --page-dy: 16px; will-change: transform, opacity; }
+.page-in-fade { animation: pageIn 0.3s var(--spring) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
+.page-in-right { animation: pageIn 0.3s var(--spring) both; --page-dx: 16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-in-left { animation: pageIn 0.3s var(--spring) both; --page-dx: -16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-in-up { animation: pageIn 0.3s var(--spring) both; --page-dx: 0px; --page-dy: 16px; will-change: transform, opacity; }
+.page-in-down { animation: pageIn 0.3s var(--spring) both; --page-dx: 0px; --page-dy: -16px; will-change: transform, opacity; }
+@keyframes pageOut { to { opacity: 0; transform: translate3d(var(--page-dx), var(--page-dy), 0); } }
+@keyframes pageIn { from { opacity: 0; transform: translate3d(var(--page-dx), var(--page-dy), 0); } }
 
 /* RollNumber: room for two digits; the old number rolls out over the new one. */
 .roll-number { position: relative; display: inline-block; overflow: hidden; height: 1.3em; line-height: 1.3em; vertical-align: bottom; transition: width 0.46s var(--even); }
@@ -2345,12 +2359,14 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
     cursor: pointer;
     outline: none;
   }
-  select.dd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  @media (hover: hover) and (pointer: fine) {
+    select.dd:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  }
   select.dd:disabled { opacity: 0.55; cursor: default; }
   /* The key fills the whole dropdown, so every tap on it opens the list. */
   select.dd > .dd-key { all: unset; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; align-self: stretch; }
   .dd-val-box { display: inline-flex; min-width: 0; flex: 1; }
-  .dd-val { display: flex; align-items: baseline; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
+  .dd-val { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
   .dd-val .dd-nm { overflow: hidden; text-overflow: ellipsis; }
   select.dd::picker-icon {
     content: '';
@@ -2397,9 +2413,13 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
     outline: none;
     background: none;
   }
-  select.dd option:hover, select.dd option:focus-visible { background: var(--surface-2); }
+  select.dd option:focus-visible { background: var(--surface-2); }
   select.dd option:checked { font-weight: 650; background: none; }
-  select.dd option:checked:hover, select.dd option:checked:focus-visible { background: var(--surface-2); }
+  select.dd option:checked:focus-visible { background: var(--surface-2); }
+  @media (hover: hover) {
+    select.dd option:hover,
+    select.dd option:checked:hover { background: var(--surface-2); }
+  }
   select.dd option:disabled { color: var(--ink-3); cursor: default; }
   select.dd option::checkmark { order: -1; width: 16px; color: var(--accent); content: '✓'; font-weight: 700; }
   select.dd option:not(:checked)::checkmark { visibility: hidden; }
@@ -2433,7 +2453,10 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 
   /* The action at the foot of the list (New Stack…) stays in view below the items. */
   select.dd option.dd-action { color: var(--ink-2); margin: 6px -6px -6px; padding: 0 18px; height: 50px; border-radius: 0 0 16px 16px; background: var(--surface); border-top: 1px solid var(--line); }
-  select.dd option.dd-action:hover, select.dd option.dd-action:focus-visible { background: var(--surface-2); }
+  select.dd option.dd-action:focus-visible { background: var(--surface-2); }
+  @media (hover: hover) {
+    select.dd option.dd-action:hover { background: var(--surface-2); }
+  }
   select.dd option.dd-action::checkmark { content: '+'; visibility: visible; color: var(--accent); font-weight: 500; font-size: 17px; }
 
   /* A key in a Settings row: one width with the other row controls (number fields). */
@@ -2449,7 +2472,10 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
     transition: border-color 0.14s;
   }
   select.dd-setting.preset-select { max-width: none; }
-  select.dd-setting:hover, select.dd-setting:open { border-color: var(--line-strong); }
+  select.dd-setting:open { border-color: var(--line-strong); }
+  @media (hover: hover) {
+    select.dd-setting:hover { border-color: var(--line-strong); }
+  }
   /* The list's right edge stays on the key's right edge, below the key or, with no room there, above it. */
   select.dd-setting::picker(select) { min-width: max(anchor-size(width), 200px); position-area: block-end span-inline-start; position-try-fallbacks: flip-block; transform-origin: 90% 0; }
   select.dd-setting option { height: 38px; font-size: 13.5px; }
@@ -2463,7 +2489,10 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
     border: 1px solid var(--line);
     transition: border-color 0.14s;
   }
-  select.dd-field:hover, select.dd-field:open { border-color: var(--line-strong); }
+  select.dd-field:open { border-color: var(--line-strong); }
+  @media (hover: hover) {
+    select.dd-field:hover { border-color: var(--line-strong); }
+  }
   select.dd-field::picker(select) { min-width: anchor-size(width); position-try-fallbacks: flip-block; }
   select.dd-field option { height: 38px; font-size: 13.5px; }
 

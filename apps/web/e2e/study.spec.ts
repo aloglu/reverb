@@ -291,7 +291,7 @@ test('a card edited to hide a word becomes a cloze card at once: its front hides
   await expect(cardFront(page)).not.toContainText('nucleus');
 });
 
-test('switching to Typed Recall waits until Study Options closes before focusing the field', async ({ page }) => {
+test('switching to Typed Recall waits until Study Options closes before focusing the field', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'Capital of Turkey', back: 'Ankara' }]);
   await page.goto(`/study/${stack.slug}`);
 
@@ -310,7 +310,28 @@ test('switching to Typed Recall waits until Study Options closes before focusing
 
   await sheet.getByRole('button', { name: 'Close' }).click();
   await expect(sheet).toHaveCount(0);
-  await expect(typed).toBeFocused();
+  // Desktop focuses the typed field; phones never pop the keyboard without an explicit field tap.
+  if (info.project.name === 'phone') {
+    await expect(typed).not.toBeFocused();
+  } else {
+    await expect(typed).toBeFocused();
+  }
+});
+
+test('Edit Card switching to Back does not auto-focus on phone', async ({ page }, info) => {
+  const stack = await makeStack(page, [{ front: 'Acrimonious', back: 'Angry and bitter' }]);
+  await page.goto(`/study/${stack.slug}`);
+  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  const sheet = page.getByRole('dialog', { name: 'Edit Card' });
+  await expect(sheet).toBeVisible();
+
+  await sheet.getByRole('radio', { name: 'Back' }).click();
+  const back = sheet.getByRole('textbox', { name: 'Back' });
+  if (info.project.name === 'phone') {
+    await expect(back).not.toBeFocused();
+  } else {
+    await expect(back).toBeFocused();
+  }
 });
 
 test('Study locks outer scroll on phone and displays readable hint text', async ({ page }, info) => {

@@ -24,7 +24,7 @@ export interface ScreenMotion {
 /** The order of the side-by-side sections: the order of their keys. */
 const SECTIONS: ScreenName[] = ['box', 'stats', 'settings'];
 
-const FADE: ScreenMotion = { exit: 'page-out-fade', exitMs: 160, enter: 'page-in-fade', enterMs: 280 };
+const FADE: ScreenMotion = { exit: 'page-out-fade', exitMs: 180, enter: 'page-in-fade', enterMs: 300 };
 
 export function screenMotion(from: ScreenName, to: ScreenName): ScreenMotion {
   const a = SECTIONS.indexOf(from);
@@ -32,11 +32,11 @@ export function screenMotion(from: ScreenName, to: ScreenName): ScreenMotion {
   if (a >= 0 && b >= 0 && a !== b) {
     // To a key on the right: the old page leaves to the left, the new one comes from the right.
     return b > a
-      ? { exit: 'page-out-left', exitMs: 140, enter: 'page-in-right', enterMs: 260 }
-      : { exit: 'page-out-right', exitMs: 140, enter: 'page-in-left', enterMs: 260 };
+      ? { exit: 'page-out-left', exitMs: 180, enter: 'page-in-right', enterMs: 300 }
+      : { exit: 'page-out-right', exitMs: 180, enter: 'page-in-left', enterMs: 300 };
   }
-  if (from === 'box' && to === 'index') return { exit: 'page-out-up', exitMs: 140, enter: 'page-in-up', enterMs: 260 };
-  if (from === 'index' && to === 'box') return { exit: 'page-out-down', exitMs: 140, enter: 'page-in-down', enterMs: 260 };
+  if (from === 'box' && to === 'index') return { exit: 'page-out-up', exitMs: 180, enter: 'page-in-up', enterMs: 300 };
+  if (from === 'index' && to === 'box') return { exit: 'page-out-down', exitMs: 180, enter: 'page-in-down', enterMs: 300 };
   return FADE;
 }
 

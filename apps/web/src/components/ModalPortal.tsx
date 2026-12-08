@@ -8,7 +8,7 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const EDITABLE_SELECTOR =
-  'textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="color"])';
+  'textarea, select, [contenteditable="true"], [contenteditable="plaintext-only"], input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="color"])';
 
 /** Ref-counted body scroll lock that works reliably on iOS Safari (even with the on-screen keyboard open). */
 let scrollLockCount = 0;
@@ -111,7 +111,10 @@ export function SheetModal({
 }: SheetModalProps) {
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
-  const [vp, setVp] = useState<{ top: number; height: number } | null>(null);
+  const [vp, setVp] = useState<{ top: number; height: number } | null>(() => {
+    if (typeof window === 'undefined' || !window.visualViewport) return null;
+    return { top: window.visualViewport.offsetTop, height: window.visualViewport.height };
+  });
   const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
@@ -255,7 +258,11 @@ export function SheetModal({
       ref={backdropRef}
       className="sheet-backdrop fixed inset-x-0 top-0 bottom-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       data-state={state}
-      style={vp ? { top: `${vp.top}px`, height: `${vp.height}px`, bottom: 'auto' } : undefined}
+      style={
+        vp
+          ? ({ top: `${vp.top}px`, height: `${vp.height}px`, bottom: 'auto', '--sheet-vp-h': `${vp.height}px` } as React.CSSProperties)
+          : undefined
+      }
       onClick={onClose}
     >
       <div
