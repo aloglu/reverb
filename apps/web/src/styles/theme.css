@@ -10,6 +10,49 @@
   --even: cubic-bezier(0.45, 0, 0.2, 1);
   --spring-pop: cubic-bezier(0.34, 1.4, 0.64, 1);
   --spring-flip: cubic-bezier(0.25, 0.9, 0.3, 1);
+
+  /* Study and page-switch motion tokens (desktop defaults; overridden for touch devices below). */
+  --study-flip-ms: 540ms;
+  --study-flip-curve: var(--spring-flip);
+  --study-fly-ms: 380ms;
+  --study-fly-curve: var(--spring-flip);
+  --study-fly-fade-ms: 240ms;
+  --study-fly-fade-delay: 100ms;
+  --study-deal-ms: 300ms;
+  --study-deal-curve: var(--spring);
+  --study-dock-in-ms: 300ms;
+  --study-dock-in-fade-ms: 220ms;
+  --study-dock-out-ms: 180ms;
+  --study-dock-out-fade-ms: 150ms;
+  --study-dock-curve: var(--spring-pop);
+  --page-out-ms: 180ms;
+  --page-out-curve: var(--spring-back);
+  --page-in-ms: 300ms;
+  --page-in-curve: var(--spring);
+}
+
+/* Touch devices (60fps mobile browsers): use smoother even-glide curves and tighter Study card timings
+   while leaving desktop motion untouched. */
+@media (pointer: coarse) {
+  :root {
+    --study-flip-ms: 400ms;
+    --study-flip-curve: cubic-bezier(0.33, 0.12, 0.22, 1);
+    --study-fly-ms: 300ms;
+    --study-fly-curve: cubic-bezier(0.32, 0.08, 0.24, 1);
+    --study-fly-fade-ms: 195ms;
+    --study-fly-fade-delay: 75ms;
+    --study-deal-ms: 300ms;
+    --study-deal-curve: cubic-bezier(0.25, 0.1, 0.25, 1);
+    --study-dock-in-ms: 340ms;
+    --study-dock-in-fade-ms: 255ms;
+    --study-dock-out-ms: 220ms;
+    --study-dock-out-fade-ms: 187ms;
+    --study-dock-curve: cubic-bezier(0.25, 0.1, 0.25, 1);
+    --page-out-ms: 180ms;
+    --page-out-curve: cubic-bezier(0.4, 0, 0.6, 1);
+    --page-in-ms: 300ms;
+    --page-in-curve: cubic-bezier(0.22, 0.85, 0.32, 1);
+  }
 }
 
 /*
@@ -966,7 +1009,7 @@ body {
 }
 
 .card-deal-wrap {
-  animation: cardDeal 0.3s var(--spring) both;
+  animation: cardDeal var(--study-deal-ms) var(--study-deal-curve) both;
 }
 
 @keyframes cardDeal {
@@ -991,7 +1034,7 @@ body {
   transform-style: preserve-3d;
   -webkit-transform-style: preserve-3d;
   will-change: transform;
-  transition: transform 0.54s var(--spring-flip);
+  transition: transform var(--study-flip-ms) var(--study-flip-curve);
 }
 
 .card-flipper.flipped { transform: rotateY(180deg); }
@@ -1167,8 +1210,8 @@ body {
   transform: translateY(0) scale(1);
   pointer-events: auto;
   transition:
-    opacity 0.22s ease 0.05s,
-    transform 0.3s var(--spring-pop) 0.05s;
+    opacity var(--study-dock-in-fade-ms) ease 0.05s,
+    transform var(--study-dock-in-ms) var(--study-dock-curve) 0.05s;
 }
 
 .study-dock[data-flipped="true"] .study-dock-flip {
@@ -1176,8 +1219,8 @@ body {
   transform: translateY(8px) scale(0.97);
   pointer-events: none;
   transition:
-    opacity 0.15s ease,
-    transform 0.18s ease;
+    opacity var(--study-dock-out-fade-ms) ease,
+    transform var(--study-dock-out-ms) ease;
 }
 
 .study-dock-ratings {
@@ -1197,8 +1240,8 @@ body {
   opacity: 0;
   transform: translateY(8px) scale(0.95);
   transition:
-    opacity 0.15s ease,
-    transform 0.18s ease;
+    opacity var(--study-dock-out-fade-ms) ease,
+    transform var(--study-dock-out-ms) ease;
 }
 
 .r-key-slot:nth-child(4) { transition-delay: 0ms; }
@@ -1210,8 +1253,8 @@ body {
   opacity: 1;
   transform: translateY(0) scale(1);
   transition:
-    opacity 0.22s ease,
-    transform 0.3s var(--spring-pop);
+    opacity var(--study-dock-in-fade-ms) ease,
+    transform var(--study-dock-in-ms) var(--study-dock-curve);
 }
 
 .study-dock[data-flipped="true"] .r-key-slot:nth-child(1) { transition-delay: 20ms; }
@@ -1226,8 +1269,8 @@ body {
   transform: translateY(8px) scale(0.95);
   pointer-events: none;
   transition:
-    opacity 0.15s ease,
-    transform 0.18s ease;
+    opacity var(--study-dock-out-fade-ms) ease,
+    transform var(--study-dock-out-ms) ease;
 }
 
 .study-dock[data-away="true"] .r-key-slot:nth-child(n) { transition-delay: 0ms; }
@@ -2275,16 +2318,16 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 .screen-layer-pending { position: absolute; inset: 0 0 auto 0; max-height: 100dvh; overflow: hidden; opacity: 0; pointer-events: none; }
 /* A waiting page's own entries (lists, tiles) hold at their start, and play when the page shows. */
 .screen-layer-pending * { animation-play-state: paused !important; }
-.page-out-fade { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
-.page-out-left { animation: pageOut 0.18s var(--spring-back) both; --page-dx: -16px; --page-dy: 0px; will-change: transform, opacity; }
-.page-out-right { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 16px; --page-dy: 0px; will-change: transform, opacity; }
-.page-out-up { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 0px; --page-dy: -16px; will-change: transform, opacity; }
-.page-out-down { animation: pageOut 0.18s var(--spring-back) both; --page-dx: 0px; --page-dy: 16px; will-change: transform, opacity; }
-.page-in-fade { animation: pageIn 0.3s var(--spring) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
-.page-in-right { animation: pageIn 0.3s var(--spring) both; --page-dx: 16px; --page-dy: 0px; will-change: transform, opacity; }
-.page-in-left { animation: pageIn 0.3s var(--spring) both; --page-dx: -16px; --page-dy: 0px; will-change: transform, opacity; }
-.page-in-up { animation: pageIn 0.3s var(--spring) both; --page-dx: 0px; --page-dy: 16px; will-change: transform, opacity; }
-.page-in-down { animation: pageIn 0.3s var(--spring) both; --page-dx: 0px; --page-dy: -16px; will-change: transform, opacity; }
+.page-out-fade { animation: pageOut var(--page-out-ms) var(--page-out-curve) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
+.page-out-left { animation: pageOut var(--page-out-ms) var(--page-out-curve) both; --page-dx: -16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-out-right { animation: pageOut var(--page-out-ms) var(--page-out-curve) both; --page-dx: 16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-out-up { animation: pageOut var(--page-out-ms) var(--page-out-curve) both; --page-dx: 0px; --page-dy: -16px; will-change: transform, opacity; }
+.page-out-down { animation: pageOut var(--page-out-ms) var(--page-out-curve) both; --page-dx: 0px; --page-dy: 16px; will-change: transform, opacity; }
+.page-in-fade { animation: pageIn var(--page-in-ms) var(--page-in-curve) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
+.page-in-right { animation: pageIn var(--page-in-ms) var(--page-in-curve) both; --page-dx: 16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-in-left { animation: pageIn var(--page-in-ms) var(--page-in-curve) both; --page-dx: -16px; --page-dy: 0px; will-change: transform, opacity; }
+.page-in-up { animation: pageIn var(--page-in-ms) var(--page-in-curve) both; --page-dx: 0px; --page-dy: 16px; will-change: transform, opacity; }
+.page-in-down { animation: pageIn var(--page-in-ms) var(--page-in-curve) both; --page-dx: 0px; --page-dy: -16px; will-change: transform, opacity; }
 @keyframes pageOut { to { opacity: 0; transform: translate3d(var(--page-dx), var(--page-dy), 0); } }
 @keyframes pageIn { from { opacity: 0; transform: translate3d(var(--page-dx), var(--page-dy), 0); } }
 

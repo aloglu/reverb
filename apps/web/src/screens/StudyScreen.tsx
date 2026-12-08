@@ -274,11 +274,20 @@ export function StudyScreen({
         lastOutRef.current =
           currentIdx + 1 >= queueRef.current.length &&
           pickWaiting(waitingRef.current, currentIdx + 1, queueRef.current.length, Date.now(), learnAheadMs) < 0;
+        const flyRaw =
+          typeof window !== 'undefined'
+            ? window.getComputedStyle(document.documentElement).getPropertyValue('--study-fly-ms').trim()
+            : '';
+        const flyMs = flyRaw.endsWith('ms')
+          ? parseFloat(flyRaw)
+          : flyRaw.endsWith('s')
+            ? parseFloat(flyRaw) * 1000
+            : 380;
         setExitingDir(meta?.dir ?? 1);
         advanceTimerRef.current = window.setTimeout(() => {
           advanceTimerRef.current = null;
           advanceCard();
-        }, 380);
+        }, Number.isFinite(flyMs) && flyMs > 0 ? flyMs : 380);
       }
 
       const entry: UndoEntry = {
@@ -686,7 +695,7 @@ export function StudyScreen({
                   opacity: exitingDir !== null ? 0 : 1,
                   transition:
                     exitingDir !== null
-                      ? 'transform 0.38s var(--spring-flip), opacity 0.24s ease 0.1s'
+                      ? 'transform var(--study-fly-ms) var(--study-fly-curve), opacity var(--study-fly-fade-ms) ease var(--study-fly-fade-delay)'
                       : 'transform 0.32s var(--spring), opacity 0.2s ease',
                 }}
                 onClick={(e) => {
