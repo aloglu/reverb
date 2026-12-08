@@ -10,7 +10,8 @@ import { LABEL, RISE, SIDE, Swap } from '../components/Swap';
 import { CardEditor, EMPTY_CARD, type CardData, type CardEditorHandle } from './create/CardEditor';
 import { DraftList, type Draft } from './create/DraftList';
 import { Icon } from './create/icons';
-import { dealIn, dealOut, flyCopyInto, flyRowsInto } from './create/motion';
+import { dealIn, dealOut, flyCopyInto } from './create/motion';
+import type { StackSaveToastState } from '../components/StackSaveToast';
 
 interface CreateScreenProps {
   stacks: StackSummary[];
@@ -18,6 +19,8 @@ interface CreateScreenProps {
   initialMode?: 'manual' | 'ai';
   aiEnabled: boolean;
   onBack: () => void;
+  onAiSaved: () => void;
+  onStackToast: (next: StackSaveToastState | null, autoHideMs?: number) => void;
   onCardAdded: () => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -52,7 +55,7 @@ const plural = (n: number) => `${n} Card${n === 1 ? '' : 's'}`;
  * the notes and drafts (AI Assist), and the main key at the bottom.
  * An added card flies into the stack key, and the key's count rolls up.
  */
-export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', aiEnabled, onBack, onCardAdded, onToast }: CreateScreenProps) {
+export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', aiEnabled, onBack, onAiSaved, onStackToast, onCardAdded, onToast }: CreateScreenProps) {
   const [mode, setMode] = useState<'manual' | 'ai'>(aiEnabled ? initialMode : 'manual');
   const modeRef = useRef(mode);
   modeRef.current = mode;
@@ -305,65 +308,48 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
     const toAdd = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId));
     if (toAdd.length === 0) return;
     setCommitting(true);
+    let targetName = stacks.find((s) => s.id === stackId)?.name ?? pending?.name ?? 'stack';
     try {
       const target = await targetStack();
       if (!target) return;
-      const before = countOf(target);
-      setHeld((h) => ({ ...h, [target]: before }));
-      const saved: string[] = [];
-      const saveAll = (async () => {
-        for (const d of toAdd) {
-          await apiFetch('/api/cards', {
-            method: 'POST',
-            body: JSON.stringify({
-              stackId: target,
-              cardType: hasClozeBlanks(d.front) ? 'cloze' : 'basic',
-              front: d.front.trim(),
-              back: d.back.trim(),
-              hint: d.hintOn ? d.hint.trim() : '',
-              frontImageId: d.frontImageId,
-              backImageId: d.backImageId,
-            }),
-          });
-          saved.push(d.id);
-        }
-      })();
+      targetName = stacks.find((s) => s.id === target)?.name ?? pending?.name ?? targetName;
       playClick(540);
-      // The rows are in the order of the drafts. A kept draft with no front
-      // is not added: its row stays where it is, so it can be finished.
-      const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>('.ac-d') ?? []);
-      const adding = new Set(toAdd.map((d) => d.id));
-      const stays = rows.filter((_, i) => drafts[i] && !drafts[i].off && !adding.has(drafts[i].id));
-      const vh = window.innerHeight;
-      const fly = rows.filter((el) => {
-        const r = el.getBoundingClientRect();
-        return !el.classList.contains('off') && !stays.includes(el) && r.bottom > 0 && r.top < vh;
+      onStackToast({ phase: 'saving', count: toAdd.length, stackName: targetName });
+
+      await apiFetch<{ ids: string[]; count: number }>('/api/cards/bulk', {
+        method: 'POST',
+        body: JSON.stringify({
+          stackId: target,
+          cards: toAdd.map((d) => ({
+            cardType: hasClozeBlanks(d.front) ? 'cloze' : 'basic',
+            front: d.front.trim(),
+            back: d.back.trim(),
+            hint: d.hintOn ? d.hint.trim() : '',
+            frontImageId: d.frontImageId,
+            backImageId: d.backImageId,
+          })),
+        }),
       });
-      const hide = rows.filter((el) => !fly.includes(el) && !stays.includes(el));
-      const flight = stackKey.current ? flyRowsInto(fly, hide, stackKey.current) : Promise.resolve();
-      const [result] = await Promise.allSettled([saveAll, flight]);
-      land(target, before, saved.length);
+
+      const adding = new Set(toAdd.map((d) => d.id));
+      const stays = drafts.filter((d) => !d.off && !adding.has(d.id));
       void onCardAdded();
-      if (result.status === 'rejected') {
-        // Some cards did not save: those stay as drafts, and come back.
-        setDrafts((list) => list.filter((d) => !saved.includes(d.id)));
-        setBatch((n) => n + 1);
-        rows.forEach((el) => el.getAnimations().forEach((a) => a.cancel()));
-        onToast(result.reason instanceof Error ? result.reason.message : 'Could not save all the cards');
-        return;
-      }
+
       if (stays.length > 0) {
-        // Only the drafts with no front are left, to be finished.
-        setDrafts((list) => list.filter((d) => !d.off && !adding.has(d.id)));
+        onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName }, 1500);
+        setDrafts(stays);
         onToast(stays.length === 1 ? '1 draft has no front, so it was not added.' : `${stays.length} drafts have no front, so they were not added.`);
         return;
       }
-      // The empty list closes (useHeightChange) while the page goes back up with it.
-      window.scrollTo({ top: 0, behavior: motionReduced() ? 'auto' : 'smooth' });
-      setDrafts([]);
-      setNotes('');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not save the cards');
+
+      onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName });
+      if (!motionReduced()) {
+        await new Promise((r) => window.setTimeout(r, 500));
+      }
+      onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName, onToday: true }, 1100);
+      onAiSaved();
+    } catch {
+      onStackToast({ phase: 'error', count: toAdd.length, stackName: targetName }, 2600);
     } finally {
       setCommitting(false);
     }
@@ -498,13 +484,17 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
                 ) : null}
               </Swap>
             </div>
-            {hasDrafts && <DraftList drafts={drafts} batch={batch} update={updateDraft} onError={onToast} listRef={listRef} />}
+            {hasDrafts && (
+              <div style={committing ? { pointerEvents: 'none' } : undefined}>
+                <DraftList drafts={drafts} batch={batch} update={updateDraft} onError={onToast} listRef={listRef} />
+              </div>
+            )}
           </div>
         )}
       </Swap>
 
       <div className="ac-dock">
-        <button type="button" className="t-btn primary ac-main" disabled={dockDisabled} onClick={onDock}>
+        <button type="button" className={`t-btn primary ac-main ${committing ? 'ac-held' : ''}`} disabled={dockDisabled} onClick={onDock}>
           <Swap as="span" id={dockLabel} motion={() => LABEL}>
             {dockLabel}
           </Swap>

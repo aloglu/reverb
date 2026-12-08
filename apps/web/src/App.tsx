@@ -26,6 +26,7 @@ import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
 import { NewStackSheet } from './components/NewStackSheet';
 import { ScreenStage } from './components/ScreenStage';
+import { StackSaveToast, type StackSaveToastState } from './components/StackSaveToast';
 import { AuthScreen } from './screens/AuthScreen';
 import { BoxScreen } from './screens/BoxScreen';
 import { StudyScreen } from './screens/StudyScreen';
@@ -148,6 +149,22 @@ export function App() {
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
   const toastTimerRef = useRef<number | null>(null);
   const toastUnmountRef = useRef<number | null>(null);
+  const [stackToast, setStackToast] = useState<StackSaveToastState | null>(null);
+  const stackToastTimerRef = useRef<number | null>(null);
+
+  const updateStackToast = useCallback((next: StackSaveToastState | null, autoHideMs?: number) => {
+    if (stackToastTimerRef.current) {
+      window.clearTimeout(stackToastTimerRef.current);
+      stackToastTimerRef.current = null;
+    }
+    setStackToast(next);
+    if (next && autoHideMs) {
+      stackToastTimerRef.current = window.setTimeout(() => {
+        stackToastTimerRef.current = null;
+        setStackToast(null);
+      }, autoHideMs);
+    }
+  }, []);
 
   const activeScreen = route.screen;
   // The screen on view lags behind the route while the old screen plays its exit.
@@ -517,6 +534,8 @@ export function App() {
             initialMode={createMode}
             aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => navigateTo(createReturnTo.screen, createReturnTo.stackSlug)}
+            onAiSaved={() => navigateTo('box', null)}
+            onStackToast={updateStackToast}
             onCardAdded={loadStacks}
             onToast={showToast}
           />
@@ -577,6 +596,7 @@ export function App() {
       </main>
 
       <NewStackSheet open={newStackOpen} onClose={() => setNewStackOpen(false)} onCreated={loadStacks} onToast={showToast} />
+      <StackSaveToast state={stackToast} />
 
       {toast &&
         createPortal(

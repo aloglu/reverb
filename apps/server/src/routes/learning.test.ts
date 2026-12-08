@@ -454,3 +454,47 @@ test('reviews sent at the same time all succeed', async () => {
     handle.close();
   }
 });
+
+test('POST /api/cards/bulk creates all cards in one request and detects cloze type', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_bulk',
+      displayName: 'Bulk',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_bulk');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+    const app = createApp(testConfig, handle);
+
+    const stk = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Vocab' }) })
+    ).json()) as { id: string };
+
+    const res = await app.request('/api/cards/bulk', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({
+        stackId: stk.id,
+        cards: [
+          { front: 'Acrimonious', back: 'Angry and bitter' },
+          { front: 'The {{mitochondria}} power the cell', back: '' },
+        ],
+      }),
+    });
+    assert.equal(res.status, 201);
+    const body = (await res.json()) as { ids: string[]; count: number };
+    assert.equal(body.count, 2);
+    assert.equal(body.ids.length, 2);
+
+    const saved = await handle.db.select().from(cards).where(eq(cards.stackId, stk.id));
+    assert.equal(saved.length, 2);
+    assert.equal(saved.find((c) => c.front === 'Acrimonious')?.cardType, 'basic');
+    assert.equal(saved.find((c) => c.front.includes('{{mitochondria}}'))?.cardType, 'cloze');
+  } finally {
+    handle.close();
+  }
+});

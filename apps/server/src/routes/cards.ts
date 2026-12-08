@@ -37,6 +37,11 @@ const batchSchema = z.object({
   stackId: z.string().min(1).optional(),
 });
 
+const bulkCreateCardsSchema = z.object({
+  stackId: z.string().min(1),
+  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(50),
+});
+
 export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
   const app = new Hono();
 
@@ -124,6 +129,64 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     });
 
     return c.json({ id, cardType: detectedType }, 201);
+  });
+
+  app.post('/bulk', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const parsed = bulkCreateCardsSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success || parsed.data.cards.some((item) => !item.front && !item.frontImageId)) {
+      return c.json({ error: 'Please fill in each card front and choose a stack.' }, 400);
+    }
+
+    const targetStack = await db
+      .select({ id: stacks.id })
+      .from(stacks)
+      .where(and(eq(stacks.id, parsed.data.stackId), eq(stacks.userId, session.user.id)))
+      .limit(1);
+    if (targetStack.length === 0) return c.json({ error: 'Stack not found.' }, 404);
+
+    const mediaIds = Array.from(
+      new Set(
+        parsed.data.cards
+          .flatMap((item) => [item.frontImageId, item.backImageId])
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    if (mediaIds.length > 0) {
+      const owned = await db
+        .select({ id: media.id })
+        .from(media)
+        .where(and(eq(media.userId, session.user.id), inArray(media.id, mediaIds)));
+      if (owned.length !== mediaIds.length) {
+        return c.json({ error: 'Attached image not found.' }, 400);
+      }
+    }
+
+    const now = Date.now();
+    const rows = parsed.data.cards.map((item, idx) => {
+      const createdAt = now + idx;
+      const fsrsFields = createInitialFsrsFields(createdAt);
+      return {
+        id: `crd_${crypto.randomUUID()}`,
+        stackId: parsed.data.stackId,
+        userId: session.user.id,
+        cardType: cardTypeOf(item.front),
+        front: item.front,
+        back: item.back,
+        hint: item.hint,
+        frontImageId: item.frontImageId ?? null,
+        backImageId: item.backImageId ?? null,
+        suspended: false,
+        ...fsrsFields,
+        createdAt,
+        updatedAt: createdAt,
+      };
+    });
+
+    await db.insert(cards).values(rows);
+    return c.json({ ids: rows.map((r) => r.id), count: rows.length }, 201);
   });
 
   app.patch('/:id', async (c) => {

@@ -1349,6 +1349,120 @@ body::before {
 }
 /* A toast with a key (Undo) takes taps while it shows. */
 .toast-pill[data-state="open"]:has(.toast-act) { pointer-events: auto; }
+
+/* ---------- Persistent AI Draft Shuffle Stack Toast (components/StackSaveToast.tsx) ---------- */
+.stack-toast {
+  position: fixed;
+  left: 50%;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 60;
+  width: max-content;
+  max-width: min(90vw, 320px);
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 11px 16px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  box-shadow: var(--card-shadow);
+  pointer-events: none;
+  opacity: 0;
+  transform: translate(-50%, 16px) scale(0.96);
+  transition:
+    bottom 0.34s var(--spring),
+    transform 0.28s var(--spring),
+    opacity 0.22s ease,
+    border-color 0.24s ease,
+    background 0.24s ease;
+}
+.stack-toast[data-state="open"] {
+  opacity: 1;
+  transform: translate(-50%, 0) scale(1);
+}
+.stack-toast.on-today {
+  bottom: calc(var(--bottom-bar-space, 0px) + max(1.5rem, env(safe-area-inset-bottom)));
+}
+.stack-toast.success {
+  background: color-mix(in srgb, var(--c-good) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--c-good) 55%, transparent);
+}
+.stack-toast.error {
+  background: color-mix(in srgb, var(--c-again) 12%, var(--surface));
+  border-color: color-mix(in srgb, var(--c-again) 55%, transparent);
+}
+.stack-mini-pile {
+  position: relative;
+  width: 32px;
+  height: 22px;
+  flex-shrink: 0;
+  margin-left: 4px;
+}
+.stack-mini-card {
+  position: absolute;
+  inset: 0;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1.5px solid var(--line-strong);
+  box-shadow: 0 1px 0 var(--line-strong);
+  transform-origin: center;
+  transition: transform 0.24s var(--spring), border-color 0.24s ease, background 0.24s ease, box-shadow 0.24s ease;
+}
+.stack-mini-card.c1 { background: var(--surface-2); transform: translate(-2px, 2px) rotate(-4deg); z-index: 1; }
+.stack-mini-card.c2 { background: var(--surface); transform: translate(0, 1px) rotate(-1deg); z-index: 2; }
+.stack-mini-card.c3 { background: var(--surface); border-color: var(--accent); transform: translate(2px, 0) rotate(2deg); z-index: 3; }
+
+.stack-mini-pile.shuffling .stack-mini-card.c3 { animation: stackTuckLeft 0.78s var(--spring) infinite; }
+.stack-mini-pile.shuffling .stack-mini-card.c2 { animation: stackStep2 0.78s var(--spring) infinite; }
+.stack-mini-pile.shuffling .stack-mini-card.c1 { animation: stackStep1 0.78s var(--spring) infinite; }
+
+@keyframes stackTuckLeft {
+  0%   { transform: translate(2px, 0) rotate(2deg); z-index: 3; }
+  40%  { transform: translate(-10px, -6px) rotate(-10deg); z-index: 3; }
+  70%  { transform: translate(-4px, 3px) rotate(-5deg); z-index: 0; }
+  100% { transform: translate(-2px, 2px) rotate(-4deg); z-index: 1; }
+}
+@keyframes stackStep2 {
+  0%   { transform: translate(0, 1px) rotate(-1deg); z-index: 2; }
+  100% { transform: translate(2px, 0) rotate(2deg); z-index: 3; }
+}
+@keyframes stackStep1 {
+  0%   { transform: translate(-2px, 2px) rotate(-4deg); z-index: 1; }
+  100% { transform: translate(0, 1px) rotate(-1deg); z-index: 2; }
+}
+
+.stack-mini-pile.squared .stack-mini-card {
+  animation: none !important;
+  border-color: var(--c-good);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--c-good) 55%, transparent);
+}
+.stack-mini-pile.squared .stack-mini-card.c1 { transform: translate(0, 3px) rotate(0deg) !important; background: color-mix(in srgb, var(--c-good) 12%, var(--surface)); }
+.stack-mini-pile.squared .stack-mini-card.c2 { transform: translate(0, 1.5px) rotate(0deg) !important; background: color-mix(in srgb, var(--c-good) 16%, var(--surface)); }
+.stack-mini-pile.squared .stack-mini-card.c3 { transform: translate(0, 0) rotate(0deg) !important; background: color-mix(in srgb, var(--c-good) 24%, var(--surface)); }
+
+.stack-mini-pile.failed .stack-mini-card {
+  animation: none !important;
+  border-color: var(--c-again);
+  box-shadow: 0 1px 0 color-mix(in srgb, var(--c-again) 55%, transparent);
+}
+.stack-mini-pile.failed .stack-mini-card.c1 { transform: translate(-4px, 3px) rotate(-9deg) !important; background: color-mix(in srgb, var(--c-again) 10%, var(--surface)); }
+.stack-mini-pile.failed .stack-mini-card.c2 { transform: translate(0, 1px) rotate(-2deg) !important; background: color-mix(in srgb, var(--c-again) 14%, var(--surface)); }
+.stack-mini-pile.failed .stack-mini-card.c3 { transform: translate(3px, -1px) rotate(6deg) !important; background: color-mix(in srgb, var(--c-again) 20%, var(--surface)); }
+
+.stack-toast-copy { min-width: 0; }
+.stack-toast-slot { display: grid; }
+.stack-toast-slot > * { grid-area: 1 / 1; }
+.stack-toast-text { font-size: 13px; font-weight: 700; color: var(--ink); white-space: nowrap; font-variant-numeric: tabular-nums; transition: color 0.24s ease; }
+.stack-toast-text.sizer { visibility: hidden; pointer-events: none; }
+.stack-toast.success .stack-toast-text { color: var(--c-good); }
+.stack-toast.error .stack-toast-text { color: var(--c-again); }
+.stack-toast-sub { font-size: 11.5px; font-weight: 600; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Tactile held-down keycap state while a batch save is in progress */
+.t-btn.ac-held {
+  transform: translateY(3px);
+  box-shadow: 0 0 0 var(--btn-lip);
+}
 .toast-act {
   position: relative;
   margin: -2px -6px -2px 4px;
