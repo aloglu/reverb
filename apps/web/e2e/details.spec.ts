@@ -108,7 +108,7 @@ test('Settings: the theme picker shows swatches and works with arrows', async ({
 
 test('Settings: all row controls (dropdowns and number fields) have one width', async ({ page }) => {
   await page.goto('/settings');
-  await expect(page.getByLabel('Maximum Interval')).toBeVisible();
+  await expect(page.getByLabel('Max Interval')).toBeVisible();
   const widths = await page.locator('select.setting-select, .t-field.setting-control').evaluateAll((els) =>
     els.filter((e) => e.getClientRects().length > 0).map((e) => Math.round(e.getBoundingClientRect().width)),
   );
@@ -404,7 +404,7 @@ test('Settings: Data is for the admin only, with no notes; Help explains backups
   test.skip(info.project.name !== 'desktop', 'One run is enough: the rows are the same on a phone.');
   await page.goto('/settings');
   const data = page.locator('#settings-data');
-  await expect(data.getByText('Automatic Backups')).toBeVisible();
+  await expect(data.getByText('Auto Backups')).toBeVisible();
   for (const gone of ['No saved backups', 'AI keys are not included', 'Replace all data', 'JSON or CSV']) {
     await expect(data, `no "${gone}" note`).not.toContainText(gone);
   }

@@ -518,7 +518,7 @@ function SettingsContent({
 
   return (
     <section className="w-full max-w-[680px] lg:max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-12 flex flex-col gap-5">
-      <h1 className="text-lg font-bold tracking-tight">Settings</h1>
+      <h1 className="page-title">Settings</h1>
 
       <div className="settings-layout">
       <SettingsNav sections={navSections} />
@@ -582,9 +582,9 @@ function SettingsContent({
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="text-sm font-semibold">Default Recall Mode</div>
+            <div className="text-sm font-semibold">Recall Mode</div>
             <Select
-              ariaLabel="Default Recall Mode"
+              ariaLabel="Recall Mode"
               value={preferences.defaultRecall}
               onChange={(v) => onUpdatePreferences({ defaultRecall: v as RecallMode })}
               options={[
@@ -605,7 +605,7 @@ function SettingsContent({
 
           {/* Learn ahead limit: when nothing else is left, learning cards due this soon are shown early. */}
           <NumberSetting
-            label="Learn Ahead Limit"
+            label="Learn Ahead"
             suffix="min"
             value={preferences.learnAheadMinutes}
             min={0}
@@ -614,9 +614,9 @@ function SettingsContent({
           />
 
           <div className="flex items-center justify-between gap-4 px-4 py-3">
-            <div className="text-sm font-semibold">Reduced Motion</div>
+            <div className="text-sm font-semibold">Reduce Motion</div>
             <Select
-              ariaLabel="Reduced Motion"
+              ariaLabel="Reduce Motion"
               value={preferences.reducedMotion}
               onChange={(v) => onUpdatePreferences({ reducedMotion: v as ReducedMotion })}
               options={[

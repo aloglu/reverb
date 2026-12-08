@@ -507,7 +507,7 @@ test('AI Assist: a picture on a draft moves to the back: it leaves the front fir
 test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens it, and picks with arrows and Enter', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'Keyboard');
   await page.goto('/settings');
-  const select = page.getByRole('combobox', { name: 'Default Recall Mode' });
+  const select = page.getByRole('combobox', { name: 'Recall Mode' });
   const before = await select.inputValue();
   try {
     // From the dropdown before it, one Tab reaches this one: the key inside is not a stop of its own.

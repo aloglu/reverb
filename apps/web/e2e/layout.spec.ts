@@ -570,3 +570,44 @@ test('Stats opens immediately from cache on revisit', async ({ page }, info) => 
   await expect(page.getByText('Loading stats…')).toHaveCount(0);
   await expect(page.getByText('7-Day Forecast')).toBeVisible();
 });
+
+test('Today, Stats, and Settings headings share the same 28px size', async ({ page }) => {
+  await makeStack(page, [{ front: 'Heading check', back: 'x' }]);
+  const sizes: number[] = [];
+  for (const [url, name] of [
+    ['/', 'Today'],
+    ['/stats', 'Stats'],
+    ['/settings', 'Settings'],
+  ] as const) {
+    await page.goto(url);
+    const h1 = page.getByRole('heading', { name, level: 1 });
+    await expect(h1).toBeVisible();
+    sizes.push(await h1.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));
+  }
+  expect(sizes).toEqual([28, 28, 28]);
+});
+
+test('Settings labels stay on one line on a 375px phone and backup rows stack vertically', async ({ page }, info) => {
+  if (info.project.name !== 'phone') test.skip();
+  await page.setViewportSize({ width: 375, height: 812 });
+  await page.goto('/settings');
+  await expect(page.locator('#settings-data')).toBeVisible();
+
+  for (const label of ['Recall Mode', 'Auto Backups', 'New per Day', 'Daily Reviews', 'Retention', 'Max Interval', 'Learn Ahead', 'Reduce Motion']) {
+    const el = page.locator('#settings-preferences, #settings-study, #settings-data').getByText(label, { exact: true }).first();
+    await expect(el).toBeVisible();
+    const box = (await el.boundingBox())!;
+    expect(box.height, `${label} must fit on one line`).toBeLessThanOrEqual(24);
+  }
+
+  // Ensure at least one backup exists and verify its date/time and details stack vertically.
+  const data = page.locator('#settings-data');
+  if ((await data.locator('.item-list .item-row').count()) === 0) {
+    await data.getByRole('button', { name: 'Export Backup' }).click();
+    await expect(data.locator('.item-list .item-row').first()).toBeVisible();
+  }
+  const row = data.locator('.item-list .item-row').first();
+  const titleBox = (await row.locator('.item-title').boundingBox())!;
+  const detailBox = (await row.locator('.item-detail').boundingBox())!;
+  expect(detailBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
+});

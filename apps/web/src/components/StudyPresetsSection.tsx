@@ -229,7 +229,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
 
         <NumberSetting
           key={`${selected.id}-new`}
-          label="New Cards per Day"
+          label="New per Day"
           value={selected.newPerDay}
           min={0}
           max={9999}
@@ -237,7 +237,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
         />
         <NumberSetting
           key={`${selected.id}-reviews`}
-          label="Reviews per Day"
+          label="Daily Reviews"
           value={selected.reviewsPerDay}
           min={0}
           max={9999}
@@ -245,7 +245,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
         />
         <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
           <label className="text-sm font-semibold" htmlFor="preset-retention">
-            Desired Retention
+            Retention
           </label>
           <Select
             id="preset-retention"
@@ -260,7 +260,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
         </div>
         <NumberSetting
           key={`${selected.id}-interval`}
-          label="Maximum Interval"
+          label="Max Interval"
           suffix="days"
           value={selected.maximumIntervalDays}
           min={1}

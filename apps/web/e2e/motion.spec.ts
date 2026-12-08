@@ -360,7 +360,7 @@ test('motion: the line under Automatic Backups closes when set to Off and opens 
   await page.goto('/settings');
   const data = page.locator('#settings-data');
   await data.scrollIntoViewIfNeeded();
-  const select = data.getByLabel('Automatic Backups');
+  const select = data.getByLabel('Auto Backups');
   const before = await select.inputValue();
   const line = '#settings-data .reveal-box-inner';
   const keep = '#settings-data select[aria-label="Keep"]';

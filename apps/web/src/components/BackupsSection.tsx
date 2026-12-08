@@ -231,7 +231,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
 
       <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
         <div className="min-w-0">
-          <div className="text-sm font-semibold">Automatic Backups</div>
+          <div className="text-sm font-semibold">Auto Backups</div>
           {/* Even pace: only the top of this line's room moves the rows below (the dropdown holds the
               row's height), and a spring would make that part one frame. */}
           <Reveal open={settings?.frequency !== 'off'} className="reveal-even">
@@ -241,7 +241,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
           </Reveal>
         </div>
         <Select
-          ariaLabel="Automatic Backups"
+          ariaLabel="Auto Backups"
           value={settings?.frequency ?? 'daily'}
           disabled={!settings}
           onChange={(v) => settings && saveSettings({ ...settings, frequency: v as BackupSettings['frequency'] })}
