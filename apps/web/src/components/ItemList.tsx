@@ -15,7 +15,7 @@ export function ItemList({ children, label }: { children: ReactNode; label: stri
 
 export function ItemLines({ title, detail }: { title: ReactNode; detail?: ReactNode }) {
   return (
-    <div className="min-w-0 flex-1 flex flex-col gap-0.5">
+    <div className="min-w-0 flex-1">
       <div className="item-title">{title}</div>
       {detail && <div className="item-detail">{detail}</div>}
     </div>
