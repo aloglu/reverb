@@ -1,5 +1,6 @@
 import { parseCloze } from '@reverb/shared';
 import type { CardType } from '@reverb/shared';
+import { RichInline, RichText } from './RichText';
 
 /** What a card face needs: the study queue and the Create preview both give this. */
 export interface CardFaceData {
@@ -28,9 +29,7 @@ export function CardFrontContent({ card }: { card: CardFaceData }) {
     return (
       <div className="w-full flex flex-col items-center gap-3">
         {img}
-        <div className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug whitespace-pre-line">
-          {card.front}
-        </div>
+        <RichText text={card.front} className="max-w-[38ch] text-2xl sm:text-[28px] font-bold tracking-tight leading-snug" />
       </div>
     );
   }
@@ -41,7 +40,7 @@ export function CardFrontContent({ card }: { card: CardFaceData }) {
       <div className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed whitespace-pre-line">
         {segs.map((seg, i) =>
           seg.type === 'text' ? (
-            <span key={i}>{seg.value}</span>
+            <span key={i}><RichInline text={seg.value} /></span>
           ) : (
             <span key={i} className="cloze-slot" aria-label="blank" />
           ),
@@ -69,7 +68,7 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
         <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed whitespace-pre-line" style={{ color: 'var(--ink-2)' }}>
           {segs.map((seg, i) =>
             seg.type === 'text' ? (
-              <span key={i}>{seg.value}</span>
+              <span key={i}><RichInline text={seg.value} /></span>
             ) : (
               <span
                 key={i}
@@ -86,9 +85,7 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
             <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
             {backImg}
             {card.back && (
-              <div className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug whitespace-pre-line" style={{ color: 'var(--ink)' }}>
-                {card.back}
-              </div>
+              <RichText text={card.back} className="max-w-[42ch] text-[17px] sm:text-xl font-bold leading-snug" />
             )}
           </>
         )}
@@ -98,15 +95,13 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
 
   return (
     <div className="w-full flex flex-col items-center gap-3.5">
-      <div className="max-w-[42ch] text-sm font-medium leading-snug whitespace-pre-line" style={{ color: 'var(--ink-3)' }}>
-        {card.front}
+      <div className="max-w-[42ch] text-sm font-medium leading-snug" style={{ color: 'var(--ink-3)' }}>
+        <RichText text={card.front} />
       </div>
       <div className="w-12 h-px" style={{ background: 'var(--line-strong)' }} />
       {backImg}
       {card.back && (
-        <div className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug whitespace-pre-line" style={{ color: 'var(--ink)' }}>
-          {card.back}
-        </div>
+        <RichText text={card.back} className="max-w-[40ch] text-xl sm:text-2xl font-bold tracking-tight leading-snug" />
       )}
     </div>
   );

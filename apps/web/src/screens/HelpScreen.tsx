@@ -44,6 +44,15 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     body: 'Flip mode lets you recall the answer in your head and tap to flip. Typed mode lets you type the answer first and shows a character diff on the back—you still choose your final rating.',
   },
   {
+    id: 'formatting',
+    title: 'Formatting cards',
+    body: [
+      'Card fronts and backs support basic Markdown:',
+      '- **bold** for bold text, *italic* for italic text, and ~~strike~~ for strikethrough.\n- `code` for inline code, or triple backticks (```) for a multi-line code block with syntax highlighting.\n- [label](https://example.com) for links (tapping a link opens it in a new tab without flipping the card).\n- Start lines with - to make a bullet list, and leave a blank line to separate paragraphs.',
+      'In the card editor, you can also use Ctrl/⌘+B (bold), Ctrl/⌘+I (italic), Ctrl/⌘+E (inline code), and Ctrl/⌘+Shift+X (strikethrough).',
+    ].join('\n\n'),
+  },
+  {
     id: 'backups',
     title: 'Backups and stack files',
     body: [
@@ -66,6 +75,15 @@ const SHORTCUTS: { group: string; rows: { keys: string[][]; action: string }[] }
       { keys: [['3']], action: 'Good' },
       { keys: [['4']], action: 'Easy' },
       { keys: [['Z'], ['Ctrl/⌘', 'Z']], action: 'Undo the last answer' },
+    ],
+  },
+  {
+    group: 'Card Editor',
+    rows: [
+      { keys: [['Ctrl/⌘', 'B']], action: 'Bold (**text**)' },
+      { keys: [['Ctrl/⌘', 'I']], action: 'Italic (*text*)' },
+      { keys: [['Ctrl/⌘', 'E']], action: 'Inline code (`code`)' },
+      { keys: [['Ctrl/⌘', 'Shift', 'X']], action: 'Strikethrough (~~text~~)' },
     ],
   },
   {

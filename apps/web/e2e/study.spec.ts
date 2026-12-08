@@ -333,3 +333,27 @@ test('Study locks outer scroll on phone and displays readable hint text', async 
   const fontSize = await hint.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   expect(fontSize).toBeGreaterThanOrEqual(14);
 });
+
+test('Markdown renders bold, italic, code, lists, and safe links without flipping on link click', async ({ page }) => {
+  const stack = await makeStack(page, [
+    {
+      front: '**Bold** and *italic* with `code` and [docs](https://example.com)',
+      back: '- First bullet\n- Second bullet\n\n```js\nconst n = 42;\n```',
+    },
+  ]);
+  await page.goto(`/study/${stack.slug}`);
+  const front = cardFront(page);
+  await expect(front.locator('strong')).toHaveText('Bold');
+  await expect(front.locator('em')).toHaveText('italic');
+  await expect(front.locator('code')).toHaveText('code');
+  const link = front.getByRole('link', { name: 'docs' });
+  await expect(link).toHaveAttribute('href', 'https://example.com');
+  await expect(link).toHaveAttribute('target', '_blank');
+
+  // Flip to back and check list + highlighted code block.
+  await page.keyboard.press('Space');
+  const back = cardBack(page);
+  await expect(back.locator('ul.md-list li')).toHaveCount(2);
+  await expect(back.locator('pre.md-pre .md-tok-keyword')).toHaveText('const');
+  await expect(back.locator('pre.md-pre .md-tok-number')).toHaveText('42');
+});

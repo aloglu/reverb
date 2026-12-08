@@ -1,3 +1,5 @@
+import { stripMarkdownSyntax } from './markdown.js';
+
 export interface ClozeSegment {
   type: 'text' | 'blank';
   value: string;
@@ -75,7 +77,7 @@ export interface TypedRecallResult {
  * Normalizes whitespace, case, and outer/common punctuation for forgiving typed recall.
  */
 export function normalizeRecallText(text: string): string {
-  return text
+  return stripMarkdownSyntax(text)
     .toLowerCase()
     .normalize('NFKC')
     .replace(/[.,!?;:'"“”‘’()[\]{}]/g, '')

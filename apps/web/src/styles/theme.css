@@ -1021,6 +1021,72 @@ body::before {
   visibility: hidden;
 }
 
+/* ---------- Card Markdown Formatting (components/RichText.tsx) ---------- */
+.md-rich {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.65em;
+  width: 100%;
+  word-break: break-word;
+}
+.md-rich.md-structured {
+  align-items: stretch;
+  text-align: left;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.5;
+}
+.md-p {
+  margin: 0;
+  white-space: pre-line;
+}
+.md-bold { font-weight: 800; }
+.md-italic { font-style: italic; }
+.md-strike { text-decoration: line-through; opacity: 0.72; }
+.md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.84em;
+  font-weight: 600;
+  padding: 0.1em 0.38em;
+  border-radius: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+.md-link {
+  color: var(--accent);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.md-list {
+  margin: 0;
+  padding-left: 1.25em;
+  list-style: disc;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35em;
+  text-align: left;
+}
+.md-pre {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.5;
+  text-align: left;
+  overflow-x: auto;
+  max-width: 100%;
+}
+.md-tok-keyword { color: var(--accent); font-weight: 700; }
+.md-tok-string { color: var(--c-good); }
+.md-tok-number { color: var(--c-hard); }
+.md-tok-type { color: var(--c-easy); }
+.md-tok-comment { color: var(--ink-3); font-style: italic; }
+
 /* Smooth symmetrical reveal (expand/collapse + fade/slide) */
 .reveal-box {
   display: grid;

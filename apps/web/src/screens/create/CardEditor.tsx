@@ -219,6 +219,45 @@ export function CardEditor({
     );
   };
 
+  /** Wraps the selected text in Markdown markers (Ctrl/Cmd+B, I, E, Shift+X). */
+  const onFormatKey = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
+    const key = e.key.toLowerCase();
+    const wrap =
+      key === 'b'
+        ? '**'
+        : key === 'i'
+          ? '*'
+          : key === 'e'
+            ? '`'
+            : key === 'x' && e.shiftKey
+              ? '~~'
+              : null;
+    if (!wrap) return;
+    const sel = window.getSelection();
+    if (!sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (!e.currentTarget.contains(range.commonAncestorContainer)) return;
+    e.preventDefault();
+    const text = range.toString();
+    const node = document.createTextNode(`${wrap}${text}${wrap}`);
+    range.deleteContents();
+    range.insertNode(node);
+    const next = document.createRange();
+    if (text.length > 0) {
+      next.setStart(node, node.length);
+      next.collapse(true);
+    } else {
+      next.setStart(node, wrap.length);
+      next.collapse(true);
+    }
+    sel.removeAllRanges();
+    sel.addRange(next);
+    tidy(e.currentTarget);
+    report();
+    edited();
+  };
+
   return (
     <>
       <div className="ac-stage" ref={stageRef}>
@@ -236,6 +275,7 @@ export function CardEditor({
                 aria-multiline="true"
                 aria-label="Front"
                 data-ph="Write the front"
+                onKeyDown={onFormatKey}
                 onInput={(e) => {
                   tidy(e.currentTarget);
                   report();
@@ -265,6 +305,7 @@ export function CardEditor({
                 aria-multiline="true"
                 aria-label="Back"
                 data-ph="Write the back"
+                onKeyDown={onFormatKey}
                 onInput={(e) => {
                   tidy(e.currentTarget);
                   edited();

@@ -42,3 +42,43 @@ test('leech warning shows at 8 lapses and again every 4 lapses after', async () 
   const warned = Array.from({ length: 21 }, (_, n) => n).filter((n) => isLeechWarning(n));
   assert.deepEqual(warned, [8, 12, 16, 20]);
 });
+
+test('Markdown parses inline styles, safe links, lists, and fenced code blocks', async () => {
+  const { parseMarkdownBlocks, highlightCode } = await import('./markdown.js');
+  const md = [
+    '**Bold** and *italic* and ~~old~~ with `code` and [docs](https://example.com) and [bad](javascript:alert(1)).',
+    '',
+    '- First item',
+    '- Second item',
+    '',
+    '```ts',
+    'const x = 42; // answer',
+    '```',
+  ].join('\n');
+
+  const blocks = parseMarkdownBlocks(md);
+  assert.equal(blocks.length, 3);
+  assert.equal(blocks[0].type, 'paragraph');
+  if (blocks[0].type === 'paragraph') {
+    assert.ok(blocks[0].children.some((n) => n.type === 'bold'));
+    assert.ok(blocks[0].children.some((n) => n.type === 'italic'));
+    assert.ok(blocks[0].children.some((n) => n.type === 'strike'));
+    assert.ok(blocks[0].children.some((n) => n.type === 'code' && n.value === 'code'));
+    assert.ok(blocks[0].children.some((n) => n.type === 'link' && n.href === 'https://example.com'));
+    assert.ok(!blocks[0].children.some((n) => n.type === 'link' && n.href.startsWith('javascript:')));
+  }
+  assert.equal(blocks[1].type, 'list');
+  if (blocks[1].type === 'list') assert.equal(blocks[1].items.length, 2);
+  assert.equal(blocks[2].type, 'code');
+  if (blocks[2].type === 'code') {
+    const tokens = highlightCode(blocks[2].value);
+    assert.ok(tokens.some((t) => t.kind === 'keyword' && t.text === 'const'));
+    assert.ok(tokens.some((t) => t.kind === 'number' && t.text === '42'));
+    assert.ok(tokens.some((t) => t.kind === 'comment'));
+  }
+});
+
+test('diffTypedRecall ignores Markdown formatting symbols', () => {
+  const res = diffTypedRecall('angry and bitter', '**Angry** and *bitter*');
+  assert.equal(res.exactMatch, true);
+});
