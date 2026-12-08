@@ -74,11 +74,13 @@ function keepFocusedVisible(panel: HTMLElement | null) {
 }
 
 function hasScrollableAncestor(target: EventTarget | null, stopAt: HTMLElement): boolean {
-  let node = target instanceof HTMLElement ? target : null;
+  let node: Element | null =
+    target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
   while (node) {
     const style = window.getComputedStyle(node);
     const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1;
-    if (canScrollY) return true;
+    const canScrollX = (style.overflowX === 'auto' || style.overflowX === 'scroll') && node.scrollWidth > node.clientWidth + 1;
+    if (canScrollY || canScrollX) return true;
     if (node === stopAt) break;
     node = node.parentElement;
   }

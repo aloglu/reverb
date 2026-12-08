@@ -78,6 +78,22 @@ export function parseMarkdownInline(input: string, depth = 0): MarkdownInline[] 
       }
     }
 
+    // 2.5. Bold + Italic: ***...***
+    if (ch === '*' && input[i + 1] === '*' && input[i + 2] === '*') {
+      const end = input.indexOf('***', i + 3);
+      if (end > i + 3) {
+        const inner = input.slice(i + 3, end);
+        if (inner.trim().length > 0 && !inner.startsWith(' ') && !inner.endsWith(' ')) {
+          nodes.push({
+            type: 'bold',
+            children: [{ type: 'italic', children: parseMarkdownInline(inner, depth + 1) }],
+          });
+          i = end + 3;
+          continue;
+        }
+      }
+    }
+
     // 3. Bold: **...** or __...__
     if ((ch === '*' && input[i + 1] === '*') || (ch === '_' && input[i + 1] === '_')) {
       const marker = ch + ch;

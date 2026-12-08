@@ -165,9 +165,9 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     }
 
     const now = Date.now();
+    const fsrsFields = createInitialFsrsFields(now);
     const rows = parsed.data.cards.map((item, idx) => {
-      const createdAt = now + idx;
-      const fsrsFields = createInitialFsrsFields(createdAt);
+      const createdAt = now - (parsed.data.cards.length - 1 - idx);
       return {
         id: `crd_${crypto.randomUUID()}`,
         stackId: parsed.data.stackId,

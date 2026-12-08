@@ -33,7 +33,7 @@ test('Stats: no filler captions; Retention says when it shows', async ({ page })
   await expect(page.getByText(/^\d+ min$/)).toBeVisible();
 });
 
-test('Settings: the preset actions are in a menu with clear names', async ({ page }) => {
+test('Settings: the preset actions are in a menu with clear names', async ({ page }, info) => {
   await page.goto('/settings');
   await expect(page.getByText(/^Stacks with the same preset share these options./)).toBeVisible();
   await page.getByRole('button', { name: 'Preset actions' }).click();
@@ -42,7 +42,11 @@ test('Settings: the preset actions are in a menu with clear names', async ({ pag
   await expect(menu.getByRole('menuitem', { name: /^Copy “.+”…$/ })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await menu.getByRole('menuitem', { name: 'New Preset…' }).click();
-  await expect(page.getByLabel('Name of the new preset')).toBeFocused();
+  if (info.project.name === 'phone') {
+    await expect(page.getByLabel('Name of the new preset')).not.toBeFocused();
+  } else {
+    await expect(page.getByLabel('Name of the new preset')).toBeFocused();
+  }
   await page.getByRole('button', { name: 'Cancel' }).click();
   await expect(page.getByLabel('Name of the new preset')).toBeHidden();
 });

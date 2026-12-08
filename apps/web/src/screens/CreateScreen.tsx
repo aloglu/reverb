@@ -237,6 +237,16 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   const [batch, setBatch] = useState(0);
   const [drafting, setDrafting] = useState(false);
   const [committing, setCommitting] = useState(false);
+  const committingRef = useRef(false);
+  const mountedRef = useRef(true);
+  const saveTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    };
+  }, []);
   const listRef = useRef<HTMLDivElement>(null);
   // Only drafts with a front (text or image) can be added: the key counts those.
   const kept = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId)).length;
@@ -314,12 +324,13 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
 
   async function addDrafts() {
     const toAdd = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId));
-    if (toAdd.length === 0) return;
+    if (toAdd.length === 0 || committingRef.current) return;
+    committingRef.current = true;
     setCommitting(true);
     let targetName = stacks.find((s) => s.id === stackId)?.name ?? pending?.name ?? 'stack';
     try {
       const target = await targetStack();
-      if (!target) return;
+      if (!target || !mountedRef.current) return;
       targetName = stacks.find((s) => s.id === target)?.name ?? pending?.name ?? targetName;
       playClick(540);
       onStackToast({ phase: 'saving', count: toAdd.length, stackName: targetName });
@@ -343,6 +354,11 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       const stays = drafts.filter((d) => !d.off && !adding.has(d.id));
       void onCardAdded();
 
+      if (!mountedRef.current) {
+        onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName, onToday: true }, 1100);
+        return;
+      }
+
       if (stays.length > 0) {
         onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName }, 1500);
         setDrafts(stays);
@@ -352,14 +368,24 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
 
       onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName });
       if (!motionReduced()) {
-        await new Promise((r) => window.setTimeout(r, 500));
+        await new Promise<void>((resolve) => {
+          saveTimerRef.current = window.setTimeout(() => {
+            saveTimerRef.current = null;
+            resolve();
+          }, 500);
+        });
+      }
+      if (!mountedRef.current) {
+        onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName, onToday: true }, 1100);
+        return;
       }
       onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName, onToday: true }, 1100);
       onAiSaved();
     } catch {
       onStackToast({ phase: 'error', count: toAdd.length, stackName: targetName }, 2600);
     } finally {
-      setCommitting(false);
+      committingRef.current = false;
+      if (mountedRef.current) setCommitting(false);
     }
   }
 

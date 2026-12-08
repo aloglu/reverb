@@ -91,4 +91,12 @@ test('hasMarkdownFormatting detects formatting and ignores plain text', async ()
   assert.equal(hasMarkdownFormatting('With *italic* text'), true);
   assert.equal(hasMarkdownFormatting('With `code`'), true);
   assert.equal(hasMarkdownFormatting('- Bullet item'), true);
+
+  const { parseMarkdownInline } = await import('./markdown.js');
+  const bi = parseMarkdownInline('***both***');
+  assert.equal(bi.length, 1);
+  assert.equal(bi[0].type, 'bold');
+  if (bi[0].type === 'bold') {
+    assert.equal(bi[0].children[0]?.type, 'italic');
+  }
 });

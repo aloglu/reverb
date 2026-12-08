@@ -68,7 +68,7 @@ async function selectWord(page: Page, field: string, word: string) {
   );
 }
 
-test('Manual: write on the card, hide a word, flip, add a hint; the card flies into the stack key and its count rolls', async ({ page }) => {
+test('Manual: write on the card, hide a word, flip, add a hint; the card flies into the stack key and its count rolls', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'One' }, { front: 'Two' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -82,16 +82,26 @@ test('Manual: write on the card, hide a word, flip, add a hint; the card flies i
   await page.getByRole('button', { name: 'Hide word' }).click();
   await expect(front(page).locator('.blank')).toHaveText('heart');
 
-  // Back: the card turns over; the back takes the caret.
+  // Back: the card turns over; desktop takes the caret, phones wait for an explicit tap.
   await page.getByRole('radio', { name: 'Back' }).click();
   await expect(page.locator('.ac-card')).toHaveClass(/flipped/);
-  await expect(back(page)).toBeFocused();
+  if (info.project.name === 'phone') {
+    await expect(back(page)).not.toBeFocused();
+    await back(page).click();
+  } else {
+    await expect(back(page)).toBeFocused();
+  }
   await page.keyboard.type('Circulation');
   // Hide word is for the front only.
   await expect(page.getByRole('button', { name: 'Hide word' })).toBeDisabled();
 
   await page.getByRole('button', { name: 'Hint' }).click();
-  await expect(page.locator('#create-hint')).toBeFocused();
+  if (info.project.name === 'phone') {
+    await expect(page.locator('#create-hint')).not.toBeFocused();
+    await page.locator('#create-hint').click();
+  } else {
+    await expect(page.locator('#create-hint')).toBeFocused();
+  }
   await page.keyboard.type('Organ');
 
   const flyer = 'body > .ac-face';

@@ -30,23 +30,26 @@ export interface StatsResponse {
  */
 let cached: StatsResponse | null = null;
 let pending: Promise<StatsResponse> | null = null;
+let generation = 0;
 
 export function statsData(): StatsResponse | null {
   return cached;
 }
 
-/** Load Stats (deduping concurrent calls). Updates the cache on success. */
+/** Load Stats (deduping concurrent calls). Updates the cache on success if still in the same session. */
 export function fetchStatsData(): Promise<StatsResponse> {
   if (pending) return pending;
-  pending = apiFetch<StatsResponse>('/api/stats')
+  const gen = generation;
+  const req = apiFetch<StatsResponse>('/api/stats')
     .then((res) => {
-      cached = res;
+      if (gen === generation) cached = res;
       return res;
     })
     .finally(() => {
-      pending = null;
+      if (pending === req) pending = null;
     });
-  return pending;
+  pending = req;
+  return req;
 }
 
 /** Best-effort background refresh (errors leave the last cached snapshot intact). */
@@ -54,7 +57,9 @@ export function prefetchStats(): void {
   fetchStatsData().catch(() => {});
 }
 
-/** After sign-out, another user may sign in: forget this user's stats. */
+/** After sign-out, another user may sign in: forget this user's stats and ignore any in-flight fetch. */
 export function forgetStats(): void {
+  generation += 1;
   cached = null;
+  pending = null;
 }

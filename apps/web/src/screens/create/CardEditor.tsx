@@ -241,13 +241,13 @@ export function CardEditor({
     if (!(e.metaKey || e.ctrlKey) || e.altKey) return;
     const key = e.key.toLowerCase();
     const wrap =
-      key === 'b'
+      !e.shiftKey && key === 'b'
         ? '**'
-        : key === 'i'
+        : !e.shiftKey && key === 'i'
           ? '*'
-          : key === 'e'
+          : !e.shiftKey && key === 'e'
             ? '`'
-            : key === 'x' && e.shiftKey
+            : e.shiftKey && key === 'x'
               ? '~~'
               : null;
     if (!wrap) return;
@@ -255,21 +255,29 @@ export function CardEditor({
     if (!sel || sel.rangeCount === 0) return;
     const range = sel.getRangeAt(0);
     if (!e.currentTarget.contains(range.commonAncestorContainer)) return;
+    // Do not strip hidden cloze pills if the selection intersects one.
+    if (range.cloneContents().querySelector('.blank')) return;
     e.preventDefault();
     const text = range.toString();
-    const node = document.createTextNode(`${wrap}${text}${wrap}`);
-    range.deleteContents();
-    range.insertNode(node);
-    const next = document.createRange();
-    if (text.length > 0) {
-      next.setStart(node, node.length);
+    const wrapped = `${wrap}${text}${wrap}`;
+    // Prefer execCommand('insertText') so native Ctrl/Cmd+Z undo keeps working.
+    const inserted = typeof document.execCommand === 'function' && document.execCommand('insertText', false, wrapped);
+    if (!inserted) {
+      const node = document.createTextNode(wrapped);
+      range.deleteContents();
+      range.insertNode(node);
+      const next = document.createRange();
+      next.setStart(node, text.length > 0 ? node.length : wrap.length);
       next.collapse(true);
-    } else {
-      next.setStart(node, wrap.length);
+      sel.removeAllRanges();
+      sel.addRange(next);
+    } else if (text.length === 0 && sel.anchorNode && sel.anchorOffset >= wrap.length) {
+      const next = document.createRange();
+      next.setStart(sel.anchorNode, sel.anchorOffset - wrap.length);
       next.collapse(true);
+      sel.removeAllRanges();
+      sel.addRange(next);
     }
-    sel.removeAllRanges();
-    sel.addRange(next);
     tidy(e.currentTarget);
     report();
     edited();

@@ -72,32 +72,6 @@ export async function flyCopyInto(from: HTMLElement, target: HTMLElement, hide: 
   }
 }
 
-/**
- * Draft rows go into the stack key, one after the other. The rows move
- * themselves (with a transform, so the list does not change size). Rows that
- * are not on screen fade where they are.
- */
-export async function flyRowsInto(rows: HTMLElement[], hidden: HTMLElement[], target: HTMLElement): Promise<void> {
-  if (motionReduced()) return;
-  const t = target.getBoundingClientRect();
-  const fades = hidden.map((el) => play(el, [{ opacity: 1 }, { opacity: 0 }], { duration: 200, fill: 'forwards' }));
-  const flights = rows.map((el, i) => {
-    const r = el.getBoundingClientRect();
-    el.style.position = 'relative';
-    el.style.zIndex = '6';
-    return play(
-      el,
-      [
-        { transform: 'none', opacity: 1 },
-        { opacity: 1, offset: 0.75 },
-        { transform: `translate(${t.left + t.width / 2 - (r.left + r.width / 2)}px, ${t.top - r.top}px) scale(0.1)`, opacity: 0 },
-      ],
-      { duration: 420, delay: 50 * i, easing: EASE.throw, fill: 'forwards' },
-    );
-  });
-  await Promise.all([...fades, ...flights]);
-}
-
 /** New content is dealt in: each element rises in, one a little after the other. */
 export function dealIn(els: HTMLElement[], stagger = 45, maxSteps = 8) {
   if (motionReduced()) return;
