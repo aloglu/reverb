@@ -30,6 +30,8 @@ interface StageState<S> {
   next: Page<S> | null;
   phase: Phase;
   motion: ScreenMotion;
+  /** Clip tall exiting pages to viewport height when at scroll top, so iOS WebKit never downscales the GPU layer. */
+  clipExit: boolean;
 }
 
 /** True once the page is on screen: it no longer waits behind the old page. */
@@ -68,12 +70,11 @@ export function ScreenStage<S>({
   stack: S;
   render: (screen: ScreenName, stack: S) => ReactNode;
 }) {
-  const [st, setSt] = useState<StageState<S>>(() => ({
-    cur: null,
-    next: { screen, stack },
-    phase: 'wait',
-    motion: FIRST_ENTRY,
-  }));
+  const [st, setSt] = useState<StageState<S>>(() =>
+    motionReduced()
+      ? { cur: { screen, stack }, next: null, phase: 'idle', motion: FIRST_ENTRY, clipExit: false }
+      : { cur: null, next: { screen, stack }, phase: 'wait', motion: FIRST_ENTRY, clipExit: false },
+  );
   // Readiness by page, written at once by the pages (their layout effects run before this component's effects).
   const ready = useRef(new Map<ScreenName, boolean>());
   const [readyTick, setReadyTick] = useState(0);
@@ -103,45 +104,67 @@ export function ScreenStage<S>({
   const target = st.next?.screen ?? st.cur?.screen;
   if (screen !== target) {
     if (motionReduced()) {
-      setSt({ cur: { screen, stack }, next: null, phase: 'idle', motion: st.motion });
+      setSt({ cur: { screen, stack }, next: null, phase: 'idle', motion: st.motion, clipExit: false });
     } else if (st.phase === 'exit' && st.cur?.screen === screen) {
       // Back to the page that is leaving: it comes back in.
-      setSt({ cur: st.cur, next: null, phase: 'enter', motion: screenMotion(st.next!.screen, screen) });
+      setSt({ cur: st.cur, next: null, phase: 'enter', motion: screenMotion(st.next!.screen, screen), clipExit: false });
     } else if (st.phase === 'exit' || st.phase === 'wait') {
       // Another change while one runs: the newest page is the one that comes next.
-      setSt({ ...st, next: { screen, stack } });
+      const nextMotion = st.cur ? screenMotion(st.cur.screen, screen) : st.motion;
+      setSt({ ...st, next: { screen, stack }, motion: nextMotion });
     } else {
-      setSt({ cur: st.cur, next: { screen, stack }, phase: 'exit', motion: screenMotion(st.cur!.screen, screen) });
+      const atTop = typeof window === 'undefined' || window.scrollY <= 2;
+      setSt({
+        cur: st.cur,
+        next: { screen, stack },
+        phase: 'exit',
+        motion: screenMotion(st.cur!.screen, screen),
+        clipExit: atTop,
+      });
     }
   }
 
+  // Exit timer: isolated from readyTick and next changes so it never restarts mid-exit.
   useEffect(() => {
-    if (st.phase === 'exit') {
-      const t = window.setTimeout(() => setSt((s) => (s.phase === 'exit' ? { ...s, cur: null, phase: 'wait' } : s)), st.motion.exitMs);
-      return () => window.clearTimeout(t);
+    if (st.phase !== 'exit') return;
+    const t = window.setTimeout(
+      () => setSt((s) => (s.phase === 'exit' ? { ...s, cur: null, phase: 'wait', clipExit: false } : s)),
+      st.motion.exitMs,
+    );
+    return () => window.clearTimeout(t);
+  }, [st.phase, st.motion.exitMs]);
+
+  // Wait phase: hold only until the next page is ready or WAIT_LIMIT_MS elapses.
+  const nextScreen = st.next?.screen;
+  useEffect(() => {
+    waitSince.current = null;
+  }, [nextScreen]);
+
+  useEffect(() => {
+    if (st.phase !== 'wait' || !nextScreen) return;
+    waitSince.current ??= performance.now();
+    const go = () => {
+      waitSince.current = null;
+      // A new page starts at its top. Now no page shows, so the scroll change is not seen,
+      // and the entry plays where the user looks.
+      if (window.scrollY !== 0) window.scrollTo({ top: 0, behavior: 'instant' });
+      setSt((s) => (s.phase === 'wait' && s.next ? { ...s, cur: s.next, next: null, phase: 'enter', clipExit: false } : s));
+    };
+    if (ready.current.get(nextScreen) !== false) {
+      go();
+      return;
     }
-    if (st.phase === 'wait' && st.next) {
-      waitSince.current ??= performance.now();
-      const go = () => {
-        waitSince.current = null;
-        // A new page starts at its top. Now no page shows, so the scroll change is not seen,
-        // and the entry plays where the user looks.
-        if (window.scrollY !== 0) window.scrollTo({ top: 0, behavior: 'instant' });
-        setSt((s) => (s.phase === 'wait' && s.next ? { ...s, cur: s.next, next: null, phase: 'enter' } : s));
-      };
-      if (ready.current.get(st.next.screen) !== false) {
-        go();
-        return;
-      }
-      const t = window.setTimeout(go, Math.max(0, WAIT_LIMIT_MS - (performance.now() - waitSince.current)));
-      return () => window.clearTimeout(t);
-    }
-    if (st.phase === 'enter') {
-      // The entry class goes when the entry ends, so no transform stays on the page.
-      const t = window.setTimeout(() => setSt((s) => (s.phase === 'enter' ? { ...s, phase: 'idle' } : s)), st.motion.enterMs);
-      return () => window.clearTimeout(t);
-    }
-  }, [st, readyTick]);
+    const t = window.setTimeout(go, Math.max(0, WAIT_LIMIT_MS - (performance.now() - waitSince.current)));
+    return () => window.clearTimeout(t);
+  }, [st.phase, nextScreen, readyTick]);
+
+  // Enter timer: isolated from readyTick so unmounting the old screen never restarts it.
+  useEffect(() => {
+    if (st.phase !== 'enter') return;
+    // The entry class goes when the entry ends, so no transform stays on the page.
+    const t = window.setTimeout(() => setSt((s) => (s.phase === 'enter' ? { ...s, phase: 'idle' } : s)), st.motion.enterMs);
+    return () => window.clearTimeout(t);
+  }, [st.phase, st.motion.enterMs]);
 
   // With reduced motion the page changes at once; it still starts at its top.
   const shown = st.cur?.screen;
@@ -151,7 +174,8 @@ export function ScreenStage<S>({
 
   // The current page gets the current stack; a leaving page keeps the newest one it had.
   const live = (p: Page<S>): S => (p.screen === screen ? stack : lastStack.current.has(p.screen) ? lastStack.current.get(p.screen)! : p.stack);
-  const curClass = st.phase === 'exit' ? st.motion.exit : st.phase === 'enter' ? st.motion.enter : '';
+  const clipCur = st.phase === 'enter' || (st.phase === 'exit' && st.clipExit);
+  const curClass = `${st.phase === 'exit' ? st.motion.exit : st.phase === 'enter' ? st.motion.enter : ''}${clipCur ? ' screen-layer-clip' : ''}`.trim();
   // One keyed list, so a page keeps its instance (and its data) when it moves from waiting to shown.
   const layers: { p: Page<S>; className: string; hidden: boolean }[] = [];
   if (st.cur) layers.push({ p: st.cur, className: curClass, hidden: st.phase === 'exit' });

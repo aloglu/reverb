@@ -6,6 +6,84 @@ const SHEET_EXIT_MS = 240;
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
+const EDITABLE_SELECTOR =
+  'textarea, select, [contenteditable="true"], input:not([type="checkbox"]):not([type="radio"]):not([type="button"]):not([type="submit"]):not([type="file"]):not([type="color"])';
+
+/** Ref-counted body scroll lock that works reliably on iOS Safari (even with the on-screen keyboard open). */
+let scrollLockCount = 0;
+let lockedScrollY = 0;
+let savedStyles: {
+  htmlOverflow: string;
+  bodyOverflow: string;
+  bodyPosition: string;
+  bodyTop: string;
+  bodyLeft: string;
+  bodyRight: string;
+} | null = null;
+
+function lockBackgroundScroll() {
+  if (scrollLockCount === 0) {
+    lockedScrollY = window.scrollY;
+    savedStyles = {
+      htmlOverflow: document.documentElement.style.overflow,
+      bodyOverflow: document.body.style.overflow,
+      bodyPosition: document.body.style.position,
+      bodyTop: document.body.style.top,
+      bodyLeft: document.body.style.left,
+      bodyRight: document.body.style.right,
+    };
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+    document.body.style.position = 'fixed';
+    document.body.style.top = `-${lockedScrollY}px`;
+    document.body.style.left = '0';
+    document.body.style.right = '0';
+  }
+  scrollLockCount += 1;
+}
+
+function unlockBackgroundScroll() {
+  scrollLockCount = Math.max(0, scrollLockCount - 1);
+  if (scrollLockCount === 0 && savedStyles) {
+    const s = savedStyles;
+    savedStyles = null;
+    document.documentElement.style.overflow = s.htmlOverflow;
+    document.body.style.overflow = s.bodyOverflow;
+    document.body.style.position = s.bodyPosition;
+    document.body.style.top = s.bodyTop;
+    document.body.style.left = s.bodyLeft;
+    document.body.style.right = s.bodyRight;
+    window.scrollTo({ top: lockedScrollY, behavior: 'instant' });
+  }
+}
+
+/** Scrolls the focused input into view inside the sheet panel so the mobile keyboard never covers it. */
+function keepFocusedVisible(panel: HTMLElement | null) {
+  if (!panel) return;
+  const active = document.activeElement;
+  if (!(active instanceof HTMLElement) || !panel.contains(active) || !active.matches(EDITABLE_SELECTOR)) return;
+  const pad = 20;
+  const pRect = panel.getBoundingClientRect();
+  const aRect = active.getBoundingClientRect();
+  if (aRect.bottom > pRect.bottom - pad) {
+    panel.scrollTop += aRect.bottom - (pRect.bottom - pad);
+  } else if (aRect.top < pRect.top + pad) {
+    panel.scrollTop -= pRect.top + pad - aRect.top;
+  }
+}
+
+function hasScrollableAncestor(target: EventTarget | null, stopAt: HTMLElement): boolean {
+  let node = target instanceof HTMLElement ? target : null;
+  while (node) {
+    const style = window.getComputedStyle(node);
+    const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1;
+    if (canScrollY) return true;
+    if (node === stopAt) break;
+    node = node.parentElement;
+  }
+  return false;
+}
+
 function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
     (el) => !el.closest('[inert]') && el.getClientRects().length > 0,
@@ -33,6 +111,7 @@ export function SheetModal({
   const [mounted, setMounted] = useState(open);
   const [visible, setVisible] = useState(false);
   const [vp, setVp] = useState<{ top: number; height: number } | null>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
 
   // A dialog keeps the keyboard focus inside it: focus moves in when it opens,
@@ -103,11 +182,23 @@ export function SheetModal({
 
   useEffect(() => {
     if (!mounted) return;
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.body.style.overflow = prevOverflow;
+    lockBackgroundScroll();
+    return () => unlockBackgroundScroll();
+  }, [mounted]);
+
+  // Prevent touch scrolling on the backdrop (or a non-scrolling sheet) from dragging the page behind it on iOS.
+  useEffect(() => {
+    if (!mounted) return;
+    const backdrop = backdropRef.current;
+    const panel = panelRef.current;
+    if (!backdrop || !panel) return;
+    const onTouchMove = (e: TouchEvent) => {
+      if (!panel.contains(e.target as Node) || !hasScrollableAncestor(e.target, panel)) {
+        e.preventDefault();
+      }
     };
+    backdrop.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => backdrop.removeEventListener('touchmove', onTouchMove);
   }, [mounted]);
 
   useEffect(() => {
@@ -126,12 +217,41 @@ export function SheetModal({
     };
   }, [mounted]);
 
+  // Keep any focused text field inside the sheet visible above the mobile keyboard.
+  useEffect(() => {
+    if (!mounted || !vp) return;
+    const raf = window.requestAnimationFrame(() => keepFocusedVisible(panelRef.current));
+    return () => window.cancelAnimationFrame(raf);
+  }, [mounted, vp]);
+
+  useEffect(() => {
+    if (!mounted) return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    let t1 = 0;
+    let t2 = 0;
+    const onFocusIn = () => {
+      window.requestAnimationFrame(() => keepFocusedVisible(panel));
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+      t1 = window.setTimeout(() => keepFocusedVisible(panel), 150);
+      t2 = window.setTimeout(() => keepFocusedVisible(panel), 350);
+    };
+    panel.addEventListener('focusin', onFocusIn);
+    return () => {
+      panel.removeEventListener('focusin', onFocusIn);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [mounted]);
+
   if (!mounted) return null;
 
   const state = visible ? 'open' : 'closed';
 
   return createPortal(
     <div
+      ref={backdropRef}
       className="sheet-backdrop fixed inset-x-0 top-0 bottom-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
       data-state={state}
       style={vp ? { top: `${vp.top}px`, height: `${vp.height}px`, bottom: 'auto' } : undefined}

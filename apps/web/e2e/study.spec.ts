@@ -4,17 +4,6 @@ import { cardBack, cardFront, makeStack, ratingKey, serverCard, serverCards } fr
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
-/** Drag the top card sideways, as a finger or mouse does. */
-async function swipe(page: Page, dx: number) {
-  const box = (await page.locator('.card-mover').boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  for (let i = 1; i <= 8; i++) await page.mouse.move(x + (dx * i) / 8, y);
-  await page.mouse.up();
-}
-
 async function openOptions(page: Page) {
   await page.getByRole('button', { name: 'Study options' }).click();
   await expect(page.locator('.sheet-backdrop')).toBeVisible();
@@ -61,39 +50,16 @@ test('buttons: Show Answer, then each rating key shows its next interval', async
     .toBeGreaterThan(DAY);
 });
 
-test('tap the card to flip it, then swipe right for Easy and left for Again', async ({ page }) => {
-  const stack = await makeStack(page, [
-    { front: 'Swipe easy', back: 'A' },
-    { front: 'Swipe again', back: 'B' },
-  ]);
+test('tap the card to flip it back and forth', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Tap flip', back: 'Flipped answer' }]);
   await page.goto(`/study/${stack.slug}`);
 
-  const first = (await cardFront(page).textContent())!.includes('Swipe easy') ? 'Swipe easy' : 'Swipe again';
-  for (const front of [first, first === 'Swipe easy' ? 'Swipe again' : 'Swipe easy']) {
-    await expect(cardFront(page)).toContainText(front);
-    await page.locator('.card-mover').click();
-    await expect(page.locator('.card-flipper.flipped')).toBeVisible();
-    await swipe(page, front === 'Swipe easy' ? 170 : -150);
-  }
-  // Again: the card comes back in the same session (see requeue.spec.ts).
-  await expect(cardFront(page)).toContainText('Swipe again');
-
-  const easy = await serverCard(page, stack.id, 'Swipe easy');
-  const again = await serverCard(page, stack.id, 'Swipe again');
-  expect(easy.due - Date.now()).toBeGreaterThan(DAY);
-  expect(again.due - Date.now()).toBeLessThan(10 * MINUTE);
-});
-
-test('a short drag does not rate the card', async ({ page }) => {
-  const stack = await makeStack(page, [{ front: 'Short drag', back: 'x' }]);
-  await page.goto(`/study/${stack.slug}`);
-  await expect(cardFront(page)).toContainText('Short drag');
-  await page.keyboard.press('Space');
+  await expect(cardFront(page)).toContainText('Tap flip');
+  await page.locator('.card-mover').click();
   await expect(page.locator('.card-flipper.flipped')).toBeVisible();
-  await swipe(page, 60);
-  await expect(cardFront(page)).toContainText('Short drag');
-  await expect(page.getByText('0 / 1')).toBeVisible();
-  expect((await serverCard(page, stack.id, 'Short drag')).isDue).toBe(true);
+  await expect(cardBack(page)).toContainText('Flipped answer');
+  await page.locator('.card-mover').click();
+  await expect(page.locator('.card-flipper.flipped')).toHaveCount(0);
 });
 
 test('undo with Z brings the card back and removes the answer on the server', async ({ page }) => {

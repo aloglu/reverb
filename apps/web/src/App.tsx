@@ -20,6 +20,7 @@ import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
+import { forgetStats, prefetchStats } from './lib/statsData';
 
 import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
@@ -242,6 +243,7 @@ export function App() {
     setTotalDue(data.totalDue);
     setToday(data.today);
     setStacksLoaded(true);
+    prefetchStats();
   }, []);
 
   const loadAccount = useCallback(async () => {
@@ -300,6 +302,17 @@ export function App() {
     document.body.classList.toggle('has-bottom-bar', showBottomBar);
     return () => document.body.classList.remove('has-bottom-bar');
   }, [showBottomBar]);
+
+  // Phones: keep the outer Study screen locked to the viewport height so Show Answer never shifts.
+  const studyLocked = Boolean(status?.user) && !tokenPath && activeScreen === 'study';
+  useEffect(() => {
+    document.documentElement.classList.toggle('study-locked', studyLocked);
+    document.body.classList.toggle('study-locked', studyLocked);
+    return () => {
+      document.documentElement.classList.remove('study-locked');
+      document.body.classList.remove('study-locked');
+    };
+  }, [studyLocked]);
 
   function handleNavigate(next: ScreenName) {
     if (next === activeScreen && !route.stackSlug) return;
@@ -373,6 +386,7 @@ export function App() {
     const pending = getPendingReviewCount();
     if (pending > 0 && !force) return pending;
     forgetSettings();
+    forgetStats();
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch (err) {

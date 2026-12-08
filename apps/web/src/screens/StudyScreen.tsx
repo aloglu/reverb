@@ -110,15 +110,12 @@ export function StudyScreen({
   const [results, setResults] = useState<(RatingValue | null)[]>([]);
   const [undoStack, setUndoStack] = useState<UndoEntry[]>([]);
   const [undoing, setUndoing] = useState(false);
-  const [dragOffset, setDragOffset] = useState({ x: 0, y: 0, dragging: false });
   const [editing, setEditing] = useState(false);
   const editRef = useRef<StudyCardEditHandle>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
 
 
   const cardShownAtRef = useRef<number>(Date.now());
-  const dragStartRef = useRef<{ x: number; y: number } | null>(null);
-  const didDragRef = useRef(false);
   const reqSeqRef = useRef(0);
   const advanceTimerRef = useRef<number | null>(null);
   // The last card of the session flies off: the rating keys leave with it, and
@@ -261,11 +258,9 @@ export function StudyScreen({
         setHintShown(false);
         setTypedInput('');
         setDiffResult(null);
-        setDragOffset({ x: 0, y: 0, dragging: false });
         cardShownAtRef.current = Date.now();
       };
 
-      setDragOffset((prev) => (prev.dragging ? { ...prev, dragging: false } : prev));
       setResults((prev) => prev.map((r, i) => (i === currentIdx ? rating : r)));
 
       if (advanceTimerRef.current) {
@@ -375,7 +370,6 @@ export function StudyScreen({
       setHintShown(false);
       setTypedInput('');
       setDiffResult(null);
-      setDragOffset({ x: 0, y: 0, dragging: false });
       cardShownAtRef.current = Date.now();
       playClick(340, 0.035);
       onReviewed();
@@ -458,17 +452,11 @@ export function StudyScreen({
     setEditing(false);
   }
 
-  // Swipe stamp calculation
-  const showStamp = flipped && dragOffset.dragging && Math.abs(dragOffset.x) > 36;
-  const stampOpacity = showStamp ? Math.min(1, (Math.abs(dragOffset.x) - 36) / 55) : 0;
-  const stampText = dragOffset.x > 125 ? 'EASY' : dragOffset.x > 0 ? 'GOOD' : 'AGAIN';
-  const stampColor = dragOffset.x > 125 ? 'var(--c-easy)' : dragOffset.x > 0 ? 'var(--c-good)' : 'var(--c-again)';
-
   const exitDistance = typeof window !== 'undefined' ? Math.max(480, Math.round(window.innerWidth * 0.55)) : 560;
   const moverTransform =
     exitingDir !== null
       ? `translate3d(${Math.round(exitingDir * exitDistance)}px, -24px, 0) rotate(${exitingDir * 16}deg)`
-      : `translate3d(${dragOffset.x}px, ${dragOffset.y * 0.3}px, 0) rotate(${dragOffset.x * 0.04}deg)`;
+      : 'translate3d(0, 0, 0)';
 
   if (loadError) {
     return (
@@ -678,7 +666,7 @@ export function StudyScreen({
       ) : (
         <>
           <div className="flex flex-col">
-            <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none touch-pan-y">
+            <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none">
             {/* A new deal with a different first card: the old card goes back into the stack, then the new one is dealt (.card-deal-wrap). */}
             <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full" motion={() => ({ exit: UNDEAL, enter: PLAIN })}>
             <div key={`${dealEpoch}:${current.entryKey ?? current.id}`} className="card-deal-wrap">
@@ -687,63 +675,17 @@ export function StudyScreen({
                 style={{
                   transform: moverTransform,
                   opacity: exitingDir !== null ? 0 : 1,
-                  transition: dragOffset.dragging
-                    ? 'none'
-                    : exitingDir !== null
+                  transition:
+                    exitingDir !== null
                       ? 'transform 0.4s var(--spring), opacity 0.24s ease 0.14s'
                       : 'transform 0.32s var(--spring), opacity 0.2s ease',
                 }}
-                onPointerDown={(e) => {
+                onClick={(e) => {
                   if (exitingDir !== null) return;
-                  if ((e.target as HTMLElement).closest('button, input')) return;
-                  dragStartRef.current = { x: e.clientX, y: e.clientY };
-                  didDragRef.current = false;
-                  setDragOffset({ x: 0, y: 0, dragging: true });
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                }}
-                onPointerMove={(e) => {
-                  if (!dragStartRef.current) return;
-                  const dx = e.clientX - dragStartRef.current.x;
-                  const dy = e.clientY - dragStartRef.current.y;
-                  if (Math.abs(dx) > 6 || Math.abs(dy) > 6) didDragRef.current = true;
-                  if (didDragRef.current) setDragOffset({ x: dx, y: dy, dragging: true });
-                }}
-                onPointerCancel={() => {
-                  dragStartRef.current = null;
-                  didDragRef.current = false;
-                  setDragOffset({ x: 0, y: 0, dragging: false });
-                }}
-                onPointerUp={() => {
-                  if (!dragStartRef.current) return;
-                  dragStartRef.current = null;
-                  if (!didDragRef.current) {
-                    setDragOffset({ x: 0, y: 0, dragging: false });
-                    flipCard();
-                    return;
-                  }
-                  if (flipped && Math.abs(dragOffset.x) > 95) {
-                    if (dragOffset.x > 130) commitRating(4);
-                    else if (dragOffset.x > 0) commitRating(3);
-                    else commitRating(1);
-                  } else {
-                    setDragOffset({ x: 0, y: 0, dragging: false });
-                  }
+                  if ((e.target as HTMLElement).closest('button, input, a')) return;
+                  flipCard();
                 }}
               >
-                {showStamp && (
-                  <div
-                    className="swipe-stamp"
-                    style={{
-                      opacity: stampOpacity,
-                      color: stampColor,
-                      left: dragOffset.x > 0 ? 20 : 'auto',
-                      right: dragOffset.x > 0 ? 'auto' : 20,
-                      transform: dragOffset.x > 0 ? 'rotate(-5deg)' : 'rotate(5deg)',
-                    }}
-                  >
-                    {stampText}
-                  </div>
-                )}
 
                 <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
                 <div className="card-face card-front">
@@ -820,7 +762,7 @@ export function StudyScreen({
               <div className="reveal-box-inner">
                 {current.hint && (
                   <div
-                    className="rounded-xl px-3.5 py-2 text-xs text-center mt-3.5"
+                    className="rounded-xl px-3.5 py-2.5 text-sm leading-snug text-center mt-3.5"
                     style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
                   >
                     {current.hint}
@@ -862,7 +804,7 @@ export function StudyScreen({
               </div>
             </div>
             <div className="hidden sm:block text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
-              Space to flip · 1–4 or drag card to rate · Z to undo
+              Space to flip · 1–4 to rate · Z to undo
             </div>
           </div>
         </>

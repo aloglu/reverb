@@ -53,10 +53,6 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
       'To copy one stack, open it and use the menu beside Add Card. You can export the stack as a JSON or CSV file, and import cards from these files. Every member can do this.',
     ].join('\n\n'),
   },
-  {
-    title: 'Gestures',
-    body: 'On a phone or a desktop, drag a card that shows its answer: left for Again, right for Good, or far right for Easy.',
-  },
 ];
 
 /** Every keyboard shortcut in reverb. Keep this list in step with the key handlers. */

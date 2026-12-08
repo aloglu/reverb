@@ -317,7 +317,8 @@
 html {
   scrollbar-gutter: stable;
   background: var(--desk);
-  touch-action: manipulation;
+  overflow-x: clip;
+  touch-action: pan-x pan-y;
 }
 
 body {
@@ -330,7 +331,47 @@ body {
   padding-bottom: env(safe-area-inset-bottom);
   -webkit-font-smoothing: antialiased;
   -webkit-tap-highlight-color: transparent;
-  touch-action: manipulation;
+  touch-action: pan-x pan-y;
+}
+
+/* Portrait-only guard for phones turned sideways (tablets and desktop are unaffected). */
+.landscape-guard {
+  display: none;
+}
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 500px) {
+  .landscape-guard {
+    position: fixed;
+    inset: 0;
+    z-index: 9999;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 24px;
+    background: var(--desk);
+    color: var(--ink);
+    text-align: center;
+  }
+  .landscape-guard-title {
+    font-size: 16px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .landscape-guard-sub {
+    font-size: 13px;
+    color: var(--ink-2);
+  }
+}
+
+/* On phones, Study stays locked to the screen height; long cards scroll inside the card face. */
+@media (max-width: 639px) {
+  html.study-locked,
+  body.study-locked {
+    height: 100dvh;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
 }
 
 /* Solid safe-area shield behind iOS PWA status bar */
@@ -979,20 +1020,6 @@ body::before {
   visibility: hidden;
 }
 
-.swipe-stamp {
-  position: absolute;
-  top: 20px;
-  z-index: 5;
-  padding: 4px 10px;
-  border-radius: 8px;
-  border: 2px solid currentColor;
-  font-size: 12px;
-  font-weight: 700;
-  letter-spacing: 0.08em;
-  pointer-events: none;
-  transition: opacity 0.1s ease;
-}
-
 /* Smooth symmetrical reveal (expand/collapse + fade/slide) */
 .reveal-box {
   display: grid;
@@ -1192,6 +1219,7 @@ body::before {
 .sheet-backdrop {
   background: rgba(0, 0, 0, 0.36);
   opacity: 0;
+  overscroll-behavior: contain;
   transition: opacity 0.22s ease;
   will-change: opacity;
 }
@@ -1205,6 +1233,8 @@ body::before {
 }
 
 .sheet-panel {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
   transform: translate3d(0, 100%, 0);
   transition: transform 0.28s var(--spring);
   will-change: transform;
@@ -2033,7 +2063,11 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
    between Today and a stack page (one level deeper); a fade for the rest. */
 .screen-stack { position: relative; flex: 1; display: flex; flex-direction: column; }
 .screen-layer { flex: 1; display: flex; flex-direction: column; }
-.screen-layer-pending { position: absolute; inset: 0 0 auto 0; opacity: 0; pointer-events: none; }
+/* Keep animated/pending layers within viewport height on touch devices so tall pages (like Settings) never exceed iOS WebKit's GPU texture limit and shrink during transitions. */
+@media (pointer: coarse) {
+  .screen-layer-clip { max-height: 100dvh; overflow: hidden; }
+}
+.screen-layer-pending { position: absolute; inset: 0 0 auto 0; max-height: 100dvh; overflow: hidden; opacity: 0; pointer-events: none; }
 /* A waiting page's own entries (lists, tiles) hold at their start, and play when the page shows. */
 .screen-layer-pending * { animation-play-state: paused !important; }
 .page-out-fade { animation: pageOut 0.16s var(--spring-back) both; --page-dx: 0px; --page-dy: 8px; }
