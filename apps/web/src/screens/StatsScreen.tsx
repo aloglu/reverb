@@ -1,30 +1,7 @@
 import { useEffect, useState } from 'react';
-import { apiFetch, type StackSummary } from '../lib/api';
+import { type StackSummary } from '../lib/api';
+import { fetchStatsData, statsData, type StatsResponse } from '../lib/statsData';
 import { useScreenReady } from '../components/ScreenStage';
-
-interface StatsResponse {
-  retentionRate: number | null;
-  todayCount: number;
-  todayMinutes: number;
-  streakDays: number;
-  bestStreakDays: number;
-  retentionAnswers: number;
-  forecast: { day: string; count: number; today: boolean }[];
-  heatmap: { date: string; count: number; level: 0 | 1 | 2 | 3 }[];
-  maturity: {
-    mature: number;
-    learning: number;
-    newCards: number;
-    total: number;
-  };
-  stackHealth: {
-    id: string;
-    name: string;
-    totalCards: number;
-    dueCount: number;
-    retentionRate: number | null;
-  }[];
-}
 
 interface StatsScreenProps {
   stacks: StackSummary[];
@@ -32,17 +9,22 @@ interface StatsScreenProps {
 }
 
 export function StatsScreen({ onStudyStack }: StatsScreenProps) {
-  const [stats, setStats] = useState<StatsResponse | null>(null);
+  const [stats, setStats] = useState<StatsResponse | null>(statsData);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const fetchStats = () => {
     setLoadError(null);
     // The server uses the time zone saved in preferences (it follows daylight-saving changes).
-    apiFetch<StatsResponse>('/api/stats')
-      .then(setStats)
+    fetchStatsData()
+      .then((res) => {
+        setStats(res);
+        setLoadError(null);
+      })
       .catch((err) => {
-        setStats(null);
-        setLoadError(err instanceof Error ? err.message : 'Could not load stats');
+        if (!statsData()) {
+          setStats(null);
+          setLoadError(err instanceof Error ? err.message : 'Could not load stats');
+        }
       });
   };
 

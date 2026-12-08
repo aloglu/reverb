@@ -117,40 +117,36 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
     });
 
     // 5. 7-day forecast of cards already in study (new cards are not counted).
-    //    Day 0 also holds overdue cards.
+    //    Day 0 also holds overdue cards. One range query instead of 7 separate queries.
     const studied = and(eq(cards.userId, userId), eq(cards.suspended, false), ne(cards.state, STATE_NEW));
-    const forecast = await Promise.all(
-      Array.from({ length: 7 }, async (_, i) => {
-        const bounds = studyDayBounds(middleOfDay(i), zone);
-        const range = i === 0 ? lt(cards.due, bounds.end) : and(gte(cards.due, bounds.start), lt(cards.due, bounds.end));
-        const [{ n }] = await db.select({ n: count() }).from(cards).where(and(studied, range));
-        const key = studyDayKey(middleOfDay(i), zone);
-        return { day: i === 0 ? 'Now' : WEEKDAYS[new Date(key).getUTCDay()], count: n, today: i === 0 };
-      }),
-    );
+    const forecastDays = Array.from({ length: 7 }, (_, i) => {
+      const bounds = studyDayBounds(middleOfDay(i), zone);
+      const key = studyDayKey(middleOfDay(i), zone);
+      return {
+        bounds,
+        day: i === 0 ? 'Now' : WEEKDAYS[new Date(key).getUTCDay()],
+        today: i === 0,
+        count: 0,
+      };
+    });
 
-    // 6. Card maturity, with a 21-day line between young and mature cards.
-    const kind = sql<string>`case
-      when ${cards.state} = ${STATE_NEW} then 'new'
-      when ${cards.state} = ${STATE_REVIEW} and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 'mature'
-      else 'learning' end`;
-    const maturityRows = await db
-      .select({ kind, n: count() })
-      .from(cards)
-      .where(eq(cards.userId, userId))
-      .groupBy(sql`1`);
-    const byKind = (k: string) => maturityRows.find((r) => r.kind === k)?.n ?? 0;
-    const maturity = {
-      mature: byKind('mature'),
-      learning: byKind('learning'),
-      newCards: byKind('new'),
-      total: maturityRows.reduce((s, r) => s + r.n, 0),
-    };
-
-    // 7. Per-stack health. "Due" uses the daily limits, so it matches Study.
-    const [userStacks, totals, stackRetention, plan] = await Promise.all([
+    // 6 & 7. Forecast, card maturity, and per-stack totals/retention/due counts in one parallel batch.
+    const [forecastRows, cardSummaryRows, userStacks, stackRetention, plan] = await Promise.all([
+      db
+        .select({ due: cards.due })
+        .from(cards)
+        .where(and(studied, lt(cards.due, forecastDays[6].bounds.end))),
+      db
+        .select({
+          stackId: cards.stackId,
+          total: count(),
+          newCards: sql<number>`sum(case when ${cards.state} = ${STATE_NEW} then 1 else 0 end)`,
+          mature: sql<number>`sum(case when ${cards.state} = ${STATE_REVIEW} and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 1 else 0 end)`,
+        })
+        .from(cards)
+        .where(eq(cards.userId, userId))
+        .groupBy(cards.stackId),
       db.select({ id: stacks.id, name: stacks.name }).from(stacks).where(eq(stacks.userId, userId)),
-      db.select({ stackId: cards.stackId, n: count() }).from(cards).where(eq(cards.userId, userId)).groupBy(cards.stackId),
       db
         .select({ stackId: cards.stackId, n: count(), passed })
         .from(reviewLogs)
@@ -159,13 +155,52 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
         .groupBy(cards.stackId),
       loadStudyPlanInput(db, userId, session.user.preferences, now),
     ]);
+
+    for (const row of forecastRows) {
+      if (row.due < forecastDays[0].bounds.end) {
+        forecastDays[0].count += 1;
+        continue;
+      }
+      for (let i = 1; i < forecastDays.length; i++) {
+        if (row.due >= forecastDays[i].bounds.start && row.due < forecastDays[i].bounds.end) {
+          forecastDays[i].count += 1;
+          break;
+        }
+      }
+    }
+    const forecast = forecastDays.map(({ day, count: cCount, today: isToday }) => ({
+      day,
+      count: cCount,
+      today: isToday,
+    }));
+
+    let matureCount = 0;
+    let newCardCount = 0;
+    let totalCardsCount = 0;
+    const totalsByStack = new Map<string, number>();
+    for (const row of cardSummaryRows) {
+      const m = Number(row.mature ?? 0);
+      const nw = Number(row.newCards ?? 0);
+      matureCount += m;
+      newCardCount += nw;
+      totalCardsCount += row.total;
+      totalsByStack.set(row.stackId, row.total);
+    }
+    const maturity = {
+      mature: matureCount,
+      learning: Math.max(0, totalCardsCount - matureCount - newCardCount),
+      newCards: newCardCount,
+      total: totalCardsCount,
+    };
+
+    const retentionByStack = new Map(stackRetention.map((r) => [r.stackId, r]));
     const dueByStack = studyCounts(plan).byStack;
     const stackHealth = userStacks.map((st) => {
-      const ret = stackRetention.find((r) => r.stackId === st.id);
+      const ret = retentionByStack.get(st.id);
       return {
         id: st.id,
         name: st.name,
-        totalCards: totals.find((t) => t.stackId === st.id)?.n ?? 0,
+        totalCards: totalsByStack.get(st.id) ?? 0,
         dueCount: dueByStack.get(st.id) ?? 0,
         retentionRate: ret ? percent(Number(ret.passed ?? 0), ret.n) : null,
       };
