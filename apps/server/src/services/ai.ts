@@ -347,6 +347,7 @@ export function buildDraftPrompts(params: DraftGenerationParams): { system: stri
     'CARD STYLE & QUALITY:',
     `- ${styleInstruction}`,
     '- Basic cards: write one specific, unambiguous question or prompt on the front, and a short, direct answer on the back.',
+    '- Formatting: strictly follow any layout or formatting requests in the user’s prompt. Card fronts and backs support single line breaks (\\n), blank lines (\\n\\n — use \\n\\n when the user asks for a line break or blank line between parts, such as a definition followed by an example sentence), and basic Markdown (**bold**, *italic*, ~~strikethrough~~, `code`, fenced code blocks, and bullet lists).',
     '- Cloze cards: hide ONLY the single key term, name, or number using {{word}} (1-3 words, usually 1 blank per card). Never hide vague words, generic verbs, or long phrases that have many valid answers. A knowledgeable learner must be able to deduce the exact missing word from the sentence alone; if not, rewrite the sentence or use a basic card when style allows. In agglutinative languages such as Turkish, keep suffixes outside {{...}} when natural. Leave back empty unless a brief extra note genuinely helps.',
     '- Hints: leave hint empty unless a short clue genuinely helps recall without giving away the answer.',
     `- Count: if the user specifies a card count (up to ${MAX_DRAFT_CARDS}), follow that count; otherwise generate around ${params.count} cards.`,
