@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rememberPresets, settingsData } from '../lib/settingsData';
 import { apiFetch, type StudyPreset } from '../lib/api';
+import { canAutoFocus } from '../lib/presence';
 import { MenuButton } from './MenuButton';
 import { NumberField, Reveal } from './Field';
 import { Select } from './Select';
@@ -24,7 +25,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
   const shownMode = confirmDelete ? null : (nameMode ?? lastMode.current);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (nameMode) nameInput.current?.focus({ preventScroll: true });
+    if (nameMode && canAutoFocus()) nameInput.current?.focus({ preventScroll: true });
   }, [nameMode]);
   const [busy, setBusy] = useState(false);
 

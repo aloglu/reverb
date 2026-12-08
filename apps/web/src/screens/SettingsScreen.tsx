@@ -24,6 +24,7 @@ import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
 import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
+import { canAutoFocus } from '../lib/presence';
 
 /** "Added Nov 2 · Used today": when a passkey was added, and when it last signed in. */
 function passkeyDates(pk: PasskeyItem, now = new Date()): string {
@@ -875,7 +876,7 @@ function SettingsContent({
                             className="t-input item-field w-full"
                             aria-label="Passkey name"
                             maxLength={60}
-                            autoFocus
+                            autoFocus={canAutoFocus()}
                             value={renaming.value}
                             onChange={(e) => setRenaming({ id: pk.id, value: e.target.value })}
                             onKeyDown={(e) => {

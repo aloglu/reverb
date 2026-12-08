@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import { hasClozeBlanks, MAX_DRAFT_CARDS } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
-import { motionReduced } from '../lib/presence';
+import { canAutoFocus, motionReduced } from '../lib/presence';
 import { EASE, useHeightChange } from '../lib/motion';
 import { Segmented } from '../components/Segmented';
 import { NEW_STACK, StackPicker, type StackChoice } from '../components/StackPicker';
@@ -213,7 +213,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
         if (stage && !motionReduced()) {
           stage.animate([{ opacity: 0, transform: 'translateY(14px) scale(0.97)' }, { opacity: 1, transform: 'none' }], { duration: 340, easing: EASE.spring });
         }
-        editor.current?.focus();
+        if (canAutoFocus()) editor.current?.focus();
       }
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not save the card');

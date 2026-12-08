@@ -6,6 +6,15 @@ export function motionReduced(): boolean {
 }
 
 /**
+ * True on devices with a physical keyboard/pointer (desktop).
+ * On phones and tablets (touchscreens), never programmatically focus text fields
+ * so the on-screen keyboard only opens when the user explicitly taps a field.
+ */
+export function canAutoFocus(): boolean {
+  return typeof window !== 'undefined' && (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches ?? false);
+}
+
+/**
  * Keeps an element mounted while it plays its exit animation.
  * `mounted`: render it. `leaving`: give it its exit class.
  */

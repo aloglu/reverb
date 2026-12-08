@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode, type Ref } from 'react';
 import { attachScrollBar } from '../lib/scrollBar';
+import { canAutoFocus } from '../lib/presence';
 import { LABEL, Swap } from './Swap';
 
 /**
@@ -92,10 +93,12 @@ export function Select({
   const classes = `${RICH_SELECT ? 'dd' : 't-select'} dd-${kind} ${kind === 'setting' ? 'setting-select' : ''} ${className}`;
 
   const handle = (e: React.ChangeEvent<HTMLSelectElement>) => {
-    const next = e.currentTarget.value;
+    const el = e.currentTarget;
+    const next = el.value;
+    if (!canAutoFocus()) el.blur();
     if (action && next === action.value) {
       // The action item is not a value: the key keeps the chosen item.
-      e.currentTarget.value = value;
+      el.value = value;
       action.onPick();
       return;
     }

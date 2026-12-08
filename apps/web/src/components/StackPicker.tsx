@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { EASE } from '../lib/motion';
-import { motionReduced } from '../lib/presence';
+import { canAutoFocus, motionReduced } from '../lib/presence';
 import { RollNumber } from './RollNumber';
 import { RICH_SELECT, Select, type SelectOption } from './Select';
 
@@ -67,11 +67,11 @@ export function StackPicker({
   const countOf = (id: string) => choices.find((c) => c.id === id);
 
   const startNaming = () => {
-    // The list closes first (its own motion), then the key changes.
+    // Wait for the dropdown picker (custom or native iOS sheet) to close before expanding the field.
     const wait = () => {
       const el = select.current;
       if (el && RICH_SELECT && el.matches(':open')) return requestAnimationFrame(wait);
-      window.setTimeout(() => setNaming(true), RICH_SELECT && !motionReduced() ? 250 : 0);
+      window.setTimeout(() => setNaming(true), motionReduced() ? 0 : 260);
     };
     wait();
   };
@@ -82,7 +82,7 @@ export function StackPicker({
     const f = field.current;
     const k = keyBox.current;
     if (!f) return;
-    f.focus();
+    if (canAutoFocus()) f.focus();
     if (!k) return;
     // The key is hidden only when its fade has ended (hidden at once, it would vanish in one frame).
     const hide = () => {
@@ -125,7 +125,9 @@ export function StackPicker({
     setEpoch((n) => n + 1);
     setNaming(false);
     setLeaving(true);
-    requestAnimationFrame(() => keyBox.current?.querySelector('select')?.focus({ preventScroll: true }));
+    if (canAutoFocus()) {
+      requestAnimationFrame(() => keyBox.current?.querySelector('select')?.focus({ preventScroll: true }));
+    }
   };
 
   return (

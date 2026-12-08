@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { playClick } from '../../lib/sound';
-import { useHeld } from '../../lib/presence';
+import { canAutoFocus, useHeld } from '../../lib/presence';
 import { transitionsEnd } from '../../lib/motion';
 import { type AnchoredMenuItem } from '../../components/AnchoredMenu';
 import { Reveal } from '../../components/Field';
@@ -160,15 +160,17 @@ export function EditRow({
       items.push({ label: `Move to ${other === 1 ? 'Back' : 'Front'}`, icon: <Icon name={side === 0 ? 'down' : 'up'} />, onSelect: () => void movePic(side) });
     }
     items.push({ label: 'Remove Image', icon: <Icon name="trash" />, danger: true, onSelect: () => setPic(side, null) });
-    if (!focused) f.current?.focus({ preventScroll: true });
+    if (!focused && canAutoFocus()) f.current?.focus({ preventScroll: true });
     openMenu(img, items, false);
   };
 
   const toggleHint = () => {
     const on = !card.hintOn;
     update({ hintOn: on });
-    if (on) requestAnimationFrame(() => h.current?.focus({ preventScroll: true }));
-    else if (document.activeElement === h.current) f.current?.focus({ preventScroll: true });
+    if (canAutoFocus()) {
+      if (on) requestAnimationFrame(() => h.current?.focus({ preventScroll: true }));
+      else if (document.activeElement === h.current) f.current?.focus({ preventScroll: true });
+    }
   };
 
   const editable = off ? 'false' : undefined;
@@ -220,7 +222,7 @@ export function EditRow({
             return e.clientY < r.top ? r.top - e.clientY : e.clientY > r.bottom ? e.clientY - r.bottom : 0;
           };
           const near = lines.sort((x, y) => dist(x) - dist(y))[0] ?? f.current;
-          if (!near) return;
+          if (!near || !canAutoFocus()) return;
           near.focus({ preventScroll: true });
           const range = document.createRange();
           range.selectNodeContents(near);

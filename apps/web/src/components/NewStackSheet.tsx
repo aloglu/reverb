@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
 import { playClick } from '../lib/sound';
+import { canAutoFocus } from '../lib/presence';
 import { SheetModal } from './ModalPortal';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 
@@ -24,7 +25,7 @@ export function NewStackSheet({ open, onClose, onCreated, onToast }: NewStackShe
     // (The reset is on open, not on close, so the closing sheet keeps its content during its exit.)
     setNewName('');
     setNewColor('accent');
-    if (window.matchMedia?.('(hover: hover) and (pointer: fine)').matches) {
+    if (canAutoFocus()) {
       const raf = window.requestAnimationFrame(() => nameInputRef.current?.focus());
       return () => window.cancelAnimationFrame(raf);
     }

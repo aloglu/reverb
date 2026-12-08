@@ -1,5 +1,6 @@
 import { useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from 'react';
 import { extractPastedImage } from '../../lib/api';
+import { canAutoFocus } from '../../lib/presence';
 import { playClick } from '../../lib/sound';
 import { AnchoredMenu, type AnchoredMenuItem } from '../../components/AnchoredMenu';
 import { Reveal } from '../../components/Field';
@@ -38,7 +39,7 @@ function tidy(el: HTMLElement) {
 export function hideSelection(field: HTMLElement): boolean {
   const sel = getSelection();
   if (!sel || !sel.rangeCount || sel.isCollapsed || !field.contains(sel.anchorNode)) {
-    field.focus();
+    if (canAutoFocus()) field.focus();
     return false;
   }
   const range = sel.getRangeAt(0);
@@ -152,14 +153,14 @@ export function CardEditor({
     el.style.transition = '';
   }, [side]);
 
-  // A flip puts the caret on the face that comes up (not on first show: a phone would open its keyboard).
+  // A flip puts the caret on the face that comes up on desktop only (never pop the phone keyboard).
   const flipped = useRef(false);
   useEffect(() => {
     if (!flipped.current) {
       flipped.current = true;
       return;
     }
-    (side === 0 ? front : back).current?.focus({ preventScroll: true });
+    if (canAutoFocus()) (side === 0 ? front : back).current?.focus({ preventScroll: true });
   }, [side]);
 
   const setImage = (s: 0 | 1, id: string | null) => {
@@ -371,7 +372,7 @@ export function CardEditor({
               setHintOpen(open);
               edited();
               // On: the hint row shows. Off: it hides and keeps its words for later.
-              if (open) requestAnimationFrame(() => hintField.current?.focus({ preventScroll: true }));
+              if (open && canAutoFocus()) requestAnimationFrame(() => hintField.current?.focus({ preventScroll: true }));
             }}
           >
             <Icon name="hint" />
