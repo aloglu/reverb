@@ -180,7 +180,7 @@ export function App() {
   const hideToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     setToastVisible(false);
-    toastUnmountRef.current = window.setTimeout(() => setToast(null), 220);
+    toastUnmountRef.current = window.setTimeout(() => setToast(null), motionReduced() ? 0 : 250);
   }, []);
   /** A short message at the bottom. With an action (Undo), it stays longer, so there is time to tap it. */
   const showToast = useCallback((msg: string, tone?: 'info' | 'success' | 'error', action?: ToastAction) => {
@@ -192,7 +192,7 @@ export function App() {
     });
     toastTimerRef.current = window.setTimeout(() => {
       setToastVisible(false);
-      toastUnmountRef.current = window.setTimeout(() => setToast(null), 220);
+      toastUnmountRef.current = window.setTimeout(() => setToast(null), motionReduced() ? 0 : 250);
     }, action ? 5000 : 2600);
   }, []);
 
@@ -569,9 +569,7 @@ export function App() {
   return (
     <div className="min-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col">
       <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
-      {showBottomBar && (
-        <BottomBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
-      )}
+      <BottomBar open={showBottomBar} activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
 
       <main className="flex-1 flex flex-col pt-3 sm:pt-0">
         {/* One page at a time: the old page leaves, then the new one comes in (components/ScreenStage.tsx). */}

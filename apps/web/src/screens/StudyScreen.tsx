@@ -452,11 +452,15 @@ export function StudyScreen({
     setEditing(false);
   }
 
-  const exitDistance = typeof window !== 'undefined' ? Math.max(480, Math.round(window.innerWidth * 0.55)) : 560;
+  const exitDistance = typeof window !== 'undefined' ? Math.max(360, Math.round(window.innerWidth * 0.65)) : 560;
   const moverTransform =
     exitingDir !== null
       ? `translate3d(${Math.round(exitingDir * exitDistance)}px, -24px, 0) rotate(${exitingDir * 16}deg)`
       : 'translate3d(0, 0, 0)';
+
+  const undoBtn = usePresence(undoStack.length > 0, 180);
+  const hintBtn = usePresence(Boolean(current && !flipped && current.hint), 180);
+  const editBtn = usePresence(Boolean(current), 180);
 
   if (loadError) {
     return (
@@ -533,12 +537,13 @@ export function StudyScreen({
 
         {/* gap-2: the 44px tap areas of these small buttons must not overlap. */}
         <div className="flex items-center gap-2 shrink-0">
-          {undoStack.length > 0 && (
+          {undoBtn.mounted && (
             <button
-              className="t-btn icon-only"
+              className={`t-btn icon-only study-action ${undoBtn.leaving ? 'study-action-out' : ''}`}
               style={{ height: 30, width: 30, minWidth: 30 }}
               onClick={handleUndo}
-              disabled={undoing}
+              disabled={undoing || undoBtn.leaving}
+              aria-hidden={undoBtn.leaving || undefined}
               title="Undo last rating (Z)"
               aria-label="Undo last rating"
             >
@@ -548,24 +553,28 @@ export function StudyScreen({
               </svg>
             </button>
           )}
-          {current && !flipped && current.hint && (
+          {hintBtn.mounted && (
             <button
-              className={`t-btn ${hintShown ? 'active' : ''}`}
+              className={`t-btn study-action ${hintShown ? 'active' : ''} ${hintBtn.leaving ? 'study-action-out' : ''}`}
               style={{ height: 30, fontSize: 12, padding: '0 9px' }}
               onClick={() => {
                 playClick(420);
                 setHintShown((h) => !h);
               }}
+              disabled={hintBtn.leaving}
+              aria-hidden={hintBtn.leaving || undefined}
               title="Toggle hint"
             >
               Hint
             </button>
           )}
-          {current && (
+          {editBtn.mounted && (
             <button
-              className="t-btn"
+              className={`t-btn study-action ${editBtn.leaving ? 'study-action-out' : ''}`}
               style={{ height: 30, fontSize: 12, padding: '0 9px' }}
               onClick={openQuickEdit}
+              disabled={editBtn.leaving}
+              aria-hidden={editBtn.leaving || undefined}
               title="Edit card"
             >
               Edit
@@ -677,7 +686,7 @@ export function StudyScreen({
                   opacity: exitingDir !== null ? 0 : 1,
                   transition:
                     exitingDir !== null
-                      ? 'transform 0.4s var(--spring), opacity 0.24s ease 0.14s'
+                      ? 'transform 0.44s var(--spring), opacity 0.26s ease 0.16s'
                       : 'transform 0.32s var(--spring), opacity 0.2s ease',
                 }}
                 onClick={(e) => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { motionReduced } from '../lib/presence';
 
-const SHEET_EXIT_MS = 240;
+const SHEET_EXIT_MS = 260;
 
 const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -167,7 +168,7 @@ export function SheetModal({
     setVisible(false);
     const timer = window.setTimeout(() => {
       setMounted(false);
-    }, SHEET_EXIT_MS);
+    }, motionReduced() ? 0 : SHEET_EXIT_MS);
     return () => window.clearTimeout(timer);
   }, [open]);
 

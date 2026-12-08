@@ -717,7 +717,8 @@ body::before {
    stack, so every row and column lines up. Phones: one column; from 560px:
    two; from 900px: three. The folders in one row share one height. */
 .home { display: flex; flex-direction: column; gap: 14px; }
-.home-title { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; padding-top: 4px; }
+.home-title,
+.page-title { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; padding-top: 4px; }
 .stack-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
 .stack-grid > .folder { display: flex; flex-direction: column; }
 .stack-grid > .folder > .folder-front { flex: 1; }
@@ -1236,7 +1237,7 @@ body::before {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   transform: translate3d(0, 100%, 0);
-  transition: transform 0.28s var(--spring);
+  transition: transform 0.34s var(--spring);
   will-change: transform;
 }
 
@@ -1245,7 +1246,7 @@ body::before {
 }
 
 .sheet-panel[data-state="closed"] {
-  transition: transform 0.22s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @media (min-width: 640px) {
@@ -1732,6 +1733,16 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
   backface-visibility: hidden;
   -webkit-backface-visibility: hidden;
 }
+.bottom-bar-in { animation: bottomBarIn 0.28s var(--spring) both; }
+.bottom-bar-out { animation: bottomBarOut 0.22s var(--spring-back) forwards; pointer-events: none; }
+@keyframes bottomBarIn { from { transform: translate3d(0, 100%, 0); } to { transform: translate3d(0, 0, 0); } }
+@keyframes bottomBarOut { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(0, 100%, 0); } }
+
+/* Study header conditional buttons (Undo, Hint, Edit): symmetrical enter and exit. */
+.study-action { animation: studyActionIn 0.2s var(--spring) both; }
+.study-action-out { animation: studyActionOut 0.16s ease forwards; pointer-events: none; }
+@keyframes studyActionIn { from { opacity: 0; transform: scale(0.88); } to { opacity: 1; transform: scale(1); } }
+@keyframes studyActionOut { from { opacity: 1; transform: scale(1); } to { opacity: 0; transform: scale(0.88); } }
 .bottom-bar-row {
   position: relative;
   display: grid;

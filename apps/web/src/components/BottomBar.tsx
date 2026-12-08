@@ -5,6 +5,7 @@ import { AddMenu } from './AddMenu';
 import { useHeld, usePresence } from '../lib/presence';
 
 interface BottomBarProps {
+  open: boolean;
   activeScreen: ScreenName;
   dueCount: number;
   totalCards: number;
@@ -52,7 +53,14 @@ const TABS: Tab[] = [
  * Phone navigation, within thumb reach. Hidden from 640px up (the top bar
  * serves there), and during study and on Create (both have their own Back).
  */
-export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
+export function BottomBar({ open, activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
+  const bar = usePresence(open, 240);
+  // Slide in only when returning from a screen without the bar (not on initial page load).
+  const wasClosedRef = useRef(!open);
+  useEffect(() => {
+    if (!open) wasClosedRef.current = true;
+  }, [open]);
+
   const tabTarget = navTarget(activeScreen);
   const activeSlot = TABS.findIndex((t) => t.screen === tabTarget);
   // The Today screen shows the due count itself: the badge shows only elsewhere.
@@ -69,8 +77,11 @@ export function BottomBar({ activeScreen, dueCount, totalCards, onNavigate, onNe
     lastDue.current = dueCount;
   }, [dueCount]);
 
+  if (!bar.mounted) return null;
+  const motionClass = bar.leaving ? 'bottom-bar-out' : wasClosedRef.current ? 'bottom-bar-in' : '';
+
   return createPortal(
-    <nav aria-label="Main" className="bottom-bar sm:hidden">
+    <nav aria-label="Main" aria-hidden={bar.leaving || undefined} className={`bottom-bar sm:hidden ${motionClass}`.trim()}>
       <div className="bottom-bar-row">
         {activeSlot >= 0 && (
           <div className="bottom-bar-thumb" style={{ transform: `translateX(${activeSlot * 100}%)` }} aria-hidden="true" />
