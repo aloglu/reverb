@@ -285,7 +285,7 @@ test('AI Assist: drafts come in; leave one out, change one, and the rest fly int
   // Shuffle stack toast shows success and carries over as the app returns to Today.
   await expect(page.locator('.stack-toast')).toContainText('Stacked 3 cards');
   await expect(page).toHaveURL(/\/$/);
-  await expect(page.locator('main').getByText(name)).toBeVisible();
+  await expect(page.getByRole('button', { name: `Study ${name}, 3 due` })).toBeVisible();
   const list = (await (await page.request.get('/api/stacks')).json()) as { stacks: { id: string; name: string }[] };
   const made = list.stacks.find((s) => s.name === name)!;
   const cards = await serverCards(page, made.id);
