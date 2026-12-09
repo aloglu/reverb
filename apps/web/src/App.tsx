@@ -169,9 +169,6 @@ export function App() {
   const activeScreen = route.screen;
   // The screen currently occupying the viewport (lags behind activeScreen while the old screen exits).
   const [displayedScreen, setDisplayedScreen] = useState<ScreenName | null>(activeScreen);
-  // Saved scroll positions by URL path, restored on browser/OS back (e.g., iOS edge swipe-back).
-  const savedScrollRef = useRef<Map<string, number>>(new Map());
-  const historyNavRef = useRef<{ instant: boolean; scrollY: number }>({ instant: false, scrollY: 0 });
   const lastDeskColorRef = useRef<string | null>(null);
   const [newStackOpen, setNewStackOpen] = useState(false);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
@@ -179,8 +176,6 @@ export function App() {
   const navigateTo = useCallback((screen: ScreenName, stackSlug: string | null = null, replace = false) => {
     const nextPath = buildRoutePath(screen, stackSlug);
     const currentFull = `${window.location.pathname}${window.location.search}`;
-    savedScrollRef.current.set(currentFull, window.scrollY);
-    historyNavRef.current = { instant: false, scrollY: 0 };
     if (currentFull !== nextPath) {
       if (replace) {
         window.history.replaceState(null, '', nextPath);
@@ -197,9 +192,7 @@ export function App() {
       window.history.scrollRestoration = 'manual';
     }
     const onPopState = () => {
-      const nextFull = `${window.location.pathname}${window.location.search}`;
       const nextRoute = parseRoute(window.location.pathname, window.location.search);
-      historyNavRef.current = { instant: true, scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
       setTokenPath(parseTokenFromPath());
       setRoute(nextRoute);
       if (nextRoute.screen === 'box') {
@@ -656,8 +649,6 @@ export function App() {
         <ScreenStage
           screen={activeScreen}
           stack={matchedStack}
-          instant={historyNavRef.current.instant}
-          restoreScrollY={historyNavRef.current.scrollY}
           onDisplayScreenChange={setDisplayedScreen}
           render={renderScreen}
         />
