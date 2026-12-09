@@ -5,8 +5,8 @@ import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { and, eq, gte } from 'drizzle-orm';
 import {
-  generatedCardsBatchSchema,
-  MAX_DRAFT_CARDS,
+  createGeneratedCardsBatchSchema,
+  DEFAULT_MAX_DRAFT_CARDS,
   type AiProvider,
 } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
@@ -41,10 +41,12 @@ const KNOWN_MODEL_RATES: Record<string, TokenRates> = {
 // that an unknown, expensive model does not spend past a budget unnoticed.
 const UNKNOWN_MODEL_RATES: TokenRates = { input: 3, output: 15 };
 
-/** Max total characters of existing card fronts sent to the AI model. */
-export const EXISTING_CARDS_CHAR_BUDGET = 5000;
+/** Max total characters of existing card summaries sent to the AI model. */
+export const EXISTING_CARDS_CHAR_BUDGET = 10000;
 /** Max characters kept per existing card front line. */
 export const EXISTING_CARD_MAX_CHARS = 80;
+/** Max characters kept per existing card back snippet. */
+export const EXISTING_CARD_BACK_MAX_CHARS = 45;
 /** Prefix length used for word matching so inflected words (e.g. Turkish suffixes) still match. */
 const KEYWORD_PREFIX_LEN = 5;
 
@@ -55,6 +57,8 @@ export interface DraftGenerationParams {
   notes: string;
   style: 'mixed' | 'basic' | 'cloze';
   count: number;
+  /** Maximum cards allowed for this request (user preference; defaults to 25). */
+  maxCards?: number;
   existingStackNames?: string[];
   selectedStackName?: string;
   existingCardFronts?: string[];
@@ -117,23 +121,25 @@ function extractSearchTerms(text: string): Set<string> {
 }
 
 /**
- * Pick compact existing card fronts that fit within `charBudget`.
+ * Pick compact existing card summaries (`front` or `front — back`) that fit within `charBudget`.
  * Small stacks send every card; large stacks balance keyword matches,
  * oldest cards (most common concepts AI repeats first), and newest cards.
  */
 export function selectExistingCardFronts(
-  existingCards: { front: string; createdAt: number }[],
+  existingCards: { front: string; back?: string; createdAt: number }[],
   notes: string,
   charBudget = EXISTING_CARDS_CHAR_BUDGET,
 ): string[] {
   const unique: { line: string; key: string; createdAt: number }[] = [];
   const seenKeys = new Set<string>();
   for (const card of existingCards) {
-    const line = compactCardFront(card.front);
-    if (!line) continue;
-    const key = normalizeCardKey(line);
+    const frontLine = compactCardFront(card.front);
+    if (!frontLine) continue;
+    const key = normalizeCardKey(frontLine);
     if (!key || seenKeys.has(key)) continue;
     seenKeys.add(key);
+    const backLine = card.back ? compactCardFront(card.back, EXISTING_CARD_BACK_MAX_CHARS) : '';
+    const line = backLine ? `${frontLine} — ${backLine}` : frontLine;
     unique.push({ line, key, createdAt: card.createdAt });
   }
   if (unique.length === 0) return [];
@@ -201,29 +207,91 @@ export function selectExistingCardFronts(
   return chosen;
 }
 
+/** Extract the hidden answer text(s) from a cloze front, or the normalized back for a basic card. */
+function normalizedAnswerKey(card: { front: string; back?: string }): string {
+  const back = card.back ? normalizeCardKey(card.back) : '';
+  if (back) return back;
+  const clozes: string[] = [];
+  for (const match of card.front.matchAll(/\{\{([^}]+)\}\}/g)) {
+    const part = normalizeCardKey(match[1]);
+    if (part) clozes.push(part);
+  }
+  return clozes.join(' ');
+}
+
+function significantWords(text: string): Set<string> {
+  const out = new Set<string>();
+  for (const w of normalizeCardKey(text).split(' ')) {
+    if (w.length >= 3) out.add(w);
+  }
+  return out;
+}
+
+/** True when two word sets overlap strongly (>= 85% of the smaller set, with at least 3 shared words). */
+function highWordOverlap(a: Set<string>, b: Set<string>): boolean {
+  const smaller = Math.min(a.size, b.size);
+  if (smaller < 3) return false;
+  let shared = 0;
+  for (const w of a) {
+    if (b.has(w)) shared += 1;
+  }
+  return shared / smaller >= 0.85;
+}
+
 /**
- * Drop generated cards that match any existing card front or an earlier card
- * in the same batch after normalization.
+ * Drop generated cards that match any existing card or an earlier card
+ * in the same batch after normalization (exact front, exact front+back, or
+ * near-identical wording with the same answer).
  */
-export function filterDuplicateDrafts<T extends { front: string }>(
+export function filterDuplicateDrafts<T extends { front: string; back?: string }>(
   drafts: T[],
-  existingFronts: string[],
+  existingCards: (string | { front: string; back?: string })[],
 ): { cards: T[]; skippedDuplicates: number } {
-  const seen = new Set<string>();
-  for (const front of existingFronts) {
-    const key = normalizeCardKey(front);
-    if (key) seen.add(key);
+  const seenFronts = new Set<string>();
+  const seenFull = new Set<string>();
+  const byAnswer = new Map<string, Set<string>[]>();
+
+  const remember = (card: { front: string; back?: string }) => {
+    const frontKey = normalizeCardKey(card.front);
+    if (frontKey) seenFronts.add(frontKey);
+    const backKey = card.back ? normalizeCardKey(card.back) : '';
+    if (frontKey && backKey) seenFull.add(`${frontKey} ${backKey}`);
+    const ansKey = normalizedAnswerKey(card);
+    if (ansKey) {
+      const words = significantWords(`${card.front} ${card.back ?? ''}`);
+      if (words.size >= 3) {
+        const list = byAnswer.get(ansKey) ?? [];
+        list.push(words);
+        byAnswer.set(ansKey, list);
+      }
+    }
+  };
+
+  for (const item of existingCards) {
+    remember(typeof item === 'string' ? { front: item } : item);
   }
 
   const kept: T[] = [];
   let skippedDuplicates = 0;
   for (const card of drafts) {
-    const key = normalizeCardKey(card.front);
-    if (key && seen.has(key)) {
+    const frontKey = normalizeCardKey(card.front);
+    const backKey = card.back ? normalizeCardKey(card.back) : '';
+    const fullKey = frontKey && backKey ? `${frontKey} ${backKey}` : '';
+    const ansKey = normalizedAnswerKey(card);
+    const words = ansKey ? significantWords(`${card.front} ${card.back ?? ''}`) : null;
+
+    const isExactDup = (frontKey && seenFronts.has(frontKey)) || (fullKey && seenFull.has(fullKey));
+    const isNearDup =
+      !isExactDup &&
+      ansKey &&
+      words &&
+      (byAnswer.get(ansKey)?.some((prev) => highWordOverlap(prev, words)) ?? false);
+
+    if (isExactDup || isNearDup) {
       skippedDuplicates += 1;
       continue;
     }
-    if (key) seen.add(key);
+    remember(card);
     kept.push(card);
   }
   return { cards: kept, skippedDuplicates };
@@ -332,6 +400,7 @@ export function buildDraftPrompts(params: DraftGenerationParams): { system: stri
       ? `Existing stacks: ${params.existingStackNames.join(', ')}.`
       : 'The user has no stacks yet.';
 
+  const maxCards = params.maxCards ?? DEFAULT_MAX_DRAFT_CARDS;
   const system = [
     'You create concise, high-clarity spaced repetition flashcards.',
     '',
@@ -350,11 +419,12 @@ export function buildDraftPrompts(params: DraftGenerationParams): { system: stri
     '- Formatting: strictly follow any layout or formatting requests in the user’s prompt. Card fronts and backs support single line breaks (\\n), blank lines (\\n\\n — use \\n\\n when the user asks for a line break or blank line between parts, such as a definition followed by an example sentence), and basic Markdown (**bold**, *italic*, ~~strikethrough~~, `code`, fenced code blocks, and bullet lists).',
     '- Cloze cards: hide ONLY the single key term, name, or number using {{word}} (1-3 words, usually 1 blank per card). Never hide vague words, generic verbs, or long phrases that have many valid answers. A knowledgeable learner must be able to deduce the exact missing word from the sentence alone; if not, rewrite the sentence or use a basic card when style allows. In agglutinative languages such as Turkish, keep suffixes outside {{...}} when natural. Leave back empty unless a brief extra note genuinely helps.',
     '- Hints: leave hint empty unless a short clue genuinely helps recall without giving away the answer.',
-    `- Count: if the user specifies a card count (up to ${MAX_DRAFT_CARDS}), follow that count; otherwise generate around ${params.count} cards.`,
+    `- Count: if the user specifies a card count (up to ${maxCards}), follow that count; otherwise generate around ${params.count} cards.`,
     '',
     'AVOIDING DUPLICATES:',
-    '- If <existing_cards> is provided, those cards are already in the selected stack. Do not repeat or rephrase them; cover new concepts, facts, or angles instead.',
-    '- If <previous_drafts> is provided, do not repeat those previous drafts either.',
+    '- If <existing_cards> is provided, those cards are already in the selected stack. Do not repeat, rephrase, or test the same underlying fact from a different or reversed angle (for example, if a card already asks for the year an event happened or hides that date in a cloze, do not add another card asking which event happened in that year, or vice versa).',
+    '- Within the batch you generate, every card must test a distinct fact — never create two cards covering the same event, person, date, or concept from different angles.',
+    '- If <previous_drafts> is provided, do not repeat or rephrase those previous drafts either.',
     '- If the user’s notes clearly ask for a different or brand-new stack, ignore <existing_cards>.',
     '',
     'STACK NAME:',
@@ -384,11 +454,12 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
   const model = buildLanguageModel(params.provider, params.apiKey, params.model);
   const { system, prompt } = buildDraftPrompts(params);
 
+  const maxCards = params.maxCards ?? DEFAULT_MAX_DRAFT_CARDS;
   let result;
   try {
     result = await generateText({
       model,
-      output: Output.object({ schema: generatedCardsBatchSchema }),
+      output: Output.object({ schema: createGeneratedCardsBatchSchema(maxCards) }),
       system,
       prompt,
     });

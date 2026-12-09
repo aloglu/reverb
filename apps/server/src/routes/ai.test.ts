@@ -332,18 +332,27 @@ test('selectExistingCardFronts returns all cards for small stacks and balances k
   assert.ok(picked.some((line) => line.includes('Card number 59')));
 });
 
-test('filterDuplicateDrafts drops stack duplicates and within-batch duplicates', () => {
+test('filterDuplicateDrafts drops stack duplicates, rephrased same-answer duplicates, and within-batch duplicates', () => {
   const res = filterDuplicateDrafts(
     [
-      { front: 'İstanbul hangi kıtadadır?' },
-      { front: '{{Arduino}} nedir?' },
-      { front: 'Arduino nedir' },
-      { front: 'ESP32 nedir?' },
+      { front: 'İstanbul hangi kıtadadır?', back: 'Avrupa ve Asya' },
+      { front: '{{Arduino}} nedir?', back: '' },
+      { front: 'Arduino nedir', back: '' },
+      { front: 'ESP32 nedir?', back: 'Wi-Fi ve Bluetooth destekli mikrodenetleyici' },
+      { front: 'Sivas Kongresi hangi tarihte toplandı?', back: '4–11 Eylül 1919' },
+      { front: 'Amasya Genelgesi hangi tarihte yayımlandı?', back: '22 Haziran 1919' },
+      { front: 'Amasya Genelgesi hangi tarihte yayımlandı', back: '22 Haziran 1919' },
     ],
-    ['istanbul hangi kıtadadır'],
+    [
+      { front: 'istanbul hangi kıtadadır', back: 'Avrupa ve Asya' },
+      { front: 'Sivas Kongresi hangi tarihler arasında toplandı?', back: '4–11 Eylül 1919' },
+    ],
   );
-  assert.equal(res.skippedDuplicates, 2);
-  assert.deepEqual(res.cards.map((c) => c.front), ['{{Arduino}} nedir?', 'ESP32 nedir?']);
+  assert.equal(res.skippedDuplicates, 4);
+  assert.deepEqual(
+    res.cards.map((c) => c.front),
+    ['{{Arduino}} nedir?', 'ESP32 nedir?', 'Amasya Genelgesi hangi tarihte yayımlandı?'],
+  );
 });
 
 test('buildDraftPrompts separates instructions from user cards and includes language and stack rules', () => {
@@ -424,10 +433,27 @@ test('POST /api/ai/draft sends selected stack cards, enforces ownership, and fil
     });
     assert.equal(res1.status, 200);
     const body1 = (await res1.json()) as { cards: { front: string }[]; skippedDuplicates: number };
-    assert.deepEqual(seenParams!.existingCardFronts, ['What is a resistor?']);
+    assert.deepEqual(seenParams!.existingCardFronts, ['What is a resistor? — Limits current.']);
     assert.deepEqual(seenParams!.excludeFronts, ['What is an LED?']);
+    assert.equal(seenParams!.maxCards, 25);
     assert.equal(body1.skippedDuplicates, 1);
     assert.deepEqual(body1.cards.map((c) => c.front), ['What is a breadboard?']);
+
+    // 1b. Updating aiMaxDraftCards preference raises the maxCards limit passed to the generator
+    const prefRes = await app.request('/api/me/preferences', {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ aiMaxDraftCards: 75 }),
+    });
+    assert.equal(prefRes.status, 200);
+    const resMax = await app.request('/api/ai/draft', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ notes: 'Make 60 electronics cards', stackId: 'stk_a', count: 60 }),
+    });
+    assert.equal(resMax.status, 200);
+    assert.equal(seenParams!.maxCards, 75);
+    assert.equal(seenParams!.count, 60);
 
     // 2. Another user's stackId is ignored so their cards never leak
     const res2 = await app.request('/api/ai/draft', {

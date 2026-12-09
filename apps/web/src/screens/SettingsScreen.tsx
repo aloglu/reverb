@@ -4,14 +4,17 @@ import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSe
 import { formatGrouped, NumberField, parseGrouped, Reveal, UsageMeter } from '../components/Field';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
-import type {
-  AiAccessMode,
-  AiProvider,
-  Appearance,
-  RecallMode,
-  ReducedMotion,
-  SoundPack,
-  UserPreferences,
+import {
+  AI_MAX_DRAFT_CARDS_CHOICES,
+  DEFAULT_MAX_DRAFT_CARDS,
+  type AiAccessMode,
+  type AiMaxDraftCards,
+  type AiProvider,
+  type Appearance,
+  type RecallMode,
+  type ReducedMotion,
+  type SoundPack,
+  type UserPreferences,
 } from '@reverb/shared';
 import { thisDevice } from '../lib/thisDevice';
 import { apiFetch, type AdminUserItem, type PasskeyItem, type PublicUser, type StackSummary } from '../lib/api';
@@ -768,6 +771,22 @@ function SettingsContent({
             </Reveal>
 
             <Reveal open={aiCfg.aiAccessMode !== 'off'}>
+              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+                <div className="min-w-0">
+                  <div className="text-sm font-semibold">Cards per Draft</div>
+                  <Reveal open={preferences.aiMaxDraftCards > DEFAULT_MAX_DRAFT_CARDS} className="reveal-even">
+                    <div className="text-xs pt-0.5" style={{ color: 'var(--ink-3)' }}>
+                      Larger batches take longer, cost more, and may time out.
+                    </div>
+                  </Reveal>
+                </div>
+                <Select
+                  ariaLabel="Cards per Draft"
+                  value={String(preferences.aiMaxDraftCards)}
+                  onChange={(v) => onUpdatePreferences({ aiMaxDraftCards: Number(v) as AiMaxDraftCards })}
+                  options={AI_MAX_DRAFT_CARDS_CHOICES.map((n) => ({ value: String(n), label: `Up to ${n}` }))}
+                />
+              </div>
               <div className="px-4 py-3.5">
                 <UsageMeter
                   usedCents={aiCfg.usage.usedCents}

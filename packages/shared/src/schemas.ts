@@ -35,6 +35,19 @@ export type AiAccessMode = z.infer<typeof aiAccessModeSchema>;
 export const aiProviderSchema = z.enum(['openai', 'anthropic', 'google', 'openrouter']);
 export type AiProvider = z.infer<typeof aiProviderSchema>;
 
+/** Allowed per-draft AI card ceilings; 25 is the safe default, higher values require an intentional setting change. */
+export const AI_MAX_DRAFT_CARDS_CHOICES = [25, 50, 75, 100] as const;
+export const DEFAULT_MAX_DRAFT_CARDS = AI_MAX_DRAFT_CARDS_CHOICES[0];
+/** The highest ceiling a user can opt into for one AI draft request. */
+export const MAX_DRAFT_CARDS = AI_MAX_DRAFT_CARDS_CHOICES[AI_MAX_DRAFT_CARDS_CHOICES.length - 1];
+export const aiMaxDraftCardsSchema = z.union([
+  z.literal(25),
+  z.literal(50),
+  z.literal(75),
+  z.literal(100),
+]);
+export type AiMaxDraftCards = z.infer<typeof aiMaxDraftCardsSchema>;
+
 const userPreferencesObjectSchema = z.object({
   theme: themeIdSchema.default('paper'),
   appearance: appearanceSchema.default('light'),
@@ -48,6 +61,8 @@ const userPreferencesObjectSchema = z.object({
    */
   learnAheadMinutes: z.number().int().min(0).max(1440).default(20),
   reducedMotion: reducedMotionSchema.default('system'),
+  /** Maximum number of cards one AI Assist request may draft at a time. */
+  aiMaxDraftCards: aiMaxDraftCardsSchema.default(DEFAULT_MAX_DRAFT_CARDS),
   /** IANA time zone of the user's device. The study day starts at 4 AM in this zone. */
   timeZone: z.string().trim().min(1).max(64).default('UTC'),
 });
@@ -164,18 +179,19 @@ export const generatedCardSchema = z.object({
     .describe('Optional short clue that helps recall without giving away the answer. Leave empty when not needed.'),
 });
 
-/** The most cards one AI draft request can return. */
-export const MAX_DRAFT_CARDS = 25;
+export function createGeneratedCardsBatchSchema(maxCards: number = DEFAULT_MAX_DRAFT_CARDS) {
+  return z.object({
+    suggestedStackName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(80)
+      .optional()
+      .describe(
+        'Set ONLY if the user explicitly names a stack or deck to create or add to (in any language, e.g. "stack", "deck", "deste", "yığın", "set"). Reuse exact casing if it matches an existing stack; otherwise omit.',
+      ),
+    cards: z.array(generatedCardSchema).min(1).max(maxCards),
+  });
+}
 
-export const generatedCardsBatchSchema = z.object({
-  suggestedStackName: z
-    .string()
-    .trim()
-    .min(1)
-    .max(80)
-    .optional()
-    .describe(
-      'Set ONLY if the user explicitly names a stack or deck to create or add to (in any language, e.g. "stack", "deck", "deste", "yığın", "set"). Reuse exact casing if it matches an existing stack; otherwise omit.',
-    ),
-  cards: z.array(generatedCardSchema).min(1).max(MAX_DRAFT_CARDS),
-});
+export const generatedCardsBatchSchema = createGeneratedCardsBatchSchema(MAX_DRAFT_CARDS);

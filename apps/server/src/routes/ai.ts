@@ -229,12 +229,13 @@ export function createAiRoutes(
 
     const selectedStackCards = selectedStack
       ? await db
-          .select({ front: cards.front, createdAt: cards.createdAt })
+          .select({ front: cards.front, back: cards.back, createdAt: cards.createdAt })
           .from(cards)
           .where(and(eq(cards.stackId, selectedStack.id), eq(cards.userId, session.user.id)))
       : [];
 
     const existingCardFronts = selectExistingCardFronts(selectedStackCards, parsed.data.notes);
+    const maxCards = session.user.preferences.aiMaxDraftCards;
 
     let draft;
     const genParams = {
@@ -243,7 +244,8 @@ export function createAiRoutes(
       model: activeKey.model,
       notes: parsed.data.notes,
       style: parsed.data.style,
-      count: parsed.data.count,
+      count: Math.min(parsed.data.count, maxCards),
+      maxCards,
       existingStackNames: userStacks.map((s) => s.name),
       selectedStackName: selectedStack?.name,
       existingCardFronts,
@@ -303,26 +305,26 @@ export function createAiRoutes(
     }
 
     // Filter slipped duplicates against the destination stack (and within the batch).
-    let dedupeFronts: string[] = [];
+    let dedupeCards: { front: string; back: string }[] = [];
     if (draft.suggestedStackName) {
       const targetKey = normalizeCardKey(draft.suggestedStackName);
       const matched = userStacks.find((s) => normalizeCardKey(s.name) === targetKey) ?? null;
       if (matched) {
         if (selectedStack && matched.id === selectedStack.id) {
-          dedupeFronts = selectedStackCards.map((card) => card.front);
+          dedupeCards = selectedStackCards.map((card) => ({ front: card.front, back: card.back }));
         } else {
           const matchedCards = await db
-            .select({ front: cards.front })
+            .select({ front: cards.front, back: cards.back })
             .from(cards)
             .where(and(eq(cards.stackId, matched.id), eq(cards.userId, session.user.id)));
-          dedupeFronts = matchedCards.map((card) => card.front);
+          dedupeCards = matchedCards.map((card) => ({ front: card.front, back: card.back }));
         }
       }
     } else if (selectedStack) {
-      dedupeFronts = selectedStackCards.map((card) => card.front);
+      dedupeCards = selectedStackCards.map((card) => ({ front: card.front, back: card.back }));
     }
 
-    const filtered = filterDuplicateDrafts(draft.cards, dedupeFronts);
+    const filtered = filterDuplicateDrafts(draft.cards, dedupeCards);
 
     return c.json({
       suggestedStackName: draft.suggestedStackName ?? null,
