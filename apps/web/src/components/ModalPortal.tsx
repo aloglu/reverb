@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { motionReduced } from '../lib/presence';
+import { canAutoFocus, motionReduced } from '../lib/presence';
 
 const SHEET_EXIT_MS = 260;
 
@@ -99,6 +99,8 @@ interface SheetModalProps {
   children: ReactNode;
   maxWidthClass?: string;
   panelClassName?: string;
+  /** 'sheet': slides up from bottom on phones, centered on desktop. 'dialog': centered pop-up on both phone and desktop. */
+  variant?: 'sheet' | 'dialog';
   /** The dialog's name for screen readers, for example "Edit Card". */
   ariaLabel: string;
 }
@@ -109,6 +111,7 @@ export function SheetModal({
   children,
   maxWidthClass = 'max-w-sm',
   panelClassName = '',
+  variant = 'sheet',
   ariaLabel,
 }: SheetModalProps) {
   const [mounted, setMounted] = useState(open);
@@ -151,7 +154,9 @@ export function SheetModal({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      if (previous && previous.isConnected) previous.focus({ preventScroll: true });
+      // Only restore focus on desktop/keyboard devices; programmatically focusing a <select> or
+      // input on iOS touch devices when a modal closes can wedge native pickers.
+      if (canAutoFocus() && previous && previous.isConnected) previous.focus({ preventScroll: true });
     };
   }, [open, mounted]);
 
@@ -255,10 +260,12 @@ export function SheetModal({
 
   const state = visible ? 'open' : 'closed';
 
+  const isDialog = variant === 'dialog';
+
   return createPortal(
     <div
       ref={backdropRef}
-      className="sheet-backdrop fixed inset-x-0 top-0 bottom-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
+      className={`sheet-backdrop fixed inset-x-0 top-0 bottom-0 z-50 flex ${isDialog ? 'items-center justify-center p-4' : 'items-end sm:items-center justify-center p-0 sm:p-4'}`}
       data-state={state}
       style={
         vp
@@ -273,12 +280,12 @@ export function SheetModal({
         aria-modal="true"
         aria-label={ariaLabel}
         tabIndex={-1}
-        className={`sheet-panel outline-none w-full ${maxWidthClass} rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-5 max-h-[90%] overflow-y-auto ${panelClassName}`}
+        className={`${isDialog ? 'dialog-panel rounded-2xl p-5' : 'sheet-panel rounded-t-3xl sm:rounded-2xl px-5 pt-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:p-5'} outline-none w-full ${maxWidthClass} max-h-[90%] overflow-y-auto ${panelClassName}`}
         data-state={state}
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="w-9 h-1 rounded-full mx-auto mb-3 sm:hidden" style={{ background: 'var(--line-strong)' }} />
+        {!isDialog && <div className="w-9 h-1 rounded-full mx-auto mb-3 sm:hidden" style={{ background: 'var(--line-strong)' }} />}
         {children}
       </div>
     </div>,

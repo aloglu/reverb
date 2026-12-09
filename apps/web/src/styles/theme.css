@@ -1345,6 +1345,26 @@ body {
   pointer-events: none;
 }
 
+.dialog-panel {
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+  opacity: 0;
+  transform: translate3d(0, 10px, 0) scale(0.96);
+  transition: transform 0.24s var(--spring), opacity 0.18s ease;
+  will-change: transform, opacity;
+}
+
+.dialog-panel[data-state="open"] {
+  opacity: 1;
+  transform: translate3d(0, 0, 0) scale(1);
+}
+
+.dialog-panel[data-state="closed"] {
+  opacity: 0;
+  transform: translate3d(0, 8px, 0) scale(0.97);
+  transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.15s ease;
+}
+
 .sheet-panel {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;

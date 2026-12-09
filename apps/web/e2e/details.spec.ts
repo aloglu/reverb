@@ -464,3 +464,49 @@ test('Settings: a passkey has a name and its dates, and can be renamed', async (
   await acct.getByRole('button', { name: 'Save' }).click();
   await expect(first.locator('.item-title')).toHaveText(before);
 });
+
+test('Settings: raising Cards per Draft opens a centered warning pop-up and leaves dropdowns interactive', async ({ page }) => {
+  const beforeAi = ((await (await page.request.get('/api/ai/config')).json()) as { aiAccessMode: string }).aiAccessMode;
+  await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok' } });
+  await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
+  try {
+    await page.goto('/settings');
+    const ai = page.locator('#settings-ai');
+    const select = ai.getByLabel('Cards per Draft');
+    await expect(select).toBeVisible();
+    await expect(select).toHaveValue('25');
+
+    // Picking a limit above 25 opens a centered dialog (not a bottom sheet) and does not save yet.
+    await select.selectOption('50');
+    const dialog = page.getByRole('dialog', { name: 'Raise Cards per Draft' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog).toHaveClass(/dialog-panel/);
+    const vp = page.viewportSize()!;
+    const box = (await dialog.boundingBox())!;
+    expect(Math.abs(box.y + box.height / 2 - vp.height / 2), 'warning pop-up is vertically centered').toBeLessThan(80);
+    expect(vp.height - (box.y + box.height), 'warning pop-up is not pinned to the bottom edge').toBeGreaterThan(60);
+
+    // Cancelling keeps 25 and leaves dropdowns interactive.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(select).toHaveValue('25');
+
+    // Selecting 50 again still triggers the dialog, and confirming saves it.
+    await select.selectOption('50');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Use Up to 50' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(select).toHaveValue('50');
+
+    // Dropdowns remain interactive after confirming: lowering back to 25 applies immediately with no dialog.
+    await select.selectOption('25');
+    await expect(select).toHaveValue('25');
+    await expect(dialog).toBeHidden();
+    const keySource = ai.getByLabel('Key Source');
+    await keySource.selectOption('off');
+    await expect(keySource).toHaveValue('off');
+  } finally {
+    await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
+    await page.request.put('/api/ai/config', { data: { aiAccessMode: beforeAi } });
+  }
+});

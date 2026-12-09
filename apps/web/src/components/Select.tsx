@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode, type Ref } from 'react';
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type Ref } from 'react';
 import { attachScrollBar } from '../lib/scrollBar';
 import { canAutoFocus } from '../lib/presence';
 import { LABEL, Swap } from './Swap';
@@ -92,6 +92,12 @@ export function Select({
   const chosen = options.find((o) => o.value === value) ?? options[0];
   const classes = `${RICH_SELECT ? 'dd' : 't-select'} dd-${kind} ${kind === 'setting' ? 'setting-select' : ''} ${className}`;
 
+  // Keep the DOM <select> value synced with the controlled prop even when a parent
+  // intercepts onChange (for example, opening a confirmation dialog before committing).
+  useLayoutEffect(() => {
+    if (own.current && own.current.value !== value) own.current.value = value;
+  });
+
   const handle = (e: React.ChangeEvent<HTMLSelectElement>) => {
     const el = e.currentTarget;
     const next = el.value;
@@ -103,6 +109,8 @@ export function Select({
       return;
     }
     onChange(next);
+    // If onChange did not synchronously commit a new value, keep DOM value aligned on this tick too.
+    if (el.value !== value) el.value = value;
   };
 
   if (!RICH_SELECT) {
