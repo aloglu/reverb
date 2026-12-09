@@ -472,7 +472,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
         />
       </div>
       <Reveal open={showDiscardPending} className="reveal-even">
-        <div className="flex justify-center -mt-2 mb-1">
+        <div className="flex justify-center pt-0.5 pb-2.5">
           <button
             type="button"
             className="text-link text-xs"

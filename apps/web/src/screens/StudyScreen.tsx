@@ -12,7 +12,7 @@ import { apiFetch, type StudyCardItem } from '../lib/api';
 import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
-import { useScreenReady } from '../components/ScreenStage';
+import { useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { SheetModal } from '../components/ModalPortal';
 import { StudyCardEdit, type StudyCardEditHandle } from './StudyCardEdit';
 import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
@@ -99,6 +99,18 @@ export function StudyScreen({
   const currentKeyRef = useRef<string | null>(null);
   // The page comes in with its first card, not with a loading note.
   useScreenReady(!initialLoading);
+  // Phones: lock the outer Study screen to the viewport height only once Study is on screen,
+  // so a scrolled previous page (like Today) does not jump to the top while playing its exit.
+  const screenShown = useScreenShown();
+  useEffect(() => {
+    if (!screenShown) return;
+    document.documentElement.classList.add('study-locked');
+    document.body.classList.add('study-locked');
+    return () => {
+      document.documentElement.classList.remove('study-locked');
+      document.body.classList.remove('study-locked');
+    };
+  }, [screenShown]);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);

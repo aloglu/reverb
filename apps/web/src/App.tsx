@@ -221,8 +221,19 @@ export function App() {
       document.documentElement.dataset.motion = isReduced ? 'reduced' : 'full';
       setReducedMotionActive(isReduced);
       const deskColor = getComputedStyle(document.documentElement).getPropertyValue('--desk').trim();
-      const meta = document.querySelector('meta[name="theme-color"]');
-      if (meta && deskColor) meta.setAttribute('content', deskColor);
+      if (deskColor) {
+        // Replace the theme-color meta node instead of mutating content in place so iOS WebKit
+        // repaints the status bar even when switching themes within the same Light/Dark mode.
+        const oldMeta = document.querySelector('meta[name="theme-color"]');
+        if (oldMeta) {
+          const freshMeta = document.createElement('meta');
+          freshMeta.setAttribute('name', 'theme-color');
+          freshMeta.setAttribute('content', deskColor);
+          oldMeta.replaceWith(freshMeta);
+        }
+        const shield = document.querySelector<HTMLElement>('.status-shield');
+        if (shield) shield.style.backgroundColor = deskColor;
+      }
     };
     apply();
     setSoundPack(preferences.soundPack);
@@ -319,17 +330,6 @@ export function App() {
     document.body.classList.toggle('has-bottom-bar', showBottomBar);
     return () => document.body.classList.remove('has-bottom-bar');
   }, [showBottomBar]);
-
-  // Phones: keep the outer Study screen locked to the viewport height so Show Answer never shifts.
-  const studyLocked = Boolean(status?.user) && !tokenPath && activeScreen === 'study';
-  useEffect(() => {
-    document.documentElement.classList.toggle('study-locked', studyLocked);
-    document.body.classList.toggle('study-locked', studyLocked);
-    return () => {
-      document.documentElement.classList.remove('study-locked');
-      document.body.classList.remove('study-locked');
-    };
-  }, [studyLocked]);
 
   function handleNavigate(next: ScreenName) {
     if (next === activeScreen && !route.stackSlug) return;

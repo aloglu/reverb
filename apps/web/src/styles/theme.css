@@ -2589,7 +2589,7 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 @media (min-width: 640px) { .ac-screen { min-height: 0; } }
 .ac-top { display: flex; align-items: center; gap: 10px; }
 .ac-top h1 { flex: 1; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
-.ac-stackrow { display: flex; justify-content: center; margin: 18px 0 14px; position: relative; z-index: 9; }
+.ac-stackrow { display: flex; justify-content: center; margin: 18px 0 10px; position: relative; z-index: 9; }
 .ac-body { flex: 1; display: flex; flex-direction: column; }
 .ac-body-layer { display: flex; flex-direction: column; }
 .ac-ico { width: 17px; height: 17px; flex-shrink: 0; }
