@@ -154,9 +154,11 @@ export function SheetModal({
     document.addEventListener('keydown', onKey);
     return () => {
       document.removeEventListener('keydown', onKey);
-      // Only restore focus on desktop/keyboard devices; programmatically focusing a <select> or
-      // input on iOS touch devices when a modal closes can wedge native pickers.
-      if (canAutoFocus() && previous && previous.isConnected) previous.focus({ preventScroll: true });
+      // On touch devices, skip restoring focus to dropdowns and text inputs so native iOS
+      // pickers and keyboards never re-open or wedge; regular buttons still get focus back.
+      if (previous && previous.isConnected && (canAutoFocus() || !previous.matches(EDITABLE_SELECTOR))) {
+        previous.focus({ preventScroll: true });
+      }
     };
   }, [open, mounted]);
 
