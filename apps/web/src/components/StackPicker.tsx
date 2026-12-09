@@ -54,7 +54,7 @@ export function StackPicker({
   const slot = useRef<HTMLDivElement>(null);
   const keyBox = useRef<HTMLSpanElement>(null);
   const field = useRef<HTMLInputElement>(null);
-  const select = useRef<HTMLSelectElement | null>(null);
+  const select = useRef<HTMLElement | null>(null);
   const empty = fieldOnly;
   const showField = empty || naming || leaving;
 

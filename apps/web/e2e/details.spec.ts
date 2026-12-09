@@ -510,3 +510,55 @@ test('Settings: raising Cards per Draft opens a centered warning pop-up and leav
     await page.request.put('/api/ai/config', { data: { aiAccessMode: beforeAi } });
   }
 });
+
+test('Settings (Safari/WebKit custom dropdown): warning dialog does not lock body position or freeze dropdowns', async ({ page }) => {
+  const beforeAi = ((await (await page.request.get('/api/ai/config')).json()) as { aiAccessMode: string }).aiAccessMode;
+  await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok' } });
+  await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
+  // Simulate iOS Safari WebKit so Select uses the custom popover dropdown path.
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, 'userAgent', {
+      get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
+    });
+  });
+  try {
+    await page.goto('/settings');
+    const ai = page.locator('#settings-ai');
+    const trigger = ai.getByRole('combobox', { name: 'Cards per Draft' });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toContainText('Up to 25');
+
+    // Open custom dropdown, pick Up to 50 -> centered warning dialog opens without position:fixed on body.
+    await trigger.click();
+    const list = page.getByRole('listbox', { name: 'Cards per Draft' });
+    await expect(list).toBeVisible();
+    await list.getByRole('option', { name: 'Up to 50' }).click();
+
+    const dialog = page.getByRole('dialog', { name: 'Raise Cards per Draft' });
+    await expect(dialog).toBeVisible();
+    expect(await page.evaluate(() => document.body.style.position)).not.toBe('fixed');
+
+    // Cancel keeps Up to 25 and leaves dropdowns fully clickable.
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toContainText('Up to 25');
+
+    // Re-open Cards per Draft and confirm Up to 50.
+    await trigger.click();
+    await page.getByRole('listbox', { name: 'Cards per Draft' }).getByRole('option', { name: 'Up to 50' }).click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: 'Use Up to 50' }).click();
+    await expect(dialog).toBeHidden();
+    await expect(trigger).toContainText('Up to 50');
+
+    // Other dropdowns (Key Source) also open and work normally afterward.
+    const keySource = ai.getByRole('combobox', { name: 'Key Source' });
+    await keySource.click();
+    await expect(page.getByRole('listbox', { name: 'Key Source' })).toBeVisible();
+    await page.getByRole('listbox', { name: 'Key Source' }).getByRole('option', { name: 'Disabled' }).click();
+    await expect(keySource).toContainText('Disabled');
+  } finally {
+    await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
+    await page.request.put('/api/ai/config', { data: { aiAccessMode: beforeAi } });
+  }
+});

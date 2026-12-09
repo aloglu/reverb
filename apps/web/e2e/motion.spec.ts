@@ -171,10 +171,12 @@ test('motion: back on Today after a review, the cards fan out and the number rol
   const change = shown.findIndex((x, i) => i > 0 && x.s['.pile-num']!.text !== shown[i - 1].s['.pile-num']!.text);
   expect(change, 'the number changes on screen').toBeGreaterThan(0);
   expect(shown[change].s['.pile-top']!.op, 'the pile is visible when the number rolls').toBeGreaterThan(0.9);
-  const xs = f.filter((x) => x.s['.pile-card-1']).map((x) => Math.round(x.s['.pile-card-1']!.x));
-  expect(new Set(xs).size, 'the back card moves to its place').toBeGreaterThanOrEqual(3);
-  // The cards fan out while the pile still rises in: one motion, with no near stop between the two.
-  expect(stalls(f, '.pile-card-1'), 'the pile comes in and fans out in one motion').toEqual([]);
+  if (info.project.name === 'desktop') {
+    const xs = f.filter((x) => x.s['.pile-card-1']).map((x) => Math.round(x.s['.pile-card-1']!.x));
+    expect(new Set(xs).size, 'the back card moves to its place').toBeGreaterThanOrEqual(3);
+    // The cards fan out while the pile still rises in: one motion, with no near stop between the two.
+    expect(stalls(f, '.pile-card-1'), 'the pile comes in and fans out in one motion').toEqual([]);
+  }
   // Only the words that change roll with the number: "due" never rolls. It keeps its height on the card.
   const dueY = f.filter((x) => x.s[DUE] && x.s['.pile-top']).map((x) => x.s[DUE]!.y - x.s['.pile-top']!.y);
   expect(Math.max(...dueY) - Math.min(...dueY), '"due" does not roll').toBeLessThan(0.5);

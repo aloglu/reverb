@@ -4,7 +4,7 @@ import { type StackSummary, type TodaySummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { motionReduced, useHeld } from '../lib/presence';
 import { Swap } from '../components/Swap';
-import { useScreenReady, useScreenShown } from '../components/ScreenStage';
+import { useScreenInstant, useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { resolveTagBackground, resolveTagInk } from '../lib/tagColors';
 
 interface BoxScreenProps {
@@ -224,19 +224,29 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   // arrival ends (ARRIVE_MS), the cards fan out to their places, the number
   // rolls to today's count and a cleared day settles. So every change is seen.
   const startView = useRef(lastShown);
-  const [arrived, setArrived] = useState(false);
-  const [fanned, setFanned] = useState(false);
+  const instant = useScreenInstant();
+  const sameAsBefore = instant && (!startView.current || (startView.current.state === liveState && startView.current.due === liveDue));
+  const [arrived, setArrived] = useState(sameAsBefore);
+  const [fanned, setFanned] = useState(instant);
   // The arrival counts from when the page shows, not from when it mounts behind the old page.
   const shown = useScreenShown();
   useEffect(() => {
     if (!shown) return;
+    if (instant) {
+      setFanned(true);
+      if (!arrived) {
+        const timer = window.setTimeout(() => setArrived(true), motionReduced() ? 0 : 80);
+        return () => window.clearTimeout(timer);
+      }
+      return;
+    }
     const timer = window.setTimeout(() => setArrived(true), motionReduced() ? 0 : ARRIVE_MS);
     const fan = window.setTimeout(() => setFanned(true), motionReduced() ? 0 : FAN_MS);
     return () => {
       window.clearTimeout(timer);
       window.clearTimeout(fan);
     };
-  }, [shown]);
+  }, [shown, instant, arrived]);
   const before = !arrived && startView.current;
   const state: PileState = before ? startView.current!.state : liveState;
   const totalDue = before ? startView.current!.due : liveDue;
@@ -288,9 +298,9 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
     [fanned, kick, liveState, liveDue],
   );
 
-  // Build the springs once. The back cards start closed; they fan out on arrival.
+  // Build the springs once. On instant back navigation, start already fanned out (no re-fanning).
   useLayoutEffect(() => {
-    const startBacks = 0;
+    const startBacks = instant ? backCount(liveState, liveDue) : 0;
     const k = scale();
     angles.current = backRefs.current.map((el, i) =>
       make(i < startBacks ? FAN[i] * k : 0, 260, 19, (x) => {
@@ -304,6 +314,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
       if (topRef.current) topRef.current.style.transform = x ? `translateY(${x}px) scale(${1 - Math.max(0, x) * 0.004})` : '';
     });
     shownBacks.current = startBacks;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [make]);
 
   // State or count changes: fan out, fold in, roll the number.

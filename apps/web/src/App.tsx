@@ -169,30 +169,42 @@ export function App() {
   const activeScreen = route.screen;
   // The screen currently occupying the viewport (lags behind activeScreen while the old screen exits).
   const [displayedScreen, setDisplayedScreen] = useState<ScreenName | null>(activeScreen);
+  // Saved scroll positions by URL path, restored on both Back button and swipe-back.
+  const savedScrollRef = useRef<Map<string, number>>(new Map());
+  const instantNavRef = useRef<{ instant: boolean; scrollY: number }>({ instant: false, scrollY: 0 });
   const lastDeskColorRef = useRef<string | null>(null);
   const [newStackOpen, setNewStackOpen] = useState(false);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
-  const navigateTo = useCallback((screen: ScreenName, stackSlug: string | null = null, replace = false) => {
-    const nextPath = buildRoutePath(screen, stackSlug);
-    const currentFull = `${window.location.pathname}${window.location.search}`;
-    if (currentFull !== nextPath) {
-      if (replace) {
-        window.history.replaceState(null, '', nextPath);
-      } else {
-        window.history.pushState(null, '', nextPath);
+  const navigateTo = useCallback(
+    (screen: ScreenName, stackSlug: string | null = null, replace = false, instant = false) => {
+      const nextPath = buildRoutePath(screen, stackSlug);
+      const currentFull = `${window.location.pathname}${window.location.search}`;
+      savedScrollRef.current.set(currentFull, window.scrollY);
+      instantNavRef.current = instant
+        ? { instant: true, scrollY: savedScrollRef.current.get(nextPath) ?? 0 }
+        : { instant: false, scrollY: 0 };
+      if (currentFull !== nextPath) {
+        if (replace) {
+          window.history.replaceState(null, '', nextPath);
+        } else {
+          window.history.pushState(null, '', nextPath);
+        }
       }
-    }
-    if (screen !== 'study') setPracticeStart(false);
-    setRoute({ screen, stackSlug });
-  }, []);
+      if (screen !== 'study') setPracticeStart(false);
+      setRoute({ screen, stackSlug });
+    },
+    [],
+  );
 
   useEffect(() => {
     if ('scrollRestoration' in window.history) {
       window.history.scrollRestoration = 'manual';
     }
     const onPopState = () => {
+      const nextFull = `${window.location.pathname}${window.location.search}`;
       const nextRoute = parseRoute(window.location.pathname, window.location.search);
+      instantNavRef.current = { instant: true, scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
       setTokenPath(parseTokenFromPath());
       setRoute(nextRoute);
       if (nextRoute.screen === 'box') {
@@ -543,7 +555,7 @@ export function App() {
             onStudyAll={() => navigateTo('study')}
             onDone={() => {
               loadStacks();
-              navigateTo('box');
+              navigateTo('box', null, false, true);
             }}
             onReviewed={() => {
               loadStacks();
@@ -557,7 +569,7 @@ export function App() {
             key={stk.id}
             stack={stk}
             allStacks={stacks}
-            onBack={() => navigateTo('box')}
+            onBack={() => navigateTo('box', null, false, true)}
             onAddCards={() => openCreateForStack(stk.slug, 'manual', 'index')}
             onStudy={() => navigateTo('study', stk.slug)}
             onSlugChanged={(nextSlug) => navigateTo('index', nextSlug, true)}
@@ -587,7 +599,7 @@ export function App() {
             initialStackId={stk?.id ?? null}
             initialMode={createMode}
             aiEnabled={status.user.aiAccessMode !== 'off'}
-            onBack={() => navigateTo(createReturnTo.screen, createReturnTo.stackSlug)}
+            onBack={() => navigateTo(createReturnTo.screen, createReturnTo.stackSlug, false, true)}
             onAiSaved={() => navigateTo('box', null)}
             onStackToast={updateStackToast}
             onCardAdded={loadStacks}
@@ -619,7 +631,7 @@ export function App() {
             topic={helpTopic}
             onBack={() => {
               playClick(320, 0.024);
-              navigateTo(helpReturnTo);
+              navigateTo(helpReturnTo, null, false, true);
             }}
           />
         )}
@@ -642,13 +654,23 @@ export function App() {
   return (
     <div className="min-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col">
       <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
-      <BottomBar open={showBottomBar} activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
+      <BottomBar
+        open={showBottomBar}
+        instant={instantNavRef.current.instant}
+        activeScreen={activeScreen}
+        dueCount={totalDue}
+        totalCards={totalCards}
+        onNavigate={handleNavigate}
+        onNewStack={openNewStack}
+      />
 
       <main className="flex-1 flex flex-col pt-3 sm:pt-0">
         {/* One page at a time: the old page leaves, then the new one comes in (components/ScreenStage.tsx). */}
         <ScreenStage
           screen={activeScreen}
           stack={matchedStack}
+          instant={instantNavRef.current.instant}
+          restoreScrollY={instantNavRef.current.scrollY}
           onDisplayScreenChange={setDisplayedScreen}
           render={renderScreen}
         />

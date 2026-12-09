@@ -2336,6 +2336,14 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
   .screen-layer-clip { max-height: 100dvh; overflow: hidden; }
 }
 .screen-layer-pending { position: absolute; inset: 0 0 auto 0; max-height: 100dvh; overflow: hidden; opacity: 0; pointer-events: none; }
+/* On instant back navigation (Back button or swipe-back), skip mount-entrance animations
+   so cards and panels never flash from opacity 0 like a page refresh. */
+.screen-layer-instant .folder,
+.screen-layer-instant .pile,
+.screen-layer-instant .slot,
+.screen-layer-instant .panel-in {
+  animation: none !important;
+}
 /* A waiting page's own entries (lists, tiles) hold at their start, and play when the page shows. */
 .screen-layer-pending * { animation-play-state: paused !important; }
 .page-out-fade { animation: pageOut var(--page-out-ms) var(--page-out-curve) both; --page-dx: 0px; --page-dy: 8px; will-change: transform, opacity; }
@@ -2579,6 +2587,140 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
     select.dd-setting, select.dd-field { height: 44px; }
   }
 }
+/* Custom popover dropdown for Safari/WebKit and Firefox (mirrors base-select styling). */
+button.dd-custom {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  cursor: pointer;
+  outline: none;
+  text-align: left;
+}
+button.dd-custom:disabled { opacity: 0.55; cursor: default; }
+button.dd-custom > .dd-key { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; align-self: stretch; }
+button.dd-custom .dd-val-box { display: inline-flex; min-width: 0; flex: 1; }
+button.dd-custom .dd-val { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
+button.dd-custom .dd-val .dd-nm { overflow: hidden; text-overflow: ellipsis; }
+button.dd-custom .dd-chev {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+  background: var(--ink-3);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: rotate 0.28s var(--spring);
+}
+button.dd-custom[data-open="true"] .dd-chev { rotate: 180deg; }
+button.dd-custom.dd-setting {
+  height: 34px;
+  width: 184px;
+  max-width: 58%;
+  flex-shrink: 0;
+  border-radius: 10px;
+  padding: 0 9px 0 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  transition: border-color 0.14s;
+}
+button.dd-custom.dd-setting.preset-select { max-width: none; }
+button.dd-custom.dd-setting[data-open="true"] { border-color: var(--line-strong); }
+button.dd-custom.dd-field {
+  width: 100%;
+  height: 34px;
+  border-radius: 10px;
+  padding: 0 9px 0 11px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+  transition: border-color 0.14s;
+}
+button.dd-custom.dd-field[data-open="true"] { border-color: var(--line-strong); }
+button.dd-custom.dd-stack {
+  height: 44px;
+  max-width: 100%;
+  padding: 0 12px;
+  border-radius: 12px;
+  border: 1px solid var(--key-edge);
+  background: var(--key-face);
+  box-shadow: 0 2px 0 var(--key-edge);
+  font-size: 14px;
+  transition: transform 0.12s var(--spring), box-shadow 0.12s var(--spring);
+}
+button.dd-custom.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
+@media (pointer: coarse) {
+  button.dd-custom.dd-setting, button.dd-custom.dd-field { height: 44px; }
+}
+.dd-pop {
+  z-index: 65;
+  background: var(--surface);
+  color: var(--ink);
+  border-radius: 16px;
+  padding: 6px;
+  box-shadow: 0 18px 40px -12px rgba(0, 0, 0, 0.32), 0 2px 6px rgba(0, 0, 0, 0.08), 0 0 0 1px var(--line);
+  overflow: hidden;
+  transform-origin: 50% 0;
+}
+.dd-pop-setting { transform-origin: 90% 0; }
+.dd-pop-above { transform-origin: 50% 100%; }
+.dd-pop-setting.dd-pop-above { transform-origin: 90% 100%; }
+.dd-pop-in { animation: ddPopIn 0.22s var(--spring) both; }
+.dd-pop-out { animation: ddPopOut 0.16s cubic-bezier(0.4, 0, 0.2, 1) both; pointer-events: none; }
+@keyframes ddPopIn { from { opacity: 0; transform: translateY(-6px) scale(0.96); } to { opacity: 1; transform: none; } }
+@keyframes ddPopOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-4px) scale(0.97); } }
+.dd-pop .dd-scr { position: relative; }
+.dd-pop .dd-opts {
+  display: grid;
+  gap: 1px;
+  max-height: min(330px, 52vh);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.dd-pop .dd-opts::-webkit-scrollbar { display: none; }
+.dd-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 42px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14.5px;
+  font-weight: 500;
+  color: var(--ink);
+  background: none;
+  cursor: pointer;
+  text-align: left;
+}
+.dd-pop-setting .dd-opt,
+.dd-pop-field .dd-opt { height: 38px; font-size: 13.5px; }
+.dd-opt.is-selected { font-weight: 650; }
+.dd-opt:disabled { color: var(--ink-3); cursor: default; }
+@media (hover: hover) {
+  .dd-opt:not(:disabled):hover { background: var(--surface-2); }
+}
+.dd-opt:not(:disabled):active { background: var(--surface-2); }
+.dd-check { width: 16px; flex-shrink: 0; color: var(--accent); font-weight: 700; text-align: center; }
+.dd-plus { font-weight: 500; font-size: 17px; }
+.dd-opt .dd-nm { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dd-opt.dd-action {
+  width: calc(100% + 12px);
+  color: var(--ink-2);
+  margin: 6px -6px -6px;
+  padding: 0 18px;
+  height: 50px;
+  border-radius: 0 0 16px 16px;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+}
+.dd-pop .dd-ct { font-size: 13px; color: var(--ink-3); font-variant-numeric: tabular-nums; font-weight: 500; }
+.dd-pop .dd-tag { font-size: 12px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 6px; padding: 1px 7px; }
+
 /* Pseudo-elements of the list are not covered by the "*" rules for reduced motion. */
 :root[data-motion="reduced"] select.dd::picker(select),
 :root[data-motion="reduced"] select.dd::picker-icon { transition-duration: 0.01ms !important; }

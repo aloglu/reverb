@@ -159,10 +159,6 @@ function SettingsContent({
   const [memberModalOpen, setMemberModalOpen] = useState(false);
   const [draftCapModalOpen, setDraftCapModalOpen] = useState(false);
   const [pendingDraftCap, setPendingDraftCap] = useState<AiMaxDraftCards | null>(null);
-  const draftCapTimerRef = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (draftCapTimerRef.current) window.clearTimeout(draftCapTimerRef.current);
-  }, []);
   const [editName, setEditName] = useState('');
   const [editSharedAi, setEditSharedAi] = useState(false);
   const [editBudget, setEditBudget] = useState('2.00');
@@ -787,17 +783,7 @@ function SettingsContent({
                     if (next === preferences.aiMaxDraftCards) return;
                     if (next > DEFAULT_MAX_DRAFT_CARDS) {
                       setPendingDraftCap(next);
-                      if (draftCapTimerRef.current) window.clearTimeout(draftCapTimerRef.current);
-                      // On touch devices, wait for the native <select> picker to finish dismissing
-                      // before opening the modal and locking body scroll.
-                      if (!canAutoFocus()) {
-                        draftCapTimerRef.current = window.setTimeout(() => {
-                          draftCapTimerRef.current = null;
-                          setDraftCapModalOpen(true);
-                        }, 80);
-                      } else {
-                        setDraftCapModalOpen(true);
-                      }
+                      setDraftCapModalOpen(true);
                       return;
                     }
                     onUpdatePreferences({ aiMaxDraftCards: next });

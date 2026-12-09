@@ -22,6 +22,32 @@ let savedStyles: {
   bodyRight: string;
 } | null = null;
 
+let dialogLockCount = 0;
+let savedDialogOverflow: { htmlOverflow: string; bodyOverflow: string } | null = null;
+
+/** Lighter scroll lock for centered non-keyboard dialogs: avoids shifting body to position:fixed on iOS. */
+function lockDialogScroll() {
+  if (dialogLockCount === 0 && scrollLockCount === 0) {
+    savedDialogOverflow = {
+      htmlOverflow: document.documentElement.style.overflow,
+      bodyOverflow: document.body.style.overflow,
+    };
+    document.documentElement.style.overflow = 'hidden';
+    document.body.style.overflow = 'hidden';
+  }
+  dialogLockCount += 1;
+}
+
+function unlockDialogScroll() {
+  dialogLockCount = Math.max(0, dialogLockCount - 1);
+  if (dialogLockCount === 0 && scrollLockCount === 0 && savedDialogOverflow) {
+    const s = savedDialogOverflow;
+    savedDialogOverflow = null;
+    document.documentElement.style.overflow = s.htmlOverflow;
+    document.body.style.overflow = s.bodyOverflow;
+  }
+}
+
 function lockBackgroundScroll() {
   if (scrollLockCount === 0) {
     lockedScrollY = window.scrollY;
@@ -195,9 +221,13 @@ export function SheetModal({
 
   useEffect(() => {
     if (!mounted) return;
+    if (variant === 'dialog') {
+      lockDialogScroll();
+      return () => unlockDialogScroll();
+    }
     lockBackgroundScroll();
     return () => unlockBackgroundScroll();
-  }, [mounted]);
+  }, [mounted, variant]);
 
   // Prevent touch scrolling on the backdrop (or a non-scrolling sheet) from dragging the page behind it on iOS.
   useEffect(() => {

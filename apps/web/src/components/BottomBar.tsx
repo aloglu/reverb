@@ -6,6 +6,8 @@ import { useHeld, usePresence } from '../lib/presence';
 
 interface BottomBarProps {
   open: boolean;
+  /** When true (Back button or swipe-back), show immediately with no slide-up animation. */
+  instant?: boolean;
   activeScreen: ScreenName;
   dueCount: number;
   totalCards: number;
@@ -53,9 +55,9 @@ const TABS: Tab[] = [
  * Phone navigation, within thumb reach. Hidden from 640px up (the top bar
  * serves there), and during study and on Create (both have their own Back).
  */
-export function BottomBar({ open, activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
+export function BottomBar({ open, instant = false, activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
   const bar = usePresence(open, 240);
-  // Slide in only when returning from a screen without the bar (not on initial page load).
+  // Slide in only when returning from a screen without the bar (not on initial load or instant back).
   const wasClosedRef = useRef(!open);
   useEffect(() => {
     if (!open) wasClosedRef.current = true;
@@ -78,7 +80,7 @@ export function BottomBar({ open, activeScreen, dueCount, totalCards, onNavigate
   }, [dueCount]);
 
   if (!bar.mounted) return null;
-  const motionClass = bar.leaving ? 'bottom-bar-out' : wasClosedRef.current ? 'bottom-bar-in' : '';
+  const motionClass = bar.leaving ? 'bottom-bar-out' : wasClosedRef.current && !instant ? 'bottom-bar-in' : '';
 
   return createPortal(
     <nav aria-label="Main" aria-hidden={bar.leaving || undefined} className={`bottom-bar sm:hidden ${motionClass}`.trim()}>
