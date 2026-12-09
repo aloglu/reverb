@@ -157,6 +157,8 @@ function SettingsContent({
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
+  const [draftCapModalOpen, setDraftCapModalOpen] = useState(false);
+  const [pendingDraftCap, setPendingDraftCap] = useState<AiMaxDraftCards | null>(null);
   const [editName, setEditName] = useState('');
   const [editSharedAi, setEditSharedAi] = useState(false);
   const [editBudget, setEditBudget] = useState('2.00');
@@ -772,18 +774,20 @@ function SettingsContent({
 
             <Reveal open={aiCfg.aiAccessMode !== 'off'}>
               <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="min-w-0">
-                  <div className="text-sm font-semibold">Cards per Draft</div>
-                  <Reveal open={preferences.aiMaxDraftCards > DEFAULT_MAX_DRAFT_CARDS} className="reveal-even">
-                    <div className="text-xs pt-0.5" style={{ color: 'var(--ink-3)' }}>
-                      Larger batches take longer, cost more, and may time out.
-                    </div>
-                  </Reveal>
-                </div>
+                <div className="text-sm font-semibold">Cards per Draft</div>
                 <Select
                   ariaLabel="Cards per Draft"
                   value={String(preferences.aiMaxDraftCards)}
-                  onChange={(v) => onUpdatePreferences({ aiMaxDraftCards: Number(v) as AiMaxDraftCards })}
+                  onChange={(v) => {
+                    const next = Number(v) as AiMaxDraftCards;
+                    if (next === preferences.aiMaxDraftCards) return;
+                    if (next > DEFAULT_MAX_DRAFT_CARDS) {
+                      setPendingDraftCap(next);
+                      setDraftCapModalOpen(true);
+                      return;
+                    }
+                    onUpdatePreferences({ aiMaxDraftCards: next });
+                  }}
                   options={AI_MAX_DRAFT_CARDS_CHOICES.map((n) => ({ value: String(n), label: `Up to ${n}` }))}
                 />
               </div>
@@ -1305,6 +1309,38 @@ function SettingsContent({
               </Swap>
             </div>
           </form>
+        )}
+      </SheetModal>
+      <SheetModal
+        open={draftCapModalOpen && pendingDraftCap !== null}
+        ariaLabel="Raise Cards per Draft"
+        onClose={() => setDraftCapModalOpen(false)}
+        maxWidthClass="max-w-sm"
+      >
+        {pendingDraftCap !== null && (
+          <div className="flex flex-col gap-3">
+            <div className="text-base font-bold">Allow up to {pendingDraftCap} cards per draft?</div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+              Larger batches use more AI tokens and cost more. They also take longer to finish, and very large batches
+              may time out or drop in quality.
+            </p>
+            <div className="flex items-center justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
+              <button type="button" className="t-btn" onClick={() => setDraftCapModalOpen(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="t-btn primary"
+                onClick={() => {
+                  const chosen = pendingDraftCap;
+                  setDraftCapModalOpen(false);
+                  onUpdatePreferences({ aiMaxDraftCards: chosen });
+                }}
+              >
+                Use Up to {pendingDraftCap}
+              </button>
+            </div>
+          </div>
         )}
       </SheetModal>
     </section>
