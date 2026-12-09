@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   appearanceSchema,
@@ -167,13 +167,20 @@ export function App() {
   }, []);
 
   const activeScreen = route.screen;
-  // The screen on view lags behind the route while the old screen plays its exit.
+  // The screen currently occupying the viewport (lags behind activeScreen while the old screen exits).
+  const [displayedScreen, setDisplayedScreen] = useState<ScreenName | null>(activeScreen);
+  // Saved scroll positions by URL path, restored on browser/OS back (e.g., iOS edge swipe-back).
+  const savedScrollRef = useRef<Map<string, number>>(new Map());
+  const historyNavRef = useRef<{ instant: boolean; scrollY: number }>({ instant: false, scrollY: 0 });
+  const lastDeskColorRef = useRef<string | null>(null);
   const [newStackOpen, setNewStackOpen] = useState(false);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
   const navigateTo = useCallback((screen: ScreenName, stackSlug: string | null = null, replace = false) => {
     const nextPath = buildRoutePath(screen, stackSlug);
     const currentFull = `${window.location.pathname}${window.location.search}`;
+    savedScrollRef.current.set(currentFull, window.scrollY);
+    historyNavRef.current = { instant: false, scrollY: 0 };
     if (currentFull !== nextPath) {
       if (replace) {
         window.history.replaceState(null, '', nextPath);
@@ -186,9 +193,24 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    if ('scrollRestoration' in window.history) {
+      window.history.scrollRestoration = 'manual';
+    }
     const onPopState = () => {
+      const nextFull = `${window.location.pathname}${window.location.search}`;
+      const nextRoute = parseRoute(window.location.pathname, window.location.search);
+      historyNavRef.current = { instant: true, scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
       setTokenPath(parseTokenFromPath());
-      setRoute(parseRoute(window.location.pathname, window.location.search));
+      setRoute(nextRoute);
+      if (nextRoute.screen === 'box') {
+        apiFetch<{ stacks: StackSummary[]; totalDue: number; today: TodaySummary }>('/api/stacks')
+          .then((data) => {
+            setStacks(data.stacks);
+            setTotalDue(data.totalDue);
+            setToday(data.today);
+          })
+          .catch(() => {});
+      }
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
@@ -214,6 +236,7 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    let remountRaf = 0;
     const apply = () => {
       document.documentElement.dataset.surface = preferences.theme;
       document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
@@ -221,19 +244,37 @@ export function App() {
       document.documentElement.dataset.motion = isReduced ? 'reduced' : 'full';
       setReducedMotionActive(isReduced);
       const deskColor = getComputedStyle(document.documentElement).getPropertyValue('--desk').trim();
-      if (deskColor) {
-        // Replace the theme-color meta node instead of mutating content in place so iOS WebKit
-        // repaints the status bar even when switching themes within the same Light/Dark mode.
-        const oldMeta = document.querySelector('meta[name="theme-color"]');
-        if (oldMeta) {
-          const freshMeta = document.createElement('meta');
-          freshMeta.setAttribute('name', 'theme-color');
-          freshMeta.setAttribute('content', deskColor);
-          oldMeta.replaceWith(freshMeta);
-        }
-        const shield = document.querySelector<HTMLElement>('.status-shield');
-        if (shield) shield.style.backgroundColor = deskColor;
+      if (!deskColor) return;
+
+      const prevColor = lastDeskColorRef.current;
+      lastDeskColorRef.current = deskColor;
+
+      if (prevColor === null) {
+        // First sync: keep the existing nodes in place and only ensure meta matches.
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && meta.getAttribute('content') !== deskColor) meta.setAttribute('content', deskColor);
+        return;
       }
+
+      if (prevColor === deskColor) return;
+
+      // Remove and re-insert theme-color and .status-shield across an animation frame so iOS WebKit
+      // sees a fresh fixed top element and re-samples the status bar color even within Light mode.
+      if (remountRaf) window.cancelAnimationFrame(remountRaf);
+      document.querySelectorAll('meta[name="theme-color"]').forEach((el) => el.remove());
+      document.querySelectorAll('.status-shield').forEach((el) => el.remove());
+      remountRaf = window.requestAnimationFrame(() => {
+        remountRaf = 0;
+        const freshMeta = document.createElement('meta');
+        freshMeta.setAttribute('name', 'theme-color');
+        freshMeta.setAttribute('content', deskColor);
+        document.head.appendChild(freshMeta);
+
+        const freshShield = document.createElement('div');
+        freshShield.className = 'status-shield';
+        freshShield.setAttribute('aria-hidden', 'true');
+        document.body.prepend(freshShield);
+      });
     };
     apply();
     setSoundPack(preferences.soundPack);
@@ -261,6 +302,22 @@ export function App() {
       cleanups.push(() => mqMotion.removeEventListener('change', apply));
     }
     return () => {
+      if (remountRaf) {
+        window.cancelAnimationFrame(remountRaf);
+        // Never leave the document without theme-color or .status-shield if cleaned up mid-frame.
+        if (!document.querySelector('meta[name="theme-color"]') && lastDeskColorRef.current) {
+          const meta = document.createElement('meta');
+          meta.setAttribute('name', 'theme-color');
+          meta.setAttribute('content', lastDeskColorRef.current);
+          document.head.appendChild(meta);
+        }
+        if (!document.querySelector('.status-shield')) {
+          const shield = document.createElement('div');
+          shield.className = 'status-shield';
+          shield.setAttribute('aria-hidden', 'true');
+          document.body.prepend(shield);
+        }
+      }
       for (const cleanup of cleanups) cleanup();
     };
   }, [preferences]);
@@ -326,10 +383,14 @@ export function App() {
 
   // Phones: the bottom tab bar, except where the screen has its own Back (study and Create).
   const showBottomBar = Boolean(status?.user) && !tokenPath && activeScreen !== 'study' && activeScreen !== 'create';
-  useEffect(() => {
-    document.body.classList.toggle('has-bottom-bar', showBottomBar);
+  // Keep bottom padding on `main` tied to the currently displayed screen so a scrolled page
+  // (like Today) does not shrink by ~96px and jump upward while playing its exit animation.
+  const spaceScreen = displayedScreen ?? activeScreen;
+  const hasBottomBarSpace = Boolean(status?.user) && !tokenPath && spaceScreen !== 'study' && spaceScreen !== 'create';
+  useLayoutEffect(() => {
+    document.body.classList.toggle('has-bottom-bar', hasBottomBarSpace);
     return () => document.body.classList.remove('has-bottom-bar');
-  }, [showBottomBar]);
+  }, [hasBottomBarSpace]);
 
   function handleNavigate(next: ScreenName) {
     if (next === activeScreen && !route.stackSlug) return;
@@ -592,7 +653,14 @@ export function App() {
 
       <main className="flex-1 flex flex-col pt-3 sm:pt-0">
         {/* One page at a time: the old page leaves, then the new one comes in (components/ScreenStage.tsx). */}
-        <ScreenStage screen={activeScreen} stack={matchedStack} render={renderScreen} />
+        <ScreenStage
+          screen={activeScreen}
+          stack={matchedStack}
+          instant={historyNavRef.current.instant}
+          restoreScrollY={historyNavRef.current.scrollY}
+          onDisplayScreenChange={setDisplayedScreen}
+          render={renderScreen}
+        />
       </main>
 
       <NewStackSheet open={newStackOpen} onClose={() => setNewStackOpen(false)} onCreated={loadStacks} onToast={showToast} />

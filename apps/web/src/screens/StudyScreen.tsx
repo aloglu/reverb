@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   diffTypedRecall,
   extractClozeAnswers,
@@ -102,7 +102,7 @@ export function StudyScreen({
   // Phones: lock the outer Study screen to the viewport height only once Study is on screen,
   // so a scrolled previous page (like Today) does not jump to the top while playing its exit.
   const screenShown = useScreenShown();
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!screenShown) return;
     document.documentElement.classList.add('study-locked');
     document.body.classList.add('study-locked');

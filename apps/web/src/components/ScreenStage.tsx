@@ -64,10 +64,19 @@ export function useScreenReady(ready: boolean) {
 export function ScreenStage<S>({
   screen,
   stack,
+  instant = false,
+  restoreScrollY = 0,
+  onDisplayScreenChange,
   render,
 }: {
   screen: ScreenName;
   stack: S;
+  /** Skip exit/enter animations (e.g., on browser/OS swipe-back popstate). */
+  instant?: boolean;
+  /** Scroll offset to restore when switching instantly (e.g., returning via history). */
+  restoreScrollY?: number;
+  /** Fires with the screen currently occupying the viewport (switches during the blank wait phase). */
+  onDisplayScreenChange?: (screen: ScreenName | null) => void;
   render: (screen: ScreenName, stack: S) => ReactNode;
 }) {
   const [st, setSt] = useState<StageState<S>>(() =>
@@ -103,7 +112,7 @@ export function ScreenStage<S>({
   // A new page asked for (derived state, set during render).
   const target = st.next?.screen ?? st.cur?.screen;
   if (screen !== target) {
-    if (motionReduced()) {
+    if (motionReduced() || instant) {
       setSt({ cur: { screen, stack }, next: null, phase: 'idle', motion: st.motion, clipExit: false });
     } else if (st.phase === 'exit' && st.cur?.screen === screen) {
       // Back to the page that is leaving: it comes back in.
@@ -166,11 +175,20 @@ export function ScreenStage<S>({
     return () => window.clearTimeout(t);
   }, [st.phase, st.motion.enterMs]);
 
-  // With reduced motion the page changes at once; it still starts at its top.
+  // With reduced motion or history popstate the page changes at once.
   const shown = st.cur?.screen;
+  const displayScreen: ScreenName | null = st.cur?.screen ?? (st.phase === 'wait' ? st.next?.screen ?? null : null);
   useLayoutEffect(() => {
-    if (motionReduced() && window.scrollY !== 0) window.scrollTo({ top: 0, behavior: 'instant' });
-  }, [shown]);
+    onDisplayScreenChange?.(displayScreen);
+  }, [displayScreen, onDisplayScreenChange]);
+
+  useLayoutEffect(() => {
+    if (instant) {
+      if (window.scrollY !== restoreScrollY) window.scrollTo({ top: restoreScrollY, behavior: 'instant' });
+    } else if (motionReduced() && window.scrollY !== 0) {
+      window.scrollTo({ top: 0, behavior: 'instant' });
+    }
+  }, [shown, instant, restoreScrollY]);
 
   // The current page gets the current stack; a leaving page keeps the newest one it had.
   const live = (p: Page<S>): S => (p.screen === screen ? stack : lastStack.current.has(p.screen) ? lastStack.current.get(p.screen)! : p.stack);
