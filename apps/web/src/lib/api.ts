@@ -166,25 +166,9 @@ export function extractPastedImage(e: React.ClipboardEvent): File | null {
   return null;
 }
 
-export async function exportStackFile(
-  stackId: string,
-  format: 'json' | 'csv',
-): Promise<'shared' | 'downloaded' | 'cancelled'> {
-  const res = await fetch(`/api/transfer/stacks/${encodeURIComponent(stackId)}/export?format=${format}`, {
-    credentials: 'same-origin',
-  });
-  if (!res.ok) {
-    const data = await res.json().catch(() => ({}));
-    const msg = typeof data?.error === 'string' ? data.error : `Export failed (${res.status})`;
-    throw new Error(msg);
-  }
+export type FileExportResult = 'shared' | 'downloaded' | 'cancelled' | 'gesture-expired';
 
-  const disposition = res.headers.get('content-disposition') ?? '';
-  const match = disposition.match(/filename="([^"]+)"/i);
-  const filename = match?.[1] || `stack.${format}`;
-  const blob = await res.blob();
-  const mime = blob.type || (format === 'json' ? 'application/json' : 'text/csv');
-
+async function saveDownloadedBlob(blob: Blob, filename: string, mime: string): Promise<FileExportResult> {
   const isTouchMobile =
     window.matchMedia?.('(pointer: coarse)').matches || /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
@@ -197,6 +181,9 @@ export async function exportStackFile(
       } catch (err) {
         if (err instanceof DOMException && err.name === 'AbortError') {
           return 'cancelled';
+        }
+        if (err instanceof DOMException && err.name === 'NotAllowedError') {
+          return 'gesture-expired';
         }
         throw err;
       }
@@ -213,4 +200,38 @@ export async function exportStackFile(
   link.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   return 'downloaded';
+}
+
+export async function exportStackFile(
+  stackId: string,
+  format: 'json' | 'csv',
+): Promise<FileExportResult> {
+  const res = await fetch(`/api/transfer/stacks/${encodeURIComponent(stackId)}/export?format=${format}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const msg = typeof data?.error === 'string' ? data.error : `Export failed (${res.status})`;
+    throw new Error(msg);
+  }
+
+  const disposition = res.headers.get('content-disposition') ?? '';
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || `stack.${format}`;
+  const blob = await res.blob();
+  const mime = blob.type || (format === 'json' ? 'application/json' : 'text/csv');
+  return saveDownloadedBlob(blob, filename, mime);
+}
+
+export async function downloadBackupFile(name: string): Promise<FileExportResult> {
+  const res = await fetch(`/api/backups/${encodeURIComponent(name)}`, {
+    credentials: 'same-origin',
+  });
+  if (!res.ok) {
+    const data = await res.json().catch(() => ({}));
+    const msg = typeof data?.error === 'string' ? data.error : `Backup download failed (${res.status})`;
+    throw new Error(msg);
+  }
+  const blob = await res.blob();
+  return saveDownloadedBlob(blob, name, blob.type || 'application/zip');
 }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { apiFetch } from '../lib/api';
+import { apiFetch, downloadBackupFile } from '../lib/api';
 import { Reveal } from './Field';
 import { Select } from './Select';
 import { ItemList, ListIcons, ListItem } from './ItemList';
@@ -63,16 +63,6 @@ const SHOWN = 5;
 const n = (v: number) => v.toLocaleString();
 const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 ? one : many}`;
 
-/** Start a browser download of a saved backup. */
-function download(name: string) {
-  const a = document.createElement('a');
-  a.href = `/api/backups/${encodeURIComponent(name)}`;
-  a.download = name;
-  document.body.append(a);
-  a.click();
-  a.remove();
-}
-
 /**
  * Settings → Data for the admin: back up, automatic backups, restore.
  * The server does the work; see apps/server/src/services/backup.ts.
@@ -80,6 +70,7 @@ function download(name: string) {
 export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) {
   const [list, setList] = useState<BackupList | null>(null);
   const [making, setMaking] = useState(false);
+  const [downloading, setDownloading] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [checked, setChecked] = useState<Checked | null>(null);
   const [restoring, setRestoring] = useState(false);
@@ -101,12 +92,30 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
     void load();
   }, []);
 
+  const downloadBackup = async (name: string, createdNow = false) => {
+    setDownloading(name);
+    try {
+      const outcome = await downloadBackupFile(name);
+      if (outcome === 'gesture-expired') {
+        onToast(
+          createdNow
+            ? 'Backup saved. Tap Download in the list to share it.'
+            : 'Tap Download again to open the share sheet.',
+        );
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'The backup download failed.');
+    } finally {
+      setDownloading((cur) => (cur === name ? null : cur));
+    }
+  };
+
   const makeBackup = async () => {
     setMaking(true);
     try {
       const made = await apiFetch<{ name: string }>('/api/backups', { method: 'POST' });
-      download(made.name);
       await load();
+      await downloadBackup(made.name, true);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'The backup failed.');
     } finally {
@@ -213,7 +222,13 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
                   detail={`${KIND[b.kind]} · ${formatSize(b.bytes)}`}
                   titleAttr={b.name}
                   actions={
-                    <button className="t-btn icon-only" onClick={() => download(b.name)} aria-label={`Download ${b.name}`} title="Download">
+                    <button
+                      className="t-btn icon-only"
+                      disabled={downloading === b.name}
+                      onClick={() => void downloadBackup(b.name)}
+                      aria-label={`Download ${b.name}`}
+                      title="Download"
+                    >
                       {ListIcons.download}
                     </button>
                   }
