@@ -112,6 +112,23 @@ function createTransactionGuard(conn: () => DatabaseSync) {
   return { transaction, waitOutsideTransaction, exclusive };
 }
 
+/** The columns of review_logs. Migration 10 makes the same table again with them. */
+const REVIEW_LOGS_COLUMNS = `
+  id TEXT PRIMARY KEY NOT NULL,
+  card_id TEXT REFERENCES cards(id) ON DELETE SET NULL,
+  stack_id TEXT,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_review_id TEXT,
+  rating INTEGER NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'fsrs',
+  recall_mode TEXT NOT NULL DEFAULT 'flip',
+  elapsed_ms INTEGER NOT NULL DEFAULT 0,
+  state_before INTEGER NOT NULL,
+  state_after INTEGER NOT NULL,
+  previous_state_json TEXT,
+  reviewed_at INTEGER NOT NULL
+`;
+
 const INIT_SQL = `
 CREATE TABLE IF NOT EXISTS users (
   id TEXT PRIMARY KEY NOT NULL,
@@ -219,20 +236,7 @@ CREATE TABLE IF NOT EXISTS cards (
 CREATE INDEX IF NOT EXISTS idx_cards_user_due ON cards(user_id, suspended, due);
 CREATE INDEX IF NOT EXISTS idx_cards_stack_id ON cards(stack_id);
 
-CREATE TABLE IF NOT EXISTS review_logs (
-  id TEXT PRIMARY KEY NOT NULL,
-  card_id TEXT NOT NULL REFERENCES cards(id) ON DELETE CASCADE,
-  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-  client_review_id TEXT,
-  rating INTEGER NOT NULL,
-  mode TEXT NOT NULL DEFAULT 'fsrs',
-  recall_mode TEXT NOT NULL DEFAULT 'flip',
-  elapsed_ms INTEGER NOT NULL DEFAULT 0,
-  state_before INTEGER NOT NULL,
-  state_after INTEGER NOT NULL,
-  previous_state_json TEXT,
-  reviewed_at INTEGER NOT NULL
-);
+CREATE TABLE IF NOT EXISTS review_logs (${REVIEW_LOGS_COLUMNS});
 CREATE INDEX IF NOT EXISTS idx_review_logs_user_date ON review_logs(user_id, reviewed_at);
 
 CREATE TABLE IF NOT EXISTS ai_keys (
@@ -460,6 +464,32 @@ const MIGRATIONS: Migration[] = [
     version: 9,
     up(sqlite) {
       sqlite.exec("UPDATE passkeys SET device_label = 'Passkey' WHERE device_label = 'Passkey Device';");
+    },
+  },
+  {
+    // Study history stays when a card or stack is deleted. SQLite cannot change
+    // a foreign key in place, so the table is made again and the rows are copied.
+    version: 10,
+    up(sqlite) {
+      const cols = sqlite.prepare('PRAGMA table_info(review_logs)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'stack_id')) {
+        sqlite.exec(`
+          CREATE TABLE review_logs_new (${REVIEW_LOGS_COLUMNS});
+          INSERT INTO review_logs_new
+            (id, card_id, stack_id, user_id, client_review_id, rating, mode, recall_mode, elapsed_ms, state_before, state_after, previous_state_json, reviewed_at)
+            SELECT l.id, c.id, c.stack_id, l.user_id, l.client_review_id, l.rating, l.mode, l.recall_mode, l.elapsed_ms, l.state_before, l.state_after, l.previous_state_json, l.reviewed_at
+            FROM review_logs l
+            JOIN users u ON u.id = l.user_id
+            LEFT JOIN cards c ON c.id = l.card_id
+            ORDER BY l.rowid;
+          DROP TABLE review_logs;
+          ALTER TABLE review_logs_new RENAME TO review_logs;
+          CREATE INDEX idx_review_logs_user_date ON review_logs(user_id, reviewed_at);
+          CREATE UNIQUE INDEX idx_review_logs_user_client_id ON review_logs(user_id, client_review_id);
+        `);
+      }
+      // Without it, deleting a card reads the whole table to find the card's answers.
+      sqlite.exec('CREATE INDEX IF NOT EXISTS idx_review_logs_card_id ON review_logs(card_id);');
     },
   },
 ];

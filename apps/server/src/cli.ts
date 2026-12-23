@@ -24,6 +24,7 @@ export async function mintAdminRecoveryLink(db: ReverbDb, config: ServerConfig) 
 
 const USAGE = `Usage:
   reverb recover-admin                 Print a one-time sign-in link for the admin.
+  reverb setup-code                    Print the code that first-run setup asks for.
   reverb backup [folder] [--keep N]    Make a backup file (database and images, no AI keys).
                                        Default folder: BACKUP_DIR, or <DATA_DIR>/backups.
                                        --keep N removes older backups so N stay.`;
@@ -31,6 +32,7 @@ const USAGE = `Usage:
 async function main() {
   const [cmd, ...args] = process.argv.slice(2);
   if (cmd === 'recover-admin') return recoverAdmin();
+  if (cmd === 'setup-code') return console.log(loadConfig().setupCode);
   if (cmd === 'backup') return backup(args);
   console.log(USAGE);
   process.exit(cmd === undefined || cmd === 'help' || cmd === '--help' ? 0 : 1);

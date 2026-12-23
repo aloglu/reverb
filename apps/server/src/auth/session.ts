@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import type { Context } from 'hono';
+import type { Context, MiddlewareHandler } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
 import { eq, and, gt } from 'drizzle-orm';
 import { DEFAULT_USER_PREFERENCES, userPreferencesSchema, type UserPreferences } from '@reverb/shared';
@@ -9,7 +9,12 @@ import type { ServerConfig } from '../env.js';
 import { generateRandomToken, hashToken } from '../services/crypto.js';
 
 export const SESSION_COOKIE_NAME = 'reverb_session';
-const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
+const DAY_MS = 24 * 60 * 60 * 1000;
+/** A session ends after 30 days without use: each day of use starts the 30 days again. */
+const SESSION_TTL_MS = 30 * DAY_MS;
+/** Renew at most once a day, so that most requests write nothing. */
+const RENEW_AFTER_MS = DAY_MS;
+const RENEW_KEY = 'renewSession';
 
 export interface AuthUser {
   id: string;
@@ -92,6 +97,7 @@ export async function getSessionUser(
   const found = await db
     .select({
       sessionId: sessions.id,
+      expiresAt: sessions.expiresAt,
       user: users,
     })
     .from(sessions)
@@ -102,6 +108,7 @@ export async function getSessionUser(
   if (found.length === 0) return null;
 
   const row = found[0];
+  if (row.expiresAt < now + SESSION_TTL_MS - RENEW_AFTER_MS) c.set(RENEW_KEY, { sessionId: row.sessionId, rawToken });
   return {
     sessionId: row.sessionId,
     user: {
@@ -115,6 +122,26 @@ export async function getSessionUser(
       monthlyTokenCap: row.user.monthlyTokenCap,
       createdAt: row.user.createdAt,
     },
+  };
+}
+
+/**
+ * Renew a session that getSessionUser found, after the request. A response that
+ * sets its own cookie (sign-in, sign-out) or that the browser keeps (images) is left alone.
+ */
+export function renewSessions(db: ReverbDb, config: ServerConfig): MiddlewareHandler {
+  return async (c, next) => {
+    await next();
+    const renew = c.get(RENEW_KEY) as { sessionId: string; rawToken: string } | undefined;
+    if (!renew || !c.res.ok || c.res.headers.has('set-cookie') || c.res.headers.get('cache-control')?.includes('immutable')) return;
+    const expiresAt = Date.now() + SESSION_TTL_MS;
+    const updated = await db
+      .update(sessions)
+      .set({ expiresAt })
+      .where(eq(sessions.id, renew.sessionId))
+      .returning({ id: sessions.id });
+    // No row: the session ended during the request (signed out on another device).
+    if (updated.length > 0) setSessionCookie(c, config, renew.rawToken, expiresAt);
   };
 }
 

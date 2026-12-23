@@ -18,7 +18,7 @@ import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, reviewLogs, sessions, stacks, users } from '../db/schema.js';
 import { mediaFileName } from '../routes/media.js';
 import type { ServerConfig } from '../env.js';
-import { encryptSecret } from '../services/crypto.js';
+import { encryptSecret, setupCodeMatches } from '../services/crypto.js';
 import { DEFAULT_MODELS } from '../services/ai.js';
 import {
   createSession,
@@ -32,6 +32,8 @@ import { mintAuthToken, validateAuthToken } from './tokens.js';
 const displayNameSchema = z.object({
   displayName: z.string().trim().min(1).max(60),
 });
+
+const setupSchema = displayNameSchema.extend({ setupCode: z.string().max(40).default('') });
 
 const renamePasskeySchema = z.object({
   deviceLabel: z.string().trim().min(1).max(60),
@@ -79,9 +81,13 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       return c.json({ error: 'Instance is already initialized.' }, 403);
     }
 
-    const body = displayNameSchema.safeParse(await c.req.json().catch(() => null));
+    const body = setupSchema.safeParse(await c.req.json().catch(() => null));
     if (!body.success) {
       return c.json({ error: 'Please provide a display name.' }, 400);
+    }
+    // Setup goes on only with a challenge from here, so /setup/verify needs no second check.
+    if (!setupCodeMatches(body.data.setupCode, config.setupCode)) {
+      return c.json({ error: 'That setup code is not right. Find it in the server log.' }, 403);
     }
 
     const userId = `usr_${crypto.randomUUID()}`;
@@ -688,20 +694,28 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
   const adminAiKeySchema = z.object({
     provider: aiProviderSchema,
     model: z.string().trim().min(1).max(120).optional(),
-    apiKey: z.string().trim().min(8).max(300),
+    /** Left out: keep the saved key and change only the model. */
+    apiKey: z.string().trim().min(8).max(300).optional(),
   });
 
   admin.put('/ai-key', async (c) => {
     const parsed = adminAiKeySchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid server AI key payload.' }, 400);
 
-    const enc = encryptSecret(parsed.data.apiKey, config.keys.encryptionKey);
     const chosenModel = parsed.data.model || DEFAULT_MODELS[parsed.data.provider];
     const existing = await db
       .select()
       .from(aiKeys)
       .where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId)))
       .limit(1);
+
+    if (!parsed.data.apiKey) {
+      // A key works only with its own provider.
+      if (existing[0]?.provider !== parsed.data.provider) return c.json({ error: 'Paste an API key for this provider.' }, 400);
+      await db.update(aiKeys).set({ model: chosenModel, updatedAt: Date.now() }).where(eq(aiKeys.id, existing[0].id));
+      return c.json({ ok: true });
+    }
+    const enc = encryptSecret(parsed.data.apiKey, config.keys.encryptionKey);
 
     if (existing.length > 0) {
       await db

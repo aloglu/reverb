@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DraftGenerationError, generateFlashcards } from './ai.js';
+import { DraftGenerationError, DraftTimeoutError, generateFlashcards } from './ai.js';
 
 // These tests run the real AI SDK and the real OpenRouter adapter. Only the
 // network is replaced: globalThis.fetch returns OpenRouter-shaped responses.
@@ -90,4 +90,22 @@ test('OpenRouter model names find the list price of the same model', async () =>
   assert.equal(estimateCostMicroUsd('google/gemini-3.5-flash-lite', million, 0), 300_000);
   // An unknown model keeps the high rate.
   assert.equal(estimateCostMicroUsd('vendor/unknown-model', million, 0), 3_000_000);
+});
+
+test('a model that never answers is stopped at the time limit', async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = ((_input: unknown, init?: RequestInit) =>
+    new Promise((_resolve, reject) => {
+      // AbortSignal.timeout alone does not keep Node running.
+      const keep = setTimeout(() => reject(new Error('not stopped')), 5000);
+      init?.signal?.addEventListener('abort', () => {
+        clearTimeout(keep);
+        reject(init.signal!.reason);
+      });
+    })) as typeof fetch;
+  try {
+    await assert.rejects(generateFlashcards({ ...params, timeoutMs: 50 }), DraftTimeoutError);
+  } finally {
+    globalThis.fetch = original;
+  }
 });

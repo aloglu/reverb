@@ -4,11 +4,14 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
+import { compress } from 'hono/compress';
 import { secureHeaders } from 'hono/secure-headers';
 import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { loadConfig, type ServerConfig } from './env.js';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
+import { users } from './db/schema.js';
+import { renewSessions } from './auth/session.js';
 import { scheduleCleanup } from './services/cleanup.js';
 import { createAuthRoutes, createAdminRoutes } from './auth/routes.js';
 import { createStackRoutes } from './routes/stacks.js';
@@ -46,6 +49,9 @@ export function createApp(
   const app = new Hono();
   const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
 
+  // Text (pages, scripts, API answers) is compressed here: not every reverse proxy does it.
+  app.use('*', compress());
+
   app.use(
     '*',
     secureHeaders({
@@ -81,6 +87,7 @@ export function createApp(
 
   // While a restore swaps the data, other API requests wait outside (503).
   app.use('/api/*', restoreGate);
+  app.use('/api/*', renewSessions(dbHandle.db, config));
 
   // Sign-in, setup and invite/recovery links work without a session, so limit
   // them by client address: 30 requests in 5 minutes is far more than a person needs.
@@ -162,7 +169,19 @@ export function createApp(
   // Serve built frontend bundle in production (single-port architecture)
   if (indexHtml) {
     const cachedIndexHtml = indexHtml;
+    app.use('/*', async (c, next) => {
+      await next();
+      if (!c.res.ok || c.res.headers.has('cache-control')) return;
+      // Files in /assets/ have a hash of their content in the name: a new
+      // version has a new name, so the browser can keep them. The page and the
+      // service worker must always be the newest.
+      const file = c.req.path;
+      const keep = file.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : /\.(png|svg)$/.test(file) ? 'public, max-age=86400' : 'no-cache';
+      c.res.headers.set('Cache-Control', keep);
+    });
     app.use('/*', serveStatic({ root: path.relative(process.cwd(), webDistDir) }));
+    // A missing script or style is an error. The app page in its place would be cached as a script.
+    app.get('/assets/*', (c) => c.text('Not found', 404));
     app.get('*', (c) => c.html(cachedIndexHtml));
   }
 
@@ -192,6 +211,10 @@ if (isMain) {
     },
     (info) => {
       console.log(`reverb listening on http://0.0.0.0:${info.port} (APP_URL=${config.origin})`);
+      // An empty instance: the code proves that the person who sets it up runs this server.
+      void dbHandle.db.select({ id: users.id }).from(users).limit(1).then((found) => {
+        if (found.length === 0) console.log(`\nFirst-run setup: open ${config.origin} and enter this setup code: ${config.setupCode}\n`);
+      });
     },
   );
   // A connection that sends and gets nothing for 2 minutes closes: a phone

@@ -5,7 +5,7 @@ import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { loadStudyPlanInput, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
+import { answerStackId, loadStudyPlanInput, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HALF_DAY_MS = DAY_MS / 2;
@@ -148,11 +148,11 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
         .groupBy(cards.stackId),
       db.select({ id: stacks.id, name: stacks.name }).from(stacks).where(eq(stacks.userId, userId)),
       db
-        .select({ stackId: cards.stackId, n: count(), passed })
+        .select({ stackId: answerStackId, n: count(), passed })
         .from(reviewLogs)
-        .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+        .leftJoin(cards, eq(reviewLogs.cardId, cards.id))
         .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
-        .groupBy(cards.stackId),
+        .groupBy(answerStackId),
       loadStudyPlanInput(db, userId, session.user.preferences, now),
     ]);
 

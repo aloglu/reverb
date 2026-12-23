@@ -123,11 +123,14 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
           .where(and(eq(reviewLogs.userId, session.user.id), eq(reviewLogs.clientReviewId, clientReviewId)))
           .limit(1);
         if (existingLog.length > 0) {
-          const existingCard = await db
-            .select({ due: cards.due })
-            .from(cards)
-            .where(and(eq(cards.id, existingLog[0].cardId), eq(cards.userId, session.user.id)))
-            .limit(1);
+          // The card may be deleted since: its answer stays in the history, without a card.
+          const existingCard = existingLog[0].cardId
+            ? await db
+                .select({ due: cards.due })
+                .from(cards)
+                .where(and(eq(cards.id, existingLog[0].cardId), eq(cards.userId, session.user.id)))
+                .limit(1)
+            : [];
           return c.json({ ok: true, nextDue: existingCard[0]?.due ?? null, reviewLogId: existingLog[0].id });
         }
       }
@@ -176,6 +179,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
         await db.insert(reviewLogs).values({
           id: reviewLogId,
           cardId: card.id,
+          stackId: card.stackId,
           userId: session.user.id,
           clientReviewId: clientReviewId ?? null,
           rating,
@@ -206,6 +210,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
       await db.insert(reviewLogs).values({
         id: reviewLogId,
         cardId: card.id,
+        stackId: card.stackId,
         userId: session.user.id,
         clientReviewId: clientReviewId ?? null,
         rating,
@@ -242,6 +247,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
       }
 
       const log = foundLogs[0];
+      if (!log.cardId) return c.json({ error: 'Card not found.' }, 404);
 
       // Only allow undoing the most recent review for this card so FSRS state stays consistent
       const latestForCard = await db

@@ -165,9 +165,11 @@ export const reviewLogs = sqliteTable(
   'review_logs',
   {
     id: text('id').primaryKey(),
-    cardId: text('card_id')
-      .notNull()
-      .references(() => cards.id, { onDelete: 'cascade' }),
+    // Study history stays when a card or a stack is deleted: only the link to the card goes.
+    cardId: text('card_id').references(() => cards.id, { onDelete: 'set null' }),
+    // The stack of the card when it was answered. Used when the card is gone.
+    // No foreign key: it still names a deleted stack, so its answers count toward today's total.
+    stackId: text('stack_id'),
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
@@ -183,6 +185,8 @@ export const reviewLogs = sqliteTable(
   },
   (t) => [
     index('idx_review_logs_user_date').on(t.userId, t.reviewedAt),
+    // Without it, deleting a card reads the whole table to find the card's answers.
+    index('idx_review_logs_card_id').on(t.cardId),
     uniqueIndex('idx_review_logs_user_client_id').on(t.userId, t.clientReviewId),
   ],
 );

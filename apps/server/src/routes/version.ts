@@ -74,10 +74,11 @@ export function createVersionRoutes(
         signal: AbortSignal.timeout(6000),
       });
 
+      // No release yet: there is nothing to compare with, so do not say "up to date".
       if (res.status === 404) {
         return c.json({
           currentVersion: CURRENT_VERSION,
-          latestVersion: CURRENT_VERSION,
+          latestVersion: null,
           updateAvailable: false,
           releaseUrl: RELEASES_URL,
         });

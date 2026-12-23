@@ -8,7 +8,7 @@ import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { cleanupOrphanedMedia } from './media.js';
-import { loadStudyPlanInput, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
+import { answerStackId, loadStudyPlanInput, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const updateStackSchema = z
   .object({
@@ -47,11 +47,11 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
 
     // The last answer in each stack, for "Reviewed today" on the home screen.
     const lastByStack = await db
-      .select({ stackId: cards.stackId, at: max(reviewLogs.reviewedAt) })
+      .select({ stackId: answerStackId, at: max(reviewLogs.reviewedAt) })
       .from(reviewLogs)
-      .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+      .leftJoin(cards, eq(reviewLogs.cardId, cards.id))
       .where(eq(reviewLogs.userId, session.user.id))
-      .groupBy(cards.stackId);
+      .groupBy(answerStackId);
 
     const enriched = userStacks.map((st) => {
       const row = perStack.find((r) => r.stackId === st.id);
@@ -233,16 +233,24 @@ async function todaySummary(
   // When each learned card (not new) shows in Study, by the planner's rules:
   // a review card for the whole study day it falls in (from 4 AM), and a
   // learning card when it is within the learn ahead limit.
-  let nextDueAt: number | null = null;
+  // Only the first review card and the first learning card can be next. The
+  // time zone math runs once: it is slow, and a user can have many cards.
+  let nextReview = Infinity;
+  let nextLearning = Infinity;
   let dueNow = false;
   for (const card of plan.candidates) {
     if (card.state === 0) continue;
-    const isReview = card.state === 2;
-    const shownFrom = isReview ? studyDayBounds(card.due, timeZone).start : card.due - plan.learnAheadMs;
-    const shownNow = isReview ? card.due < plan.dayEnd : card.due <= now + plan.learnAheadMs;
-    if (shownNow) dueNow = true;
-    else if (nextDueAt === null || shownFrom < nextDueAt) nextDueAt = shownFrom;
+    if (card.state === 2) {
+      if (card.due < plan.dayEnd) dueNow = true;
+      else nextReview = Math.min(nextReview, card.due);
+    } else if (card.due <= now + plan.learnAheadMs) dueNow = true;
+    else nextLearning = Math.min(nextLearning, card.due);
   }
+  const nextShown = Math.min(
+    nextReview === Infinity ? Infinity : studyDayBounds(nextReview, timeZone).start,
+    nextLearning - plan.learnAheadMs,
+  );
+  const nextDueAt = nextShown === Infinity ? null : nextShown;
   // A learned card is due, but Study shows nothing: today's limits stop it.
   const limitReached = dueNow && totalDue === 0;
 

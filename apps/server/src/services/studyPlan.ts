@@ -1,8 +1,14 @@
-import { and, count, eq, gte, inArray } from 'drizzle-orm';
+import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import { STUDY_DAY_START_HOUR, type UserPreferences } from '@reverb/shared';
 import { loadStudyOptions, type StudyLimits, type StudyOptions } from './presets.js';
 import type { ReverbDb } from '../db/client.js';
 import { cards, reviewLogs } from '../db/schema.js';
+
+/**
+ * The stack an answer counts for: the card's stack now, or, for a deleted
+ * card, the stack it was in. Needs a left join of cards.
+ */
+export const answerStackId = sql<string | null>`coalesce(${cards.stackId}, ${reviewLogs.stackId})`;
 
 // FSRS card states (ts-fsrs State enum).
 const STATE_NEW = 0;
@@ -232,20 +238,22 @@ export async function loadStudyPlanInput(
     gte(reviewLogs.reviewedAt, start),
     inArray(reviewLogs.stateBefore, [STATE_NEW, STATE_REVIEW]),
   ];
-  if (stackId) logConditions.push(eq(cards.stackId, stackId));
+  if (stackId) logConditions.push(eq(answerStackId, stackId));
   const rows = await db
-    .select({ stackId: cards.stackId, stateBefore: reviewLogs.stateBefore, n: count() })
+    .select({ stackId: answerStackId, stateBefore: reviewLogs.stateBefore, n: count() })
     .from(reviewLogs)
-    .innerJoin(cards, eq(reviewLogs.cardId, cards.id))
+    .leftJoin(cards, eq(reviewLogs.cardId, cards.id))
     .where(and(...logConditions))
-    .groupBy(cards.stackId, reviewLogs.stateBefore);
+    .groupBy(answerStackId, reviewLogs.stateBefore);
 
   const doneByStack = new Map<string, DoneToday>();
   for (const row of rows) {
-    const d = doneByStack.get(row.stackId) ?? { newDone: 0, reviewsDone: 0 };
+    // An old answer without a stack: it still counts toward today's total.
+    const key = row.stackId ?? '';
+    const d = doneByStack.get(key) ?? { newDone: 0, reviewsDone: 0 };
     if (row.stateBefore === STATE_NEW) d.newDone += row.n;
     else d.reviewsDone += row.n;
-    doneByStack.set(row.stackId, d);
+    doneByStack.set(key, d);
   }
 
   return {
@@ -258,7 +266,6 @@ export async function loadStudyPlanInput(
   };
 }
 
-/** Card ids to study now, in order. */
 /** Card ids to study now, in order. Studying all stacks caps the total with the Default preset's limits. */
 export function planFor(input: StudyPlanInput, allStacks: boolean): string[] {
   const { options } = input;
@@ -277,9 +284,13 @@ export function planFor(input: StudyPlanInput, allStacks: boolean): string[] {
 /** How many cards each stack has to study today, and the total for "study all stacks". */
 export function studyCounts(input: StudyPlanInput): { byStack: Map<string, number>; total: number } {
   const byStack = new Map<string, number>();
-  const stackIds = new Set(input.candidates.map((c) => c.stackId));
-  for (const stackId of stackIds) {
-    const own = input.candidates.filter((c) => c.stackId === stackId);
+  const candidatesByStack = new Map<string, PlanCandidate[]>();
+  for (const card of input.candidates) {
+    const own = candidatesByStack.get(card.stackId);
+    if (own) own.push(card);
+    else candidatesByStack.set(card.stackId, [card]);
+  }
+  for (const [stackId, own] of candidatesByStack) {
     const done = new Map<string, DoneToday>();
     const d = input.doneByStack.get(stackId);
     if (d) done.set(stackId, d);

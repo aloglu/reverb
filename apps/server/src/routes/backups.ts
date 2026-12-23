@@ -1,15 +1,14 @@
 import fs from 'node:fs';
-import type { IncomingMessage } from 'node:http';
 import path from 'node:path';
 import { Readable, Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
-import { Hono, type Context } from 'hono';
+import { Hono } from 'hono';
 import { z } from 'zod';
 import type { DatabaseHandle } from '../db/client.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { BACKUP_NAME, createBackup, listBackups, runAlone } from '../services/backup.js';
-import { KEEP_CHOICES, readBackupSettings, writeBackupSettings } from '../services/backupSchedule.js';
+import { KEEP_CHOICES, lastBackupFailure, readBackupSettings, writeBackupSettings } from '../services/backupSchedule.js';
 import {
   applyRestore,
   BackupFileError,
@@ -20,6 +19,7 @@ import {
   newStaging,
 } from '../services/restore.js';
 import { RestoreBusyError } from '../services/restoreMode.js';
+import { noIdleLimit } from '../services/idleLimit.js';
 
 const settingsSchema = z.object({
   frequency: z.enum(['off', 'daily', 'weekly']),
@@ -40,31 +40,22 @@ export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig)
     await next();
   });
 
-  /**
-   * A backup, a check or a restore can work for minutes and send nothing
-   * meanwhile. The 2-minute idle limit of the server (index.ts) must not close
-   * the connection under it. It comes back when the answer is sent. (Not
-   * while an upload comes in: an upload that stopped must still close.)
-   */
-  const noIdleLimit = async <T>(c: Context, work: () => Promise<T>): Promise<T> => {
-    const socket = (c.env as { incoming?: IncomingMessage } | undefined)?.incoming?.socket;
-    if (!socket) return work();
-    const limit = socket.timeout ?? 0;
-    socket.setTimeout(0);
+  app.get('/', (c) => {
+    const settings = readBackupSettings(config);
+    // A folder that cannot be read has no list, but Settings must still open and show the failure.
+    let backups: ReturnType<typeof listBackups> = [];
     try {
-      return await work();
-    } finally {
-      socket.setTimeout(limit);
+      backups = listBackups(config.backupDir);
+    } catch (err) {
+      console.error('Could not read the backup folder:', err);
     }
-  };
-
-  app.get('/', (c) =>
-    c.json({
-      backups: listBackups(config.backupDir),
-      settings: readBackupSettings(config),
+    return c.json({
+      backups,
+      settings,
       keepChoices: KEEP_CHOICES,
-    }),
-  );
+      failure: settings.frequency === 'off' ? null : lastBackupFailure(),
+    });
+  });
 
   app.put('/settings', async (c) => {
     const parsed = settingsSchema.safeParse(await c.req.json().catch(() => null));

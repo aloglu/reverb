@@ -28,6 +28,31 @@ export function deriveSubkeys(masterSecret: string): DerivedKeys {
   return { sessionKey, encryptionKey };
 }
 
+/** Letters and digits that nobody mixes up when copying them: no I, L, O or U. */
+const CODE_ALPHABET = '0123456789ABCDEFGHJKMNPQRSTVWXYZ';
+
+/**
+ * The first-run setup code, such as "7K2M-Q9TX". Only a person who can read the
+ * server log (or run the command) knows it, so a stranger who finds a new
+ * instance first cannot become its admin. It comes from REVERB_SECRET, so it
+ * stays the same after a restart and the command can print it too.
+ */
+export function deriveSetupCode(masterSecret: string): string {
+  const bytes = Buffer.from(
+    crypto.hkdfSync('sha256', Buffer.from(masterSecret, 'utf8'), HKDF_SALT, Buffer.from('reverb:setup-code:v1', 'utf8'), 8),
+  );
+  const chars = [...bytes].map((b) => CODE_ALPHABET[b % 32]).join('');
+  return `${chars.slice(0, 4)}-${chars.slice(4)}`;
+}
+
+/** Compare a typed setup code. Case, spaces and dashes do not matter, and O, I and L count as 0 and 1. */
+export function setupCodeMatches(typed: string, expected: string): boolean {
+  const plain = (v: string) => v.toUpperCase().replace(/O/g, '0').replace(/[IL]/g, '1').replace(/[^0-9A-Z]/g, '');
+  const a = Buffer.from(plain(typed), 'utf8');
+  const b = Buffer.from(plain(expected), 'utf8');
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
 export interface EncryptedPayload {
   ciphertext: string;
   iv: string;

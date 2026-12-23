@@ -54,8 +54,9 @@ test('version check compares semver and handles 404 or newer GitHub releases', a
     const noReleaseApp = createVersionRoutes(handle.db, cfg, async () => new Response(null, { status: 404 }));
     const res404 = await noReleaseApp.request('/check', { headers: { cookie } });
     assert.equal(res404.status, 200);
-    const body404 = (await res404.json()) as { updateAvailable: boolean };
+    const body404 = (await res404.json()) as { updateAvailable: boolean; latestVersion: string | null };
     assert.equal(body404.updateAvailable, false);
+    assert.equal(body404.latestVersion, null, 'nothing to compare with is not "up to date"');
 
     // Mock newer release
     const newerApp = createVersionRoutes(
@@ -268,7 +269,7 @@ test('FSRS cards in Learning graduate to Review after second Good rating', () =>
 
 test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origin POST, and CSV strips BOM', async () => {
   const bomCsv = '\uFEFFfront,back,hint,cardType,tags\nHello,World,,basic,test';
-  const parsed = csvTransferAdapter.parse(bomCsv);
+  const { cards: parsed } = csvTransferAdapter.parse(bomCsv);
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].front, 'Hello');
 

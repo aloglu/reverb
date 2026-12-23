@@ -63,6 +63,8 @@ export interface DraftGenerationParams {
   selectedStackName?: string;
   existingCardFronts?: string[];
   excludeFronts?: string[];
+  /** Only for tests: another limit than DRAFT_TIMEOUT_MS. */
+  timeoutMs?: number;
 }
 
 export interface DraftUsage {
@@ -304,6 +306,15 @@ export type DraftGeneratorFn = (params: DraftGenerationParams) => Promise<DraftG
  * answered in the wrong format). The route logs `usage` so that the attempt
  * counts toward the user's monthly limits.
  */
+/**
+ * A draft that takes longer than this is stuck. It is far above what a large
+ * batch (100 cards) needs, so it never cuts one short.
+ */
+export const DRAFT_TIMEOUT_MS = 10 * 60 * 1000;
+
+/** The model did not answer in time. A retry would only make the user wait as long again. */
+export class DraftTimeoutError extends Error {}
+
 export class DraftGenerationError extends Error {
   readonly usage: DraftUsage | null;
   constructor(cause: unknown, usage: DraftUsage | null) {
@@ -456,14 +467,17 @@ export async function generateFlashcards(params: DraftGenerationParams): Promise
 
   const maxCards = params.maxCards ?? DEFAULT_MAX_DRAFT_CARDS;
   let result;
+  const deadline = AbortSignal.timeout(params.timeoutMs ?? DRAFT_TIMEOUT_MS);
   try {
     result = await generateText({
       model,
+      abortSignal: deadline,
       output: Output.object({ schema: createGeneratedCardsBatchSchema(maxCards) }),
       system,
       prompt,
     });
   } catch (err) {
+    if (deadline.aborted) throw new DraftTimeoutError('The AI model did not answer in time.', { cause: err });
     // A wrong-format answer still used tokens: the error carries the usage.
     const failedUsage = (err as { usage?: RawUsage } | null)?.usage;
     throw new DraftGenerationError(

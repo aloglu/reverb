@@ -135,7 +135,7 @@ test('JSON and CSV transfer adapters round-trip cards with commas and quotes', a
       body: JSON.stringify({ format: 'csv', content: csvText }),
     });
     assert.equal(impCsv.status, 201);
-    assert.deepEqual(await impCsv.json(), { imported: 1 });
+    assert.deepEqual(await impCsv.json(), { imported: 1, skipped: 0 });
 
     // Export JSON -> Import JSON
     const jsonRes = await app.request(`/api/transfer/stacks/${src.id}/export?format=json`, { headers });
@@ -307,5 +307,5 @@ test('a card file with too many entries is refused before validation, quickly an
   assert.ok(grew < 300 * 1024 * 1024, `memory grew by ${Math.round(grew / 1e6)} MB`);
   assert.ok(performance.now() - started < 2000);
   // The limit itself still works: 5000 cards are fine.
-  assert.equal(jsonTransferAdapter.parse(JSON.stringify(new Array(MAX_IMPORT_CARDS).fill({ front: 'a' }))).length, MAX_IMPORT_CARDS);
+  assert.equal(jsonTransferAdapter.parse(JSON.stringify(new Array(MAX_IMPORT_CARDS).fill({ front: 'a' }))).cards.length, MAX_IMPORT_CARDS);
 });

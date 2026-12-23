@@ -621,3 +621,33 @@ test('if the note cannot be written, nothing moves, and the checked backup still
     fs.rmSync(dataDir, { recursive: true, force: true });
   }
 });
+
+test('a failed automatic backup is reported until one works again', async () => {
+  const dataDir = tempDir();
+  // A file where the backup folder must be: no backup can be written.
+  const blocked = path.join(dataDir, 'blocked');
+  fs.writeFileSync(blocked, 'x');
+  const env = { REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000', DATA_DIR: dataDir };
+  const cfg = loadConfig(env);
+  const handle = openDatabase(cfg.dbPath);
+  try {
+    await seed(handle, dataDir);
+    const app = createApp(cfg, handle);
+    const admin = await createSession(handle.db, cfg, 'u1');
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${admin.rawToken}` };
+    assert.equal((await createApp({ ...cfg, backupDir: blocked }, handle).request('/api/backups', { headers })).status, 200);
+    const failure = async () => {
+      const res = await app.request('/api/backups', { headers });
+      return ((await res.json()) as { failure: { at: number; reason: string } | null }).failure;
+    };
+    assert.equal(await failure(), null);
+    const at = new Date('2026-12-05T04:00:00');
+    await assert.rejects(runScheduledBackup(handle, { ...cfg, backupDir: blocked }, at));
+    assert.equal((await failure())?.at, at.getTime());
+    assert.ok(await runScheduledBackup(handle, cfg, at));
+    assert.equal(await failure(), null);
+  } finally {
+    handle.close();
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+});

@@ -1,5 +1,5 @@
 import path from 'node:path';
-import { deriveSubkeys, type DerivedKeys } from './services/crypto.js';
+import { deriveSetupCode, deriveSubkeys, type DerivedKeys } from './services/crypto.js';
 
 export interface ServerConfig {
   port: number;
@@ -12,6 +12,8 @@ export interface ServerConfig {
   /** Where backups are saved (BACKUP_DIR, default <DATA_DIR>/backups). */
   backupDir: string;
   keys: DerivedKeys;
+  /** First-run setup asks for this code (see deriveSetupCode). */
+  setupCode: string;
   /** Reverse proxies in front of reverb (TRUST_PROXY_HOPS, default 1; 0 = no proxy). Used to find client addresses. */
   trustProxyHops: number;
 }
@@ -63,6 +65,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): ServerConfig {
     dbPath,
     backupDir,
     keys,
+    setupCode: deriveSetupCode(rawSecret),
     trustProxyHops,
   };
 }

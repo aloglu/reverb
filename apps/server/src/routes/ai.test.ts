@@ -9,6 +9,7 @@ import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import {
   buildDraftPrompts,
   DraftGenerationError,
+  DraftTimeoutError,
   filterDuplicateDrafts,
   normalizeCardKey,
   selectExistingCardFronts,
@@ -493,6 +494,71 @@ test('POST /api/ai/draft sends selected stack cards, enforces ownership, and fil
     const body4 = (await res4.json()) as { cards: { front: string }[]; skippedDuplicates: number };
     assert.equal(body4.cards.length, 0);
     assert.equal(body4.skippedDuplicates, 1);
+  } finally {
+    handle.close();
+  }
+});
+
+test('eight drafts sent together on the shared key make one model call; own-key drafts are not limited', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'u1', displayName: 'U', role: 'admin', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES), aiAccessMode: 'shared', createdAt: 1,
+    });
+    const ses = await createSession(handle.db, testConfig, 'u1');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` };
+    let calls = 0;
+    const app = createApp(testConfig, handle, {
+      aiGenerator: async () => {
+        calls++;
+        await new Promise((r) => setTimeout(r, 20));
+        return { cards: [{ cardType: 'basic', front: 'q', back: 'a', hint: '' }], inputTokens: 1, outputTokens: 1, costMicroUsd: 1, estimated: true };
+      },
+    });
+    const put = (url: string, body: object) => app.request(url, { method: 'PUT', headers, body: JSON.stringify(body) });
+    const draft = () => app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Capitals' }) });
+    await put('/api/admin/ai-key', { provider: 'openrouter', model: 'm1', apiKey: 'sk-12345678' });
+    const statuses = (await Promise.all(Array.from({ length: 8 }, draft))).map((r) => r.status).sort();
+    assert.deepEqual(statuses, [200, 429, 429, 429, 429, 429, 429, 429]);
+    assert.equal(calls, 1);
+    assert.equal((await draft()).status, 200, 'the place is free again');
+
+    // Another model with the saved key; another provider needs its own key.
+    assert.equal((await put('/api/admin/ai-key', { provider: 'openrouter', model: 'm2' })).status, 200);
+    assert.equal((await put('/api/admin/ai-key', { provider: 'openai', model: 'm3' })).status, 400);
+    assert.equal((await handle.db.select().from(aiKeys))[0].model, 'm2');
+    const byok = (body: object) => put('/api/ai/config', { aiAccessMode: 'byok', ...body });
+    assert.equal((await byok({ provider: 'openai', model: 'x' })).status, 400);
+    assert.equal((await handle.db.select().from(users))[0].aiAccessMode, 'shared', 'a refused change changes nothing');
+    assert.equal((await byok({ provider: 'openai', model: 'x', apiKey: 'sk-12345678' })).status, 200);
+    assert.equal((await byok({ provider: 'openai', model: 'y' })).status, 200);
+    assert.deepEqual((await handle.db.select().from(aiKeys)).map((k) => k.model).sort(), ['m2', 'y']);
+    assert.deepEqual((await Promise.all([draft(), draft()])).map((r) => r.status), [200, 200]);
+  } finally {
+    handle.close();
+  }
+});
+
+test('a draft that takes too long ends with a clear message and is not tried again', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'u1', displayName: 'U', role: 'admin', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES), aiAccessMode: 'shared', createdAt: 1,
+    });
+    const ses = await createSession(handle.db, testConfig, 'u1');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` };
+    let calls = 0;
+    const app = createApp(testConfig, handle, {
+      aiGenerator: async () => {
+        calls++;
+        throw new DraftTimeoutError('late');
+      },
+    });
+    await app.request('/api/admin/ai-key', { method: 'PUT', headers, body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-12345678' }) });
+    const res = await app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Capitals' }) });
+    assert.equal(res.status, 502);
+    assert.match(((await res.json()) as { error: string }).error, /took too long/);
+    assert.equal(calls, 1);
   } finally {
     handle.close();
   }

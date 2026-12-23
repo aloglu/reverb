@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { Hono } from 'hono';
+import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { and, eq, isNull } from 'drizzle-orm';
 import { aiAccessModeSchema, aiProviderSchema, MAX_DRAFT_CARDS } from '@reverb/shared';
@@ -7,17 +7,20 @@ import { RateLimiter } from '../services/rateLimit.js';
 import type { ReverbDb } from '../db/client.js';
 import { aiKeys, aiUsageLogs, cards, stacks, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
-import { getSessionUser } from '../auth/session.js';
+import { getSessionUser, type AuthUser } from '../auth/session.js';
+import { noIdleLimit } from '../services/idleLimit.js';
 import { decryptSecret, encryptSecret } from '../services/crypto.js';
 import {
   DEFAULT_MODELS,
   DraftGenerationError,
+  DraftTimeoutError,
   filterDuplicateDrafts,
   generateFlashcards,
   getMonthlyUsage,
   normalizeCardKey,
   selectExistingCardFronts,
   type DraftGeneratorFn,
+  type DraftGenerationResult,
   type DraftUsage,
 } from '../services/ai.js';
 
@@ -37,6 +40,9 @@ const draftRequestSchema = z.object({
 });
 
 function formatFriendlyAiError(err: unknown): { message: string; status: 401 | 429 | 502; retry?: false } {
+  if (err instanceof DraftTimeoutError) {
+    return { message: 'The AI model took too long. Ask for fewer cards, or choose a faster model.', status: 502, retry: false };
+  }
   const raw = err instanceof Error ? err.message : String(err);
   const lower = raw.toLowerCase();
   // The model stopped before it wrote an answer (usually its output limit). A retry would stop the same way.
@@ -104,6 +110,19 @@ export function createAiRoutes(
 
     const { aiAccessMode, provider, model, apiKey } = parsed.data;
 
+    // No new key: another model with the saved key. A key works only with its own provider.
+    if (!apiKey && (provider || model)) {
+      const own = and(eq(aiKeys.scope, 'user'), eq(aiKeys.userId, session.user.id));
+      const [saved] = await db.select().from(aiKeys).where(own).limit(1);
+      if (!saved || (provider && saved.provider !== provider)) {
+        return c.json({ error: 'Paste an API key for this provider.' }, 400);
+      }
+      await db
+        .update(aiKeys)
+        .set({ model: model ?? DEFAULT_MODELS[saved.provider], updatedAt: Date.now() })
+        .where(eq(aiKeys.id, saved.id));
+    }
+
     if (aiAccessMode) {
       if (aiAccessMode === 'shared' && !session.user.aiSharedAllowed) {
         return c.json({ error: 'Shared server key access must be enabled by the server admin.' }, 403);
@@ -161,7 +180,22 @@ export function createAiRoutes(
   app.post('/draft', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    if (session.user.aiAccessMode !== 'shared') return draft(c, session);
 
+    // One draft at a time on the shared key. The place is taken before anything
+    // else waits, so requests sent together cannot all pass the spend limit.
+    if (inFlightSharedUsers.has(session.user.id)) {
+      return c.json({ error: 'An AI draft is already running. Please wait for it to finish.' }, 429);
+    }
+    inFlightSharedUsers.add(session.user.id);
+    try {
+      return await draft(c, session);
+    } finally {
+      inFlightSharedUsers.delete(session.user.id);
+    }
+  });
+
+  async function draft(c: Context, session: { user: AuthUser }) {
     if (session.user.aiAccessMode === 'off') {
       return c.json({ error: 'AI drafting is disabled in your Settings.' }, 403);
     }
@@ -171,15 +205,12 @@ export function createAiRoutes(
       return c.json({ error: 'Please enter notes or a topic to draft from.' }, 400);
     }
 
-    // Enforce per-user concurrency guard and monthly spend/token caps for shared key usage
+    // Enforce the monthly spend/token caps for shared key usage
     const isShared = session.user.aiAccessMode === 'shared';
     if (isShared && !session.user.aiSharedAllowed) {
       return c.json({ error: 'Shared server key access must be enabled by the server admin.' }, 403);
     }
     if (isShared) {
-      if (inFlightSharedUsers.has(session.user.id)) {
-        return c.json({ error: 'An AI draft is already running. Please wait for it to finish.' }, 429);
-      }
       const usage = await getMonthlyUsage(db, session.user.id, { scope: 'server' });
       const budgetMicroUsd = session.user.monthlyBudgetCents * 10_000;
       if (budgetMicroUsd > 0 && usage.usedMicroUsd >= budgetMicroUsd) {
@@ -237,7 +268,7 @@ export function createAiRoutes(
     const existingCardFronts = selectExistingCardFronts(selectedStackCards, parsed.data.notes);
     const maxCards = session.user.preferences.aiMaxDraftCards;
 
-    let draft;
+    let result: DraftGenerationResult;
     const genParams = {
       provider: activeKey.provider,
       apiKey: plainKey,
@@ -278,36 +309,33 @@ export function createAiRoutes(
       return c.json({ error: `Too many AI drafts in the last hour. Try again in ${Math.ceil(wait / 60)} min.` }, 429);
     }
 
-    if (isShared) inFlightSharedUsers.add(session.user.id);
+    // A large batch can take minutes: the server's idle limit must not cut it off.
+    const generate = () => noIdleLimit(c, () => generator(genParams));
     try {
-      try {
-        draft = await generator(genParams);
-      } catch (firstErr) {
-        await logFailedAttempt(firstErr);
-        const friendly = formatFriendlyAiError(firstErr);
-        // Automatically retry once on transient 502/format/timeout errors
-        if (friendly.status === 502 && friendly.retry !== false) {
-          try {
-            draft = await generator(genParams);
-          } catch (secondErr) {
-            await logFailedAttempt(secondErr);
-            const retryErr = formatFriendlyAiError(secondErr);
-            return c.json({ error: retryErr.message }, retryErr.status);
-          }
-        } else {
-          return c.json({ error: friendly.message }, friendly.status);
+      result = await generate();
+    } catch (firstErr) {
+      await logFailedAttempt(firstErr);
+      const friendly = formatFriendlyAiError(firstErr);
+      // Automatically retry once on transient 502/format errors
+      if (friendly.status === 502 && friendly.retry !== false) {
+        try {
+          result = await generate();
+        } catch (secondErr) {
+          await logFailedAttempt(secondErr);
+          const retryErr = formatFriendlyAiError(secondErr);
+          return c.json({ error: retryErr.message }, retryErr.status);
         }
+      } else {
+        return c.json({ error: friendly.message }, friendly.status);
       }
-
-      await logUsage(draft);
-    } finally {
-      if (isShared) inFlightSharedUsers.delete(session.user.id);
     }
+
+    await logUsage(result);
 
     // Filter slipped duplicates against the destination stack (and within the batch).
     let dedupeCards: { front: string; back: string }[] = [];
-    if (draft.suggestedStackName) {
-      const targetKey = normalizeCardKey(draft.suggestedStackName);
+    if (result.suggestedStackName) {
+      const targetKey = normalizeCardKey(result.suggestedStackName);
       const matched = userStacks.find((s) => normalizeCardKey(s.name) === targetKey) ?? null;
       if (matched) {
         if (selectedStack && matched.id === selectedStack.id) {
@@ -324,19 +352,19 @@ export function createAiRoutes(
       dedupeCards = selectedStackCards.map((card) => ({ front: card.front, back: card.back }));
     }
 
-    const filtered = filterDuplicateDrafts(draft.cards, dedupeCards);
+    const filtered = filterDuplicateDrafts(result.cards, dedupeCards);
 
     return c.json({
-      suggestedStackName: draft.suggestedStackName ?? null,
+      suggestedStackName: result.suggestedStackName ?? null,
       cards: filtered.cards,
       skippedDuplicates: filtered.skippedDuplicates,
       usage: {
-        inputTokens: draft.inputTokens,
-        outputTokens: draft.outputTokens,
-        costMicroUsd: draft.costMicroUsd,
+        inputTokens: result.inputTokens,
+        outputTokens: result.outputTokens,
+        costMicroUsd: result.costMicroUsd,
       },
     });
-  });
+  }
 
   return app;
 }

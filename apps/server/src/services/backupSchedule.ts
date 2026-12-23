@@ -25,6 +25,24 @@ export const KEEP_CHOICES = [3, 7, 14, 30];
 const BACKUP_HOUR = 3;
 const CHECK_EVERY_MS = 15 * 60 * 1000;
 
+/**
+ * The last automatic backup that failed, until one works again. Settings shows
+ * it: nobody reads the server log until the backups are needed.
+ */
+export interface BackupFailure {
+  at: number;
+  reason: string;
+}
+let lastFailure: BackupFailure | null = null;
+export const lastBackupFailure = (): BackupFailure | null => lastFailure;
+
+function failureReason(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException | null)?.code;
+  if (code === 'ENOSPC' || /disk is full/i.test(String(err))) return 'The disk is full.';
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') return 'reverb may not write to the backup folder.';
+  return 'The server log says why.';
+}
+
 const settingsFile = (config: ServerConfig) => path.join(config.dataDir, 'backup-settings.json');
 
 export function readBackupSettings(config: ServerConfig): BackupSettings {
@@ -58,11 +76,19 @@ export function backupDue(settings: BackupSettings, newest: number | null, now: 
 /** Make a backup now if one is due. Returns its name, or null. */
 export async function runScheduledBackup(handle: DatabaseHandle, config: ServerConfig, now = new Date()): Promise<string | null> {
   const settings = readBackupSettings(config);
-  const newest = listBackups(config.backupDir).find((b) => b.kind === 'auto')?.createdAt ?? null;
-  if (!backupDue(settings, newest, now)) return null;
   // A backup or restore that runs now goes first; the next check tries again.
-  const result = await runAlone(() => createBackup(handle, config.dataDir, config.backupDir, { keep: settings.keep, now, kind: 'auto' }));
+  let result: Awaited<ReturnType<typeof createBackup>> | null;
+  try {
+    // Reading the backup folder can fail too (a disk that is not there).
+    const newest = listBackups(config.backupDir).find((b) => b.kind === 'auto')?.createdAt ?? null;
+    if (!backupDue(settings, newest, now)) return null;
+    result = await runAlone(() => createBackup(handle, config.dataDir, config.backupDir, { keep: settings.keep, now, kind: 'auto' }));
+  } catch (err) {
+    lastFailure = { at: now.getTime(), reason: failureReason(err) };
+    throw err;
+  }
   if (!result) return null;
+  lastFailure = null;
   console.log(`Automatic backup saved: ${result.file}`);
   return result.name;
 }

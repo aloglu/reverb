@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
-import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD } from '@reverb/shared';
+import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD, MAX_DRAFT_CARDS } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards, media, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -31,15 +31,19 @@ async function verifyOwnedMedia(db: ReverbDb, userId: string, mediaId: string | 
   return rows.length > 0;
 }
 
+const MAX_BATCH_CARDS = 20_000;
+
 const batchSchema = z.object({
-  cardIds: z.array(z.string().min(1)).min(1).max(200),
+  // Select All sends every card of a stack. SQLite takes 32,766 values in one statement.
+  cardIds: z.array(z.string().min(1).max(64)).min(1).max(MAX_BATCH_CARDS),
   action: z.enum(['move', 'suspend', 'unsuspend', 'delete']),
   stackId: z.string().min(1).optional(),
 });
 
 const bulkCreateCardsSchema = z.object({
   stackId: z.string().min(1),
-  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(50),
+  // One AI request can draft MAX_DRAFT_CARDS cards, and they are all added together.
+  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(MAX_DRAFT_CARDS),
 });
 
 export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
@@ -259,7 +263,10 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const parsed = batchSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'Invalid batch action.' }, 400);
+    if (!parsed.success) {
+      const tooMany = parsed.error.issues.some((i) => i.code === 'too_big' && i.path.length === 1);
+      return c.json({ error: tooMany ? `Select at most ${MAX_BATCH_CARDS.toLocaleString('en-US')} cards.` : 'Invalid batch action.' }, 400);
+    }
 
     const { cardIds, action, stackId } = parsed.data;
     const owned = await db

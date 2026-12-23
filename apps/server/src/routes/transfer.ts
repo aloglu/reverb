@@ -47,6 +47,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
         back: card.back,
         hint: card.hint,
         cardType: card.cardType,
+        suspended: card.suspended,
       })),
     );
 
@@ -79,8 +80,9 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
     if (foundStacks.length === 0) return c.json({ error: 'Stack not found.' }, 404);
 
     let parsedCards;
+    let skipped = 0;
     try {
-      parsedCards = adapter.parse(parsedBody.data.content);
+      ({ cards: parsedCards, skipped } = adapter.parse(parsedBody.data.content));
     } catch (err) {
       if (err instanceof TooManyCardsError) {
         return c.json({ error: `Imports are limited to ${MAX_IMPORT_CARDS} cards per file.` }, 400);
@@ -89,7 +91,8 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
     }
 
     if (parsedCards.length === 0) {
-      return c.json({ error: 'No valid cards found to import.' }, 400);
+      const error = skipped > 0 ? 'No card in this file has front text. Images are not part of an export.' : 'No valid cards found to import.';
+      return c.json({ error }, 400);
     }
     if (parsedCards.length > MAX_IMPORT_CARDS) {
       return c.json({ error: `Imports are limited to ${MAX_IMPORT_CARDS} cards per file.` }, 400);
@@ -109,7 +112,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
           front: item.front,
           back: item.back,
           hint: item.hint,
-          suspended: false,
+          suspended: item.suspended,
           ...fsrsInit,
           createdAt: now,
           updatedAt: now,
@@ -117,7 +120,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
       }
     });
 
-    return c.json({ imported: parsedCards.length }, 201);
+    return c.json({ imported: parsedCards.length, skipped }, 201);
   });
 
   return app;

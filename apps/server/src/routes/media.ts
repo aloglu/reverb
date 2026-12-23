@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { and, eq, inArray, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
 import { cards, media } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -105,18 +105,15 @@ export async function cleanupOrphanedMedia(
   const uniqueIds = [...new Set(candidateIds.filter((id): id is string => Boolean(id)))];
   if (uniqueIds.length === 0) return;
 
+  // One read of the user's cards with images, not one for each image.
+  const usedRows = await db
+    .select({ front: cards.frontImageId, back: cards.backImageId })
+    .from(cards)
+    .where(and(eq(cards.userId, userId), or(isNotNull(cards.frontImageId), isNotNull(cards.backImageId))));
+  const used = new Set(usedRows.flatMap((r) => [r.front, r.back]));
+
   for (const mediaId of uniqueIds) {
-    const stillUsed = await db
-      .select({ id: cards.id })
-      .from(cards)
-      .where(
-        and(
-          eq(cards.userId, userId),
-          or(eq(cards.frontImageId, mediaId), eq(cards.backImageId, mediaId)),
-        ),
-      )
-      .limit(1);
-    if (stillUsed.length > 0) continue;
+    if (used.has(mediaId)) continue;
 
     const rows = await db
       .select()
