@@ -149,6 +149,21 @@ test('motion: Settings opens complete, with no blank page and no late section', 
   expect(first(`${layer} #settings-ai`)).toBe(heading);
 });
 
+test('motion: on a slow connection Settings waits for the saved backups, so they do not push the page down', async ({ page }, info) => {
+  await wideScreen(page, info);
+  await page.route('**/api/backups', async (route) => {
+    await new Promise((r) => setTimeout(r, 700));
+    const backups = [{ name: 'reverb-backup-1.zip', kind: 'auto', bytes: 90_000, createdAt: Date.now() - 3_600_000 }];
+    await route.fulfill({ json: { backups, settings: { frequency: 'daily', keep: 7 }, keepChoices: [3, 7, 14], failure: null } });
+  });
+  await page.goto('/stats');
+  const account = '.screen-layer:not(.screen-layer-pending):not([inert]) #settings-account';
+  const f = await record(page, [account], () => nav(page).getByRole('button', { name: /Settings/ }).click(), 1900);
+  // record() fails when the section is pushed down in one frame.
+  expect(f.some((x) => x.s[account]), 'Settings opens').toBe(true);
+  await expect(page.getByRole('list', { name: 'Saved backups' })).toBeVisible();
+});
+
 test('motion: the typed field opens and closes with its height, and Free Practice swaps the card', async ({ page }, info) => {
   await wideScreen(page, info);
   const st = await makeStack(page, [{ front: 'Typed one', back: '1' }, { front: 'Typed two', back: '2' }]);
@@ -247,7 +262,11 @@ test('motion: pages change in sequence, sideways between Today, Stats and Settin
   expect(t.dx, 'Today is to the left: it comes in from the left').toBeLessThan(-3);
   await page.waitForTimeout(300);
 
-  f = await go(() => page.getByRole('button', { name: `Edit ${name}` }).click());
+  // Other tests leave stacks above this one: scroll to it first, so the click's own scroll is not recorded.
+  const edit = page.getByRole('button', { name: `Edit ${name}` });
+  await edit.scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  f = await go(() => edit.click());
   expect(both(f)).toEqual([]);
   t = travel(f);
   expect(t.dy, 'the stack page is one level down: it rises from below').toBeGreaterThan(3);

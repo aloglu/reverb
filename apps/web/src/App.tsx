@@ -419,7 +419,7 @@ export function App() {
       }
       await sendKeptAnswers();
       // Settings data loads now, so Settings later opens complete.
-      void prefetchSettings();
+      void prefetchSettings(data.user.role === 'admin');
       await loadStacks();
       const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
       setPasskeys(pk.passkeys);

@@ -118,15 +118,16 @@ function SaveKey({ testing, onClick }: { testing: boolean; onClick: () => void }
 }
 
 export function SettingsScreen(props: SettingsScreenProps) {
-  const [ready, setReady] = useState(settingsReady);
+  const admin = props.user.role === 'admin';
+  const [ready, setReady] = useState(() => settingsReady(admin));
   useEffect(() => {
     if (ready) return;
     let live = true;
-    prefetchSettings().then(() => live && setReady(true));
+    prefetchSettings(admin).then(() => live && setReady(true));
     return () => {
       live = false;
     };
-  }, [ready]);
+  }, [ready, admin]);
   useScreenReady(ready);
   if (!ready) return <div className="flex-1" />;
   return <SettingsContent {...props} />;

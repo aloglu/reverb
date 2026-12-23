@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch, downloadBackupFile } from '../lib/api';
+import { rememberBackups, settingsData } from '../lib/settingsData';
 import { Reveal } from './Field';
 import { Select } from './Select';
 import { ItemList, ListIcons, ListItem } from './ItemList';
@@ -70,7 +71,7 @@ const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 
  * The server does the work; see apps/server/src/services/backup.ts.
  */
 export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) {
-  const [list, setList] = useState<BackupList | null>(null);
+  const [list, setList] = useState<BackupList | null>(() => settingsData().backups as BackupList | null);
   const [making, setMaking] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -88,7 +89,10 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
 
   const load = () =>
     apiFetch<BackupList>('/api/backups')
-      .then(setList)
+      .then((next) => {
+        rememberBackups(next);
+        setList(next);
+      })
       .catch(() => undefined);
   useEffect(() => {
     void load();
