@@ -124,6 +124,14 @@ function loadCachedPreferences(): UserPreferences {
   return DEFAULT_USER_PREFERENCES;
 }
 
+/**
+ * True if the system moved the page itself (swipe-back): a second motion after it would look
+ * like a refresh. Touch devices go back with a swipe, and not every one of them says so.
+ */
+function systemMovedPage(e: PopStateEvent): boolean {
+  return e.hasUAVisualTransition !== false || window.matchMedia('(pointer: coarse)').matches;
+}
+
 export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
   /** The first data did not arrive: no connection, or the server is off. */
@@ -177,21 +185,20 @@ export function App() {
   activeScreenRef.current = activeScreen;
   // The screen currently occupying the viewport (lags behind activeScreen while the old screen exits).
   const [displayedScreen, setDisplayedScreen] = useState<ScreenName | null>(activeScreen);
-  // Saved scroll positions by URL path, restored on both Back button and swipe-back.
+  // Saved scroll positions by URL path, restored on Back.
   const savedScrollRef = useRef<Map<string, number>>(new Map());
-  const instantNavRef = useRef<{ instant: boolean; scrollY: number }>({ instant: false, scrollY: 0 });
+  /** How the last page change was made. `instant`: with no motion, because the system showed its own. */
+  const navRef = useRef<{ back: boolean; instant: boolean; scrollY: number }>({ back: false, instant: false, scrollY: 0 });
   const lastDeskColorRef = useRef<string | null>(null);
   const [newStackOpen, setNewStackOpen] = useState(false);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
   const navigateTo = useCallback(
-    (screen: ScreenName, stackSlug: string | null = null, replace = false, instant = false) => {
+    (screen: ScreenName, stackSlug: string | null = null, replace = false, back = false) => {
       const nextPath = buildRoutePath(screen, stackSlug);
       const currentFull = `${window.location.pathname}${window.location.search}`;
       savedScrollRef.current.set(currentFull, window.scrollY);
-      instantNavRef.current = instant
-        ? { instant: true, scrollY: savedScrollRef.current.get(nextPath) ?? 0 }
-        : { instant: false, scrollY: 0 };
+      navRef.current = { back, instant: false, scrollY: back ? savedScrollRef.current.get(nextPath) ?? 0 : 0 };
       if (currentFull !== nextPath) {
         if (replace) {
           window.history.replaceState(null, '', nextPath);
@@ -209,10 +216,10 @@ export function App() {
     if ('scrollRestoration' in window.history) {
       window.history.scrollRestoration = 'manual';
     }
-    const onPopState = () => {
+    const onPopState = (e: PopStateEvent) => {
       const nextFull = `${window.location.pathname}${window.location.search}`;
       const nextRoute = parseRoute(window.location.pathname, window.location.search);
-      instantNavRef.current = { instant: true, scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
+      navRef.current = { back: true, instant: systemMovedPage(e), scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
       setTokenPath(parseTokenFromPath());
       setRoute(nextRoute);
       // After a study session, the effect that watches for its end loads the stacks.
@@ -755,7 +762,7 @@ export function App() {
       <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
       <BottomBar
         open={showBottomBar}
-        instant={instantNavRef.current.instant}
+        instant={navRef.current.instant}
         activeScreen={activeScreen}
         dueCount={totalDue}
         totalCards={totalCards}
@@ -768,8 +775,9 @@ export function App() {
         <ScreenStage
           screen={activeScreen}
           stack={matchedStack}
-          instant={instantNavRef.current.instant}
-          restoreScrollY={instantNavRef.current.scrollY}
+          back={navRef.current.back}
+          instant={navRef.current.instant}
+          restoreScrollY={navRef.current.scrollY}
           onDisplayScreenChange={setDisplayedScreen}
           render={renderScreen}
         />

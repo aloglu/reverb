@@ -25,6 +25,7 @@ import { SettingsNav } from '../components/SettingsNav';
 import { LABEL, Swap } from '../components/Swap';
 import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
+import { ClearHistoryRow } from '../components/ClearHistoryRow';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
 import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
 import type { ShowToast } from '../lib/toast';
@@ -414,7 +415,6 @@ function SettingsContent({
       await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
       setMembers((prev) => prev.filter((m) => m.id !== target.id));
       setMemberModalOpen(false);
-      setConfirmDeleteMember(false);
       playClick(260);
       onToast(`Deleted ${target.displayName}`);
       onRefreshAccount().catch(() => {});
@@ -965,7 +965,7 @@ function SettingsContent({
             </ItemList>
           </div>
 
-          <div className="flex items-center justify-between gap-4 px-4 py-3.5">
+          <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
             <span className="text-sm font-semibold">Other Devices</span>
             <Swap id={confirmSignOutOthers ? 'confirm' : 'idle'}>
             {!confirmSignOutOthers ? (
@@ -986,6 +986,8 @@ function SettingsContent({
             )}
             </Swap>
           </div>
+
+          <ClearHistoryRow onCleared={() => void onRefreshAccount().catch(() => {})} onToast={onToast} />
         </div>
       </div>
 
@@ -1121,8 +1123,34 @@ function SettingsContent({
       </div>
 
       {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
-      <SheetModal open={memberModalOpen && !!editingMember} ariaLabel="Edit Member" onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
+      <SheetModal open={memberModalOpen && !!editingMember} ariaLabel={confirmDeleteMember ? 'Delete Member' : 'Edit Member'} onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
         {editingMember && (
+          <Swap id={confirmDeleteMember ? 'delete' : 'edit'}>
+          {confirmDeleteMember ? (
+          // The same question as for a stack. Cancel goes back to the form, with its changes.
+          <div className="flex flex-col gap-4">
+            <div className="text-base font-bold">Delete “{editingMember.displayName}”?</div>
+            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+              This permanently removes the member
+              {editingMember.stackCount > 0 &&
+                `, with ${editingMember.stackCount.toLocaleString()} ${editingMember.stackCount === 1 ? 'stack' : 'stacks'}, ${editingMember.cardCount.toLocaleString()} ${editingMember.cardCount === 1 ? 'card' : 'cards'} and the study history`}
+              . <b style={{ color: 'var(--ink)' }}>You cannot undo this.</b>
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" className="t-btn" onClick={() => setConfirmDeleteMember(false)}>
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="t-btn primary danger-fill"
+                disabled={busyAction === 'deleteMember'}
+                onClick={() => handleDeleteMember(editingMember)}
+              >
+                {busyAction === 'deleteMember' ? 'Deleting…' : 'Delete Member'}
+              </button>
+            </div>
+          </div>
+          ) : (
           <form className="flex flex-col" onSubmit={handleSaveMemberModal}>
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
@@ -1278,53 +1306,26 @@ function SettingsContent({
               className="flex items-center justify-between gap-2 pt-4 border-t"
               style={{ borderColor: 'var(--line)' }}
             >
-              <Swap id={editingMember.id !== user.id && confirmDeleteMember ? 'confirm' : 'actions'} className="w-full">
-              {editingMember.id !== user.id && confirmDeleteMember ? (
-                <div className="flex items-center justify-between gap-2 w-full">
-                  <span className="text-sm font-semibold min-w-0" style={{ color: 'var(--c-again)' }}>
-                    Delete {editingMember.displayName}{editingMember.cardCount === 0 ? '' : editingMember.cardCount === 1 ? ' and one card' : ` and all ${editingMember.cardCount.toLocaleString()} cards`}?
-                  </span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button type="button" className="t-btn" onClick={() => setConfirmDeleteMember(false)}>
-                      Keep
-                    </button>
-                    <button
-                      type="button"
-                      className="t-btn primary"
-                      disabled={busyAction === 'deleteMember'}
-                      style={{
-                        background: 'var(--c-again)',
-                        '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
-                      } as React.CSSProperties}
-                      onClick={() => handleDeleteMember(editingMember)}
-                    >
-                      {busyAction === 'deleteMember' ? 'Deleting…' : 'Delete'}
-                    </button>
-                  </div>
-                </div>
+              {editingMember.id !== user.id ? (
+                <button
+                  type="button"
+                  className="t-btn"
+                  style={{ color: 'var(--c-again)' }}
+                  disabled={busyAction !== null}
+                  onClick={() => setConfirmDeleteMember(true)}
+                >
+                  Delete Member…
+                </button>
               ) : (
-                <div className="flex items-center justify-between gap-2 w-full">
-                  {editingMember.id !== user.id ? (
-                    <button
-                      type="button"
-                      className="t-btn"
-                      style={{ color: 'var(--c-again)' }}
-                      disabled={busyAction !== null}
-                      onClick={() => setConfirmDeleteMember(true)}
-                    >
-                      Delete Member
-                    </button>
-                  ) : (
-                    <span />
-                  )}
-                  <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
-                    {busyAction === 'saveMember' ? 'Saving…' : 'Save Changes'}
-                  </button>
-                </div>
+                <span />
               )}
-              </Swap>
+              <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
+                {busyAction === 'saveMember' ? 'Saving…' : 'Save Changes'}
+              </button>
             </div>
           </form>
+          )}
+          </Swap>
         )}
       </SheetModal>
       <SheetModal

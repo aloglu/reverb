@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { makeStack } from './helpers';
+import { makeStack, studyMenu } from './helpers';
 import { cuts, instantEntries, instantExits, jumps, recordFromLoad, startRecording, stopRecording, type Frame, stalls } from './motion';
 
 // Motion rules, checked frame by frame (e2e/motion.ts records each animation frame):
@@ -59,8 +59,8 @@ test('motion: every sheet and menu animates on its first open and when it closes
   const st = await makeStack(page, [{ front: 'First open card', back: 'x' }]);
   const cases: { url: string; sel: string; open: () => Promise<unknown> }[] = [
     { url: '/', sel: '.add-stack', open: () => nav(page).getByRole('button', { name: 'Add', exact: true }).click() },
-    { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => page.getByRole('button', { name: 'Edit', exact: true }).click() },
-    { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => page.getByRole('button', { name: 'Study options' }).click() },
+    { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => studyMenu(page, 'Edit Card') },
+    { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => studyMenu(page, 'Study Options') },
     { url: `/stacks/${st.slug}/edit`, sel: '.menu-pop', open: () => page.getByRole('button', { name: 'More stack actions' }).click() },
     { url: `/stacks/${st.slug}/edit`, sel: '.sheet-panel', open: () => page.getByRole('button', { name: 'Edit stack' }).click() },
   ];
@@ -99,13 +99,39 @@ test('motion: a confirmation swaps with its button in sequence, exit then entry'
   const button = page.getByRole('button', { name: 'Sign Out Others' });
   await button.scrollIntoViewIfNeeded();
   await page.waitForTimeout(500);
-  // The Other Devices row: the last row of the Account card.
-  const layer = '#settings-account .rounded-2xl > div:last-child .swap-layer';
+  // The Other Devices row is above Study History, the last row of the Account card.
+  const layer = '#settings-account .rounded-2xl > div:nth-last-child(2) .swap-layer';
+  await expect(page.locator('#settings-account .rounded-2xl > div:nth-last-child(2)')).toContainText('Other Devices');
   let f = await record(page, [layer], () => button.click(), 700);
   expect(sequenceFaults(f, layer, 'Sign Out Others', 'Keep')).toEqual([]);
   f = await record(page, [layer], () => page.getByRole('button', { name: 'Keep' }).click(), 700);
   expect(sequenceFaults(f, layer, 'Keep', 'Sign Out Others')).toEqual([]);
   await expect(page.getByRole('button', { name: 'Sign Out Others' })).toBeVisible();
+});
+
+test('motion: Edit Member changes into the delete question and back in one sheet, with no jump', async ({ page }, info) => {
+  await wideScreen(page, info);
+  // A second member, for this page only: nothing is made on the server.
+  await page.route('**/api/admin/users', async (route) => {
+    const res = await route.fetch();
+    const data = (await res.json()) as { users: Record<string, unknown>[] };
+    const other = { ...data.users[0], id: 'other', displayName: 'Robin', role: 'member', stackCount: 3, cardCount: 1240 };
+    await route.fulfill({ response: res, json: { ...data, users: [...data.users, other] } });
+  });
+  await page.goto('/settings');
+  await page.locator('#settings-members').getByRole('button', { name: 'Edit' }).nth(1).click();
+  await page.waitForTimeout(700);
+  const layer = '.sheet-panel > .swap-box > .swap-layer';
+  let f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Delete Member…' }).click(), 700);
+  expect(sequenceFaults(f, layer, 'Edit Member', 'Delete “Robin”?')).toEqual([]);
+  expect(settleTime(f, '.sheet-panel'), 'the sheet takes its new height over time').toBeGreaterThan(100);
+  await expect(page.getByRole('dialog')).toContainText(
+    'This permanently removes the member, with 3 stacks, 1,240 cards and the study history. You cannot undo this.',
+  );
+  if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/member-${info.project.name}.png` });
+  f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Cancel' }).click(), 700);
+  expect(sequenceFaults(f, layer, 'Delete “Robin”?', 'Edit Member')).toEqual([]);
+  expect(settleTime(f, '.sheet-panel')).toBeGreaterThan(100);
 });
 
 test('motion: Settings opens complete, with no blank page and no late section', async ({ page }, info) => {
@@ -127,7 +153,7 @@ test('motion: the typed field opens and closes with its height, and Free Practic
   const st = await makeStack(page, [{ front: 'Typed one', back: '1' }, { front: 'Typed two', back: '2' }]);
   await page.goto(`/study/${st.slug}`);
   await page.waitForTimeout(900);
-  await page.getByRole('button', { name: 'Study options' }).click();
+  await studyMenu(page, 'Study Options');
   await page.waitForTimeout(500);
   const field = '.card-front .reveal-box';
   let f = await record(page, [field], () => page.getByRole('button', { name: 'Typed Recall' }).click());
@@ -520,4 +546,91 @@ test('dialogs and toasts always open with their motion, also on a busy device', 
   await page.getByRole('button', { name: 'Create Stack' }).click();
   await expect(page.locator('.toast-pill')).toHaveAttribute('data-state', 'open');
   await expect.poll(async () => (await started(page)).filter((x) => /^transform .*toast-pill/.test(x)).length, 'the toast slides in').toBe(1);
+});
+
+const IN = '.screen-layer:not(.screen-layer-pending):not([inert])';
+const OUT = '.screen-layer[inert]';
+
+test('Back moves the page as a whole, to the place where it was scrolled; its cards do not come in again', async ({ page }, info) => {
+  await listenForMotion(page);
+  await wideScreen(page, info);
+  const cards = [{ front: 'one', back: '1' }];
+  for (let i = 0; i < 9; i++) await makeStack(page, cards);
+  const s = await makeStack(page, cards);
+  await page.goto('/');
+  const edit = page.locator('.folder', { hasText: s.name }).getByRole('button', { name: /^Edit/ });
+  await expect(edit).toBeVisible();
+  await page.waitForTimeout(900);
+  await edit.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+  await page.waitForTimeout(200);
+
+  // The Back key, and Back of the browser. After a swipe on a phone the system moved the page already.
+  const swipe = info.project.name === 'phone';
+  for (const [how, go, moves] of [
+    ['the Back key', () => page.getByRole('button', { name: 'Back', exact: true }).click(), true],
+    ['Back of the browser', () => page.goBack(), !swipe],
+  ] as const) {
+    // Not a mouse click: that can scroll the page first.
+    const y = await edit.evaluate((el: HTMLElement) => {
+      const at = window.scrollY;
+      el.click();
+      return at;
+    });
+    expect(y, 'Today is scrolled down').toBeGreaterThan(60);
+    await expect(page).toHaveURL(/\/edit$/);
+    await page.waitForTimeout(800);
+    await clearStarted(page);
+    // A page that changes at once is a cut on purpose: there is no motion to record.
+    let f: Frame[] = [];
+    if (moves) f = await record(page, [IN, OUT], go, 1000);
+    else {
+      await go();
+      await page.waitForTimeout(600);
+    }
+    const list = await started(page);
+    const moved = list.filter((x) => /^page(Out|In)/.test(x));
+    expect(moved, how).toHaveLength(moves ? 2 : 0);
+    expect(list.filter((x) => /^(folderEnter|panelIn)/.test(x)), `${how}: no reload look`).toEqual([]);
+    expect(f.filter((x) => (x.s[IN]?.op ?? 0) > 0.05 && (x.s[OUT]?.op ?? 0) > 0.05), `${how}: one page at a time`).toEqual([]);
+    expect(await page.evaluate(() => window.scrollY), `${how}: the place on Today`).toBe(y);
+    if (moves) {
+      const seen = f.slice(f.findIndex((x) => x.s[OUT])).filter((x) => !x.s[OUT] && (x.s[IN]?.op ?? 0) > 0.02);
+      const last = seen[seen.length - 1].s[IN]!;
+      expect(seen[0].s[IN]!.y - last.y, `${how}: Today comes in from above`).toBeLessThan(-3);
+      expect(Math.abs(seen[0].s[IN]!.y - last.y), `${how}: at its place, with no jump`).toBeLessThan(20);
+    }
+  }
+});
+
+test('the More menu of Study: deals its items out and folds them back in, and keeps the keys for itself', async ({ page }) => {
+  await listenForMotion(page);
+  const s = await makeStack(page, [{ front: 'Menu card', back: 'Menu back', hint: 'A hint' }]);
+  await page.goto(`/study/${s.slug}`);
+  const more = page.getByRole('button', { name: 'More', exact: true });
+  await expect(page.getByRole('button', { name: 'Hint' }).locator('svg')).toBeVisible();
+  await page.waitForTimeout(700);
+  const menu = '.add-stack';
+  await clearStarted(page);
+  const open = await record(page, [menu], () => more.click(), 600);
+  expect(instantEntries(open, menu)).toEqual([]);
+  expect((await started(page)).filter((x) => x.startsWith('addItemIn'))).toHaveLength(2);
+  await expect(page.getByRole('menuitem')).toHaveText(['Edit Card', 'Study Options']);
+  const box = (await page.locator(menu).boundingBox())!;
+  expect(box.x, 'inside the screen').toBeGreaterThanOrEqual(0);
+  expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize()!.width);
+
+  // Space picks the item: it does not flip the card under the menu.
+  await page.keyboard.press('ArrowDown');
+  await page.keyboard.press('Space');
+  await expect(page.getByRole('dialog', { name: 'Study Options' })).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(more).toBeFocused();
+  await expect(page.getByRole('button', { name: /^Good/ })).toHaveCount(0);
+
+  await more.click();
+  await page.waitForTimeout(500);
+  const close = await record(page, [menu], () => page.keyboard.press('Escape'), 600);
+  expect(instantExits(close, menu)).toEqual([]);
+  await expect(page.locator(menu)).toHaveCount(0);
 });

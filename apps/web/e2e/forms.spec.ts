@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { makeStack } from './helpers';
+import { makeStack, studyMenu } from './helpers';
 
 /** The elements whose right edge is past the screen edge. */
 async function overflowing(page: Page, selector: string) {
@@ -54,8 +54,8 @@ test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…
 test('Study edit sheet: a named dialog with the card in it, focus kept inside', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Sheet card', back: 'Sheet back', hint: 'Sheet hint' }]);
   await page.goto(`/study/${stack.slug}`);
-  const opener = page.getByRole('button', { name: 'Edit', exact: true });
-  await opener.click();
+  const opener = page.getByRole('button', { name: 'More', exact: true });
+  await studyMenu(page, 'Edit Card');
 
   const dialog = page.getByRole('dialog', { name: 'Edit Card' });
   await expect(dialog).toBeVisible();

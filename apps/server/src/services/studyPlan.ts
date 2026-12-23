@@ -2,7 +2,7 @@ import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import { STUDY_DAY_START_HOUR, type UserPreferences } from '@reverb/shared';
 import { loadStudyOptions, type StudyLimits, type StudyOptions } from './presets.js';
 import type { ReverbDb } from '../db/client.js';
-import { cards, reviewLogs } from '../db/schema.js';
+import { cards, reviewLogs, users } from '../db/schema.js';
 
 /**
  * The stack an answer counts for: the card's stack now, or, for a deleted
@@ -207,6 +207,70 @@ export interface StudyPlanInput {
   learnAheadMs: number;
 }
 
+/** Today's scheduled answers, by stack: what the daily limits count. */
+async function loadDoneToday(
+  db: ReverbDb,
+  userId: string,
+  timeZone: string,
+  now: number,
+  stackId?: string,
+): Promise<Map<string, DoneToday>> {
+  const conditions = [
+    eq(reviewLogs.userId, userId),
+    eq(reviewLogs.mode, 'fsrs'),
+    gte(reviewLogs.reviewedAt, studyDayBounds(now, timeZone).start),
+    inArray(reviewLogs.stateBefore, [STATE_NEW, STATE_REVIEW]),
+  ];
+  if (stackId) conditions.push(eq(answerStackId, stackId));
+  const [rows, user] = await Promise.all([
+    db
+      .select({ stackId: answerStackId, stateBefore: reviewLogs.stateBefore, n: count() })
+      .from(reviewLogs)
+      .leftJoin(cards, eq(reviewLogs.cardId, cards.id))
+      .where(and(...conditions))
+      .groupBy(answerStackId, reviewLogs.stateBefore),
+    db.select({ cleared: users.clearedTodayJson }).from(users).where(eq(users.id, userId)).limit(1),
+  ]);
+
+  const doneByStack = new Map<string, DoneToday>();
+  const add = (key: string, newDone: number, reviewsDone: number) => {
+    const d = doneByStack.get(key) ?? { newDone: 0, reviewsDone: 0 };
+    doneByStack.set(key, { newDone: d.newDone + newDone, reviewsDone: d.reviewsDone + reviewsDone });
+  };
+  for (const row of rows) {
+    // An old answer without a stack: it still counts toward today's total.
+    if (row.stateBefore === STATE_NEW) add(row.stackId ?? '', row.n, 0);
+    else add(row.stackId ?? '', 0, row.n);
+  }
+  // Answers from today that the user cleared from the history.
+  const cleared = user[0]?.cleared ? (JSON.parse(user[0].cleared) as ClearedToday) : null;
+  if (cleared?.day === studyDayKey(now, timeZone)) {
+    for (const [id, d] of Object.entries(cleared.stacks)) {
+      if (!stackId || id === stackId) add(id, d.newDone, d.reviewsDone);
+    }
+  }
+  return doneByStack;
+}
+
+/** What `users.cleared_today_json` holds. It counts only on its own study day. */
+interface ClearedToday {
+  day: string;
+  stacks: Record<string, DoneToday>;
+}
+
+/**
+ * Delete all of a user's answers. The cards keep their schedule, and today's
+ * limits stay used. Run it in a transaction.
+ */
+export async function clearHistory(db: ReverbDb, userId: string, timeZone: string, now: number): Promise<void> {
+  const cleared: ClearedToday = {
+    day: studyDayKey(now, timeZone),
+    stacks: Object.fromEntries(await loadDoneToday(db, userId, timeZone, now)),
+  };
+  await db.update(users).set({ clearedTodayJson: JSON.stringify(cleared) }).where(eq(users.id, userId));
+  await db.delete(reviewLogs).where(eq(reviewLogs.userId, userId));
+}
+
 /** Load the data that `allocateStudyCards` needs for one user. */
 export async function loadStudyPlanInput(
   db: ReverbDb,
@@ -215,7 +279,7 @@ export async function loadStudyPlanInput(
   now: number,
   stackId?: string,
 ): Promise<StudyPlanInput> {
-  const { start, end } = studyDayBounds(now, prefs.timeZone);
+  const { end } = studyDayBounds(now, prefs.timeZone);
   const options = await loadStudyOptions(db, userId, studyDayKey(now, prefs.timeZone));
 
   const cardConditions = [eq(cards.userId, userId), eq(cards.suspended, false)];
@@ -231,30 +295,7 @@ export async function loadStudyPlanInput(
     .from(cards)
     .where(and(...cardConditions));
 
-  // Count today's scheduled answers, by stack and by the card state before the answer.
-  const logConditions = [
-    eq(reviewLogs.userId, userId),
-    eq(reviewLogs.mode, 'fsrs'),
-    gte(reviewLogs.reviewedAt, start),
-    inArray(reviewLogs.stateBefore, [STATE_NEW, STATE_REVIEW]),
-  ];
-  if (stackId) logConditions.push(eq(answerStackId, stackId));
-  const rows = await db
-    .select({ stackId: answerStackId, stateBefore: reviewLogs.stateBefore, n: count() })
-    .from(reviewLogs)
-    .leftJoin(cards, eq(reviewLogs.cardId, cards.id))
-    .where(and(...logConditions))
-    .groupBy(answerStackId, reviewLogs.stateBefore);
-
-  const doneByStack = new Map<string, DoneToday>();
-  for (const row of rows) {
-    // An old answer without a stack: it still counts toward today's total.
-    const key = row.stackId ?? '';
-    const d = doneByStack.get(key) ?? { newDone: 0, reviewsDone: 0 };
-    if (row.stateBefore === STATE_NEW) d.newDone += row.n;
-    else d.reviewsDone += row.n;
-    doneByStack.set(key, d);
-  }
+  const doneByStack = await loadDoneToday(db, userId, prefs.timeZone, now, stackId);
 
   return {
     candidates,

@@ -462,6 +462,7 @@ body {
 }
 .t-btn:active, .t-btn.pressed { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); }
 .t-btn.icon-only { padding: 0; width: 34px; }
+.t-btn.icon-only.study-more { width: 30px; min-width: 30px; height: 30px; }
 .t-btn.study-back { width: 44px; height: 44px; border-radius: 12px; }
 /* .t-btn sets display, and this file is not in a Tailwind layer, so "sm:hidden" in the
    markup loses to it: hide the phone-only Back here. */
@@ -2340,6 +2341,8 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 .add-plus { width: 14px; height: 14px; transition: transform 0.34s var(--spring-pop); }
 .bottom-bar .add-plus { width: 18px; height: 18px; }
 .add-key[aria-expanded="true"] .add-plus { transform: rotate(45deg); }
+.deal-key svg { transition: transform 0.34s var(--spring-pop); }
+.deal-key[aria-expanded="true"] svg { transform: rotate(90deg); }
 .t-btn.primary.add-key.is-current { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); background: var(--accent); color: var(--accent-ink); filter: brightness(0.94); }
 .add-stack {
   /* Looks like every other menu (.menu-pop); moves out of the Add key and back in. */
@@ -2442,12 +2445,12 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
   .screen-layer-clip { max-height: 100dvh; overflow: hidden; }
 }
 .screen-layer-pending { position: absolute; inset: 0 0 auto 0; max-height: 100dvh; overflow: hidden; opacity: 0; pointer-events: none; }
-/* On instant back navigation (Back button or swipe-back), skip mount-entrance animations
-   so cards and panels never flash from opacity 0 like a page refresh. */
-.screen-layer-instant .folder,
-.screen-layer-instant .pile,
-.screen-layer-instant .slot,
-.screen-layer-instant .panel-in {
+/* When the user comes back to a page, it moves as a whole: its cards and panels do not come
+   in one by one again, which would look like a page refresh. */
+.screen-layer-back .folder,
+.screen-layer-back .pile,
+.screen-layer-back .slot,
+.screen-layer-back .panel-in {
   animation: none !important;
 }
 /* A waiting page's own entries (lists, tiles) hold at their start, and play when the page shows. */

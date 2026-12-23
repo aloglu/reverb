@@ -40,6 +40,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       .select({
         stackId: cards.stackId,
         total: count(),
+        lastReview: max(cards.lastReview),
         mature: sql<number>`sum(case when ${cards.state} = 2 and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 1 else 0 end)`,
       })
       .from(cards)
@@ -69,7 +70,8 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         totalCards,
         dueCount,
         matureCount,
-        lastReviewAt: lastByStack.find((r) => r.stackId === st.id)?.at ?? null,
+        // After the history is cleared, the cards still know when they were last answered.
+        lastReviewAt: lastByStack.find((r) => r.stackId === st.id)?.at ?? row?.lastReview ?? null,
         study: {
           presetId: st.presetId && plan.options.presets.has(st.presetId) ? st.presetId : plan.options.defaultPreset.id,
           newLimit: st.newLimit,

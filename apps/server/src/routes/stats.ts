@@ -1,11 +1,11 @@
 import { Hono } from 'hono';
 import { and, count, eq, gte, lt, ne, sql, sum } from 'drizzle-orm';
 import { MATURE_INTERVAL_DAYS } from '@reverb/shared';
-import type { ReverbDb } from '../db/client.js';
+import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { answerStackId, loadStudyPlanInput, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
+import { answerStackId, clearHistory, loadStudyPlanInput, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HALF_DAY_MS = DAY_MS / 2;
@@ -33,7 +33,7 @@ function percent(passed: number, total: number): number | null {
   return total > 0 ? Math.round((passed / total) * 100) : null;
 }
 
-export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
+export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const app = new Hono();
 
   app.get('/', async (c) => {
@@ -218,6 +218,13 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig) {
       maturity,
       stackHealth,
     });
+  });
+
+  app.delete('/history', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    await transaction(() => clearHistory(db, session.user.id, safeTimeZone(session.user.preferences.timeZone), Date.now()));
+    return c.json({ ok: true });
   });
 
   return app;

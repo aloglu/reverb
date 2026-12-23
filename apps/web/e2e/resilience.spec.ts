@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardBack, cardFront, makeStack, ratingKey, serverCard } from './helpers';
+import { cardBack, cardFront, makeStack, ratingKey, serverCard, studyMenu } from './helpers';
 
 const shot = async (page: Page, name: string) => {
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}-${test.info().project.name}.png` });
@@ -136,7 +136,7 @@ test('after one visit, the app opens without a connection', async ({ page, conte
 test('Typed recall: Show Answer after typing compares the answer too', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Bridge city', back: 'İstanbul' }]);
   await page.goto(`/study/${stack.slug}`);
-  await page.getByRole('button', { name: 'Study options' }).click();
+  await studyMenu(page, 'Study Options');
   await page.getByRole('button', { name: 'Typed Recall' }).click();
   await page.locator('.sheet-backdrop').getByRole('button', { name: 'Close' }).click();
   await expect(page.locator('.sheet-backdrop')).toHaveCount(0);

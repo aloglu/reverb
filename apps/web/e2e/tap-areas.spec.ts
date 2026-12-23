@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardFront, makeStack } from './helpers';
+import { cardFront, makeStack, studyMenu } from './helpers';
 
 /*
  * Phones: every control has a tap area of at least 44 × 44px (Apple's and
@@ -66,7 +66,7 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
       await page.getByRole('button', { name: 'Delete card' }).tap();
     }],
     ['study, Edit Card', `/study/${stack.slug}`, async () => {
-      await page.getByRole('button', { name: 'Edit', exact: true }).tap();
+      await studyMenu(page, 'Edit Card');
       await expect(page.getByRole('dialog', { name: 'Edit Card' })).toBeVisible();
     }],
     ['stats', '/stats'],

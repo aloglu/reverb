@@ -28,6 +28,8 @@ import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
 import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
 import { canAutoFocus, usePresence } from '../lib/presence';
+import { MenuButton } from '../components/MenuButton';
+import { Icon } from './create/icons';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 
 interface StudyScreenProps {
@@ -456,6 +458,8 @@ export function StudyScreen({
       const active = document.activeElement as HTMLElement | null;
       const tag = (active?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) return;
+      // The keys belong to the menu while it is open.
+      if (active?.closest('[role="menu"]')) return;
       if (
         (e.key === 'z' || e.key === 'Z') &&
         !e.altKey &&
@@ -546,7 +550,6 @@ export function StudyScreen({
 
   const undoBtn = usePresence(undoStack.length > 0, 180);
   const hintBtn = usePresence(Boolean(current && !flipped && current.hint), 180);
-  const editBtn = usePresence(Boolean(current), 180);
 
   if (loadError) {
     return (
@@ -642,7 +645,7 @@ export function StudyScreen({
           {hintBtn.mounted && (
             <button
               className={`t-btn study-action ${hintShown ? 'active' : ''} ${hintBtn.leaving ? 'study-action-out' : ''}`}
-              style={{ height: 30, fontSize: 12, padding: '0 9px' }}
+              style={{ height: 30, fontSize: 12, padding: '0 9px', gap: 5 }}
               onClick={() => {
                 playClick(420);
                 setHintShown((h) => !h);
@@ -651,43 +654,31 @@ export function StudyScreen({
               aria-hidden={hintBtn.leaving || undefined}
               title="Toggle hint"
             >
+              <Icon name="hint" className="w-3.5 h-3.5" />
               Hint
             </button>
           )}
-          {editBtn.mounted && (
-            <button
-              className={`t-btn study-action ${editBtn.leaving ? 'study-action-out' : ''}`}
-              style={{ height: 30, fontSize: 12, padding: '0 9px' }}
-              onClick={openQuickEdit}
-              disabled={editBtn.leaving}
-              aria-hidden={editBtn.leaving || undefined}
-              title="Edit card"
-            >
-              Edit
-            </button>
-          )}
-          <button
-            className={`t-btn icon-only ${optionsOpen ? 'active' : ''}`}
-            style={{ height: 30, width: 30, minWidth: 30 }}
-            onClick={() => {
-              playClick(380);
-              setOptionsOpen(true);
-            }}
-            title="Study options"
-            aria-label="Study options"
+          <MenuButton
+            label="More"
+            className="icon-only study-more"
+            deal
+            items={[
+              ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
+              {
+                label: 'Study Options',
+                onSelect: () => {
+                  playClick(380);
+                  setOptionsOpen(true);
+                },
+              },
+            ]}
           >
-            <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="2" y1="14" x2="6" y2="14" />
-              <line x1="10" y1="8" x2="14" y2="8" />
-              <line x1="18" y1="16" x2="22" y2="16" />
+            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+              <circle cx="5" cy="12" r="1.9" />
+              <circle cx="12" cy="12" r="1.9" />
+              <circle cx="19" cy="12" r="1.9" />
             </svg>
-          </button>
+          </MenuButton>
         </div>
       </div>
 

@@ -21,6 +21,12 @@ export interface ServerCard {
   suspended: boolean;
 }
 
+/** The More menu of the study page. */
+export async function studyMenu(page: Page, item: 'Edit Card' | 'Study Options') {
+  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('menuitem', { name: item }).click();
+}
+
 let counter = 0;
 
 /** Make a stack with cards through the API. Every test gets its own stack. */

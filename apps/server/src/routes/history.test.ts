@@ -72,6 +72,56 @@ test('deleting a card or a stack keeps the study history, the streak and today�
   }
 });
 
+test('clearing the history empties Stats, and keeps the schedule, today’s limits and other members’ answers', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    const { app, call, stack } = await setup(handle);
+    const a = await stack('A', 30);
+    const b = await stack('B', 30);
+    for (const cardId of [...a.ids.slice(0, 12), ...b.ids.slice(0, 5)]) await call('POST', '/api/study/review', { cardId, rating: 4 });
+    // Another member's answer.
+    handle.sqlite.exec(`
+      INSERT INTO users (id, display_name, preferences_json, created_at) VALUES ('u2', 'V', '{}', 1);
+      INSERT INTO review_logs (id, user_id, rating, state_before, state_after, reviewed_at) VALUES ('other', 'u2', 3, 0, 1, 1);
+    `);
+    const cardRows = () => handle.sqlite.prepare('SELECT * FROM cards ORDER BY id').all();
+    const due = async () => {
+      const { body } = await call('GET', '/api/stacks');
+      return { total: body.totalDue, stacks: body.stacks.map((s: { dueCount: number; lastReviewAt: number }) => [s.dueCount, s.lastReviewAt]) };
+    };
+    const [cardsBefore, dueBefore] = [cardRows(), await due()];
+    assert.equal(dueBefore.total, 3);
+
+    assert.equal((await app.request('/api/stats/history', { method: 'DELETE' })).status, 401);
+    assert.equal((await call('DELETE', '/api/stats/history')).status, 200);
+
+    const stats = (await call('GET', '/api/stats')).body;
+    assert.deepEqual(
+      [stats.todayCount, stats.todayMinutes, stats.streakDays, stats.bestStreakDays, stats.retentionRate, stats.retentionAnswers],
+      [0, 0, 0, 0, null, 0],
+    );
+    assert.ok(stats.heatmap.every((h: { count: number }) => h.count === 0));
+    assert.deepEqual(cardRows(), cardsBefore, 'the cards did not change');
+    assert.deepEqual(await due(), dueBefore, 'the limits for today do not open again');
+    assert.deepEqual(handle.sqlite.prepare('SELECT id FROM review_logs').all().map((r) => r.id), ['other']);
+
+    // New answers count from zero in Stats, and on top of the cleared ones in the limits.
+    await call('POST', '/api/study/review', { cardId: a.ids[12], rating: 4 });
+    assert.equal((await call('GET', '/api/stats')).body.todayCount, 1);
+    assert.equal((await due()).total, 2);
+    // Cleared twice on one day: both counts stay.
+    await call('DELETE', '/api/stats/history');
+    assert.equal((await due()).total, 2);
+    assert.equal((await call('GET', `/api/study/queue?stackId=${b.id}`)).body.queue.length, 15);
+
+    // The kept counts are for their own day only.
+    handle.sqlite.exec("UPDATE users SET cleared_today_json = json_set(cleared_today_json, '$.day', '2020-01-01') WHERE id = 'u1'");
+    assert.equal((await due()).total, 20);
+  } finally {
+    handle.close();
+  }
+});
+
 test('an answer sent twice, or undone, after its card was deleted does not fail', async () => {
   const handle = openDatabase(':memory:');
   try {

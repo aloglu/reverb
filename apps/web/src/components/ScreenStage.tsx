@@ -23,11 +23,12 @@ interface Page<S> {
   screen: ScreenName;
   stack: S;
   /**
-   * It arrived without motion (the Back button or swipe-back), so its own entries were skipped.
-   * It stays true for as long as the page is there, also while it leaves: if the entries were
+   * The user came back to it, so its own entries are skipped (its lists and cards do not come in
+   * again, as after a refresh): how long the page as a whole moves, 0 after swipe-back.
+   * It stays for as long as the page is there, also while it leaves: if the entries were
    * allowed again later, the browser would play them then.
    */
-  instant?: boolean;
+  backMs?: number;
 }
 interface StageState<S> {
   /** The page on screen, or leaving. Null while the next page waits for its data. */
@@ -43,11 +44,14 @@ interface StageState<S> {
 /** True once the page is on screen: it no longer waits behind the old page. */
 const ShownContext = createContext(true);
 
-/** True when the page arrived via instant back navigation (e.g., Back button or swipe-back). */
-const InstantContext = createContext(false);
+const BackContext = createContext<number | null>(null);
 
-export function useScreenInstant(): boolean {
-  return useContext(InstantContext);
+/**
+ * Null, or if the user came back to this page: how long it moves as a whole (0 after swipe-back).
+ * Then the page shows as it was left, without its own entries.
+ */
+export function useScreenBackMs(): number | null {
+  return useContext(BackContext);
 }
 
 /**
@@ -77,6 +81,7 @@ export function useScreenReady(ready: boolean) {
 export function ScreenStage<S>({
   screen,
   stack,
+  back = false,
   instant = false,
   restoreScrollY = 0,
   onDisplayScreenChange,
@@ -84,9 +89,11 @@ export function ScreenStage<S>({
 }: {
   screen: ScreenName;
   stack: S;
-  /** Switch without exit/enter animations (used for both Back button and swipe-back). */
+  /** The user goes back: the page returns to where it was scrolled, and its own entries are skipped. */
+  back?: boolean;
+  /** Switch without exit and entry (swipe-back: the system moved the page). */
   instant?: boolean;
-  /** Scroll offset to restore when switching instantly. */
+  /** Where the page was scrolled, for `back`. */
   restoreScrollY?: number;
   /** Fires with the screen currently occupying the viewport (switches during the blank wait phase). */
   onDisplayScreenChange?: (screen: ScreenName | null) => void;
@@ -125,24 +132,20 @@ export function ScreenStage<S>({
   // A new page asked for (derived state, set during render).
   const target = st.next?.screen ?? st.cur?.screen;
   if (screen !== target) {
+    const next = (motion: ScreenMotion): Page<S> => ({ screen, stack, backMs: back ? motion.enterMs : undefined });
     if (motionReduced() || instant) {
-      setSt({ cur: { screen, stack, instant }, next: null, phase: 'idle', motion: st.motion, clipExit: false });
+      setSt({ cur: { screen, stack, backMs: back ? 0 : undefined }, next: null, phase: 'idle', motion: st.motion, clipExit: false });
     } else if (st.phase === 'exit' && st.cur?.screen === screen) {
       // Back to the page that is leaving: it comes back in.
       setSt({ cur: st.cur, next: null, phase: 'enter', motion: screenMotion(st.next!.screen, screen), clipExit: false });
     } else if (st.phase === 'exit' || st.phase === 'wait') {
       // Another change while one runs: the newest page is the one that comes next.
       const nextMotion = st.cur ? screenMotion(st.cur.screen, screen) : st.motion;
-      setSt({ ...st, next: { screen, stack }, motion: nextMotion });
+      setSt({ ...st, next: next(nextMotion), motion: nextMotion });
     } else {
       const atTop = typeof window === 'undefined' || window.scrollY <= 2;
-      setSt({
-        cur: st.cur,
-        next: { screen, stack },
-        phase: 'exit',
-        motion: screenMotion(st.cur!.screen, screen),
-        clipExit: atTop,
-      });
+      const motion = screenMotion(st.cur!.screen, screen);
+      setSt({ cur: st.cur, next: next(motion), phase: 'exit', motion, clipExit: atTop });
     }
   }
 
@@ -195,18 +198,27 @@ export function ScreenStage<S>({
     onDisplayScreenChange?.(displayScreen);
   }, [displayScreen, onDisplayScreenChange]);
 
+  // Back: the page moves in at the place where the user left it. Only now is the page in the
+  // flow, so only now can it scroll there.
+  const arrivesBack = back && st.phase === 'enter' && st.cur?.backMs !== undefined && st.cur.screen === screen;
   useLayoutEffect(() => {
-    if (instant) {
+    if (arrivesBack && window.scrollY !== restoreScrollY) window.scrollTo({ top: restoreScrollY, behavior: 'instant' });
+  }, [arrivesBack, restoreScrollY]);
+
+  const atOnce = instant || (back && motionReduced());
+  useLayoutEffect(() => {
+    if (atOnce) {
       if (window.scrollY !== restoreScrollY) window.scrollTo({ top: restoreScrollY, behavior: 'instant' });
     } else if (motionReduced() && window.scrollY !== 0) {
       window.scrollTo({ top: 0, behavior: 'instant' });
     }
-  }, [shown, instant, restoreScrollY]);
+  }, [shown, atOnce, restoreScrollY]);
 
   // The current page gets the current stack; a leaving page keeps the newest one it had.
   const live = (p: Page<S>): S => (p.screen === screen ? stack : lastStack.current.has(p.screen) ? lastStack.current.get(p.screen)! : p.stack);
-  const clipCur = st.phase === 'enter' || (st.phase === 'exit' && st.clipExit);
-  const curClass = `${st.phase === 'exit' ? st.motion.exit : st.phase === 'enter' ? st.motion.enter : ''}${clipCur ? ' screen-layer-clip' : ''}${st.cur?.instant ? ' screen-layer-instant' : ''}`.trim();
+  // Clipped to one screen, a page could not be scrolled down.
+  const clipCur = (st.phase === 'enter' && !(arrivesBack && restoreScrollY > 2)) || (st.phase === 'exit' && st.clipExit);
+  const curClass = `${st.phase === 'exit' ? st.motion.exit : st.phase === 'enter' ? st.motion.enter : ''}${clipCur ? ' screen-layer-clip' : ''}`.trim();
   // One keyed list, so a page keeps its instance (and its data) when it moves from waiting to shown.
   const layers: { p: Page<S>; className: string; hidden: boolean }[] = [];
   if (st.cur) layers.push({ p: st.cur, className: curClass, hidden: st.phase === 'exit' });
@@ -216,11 +228,11 @@ export function ScreenStage<S>({
     <div className="screen-stack">
       {layers.map(({ p, className, hidden }) => (
         // A waiting page is not inert: a field in it may take the focus as it mounts.
-        <div key={p.screen} className={`screen-layer ${className}`} inert={(hidden && className !== 'screen-layer-pending') || undefined} aria-hidden={hidden || undefined}>
+        <div key={p.screen} className={`screen-layer ${className}${p.backMs !== undefined ? ' screen-layer-back' : ''}`} inert={(hidden && className !== 'screen-layer-pending') || undefined} aria-hidden={hidden || undefined}>
           <ShownContext.Provider value={className !== 'screen-layer-pending'}>
-            <InstantContext.Provider value={Boolean(p.instant)}>
+            <BackContext.Provider value={p.backMs ?? null}>
               <ReadyContext.Provider value={reporter(p.screen)}>{render(p.screen, live(p))}</ReadyContext.Provider>
-            </InstantContext.Provider>
+            </BackContext.Provider>
           </ShownContext.Provider>
         </div>
       ))}

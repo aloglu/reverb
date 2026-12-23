@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { usePresence } from '../lib/presence';
+import { DEAL_EXIT_MS } from './AddMenu';
 
 export interface MenuItem {
   label: string;
@@ -17,6 +18,8 @@ interface MenuButtonProps {
   className?: string;
   /** The side of the button the menu lines up with. `start`: for a button with room on its right. */
   align?: 'start' | 'end';
+  /** Moves like the Add menu: the items come out of the key one after another, and its icon turns. */
+  deal?: boolean;
 }
 
 /**
@@ -24,10 +27,10 @@ interface MenuButtonProps {
  * ArrowDown opens it, arrows move, Escape closes and returns focus. A click
  * outside closes it.
  */
-export function MenuButton({ label, items, children, className = '', align = 'end' }: MenuButtonProps) {
+export function MenuButton({ label, items, children, className = '', align = 'end', deal = false }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
   // The menu folds back up the way it opened before it leaves the page.
-  const { mounted, leaving } = usePresence(open, 200);
+  const { mounted, leaving } = usePresence(open, deal ? DEAL_EXIT_MS : 200);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -88,7 +91,7 @@ export function MenuButton({ label, items, children, className = '', align = 'en
       <button
         ref={buttonRef}
         type="button"
-        className={`t-btn ${className}`}
+        className={`t-btn ${className} ${deal ? 'deal-key' : ''} ${deal && open ? 'active' : ''}`}
         aria-label={label}
         title={label}
         aria-haspopup="menu"
@@ -105,7 +108,7 @@ export function MenuButton({ label, items, children, className = '', align = 'en
         {children}
       </button>
       {mounted && (
-        <div id={menuId} role="menu" aria-label={label} className={`menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} onKeyDown={onMenuKey}>
+        <div id={menuId} role="menu" aria-label={label} className={deal ? `add-stack ${leaving ? 'add-stack-out' : ''}` : `menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} data-placement={deal ? 'down' : undefined} onKeyDown={onMenuKey}>
           {items.map((item, i) => (
             <button
               key={item.label}
@@ -116,7 +119,8 @@ export function MenuButton({ label, items, children, className = '', align = 'en
               role="menuitem"
               tabIndex={-1}
               disabled={item.disabled}
-              className={`menu-item ${item.danger ? 'danger' : ''}`}
+              className={`menu-item ${deal ? 'add-item' : ''} ${item.danger ? 'danger' : ''}`}
+              style={deal ? ({ '--i': i } as React.CSSProperties) : undefined}
               onClick={() => {
                 close(true);
                 item.onSelect();

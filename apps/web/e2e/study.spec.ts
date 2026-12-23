@@ -1,11 +1,11 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardBack, cardFront, makeStack, ratingKey, serverCard, serverCards } from './helpers';
+import { cardBack, cardFront, makeStack, ratingKey, serverCard, serverCards, studyMenu } from './helpers';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
 
 async function openOptions(page: Page) {
-  await page.getByRole('button', { name: 'Study options' }).click();
+  await studyMenu(page, 'Study Options');
   await expect(page.locator('.sheet-backdrop')).toBeVisible();
 }
 
@@ -156,7 +156,7 @@ test('cloze card hides the word on the front and shows it on the back; hints ope
 test('edit a card during review: the Manual card, saved on its own, and the change shows at once', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Capitol of France', back: 'Paris' }]);
   await page.goto(`/study/${stack.slug}`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studyMenu(page, 'Edit Card');
   const sheet = page.getByRole('dialog', { name: 'Edit Card' });
   // The card you write on, as in Add Cards: no Save key.
   await expect(sheet.locator('.ac-stage')).toBeVisible();
@@ -228,7 +228,7 @@ test('line breaks show on the card, and an edit keeps them', async ({ page }) =>
   const text = await box.evaluate((el) => (el as HTMLElement).innerText);
   expect(text).toBe('line one\nline two');
 
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studyMenu(page, 'Edit Card');
   const sheet = page.getByRole('dialog', { name: 'Edit Card' });
   // Type in the field: a one-line field would drop the line break here.
   const field = sheet.getByRole('textbox', { name: 'Front' });
@@ -249,7 +249,7 @@ test('an edit made just before Back is still saved', async ({ page }) => {
     history.pushState(null, '', `/study/${slug}`);
     dispatchEvent(new PopStateEvent('popstate'));
   }, stack.slug);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studyMenu(page, 'Edit Card');
   const sheet = page.getByRole('dialog', { name: 'Edit Card' });
   const front = sheet.getByRole('textbox', { name: 'Front' });
   await expect(front).toHaveText('Capitol of France');
@@ -265,7 +265,7 @@ test('an edit made just before Back is still saved', async ({ page }) => {
 test('a card edited to hide a word becomes a cloze card at once: its front hides the word', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'The nucleus holds DNA', back: 'cell part' }]);
   await page.goto(`/study/${stack.slug}`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studyMenu(page, 'Edit Card');
   const sheet = page.getByRole('dialog', { name: 'Edit Card' });
   const front = sheet.getByRole('textbox', { name: 'Front' });
   await front.click();
@@ -300,7 +300,7 @@ test('switching to Typed Recall waits until Study Options closes before focusing
   const box = (await showBtn.boundingBox())!;
   expect(box.y + box.height).toBeLessThanOrEqual(page.viewportSize()!.height);
 
-  await page.getByRole('button', { name: 'Study options' }).click();
+  await studyMenu(page, 'Study Options');
   const sheet = page.getByRole('dialog', { name: 'Study Options' });
   await expect(sheet).toBeVisible();
   await sheet.getByRole('button', { name: 'Typed Recall' }).click();
@@ -321,7 +321,7 @@ test('switching to Typed Recall waits until Study Options closes before focusing
 test('Edit Card switching to Back does not auto-focus on phone', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'Acrimonious', back: 'Angry and bitter' }]);
   await page.goto(`/study/${stack.slug}`);
-  await page.getByRole('button', { name: 'Edit', exact: true }).click();
+  await studyMenu(page, 'Edit Card');
   const sheet = page.getByRole('dialog', { name: 'Edit Card' });
   await expect(sheet).toBeVisible();
 

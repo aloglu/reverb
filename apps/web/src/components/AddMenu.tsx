@@ -19,7 +19,7 @@ const ITEMS = [
 ] as const;
 
 /** How long the menu stays for its exit (.add-stack-out: 50ms delay + 200ms, and a margin). */
-const EXIT_MS = 320;
+export const DEAL_EXIT_MS = 320;
 
 /**
  * The Add key holds a small stack of two cards: Cards and Stack. Opening it
@@ -28,7 +28,7 @@ const EXIT_MS = 320;
  */
 export function AddMenu({ placement, current = false, className = '', keyClassName = 'nav-key', onAddCards, onNewStack }: AddMenuProps) {
   const [open, setOpen] = useState(false);
-  const { mounted, leaving } = usePresence(open, EXIT_MS);
+  const { mounted, leaving } = usePresence(open, DEAL_EXIT_MS);
   const rootRef = useRef<HTMLDivElement>(null);
   const keyRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);

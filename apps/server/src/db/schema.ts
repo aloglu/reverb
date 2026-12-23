@@ -24,6 +24,9 @@ export const users = sqliteTable('users', {
   monthlyBudgetCents: integer('monthly_budget_cents').notNull().default(200),
   monthlyTokenCap: integer('monthly_token_cap').notNull().default(250000),
   createdAt: integer('created_at').notNull(),
+  // The daily limits count the answers in review_logs. When the user clears the
+  // history, today's counts stay here, so that the limits do not open again.
+  clearedTodayJson: text('cleared_today_json'),
 });
 
 export const passkeys = sqliteTable(

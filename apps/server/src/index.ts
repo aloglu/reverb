@@ -157,7 +157,7 @@ export function createApp(
   app.route('/api/cards', createCardRoutes(dbHandle.db, config, dbHandle.transaction, boards));
   app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
-  app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
+  app.route('/api/stats', createStatsRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/presets', createPresetRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/ai', createAiRoutes(dbHandle.db, config, boards, opts?.draftLimit, opts?.aiKeyTest));

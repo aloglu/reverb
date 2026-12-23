@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardFront, makeStack } from './helpers';
+import { cardFront, makeStack, serverCards } from './helpers';
 
 const isPhone = (info: { project: { name: string } }) => info.project.name === 'phone';
 
@@ -31,6 +31,50 @@ test('Stats: no filler captions; Retention says when it shows', async ({ page })
   // Each of the three tiles has a second line, so they look the same.
   await expect(page.getByText(/^Best: \d+ days?$/)).toBeVisible();
   await expect(page.getByText(/^\d+ min$/)).toBeVisible();
+});
+
+test('Settings: Clear Study History asks first, empties Stats, and keeps the cards', async ({ page }, info) => {
+  const { id } = await makeStack(page, [{ front: 'History card', back: 'x' }]);
+  const [card] = await serverCards(page, id);
+  expect((await page.request.post('/api/study/review', { data: { cardId: card.id, rating: 4 } })).ok()).toBe(true);
+  const { due } = (await serverCards(page, id))[0];
+  const bestStreak = async () => ((await (await page.request.get('/api/stats')).json()) as { bestStreakDays: number }).bestStreakDays;
+
+  await page.goto('/settings');
+  const open = page.locator('#settings-account').getByRole('button', { name: 'Clear Study History' });
+  const sheet = page.getByRole('dialog', { name: 'Clear Study History' });
+  if (process.env.SHOT_DIR) {
+    await open.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/clearkey-${info.project.name}.png` });
+  }
+  await open.click();
+  await expect(sheet).toContainText('You cannot undo this.');
+  if (process.env.SHOT_DIR) {
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/clear-${info.project.name}.png` });
+  }
+  await sheet.getByRole('button', { name: 'Cancel' }).click();
+  await expect(sheet).toBeHidden();
+  expect(await bestStreak()).toBeGreaterThan(0);
+
+  // No connection: nothing changes, and the sheet stays.
+  await page.route('**/api/stats/history', (route) => route.abort());
+  await open.click();
+  await sheet.getByRole('button', { name: 'Clear History' }).click();
+  await expect(sheet.getByRole('button', { name: 'Clear History' })).toBeEnabled();
+  await expect(sheet).toBeVisible();
+  expect(await bestStreak()).toBeGreaterThan(0);
+  await page.unroute('**/api/stats/history');
+
+  await sheet.getByRole('button', { name: 'Clear History' }).click();
+  await expect(sheet).toBeHidden();
+  await expect(page.getByText('Study history cleared')).toBeVisible();
+  expect((await serverCards(page, id))[0].due).toBe(due);
+
+  // Stats was loaded ahead of time: it must not show the old numbers.
+  await page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('button', { name: 'Stats' }).click();
+  await expect(page.getByText('After your first answers')).toBeVisible();
+  await expect(page.getByText('Best: 0 days')).toBeVisible();
 });
 
 test('Settings: the preset actions are in a menu with clear names', async ({ page }, info) => {
@@ -375,12 +419,22 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await expect(dialog.getByText(/It works once, until .+, and signs them out on all devices\./)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Make New Link' })).toBeVisible();
 
-  // Delete asks first, in place of the Save row, and says what goes.
-  await dialog.getByRole('button', { name: 'Delete Member' }).click();
-  await expect(dialog.getByText(`Delete ${name}?`)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Save Changes' })).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(dialog).toBeHidden();
+  // Delete asks first, like Delete Stack. Cancel goes back to the form, and its changes stay.
+  await dialog.getByLabel('Monthly Spend Limit').fill('7');
+  await dialog.getByRole('button', { name: 'Delete Member…' }).click();
+  const ask = page.getByRole('dialog', { name: 'Delete Member' });
+  await expect(ask.getByText(`Delete “${name}”?`)).toBeVisible();
+  await expect(ask).toContainText('This permanently removes the member. You cannot undo this.');
+  await expect(ask.getByRole('button', { name: 'Save Changes' })).toHaveCount(0);
+  if (process.env.SHOT_DIR) {
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/member-${test.info().project.name}.png` });
+  }
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(dialog.getByLabel('Monthly Spend Limit')).toHaveValue('7.00');
+  await dialog.getByRole('button', { name: 'Delete Member…' }).click();
+  await ask.getByRole('button', { name: 'Delete Member' }).click();
+  await expect(ask).toBeHidden();
   await expect(page.locator('#settings-members')).not.toContainText(name);
 });
 

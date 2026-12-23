@@ -139,7 +139,8 @@ CREATE TABLE IF NOT EXISTS users (
   ai_shared_allowed INTEGER NOT NULL DEFAULT 0,
   monthly_budget_cents INTEGER NOT NULL DEFAULT 200,
   monthly_token_cap INTEGER NOT NULL DEFAULT 250000,
-  created_at INTEGER NOT NULL
+  created_at INTEGER NOT NULL,
+  cleared_today_json TEXT
 );
 
 CREATE TABLE IF NOT EXISTS passkeys (
@@ -529,6 +530,16 @@ const MIGRATIONS: Migration[] = [
       const cols = sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[];
       if (!cols.some((c) => c.name === 'ai_instructions')) {
         sqlite.exec("ALTER TABLE stacks ADD COLUMN ai_instructions TEXT NOT NULL DEFAULT '';");
+      }
+    },
+  },
+  {
+    // Today's answers per stack, kept for the daily limits when the user clears the history.
+    version: 12,
+    up(sqlite) {
+      const cols = sqlite.prepare('PRAGMA table_info(users)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'cleared_today_json')) {
+        sqlite.exec('ALTER TABLE users ADD COLUMN cleared_today_json TEXT;');
       }
     },
   },
