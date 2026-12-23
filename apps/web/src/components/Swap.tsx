@@ -77,7 +77,13 @@ export function Swap({
 }) {
   // `shown`: the id of the content on screen. During an exit it is the old id.
   const [shown, setShown] = useState(id);
-  const [phase, setPhase] = useState<'idle' | 'exit' | 'enter'>('idle');
+  const [phase, setPhase] = useState<'idle' | 'exit' | 'gone' | 'enter'>('idle');
+  // The old content is gone: the content that is wanted in this very render comes in. (Chosen
+  // any earlier, it could be out of date by now, and would have to leave as it comes in.)
+  if (phase === 'gone') {
+    setShown(id);
+    setPhase('enter');
+  }
   const lastNode = useRef<ReactNode>(children);
   const box = useRef<HTMLElement>(null);
   const layer = useRef<HTMLElement>(null);
@@ -102,6 +108,8 @@ export function Swap({
       setPhase('idle');
       return;
     }
+    // It changed as the old content went: the entry (below) brings it in.
+    if (id === shown && phase === 'enter') return;
     if (id === shown) {
       // Back during the exit: the old content returns from where it is.
       const cs = getComputedStyle(el);
@@ -131,8 +139,7 @@ export function Swap({
       const b = box.current;
       // Layout sizes, not screen sizes: a parent that scales (a sheet that opens) must not change them.
       sizeBefore.current = b ? { w: b.offsetWidth, h: b.offsetHeight } : null;
-      setShown(prevId.current);
-      setPhase('enter');
+      setPhase('gone');
     };
     const anim = exitAnim.current;
     if (anim) anim.finished.then(next, () => undefined);

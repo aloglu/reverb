@@ -411,6 +411,40 @@ test('another stack leaves out the drafts that it has already; one can be put ba
   expect((await serverCards(page, has.id)).length).toBe(4);
 });
 
+test('the Add key never stays empty: its words change again in the moment that the old ones are gone', async ({ page }) => {
+  const own = await makeStack(page, [{ front: 'x' }]);
+  const has = await makeStack(page, [{ front: 'What do ribosomes build?', back: 'Proteins' }]);
+  await draft(page, { cards: CELLS }, 'Cell organelles', own.id);
+  await ready(page, 4);
+  // The server's answer comes as "Add 4 Cards" has left for "Adding…", and the page hears
+  // about both before it can draw: the end of an animation is told a little later than it is.
+  await page.evaluate(() => {
+    const finished = Object.getOwnPropertyDescriptor(Animation.prototype, 'finished')!.get!;
+    Object.defineProperty(Animation.prototype, 'finished', {
+      get(this: Animation) {
+        return (finished.call(this) as Promise<Animation>).then(async (a) => {
+          for (let i = 0; i < 200; i++) await null;
+          return a;
+        });
+      },
+    });
+    const send = window.fetch;
+    window.fetch = async (...args) => {
+      const res = await send(...args);
+      if (args[1]?.method !== 'PATCH') return res;
+      const data: unknown = await res.json();
+      const leaving = document.querySelector('.ac-main .swap-layer')?.getAnimations()[0];
+      if (leaving) await finished.call(leaving);
+      return { ok: res.ok, status: res.status, headers: res.headers, json: async () => data, text: async () => JSON.stringify(data) } as Response;
+    };
+  });
+  await stackKey(page).selectOption(has.id);
+  await mainKey(page).click();
+  await expect(mainKey(page)).toHaveText('Add 3 Cards');
+  await expect(mainKey(page).locator('.swap-layer')).not.toHaveAttribute('data-leaving');
+  await expect(mainKey(page).locator('.swap-layer')).toHaveCSS('opacity', '1');
+});
+
 test('Settings tests an AI key before it saves it', async ({ page }) => {
   await page.goto('/settings');
   const box = page.locator('#settings-ai');
