@@ -100,3 +100,34 @@ test('hasMarkdownFormatting detects formatting and ignores plain text', async ()
     assert.equal(bi[0].children[0]?.type, 'italic');
   }
 });
+
+test('arithmetic is not italic or bold, and a marked part of a word still is', async () => {
+  const { hasMarkdownFormatting, stripMarkdownSyntax } = await import('./markdown.js');
+  for (const plain of [
+    '2*3*4',
+    'a*b*c',
+    'a*b + c*d',
+    '2*x + 3*y',
+    'x*2 and y*3',
+    '(a+b)*c*d',
+    'x**2 + y**2',
+    '2**3**2',
+    'some__thing__else',
+  ]) {
+    assert.equal(hasMarkdownFormatting(plain), false, plain);
+    assert.equal(stripMarkdownSyntax(plain), plain);
+  }
+  for (const marked of ['per*ché*', 'caf*é*', '*un*happy', '*x*', '(*note*)', 'H**2**O', '**2** apples', '*one* and *two*', '_x_']) {
+    assert.equal(hasMarkdownFormatting(marked), true, marked);
+  }
+});
+
+test('typed recall accepts Turkish capitals, and keeps ı and i apart', () => {
+  assert.equal(diffTypedRecall('istanbul', 'İstanbul').exactMatch, true);
+  assert.equal(diffTypedRecall('İSTANBUL', 'istanbul').exactMatch, true);
+  assert.equal(diffTypedRecall('ışık', 'IŞIK').exactMatch, true);
+  assert.equal(diffTypedRecall('Dış işleri', 'DIŞ İŞLERİ').exactMatch, true);
+  assert.equal(diffTypedRecall('IRON', 'iron').exactMatch, true);
+  assert.equal(diffTypedRecall('kir', 'kır').exactMatch, false);
+  assert.deepEqual(diffTypedRecall('izmit', 'İzmir').parts[0], { kind: 'match', text: 'izmi' });
+});

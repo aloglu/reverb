@@ -73,13 +73,16 @@ export interface TypedRecallResult {
   parts: DiffPart[];
 }
 
+/** Lower case. "İ" becomes a plain "i", not an "i" with a second dot on it. */
+const plainLowerCase = (s: string) => s.replace(/İ/g, 'i').toLowerCase();
+/** Lower case in Turkish and Azerbaijani, where the small form of "I" is "ı". */
+const dottedLowerCase = (s: string) => plainLowerCase(s.replace(/I/g, 'ı'));
+
 /**
  * Normalizes whitespace, case, and outer/common punctuation for forgiving typed recall.
  */
-export function normalizeRecallText(text: string): string {
-  return stripMarkdownSyntax(text)
-    .toLowerCase()
-    .normalize('NFKC')
+export function normalizeRecallText(text: string, lowerCase: (s: string) => string = plainLowerCase): string {
+  return lowerCase(stripMarkdownSyntax(text).normalize('NFKC'))
     .replace(/[.,!?;:'"“”‘’()[\]{}]/g, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -90,8 +93,14 @@ export function normalizeRecallText(text: string): string {
  * The user always selects the final FSRS rating.
  */
 export function diffTypedRecall(input: string, expected: string): TypedRecallResult {
-  const a = normalizeRecallText(input);
-  const b = normalizeRecallText(expected);
+  let a = normalizeRecallText(input);
+  let b = normalizeRecallText(expected);
+  // "Işık" and "ışık" are the same word, but only by the Turkish rule for "I".
+  // The small letters "ı" and "i" stay different: they make different words.
+  if (a !== b && /[ıİ]/.test(input + expected)) {
+    a = normalizeRecallText(input, dottedLowerCase);
+    b = normalizeRecallText(expected, dottedLowerCase);
+  }
 
   if (a === b) {
     return {

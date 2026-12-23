@@ -30,6 +30,28 @@ export function isSafeLinkUrl(url: string): boolean {
   return SAFE_URL_RE.test(url.trim());
 }
 
+const WORD_CHAR = /[\p{L}\p{N}]/u;
+const DIGIT = /\p{N}/u;
+
+/**
+ * True when a `*` pair in the middle of a word is really arithmetic, as in
+ * `2*3*4`, `a*b + c*d` or `x**2 + y**2`. Marking a part of a word still works:
+ * `per*ché*`, `H**2**O`.
+ */
+function isArithmetic(before: string, inner: string, after: string, marker: string): boolean {
+  const prev = before.slice(-1);
+  const next = after.slice(0, 1);
+  if (marker === '*') {
+    if (prev === ')' || prev === ']') return true;
+    if (!WORD_CHAR.test(prev)) return DIGIT.test(next) && DIGIT.test(inner.slice(-1));
+    // Inside a word only letters can be marked, and "a*b*c" is a product of single letters.
+    if (!/^\p{L}+$/u.test(inner) || DIGIT.test(prev) || DIGIT.test(next)) return true;
+    return inner.length === 1 && !/\p{L}{2}$/u.test(before) && !/^\p{L}{2}/u.test(after);
+  }
+  if (!WORD_CHAR.test(prev) || !WORD_CHAR.test(next)) return false;
+  return /\s/.test(inner) || (DIGIT.test(prev) && DIGIT.test(inner[0])) || (DIGIT.test(inner.slice(-1)) && DIGIT.test(next));
+}
+
 /**
  * Parses inline Markdown: `code`, [label](url), **bold**, ~~strike~~, *italic*, _italic_.
  * Never parses HTML; all output is structured AST nodes for safe React rendering.
@@ -100,6 +122,17 @@ export function parseMarkdownInline(input: string, depth = 0): MarkdownInline[] 
       const end = input.indexOf(marker, i + 2);
       if (end > i + 2) {
         const inner = input.slice(i + 2, end);
+        // As for `_`, a name such as some__thing__else is not bold.
+        const plain =
+          ch === '_'
+            ? WORD_CHAR.test(input[i - 1] ?? '') || WORD_CHAR.test(input[end + 2] ?? '')
+            : isArithmetic(input.slice(0, i), inner, input.slice(end + 2), marker);
+        if (plain) {
+          // Both signs are text: the second one must not open an italic.
+          pushText(marker);
+          i += 2;
+          continue;
+        }
         if (inner.trim().length > 0 && !inner.startsWith(' ') && !inner.endsWith(' ')) {
           nodes.push({ type: 'bold', children: parseMarkdownInline(inner, depth + 1) });
           i = end + 2;
@@ -132,7 +165,8 @@ export function parseMarkdownInline(input: string, depth = 0): MarkdownInline[] 
         }
         if (end > i + 1) {
           const inner = input.slice(i + 1, end);
-          if (!inner.includes('\n\n') && inner.trim().length > 0) {
+          const plain = ch === '*' && isArithmetic(input.slice(0, i), inner, input.slice(end + 1), '*');
+          if (!plain && !inner.includes('\n\n') && inner.trim().length > 0) {
             nodes.push({ type: 'italic', children: parseMarkdownInline(inner, depth + 1) });
             i = end + 1;
             continue;
