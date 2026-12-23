@@ -631,9 +631,11 @@ test('Add Cards stack dropdown aligns stack name and card count vertically', asy
   const ct = page.locator('select.dd-stack .dd-val .dd-ct');
   if ((await nm.count()) === 0) test.skip();
   await expect(nm).toBeVisible();
-  const nmBox = (await nm.boundingBox())!;
-  const ctBox = (await ct.boundingBox())!;
-  const nmMid = nmBox.y + nmBox.height / 2;
-  const ctMid = ctBox.y + ctBox.height / 2;
-  expect(Math.abs(nmMid - ctMid)).toBeLessThanOrEqual(2.5);
+  // The browser copies the chosen option into the key again when the options change,
+  // so for a moment the text may not be there: measure until both parts are.
+  await expect(async () => {
+    const [nmBox, ctBox] = await Promise.all([nm.boundingBox({ timeout: 500 }), ct.boundingBox({ timeout: 500 })]);
+    expect(nmBox && ctBox, 'both parts are there').toBeTruthy();
+    expect(Math.abs(nmBox!.y + nmBox!.height / 2 - (ctBox!.y + ctBox!.height / 2))).toBeLessThanOrEqual(2.5);
+  }).toPass({ timeout: 5_000 });
 });

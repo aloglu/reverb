@@ -308,9 +308,11 @@ test('AI Assist: drafts come in; leave one out, change one, and the rest fly int
   await page.keyboard.press('End');
   await page.keyboard.type(' (ATP)');
 
+  await startRecording(page, ['.stack-toast']);
   await addKey(page).click();
   // Shuffle stack toast shows success and carries over as the app returns to Today.
   await expect(page.locator('.stack-toast')).toContainText('Stacked 3 cards');
+  expect(instantEntries(await stopRecording(page), '.stack-toast'), 'the toast comes in with motion').toEqual([]);
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByRole('button', { name: `Study ${name}, 3 due` })).toBeVisible();
   const list = (await (await page.request.get('/api/stacks')).json()) as { stacks: { id: string; name: string }[] };

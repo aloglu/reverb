@@ -1531,6 +1531,10 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   opacity: 1;
   transform: translate(-50%, 0) scale(1);
 }
+/* It mounts open: this is where its entry starts. */
+@starting-style {
+  .stack-toast[data-state="open"] { opacity: 0; transform: translate(-50%, 16px) scale(0.96); }
+}
 .stack-toast.on-today {
   bottom: calc(var(--bottom-bar-space, 0px) + max(1.5rem, env(safe-area-inset-bottom)));
 }

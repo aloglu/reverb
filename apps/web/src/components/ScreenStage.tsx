@@ -22,6 +22,12 @@ type Phase = 'enter' | 'idle' | 'exit' | 'wait';
 interface Page<S> {
   screen: ScreenName;
   stack: S;
+  /**
+   * It arrived without motion (the Back button or swipe-back), so its own entries were skipped.
+   * It stays true for as long as the page is there, also while it leaves: if the entries were
+   * allowed again later, the browser would play them then.
+   */
+  instant?: boolean;
 }
 interface StageState<S> {
   /** The page on screen, or leaving. Null while the next page waits for its data. */
@@ -32,8 +38,6 @@ interface StageState<S> {
   motion: ScreenMotion;
   /** Clip tall exiting pages to viewport height when at scroll top, so iOS WebKit never downscales the GPU layer. */
   clipExit: boolean;
-  /** True when the current screen arrived via instant back navigation (skip child entrance animations). */
-  fromInstant: boolean;
 }
 
 /** True once the page is on screen: it no longer waits behind the old page. */
@@ -90,8 +94,8 @@ export function ScreenStage<S>({
 }) {
   const [st, setSt] = useState<StageState<S>>(() =>
     motionReduced()
-      ? { cur: { screen, stack }, next: null, phase: 'idle', motion: FIRST_ENTRY, clipExit: false, fromInstant: false }
-      : { cur: null, next: { screen, stack }, phase: 'wait', motion: FIRST_ENTRY, clipExit: false, fromInstant: false },
+      ? { cur: { screen, stack }, next: null, phase: 'idle', motion: FIRST_ENTRY, clipExit: false }
+      : { cur: null, next: { screen, stack }, phase: 'wait', motion: FIRST_ENTRY, clipExit: false },
   );
   // Readiness by page, written at once by the pages (their layout effects run before this component's effects).
   const ready = useRef(new Map<ScreenName, boolean>());
@@ -122,14 +126,14 @@ export function ScreenStage<S>({
   const target = st.next?.screen ?? st.cur?.screen;
   if (screen !== target) {
     if (motionReduced() || instant) {
-      setSt({ cur: { screen, stack }, next: null, phase: 'idle', motion: st.motion, clipExit: false, fromInstant: Boolean(instant) });
+      setSt({ cur: { screen, stack, instant }, next: null, phase: 'idle', motion: st.motion, clipExit: false });
     } else if (st.phase === 'exit' && st.cur?.screen === screen) {
       // Back to the page that is leaving: it comes back in.
-      setSt({ cur: st.cur, next: null, phase: 'enter', motion: screenMotion(st.next!.screen, screen), clipExit: false, fromInstant: false });
+      setSt({ cur: st.cur, next: null, phase: 'enter', motion: screenMotion(st.next!.screen, screen), clipExit: false });
     } else if (st.phase === 'exit' || st.phase === 'wait') {
       // Another change while one runs: the newest page is the one that comes next.
       const nextMotion = st.cur ? screenMotion(st.cur.screen, screen) : st.motion;
-      setSt({ ...st, next: { screen, stack }, motion: nextMotion, fromInstant: false });
+      setSt({ ...st, next: { screen, stack }, motion: nextMotion });
     } else {
       const atTop = typeof window === 'undefined' || window.scrollY <= 2;
       setSt({
@@ -138,7 +142,6 @@ export function ScreenStage<S>({
         phase: 'exit',
         motion: screenMotion(st.cur!.screen, screen),
         clipExit: atTop,
-        fromInstant: false,
       });
     }
   }
@@ -203,7 +206,7 @@ export function ScreenStage<S>({
   // The current page gets the current stack; a leaving page keeps the newest one it had.
   const live = (p: Page<S>): S => (p.screen === screen ? stack : lastStack.current.has(p.screen) ? lastStack.current.get(p.screen)! : p.stack);
   const clipCur = st.phase === 'enter' || (st.phase === 'exit' && st.clipExit);
-  const curClass = `${st.phase === 'exit' ? st.motion.exit : st.phase === 'enter' ? st.motion.enter : ''}${clipCur ? ' screen-layer-clip' : ''}${st.fromInstant ? ' screen-layer-instant' : ''}`.trim();
+  const curClass = `${st.phase === 'exit' ? st.motion.exit : st.phase === 'enter' ? st.motion.enter : ''}${clipCur ? ' screen-layer-clip' : ''}${st.cur?.instant ? ' screen-layer-instant' : ''}`.trim();
   // One keyed list, so a page keeps its instance (and its data) when it moves from waiting to shown.
   const layers: { p: Page<S>; className: string; hidden: boolean }[] = [];
   if (st.cur) layers.push({ p: st.cur, className: curClass, hidden: st.phase === 'exit' });
@@ -215,7 +218,7 @@ export function ScreenStage<S>({
         // A waiting page is not inert: a field in it may take the focus as it mounts.
         <div key={p.screen} className={`screen-layer ${className}`} inert={(hidden && className !== 'screen-layer-pending') || undefined} aria-hidden={hidden || undefined}>
           <ShownContext.Provider value={className !== 'screen-layer-pending'}>
-            <InstantContext.Provider value={st.fromInstant && className !== 'screen-layer-pending'}>
+            <InstantContext.Provider value={Boolean(p.instant)}>
               <ReadyContext.Provider value={reporter(p.screen)}>{render(p.screen, live(p))}</ReadyContext.Provider>
             </InstantContext.Provider>
           </ShownContext.Provider>

@@ -35,6 +35,19 @@ export function usePresence(open: boolean, ms = 200): { mounted: boolean; leavin
   return { mounted: open || mounted, leaving: !open && mounted };
 }
 
+/**
+ * Calls `fn` after the browser has drawn the page as it is now, so a change of state in
+ * `fn` moves from there. Call it in an effect of the render that put the element on the
+ * page: counted from an earlier moment (a click), the element may not be there yet on a
+ * busy phone, and then it shows with no motion. Returns a function that cancels it.
+ */
+export function afterPaint(fn: () => void): () => void {
+  let raf = window.requestAnimationFrame(() => {
+    raf = window.requestAnimationFrame(fn);
+  });
+  return () => window.cancelAnimationFrame(raf);
+}
+
 /** The last value seen while `keep` was true: content to show during an exit. */
 export function useHeld<T>(value: T, keep: boolean): T {
   const held = useRef(value);

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { canAutoFocus, motionReduced } from '../lib/presence';
+import { afterPaint, canAutoFocus, motionReduced } from '../lib/presence';
 
 const SHEET_EXIT_MS = 260;
 
@@ -141,6 +141,7 @@ export function SheetModal({
   ariaLabel,
 }: SheetModalProps) {
   const [mounted, setMounted] = useState(open);
+  if (open && !mounted) setMounted(true);
   const [visible, setVisible] = useState(false);
   const [vp, setVp] = useState<{ top: number; height: number } | null>(() => {
     if (typeof window === 'undefined' || !window.visualViewport) return null;
@@ -189,26 +190,16 @@ export function SheetModal({
   }, [open, mounted]);
 
   useEffect(() => {
-    if (open) {
-      setMounted(true);
-      let raf2 = 0;
-      const raf1 = window.requestAnimationFrame(() => {
-        raf2 = window.requestAnimationFrame(() => {
-          setVisible(true);
-        });
-      });
-      return () => {
-        window.cancelAnimationFrame(raf1);
-        window.cancelAnimationFrame(raf2);
-      };
-    }
+    if (!mounted) return;
+    // First drawn closed, then opened: so the opening always plays.
+    if (open) return afterPaint(() => setVisible(true));
 
     setVisible(false);
     const timer = window.setTimeout(() => {
       setMounted(false);
     }, motionReduced() ? 0 : SHEET_EXIT_MS);
     return () => window.clearTimeout(timer);
-  }, [open]);
+  }, [open, mounted]);
 
   useEffect(() => {
     if (!open) return;

@@ -58,10 +58,9 @@ const TABS: Tab[] = [
 export function BottomBar({ open, instant = false, activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
   const bar = usePresence(open, 240);
   // Slide in only when returning from a screen without the bar (not on initial load or instant back).
-  const wasClosedRef = useRef(!open);
-  useEffect(() => {
-    if (!open) wasClosedRef.current = true;
-  }, [open]);
+  // Decided once, when the bar opens: a class added later would play the entry then.
+  const entry = useRef({ open, slides: false });
+  if (entry.current.open !== open) entry.current = { open, slides: open && !instant };
 
   const tabTarget = navTarget(activeScreen);
   const activeSlot = TABS.findIndex((t) => t.screen === tabTarget);
@@ -80,7 +79,7 @@ export function BottomBar({ open, instant = false, activeScreen, dueCount, total
   }, [dueCount]);
 
   if (!bar.mounted) return null;
-  const motionClass = bar.leaving ? 'bottom-bar-out' : wasClosedRef.current && !instant ? 'bottom-bar-in' : '';
+  const motionClass = bar.leaving ? 'bottom-bar-out' : entry.current.slides ? 'bottom-bar-in' : '';
 
   return createPortal(
     <nav aria-label="Main" aria-hidden={bar.leaving || undefined} className={`bottom-bar sm:hidden ${motionClass}`.trim()}>

@@ -18,7 +18,7 @@ import {
 import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
-import { motionReduced } from './lib/presence';
+import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
@@ -239,14 +239,13 @@ export function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     if (toastUnmountRef.current) window.clearTimeout(toastUnmountRef.current);
     setToast({ msg, tone: tone ?? inferToastTone(msg), action });
-    window.requestAnimationFrame(() => {
-      window.requestAnimationFrame(() => setToastVisible(true));
-    });
     toastTimerRef.current = window.setTimeout(() => {
       setToastVisible(false);
       toastUnmountRef.current = window.setTimeout(() => setToast(null), motionReduced() ? 0 : 250);
     }, action ? 5000 : 2600);
   }, []);
+  // First drawn hidden, then shown: so its entry always plays.
+  useEffect(() => (toast ? afterPaint(() => setToastVisible(true)) : undefined), [toast]);
 
   useEffect(() => {
     let remountRaf = 0;

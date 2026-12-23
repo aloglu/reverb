@@ -446,3 +446,78 @@ test('motion: renaming a passkey, the field and its keys rise in on one path, an
   expect((await row.boundingBox())!.height, 'the row keeps its height').toBeCloseTo(h0, 0);
   await page.keyboard.press('Escape');
 });
+
+/** Lists every CSS animation, and every transition of dialogs and toasts, from the moment it starts. */
+async function listenForMotion(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as { __started: string[] };
+    w.__started = [];
+    const note = (e: Event, what: string) => w.__started.push(`${what} ${(e.target as Element).className}`);
+    document.addEventListener('animationstart', (e) => note(e, e.animationName), true);
+    document.addEventListener('transitionrun', (e) => note(e, e.propertyName), true);
+  });
+}
+const clearStarted = (page: Page) => page.evaluate(() => void ((window as unknown as { __started: string[] }).__started = []));
+const started = (page: Page) => page.evaluate(() => (window as unknown as { __started: string[] }).__started);
+const tab = (page: Page, name: string) =>
+  page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).getByRole('button', { name }).click();
+
+test('Back: the entries that Back skips do not play later, when the page leaves', async ({ page, isMobile }) => {
+  await listenForMotion(page);
+  const s = await makeStack(page, [{ front: 'one', back: '1' }]);
+  await page.goto('/');
+  await page.locator('.folder', { hasText: s.name }).getByRole('button', { name: /^Edit/ }).click();
+  await expect(page).toHaveURL(/\/edit$/);
+  await page.waitForTimeout(700);
+  await page.goBack();
+  await expect(page.locator('.folder', { hasText: s.name })).toBeVisible();
+  await page.waitForTimeout(300);
+  await clearStarted(page);
+  await tab(page, 'Stats');
+  await page.waitForTimeout(700);
+  const afterPage = await started(page);
+  expect(afterPage.filter((x) => x.startsWith('pageOut')), 'the page leaves with its motion').toHaveLength(1);
+  expect(afterPage.filter((x) => x.startsWith('folderEnter')), 'the stacks do not come in while the page leaves').toEqual([]);
+
+  // Create has no bottom bar. Back shows the bar at once, and it must not slide in at the next tab.
+  await page.goto('/');
+  await page.getByRole('button', { name: 'Add', exact: true }).filter({ visible: true }).click();
+  await page.getByRole('menuitem', { name: 'Cards' }).click();
+  await expect(page).toHaveURL(/\/create/);
+  await page.waitForTimeout(700);
+  await page.goBack();
+  await expect(page.locator('.folder', { hasText: s.name })).toBeVisible();
+  await page.waitForTimeout(300);
+  await clearStarted(page);
+  await tab(page, 'Stats');
+  await page.waitForTimeout(700);
+  const afterTab = await started(page);
+  expect(afterTab.filter((x) => /^(folderEnter|bottomBarIn)/.test(x)), 'nothing plays late').toEqual([]);
+  if (isMobile) await expect(page.locator('.bottom-bar')).toBeVisible();
+});
+
+test('dialogs and toasts always open with their motion, also on a busy device', async ({ page }) => {
+  await listenForMotion(page);
+  const s = await makeStack(page, Array.from({ length: 40 }, (_, i) => ({ front: `card ${i}`, back: 'b' })));
+  await page.goto(`/stacks/${s.slug}/edit`);
+  await expect(page.locator('.ix-rw').first()).toBeVisible();
+  await page.waitForTimeout(500);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
+  for (let i = 0; i < 5; i++) {
+    await clearStarted(page);
+    await page.getByRole('button', { name: 'Edit Stack' }).click();
+    await expect(page.locator('.sheet-panel')).toHaveAttribute('data-state', 'open');
+    await expect.poll(async () => (await started(page)).filter((x) => /^transform .*sheet-panel/.test(x)).length, 'the dialog slides in').toBe(1);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.sheet-panel')).toHaveCount(0);
+  }
+  // The toast of a new stack.
+  await page.getByRole('button', { name: 'Add', exact: true }).filter({ visible: true }).click();
+  await page.getByRole('menuitem', { name: 'Stack' }).click();
+  await page.getByLabel('Name', { exact: true }).fill(`Toast ${Date.now().toString(36)}`);
+  await clearStarted(page);
+  await page.getByRole('button', { name: 'Create Stack' }).click();
+  await expect(page.locator('.toast-pill')).toHaveAttribute('data-state', 'open');
+  await expect.poll(async () => (await started(page)).filter((x) => /^transform .*toast-pill/.test(x)).length, 'the toast slides in').toBe(1);
+});
