@@ -200,13 +200,23 @@ export function instantEntries(frames: Frame[], sel: string): string[] {
   return out;
 }
 
-/** The element leaves at once: fully visible, then gone in the next frame. */
+/**
+ * The element leaves at once: still well visible, then gone in the next frame.
+ * A fade is steepest at its end, so on a slow machine its last step can be large.
+ * That is no cut when the fade ran for most of its time: the shortest exit takes 110ms.
+ */
 export function instantExits(frames: Frame[], sel: string): string[] {
   const out: string[] = [];
   for (let i = 1; i < frames.length; i++) {
     const a = frames[i - 1].s[sel];
     const b = frames[i].s[sel];
-    if (a && a.op > 0.5 && (!b || b.op < 0.05)) out.push(`${sel} vanishes at once at ${frames[i].t}ms (opacity ${a.op})`);
+    if (!a || a.op <= 0.5 || (b && b.op >= 0.05)) continue;
+    // Back to where the fade began.
+    let start = i - 1;
+    while (start > 0 && (frames[start - 1].s[sel]?.op ?? 0) > frames[start].s[sel]!.op + 0.004) start--;
+    const faded = frames[start].s[sel]!.op - a.op;
+    if (faded > 0.05 && frames[i].t - frames[start].t >= 60) continue;
+    out.push(`${sel} vanishes at once at ${frames[i].t}ms (opacity ${a.op})`);
   }
   return out;
 }
