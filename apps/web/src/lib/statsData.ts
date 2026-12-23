@@ -57,9 +57,21 @@ export function prefetchStats(): void {
   fetchStatsData().catch(() => {});
 }
 
+/** The same, but one time for a run of changes (for example many cards added one after another). */
+let soon: ReturnType<typeof setTimeout> | null = null;
+export function prefetchStatsSoon(): void {
+  if (soon) clearTimeout(soon);
+  soon = setTimeout(() => {
+    soon = null;
+    prefetchStats();
+  }, 1500);
+}
+
 /** After sign-out, another user may sign in: forget this user's stats and ignore any in-flight fetch. */
 export function forgetStats(): void {
   generation += 1;
+  if (soon) clearTimeout(soon);
+  soon = null;
   cached = null;
   pending = null;
 }

@@ -87,7 +87,7 @@ test('offlineQueue enqueues, sends clientReviewId on flush, and handles permanen
 
   try {
     const flushed = await flushPendingReviews();
-    assert.equal(flushed, 1);
+    assert.deepEqual(flushed, { sent: 1, refused: 1 });
     assert.equal(sentBodies.length, 3);
     assert.equal(sentBodies[0].clientReviewId, idOk);
     assert.equal(sentBodies[1].clientReviewId, idGone);
@@ -135,8 +135,8 @@ test('offlineQueue serializes concurrent flushes and preserves reviews enqueued 
 
   try {
     const [a, b] = await Promise.all([flushPendingReviews(), flushPendingReviews()]);
-    assert.equal(a, 1);
-    assert.equal(b, 1);
+    assert.deepEqual(a, { sent: 1, refused: 0 });
+    assert.deepEqual(b, { sent: 1, refused: 0 });
     assert.equal(fetchCalls, 1);
     assert.equal(getPendingReviewCount(), 1);
   } finally {

@@ -6,6 +6,8 @@ import type {
 } from '@simplewebauthn/browser';
 import { thisDevice } from '../lib/thisDevice';
 import { apiFetch } from '../lib/api';
+import { getPendingReviewCount } from '../lib/offlineQueue';
+import { count } from '../lib/words';
 
 interface AuthScreenProps {
   initialized: boolean;
@@ -22,6 +24,9 @@ interface TokenInfo {
 
 export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScreenProps) {
   const [displayName, setDisplayName] = useState('');
+  const [setupCode, setSetupCode] = useState('');
+  // Answers given while the session had ended: they are sent after sign-in.
+  const [kept] = useState(getPendingReviewCount);
   const [removeOtherPasskeys, setRemoveOtherPasskeys] = useState(false);
   const [tokenInfo, setTokenInfo] = useState<TokenInfo | null>(null);
   const [tokenError, setTokenError] = useState<string | null>(null);
@@ -43,7 +48,7 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
     try {
       const options = await apiFetch<PublicKeyCredentialCreationOptionsJSON>('/api/auth/setup/options', {
         method: 'POST',
-        body: JSON.stringify({ displayName }),
+        body: JSON.stringify({ displayName, setupCode }),
       });
       const response = await startRegistration({ optionsJSON: options });
       await apiFetch('/api/auth/setup/verify', {
@@ -240,6 +245,32 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
               />
             </div>
 
+            <div className="flex flex-col gap-1">
+              <label htmlFor="auth-setup-code" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                Setup Code
+              </label>
+              <input
+                id="auth-setup-code"
+                className="w-full rounded-xl px-3 py-2 text-sm outline-none"
+                style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink)' }}
+                value={setupCode}
+                onChange={(e) => setSetupCode(e.target.value)}
+                placeholder="XXXX-XXXX"
+                autoComplete="off"
+                autoCapitalize="characters"
+                autoCorrect="off"
+                spellCheck={false}
+                aria-describedby="auth-setup-code-note"
+                required
+              />
+              <p id="auth-setup-code-note" className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+                It is in the server log:{' '}
+                <code className="font-semibold" style={{ color: 'var(--ink)' }}>
+                  docker logs reverb
+                </code>
+              </p>
+            </div>
+
             {error && (
               <div className="text-xs font-medium" style={{ color: 'var(--c-again)' }}>
                 {error}
@@ -255,7 +286,9 @@ export function AuthScreen({ initialized, tokenPath, onAuthenticated }: AuthScre
             <div>
               <h1 className="text-base font-bold">Sign In</h1>
               <p className="text-xs mt-1" style={{ color: 'var(--ink-2)' }}>
-                Use your saved passkey to continue.
+                {kept > 0
+                  ? `Your session ended. ${count(kept, 'answer')} on this device will be saved after you sign in.`
+                  : 'Use your saved passkey to continue.'}
               </p>
             </div>
 

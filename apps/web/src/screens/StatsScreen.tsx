@@ -116,7 +116,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
         >
           <div className="flex items-baseline justify-between gap-2">
             <div className="text-sm font-bold">7-Day Forecast</div>
-            <div className="text-xs tabular-nums" style={{ color: 'var(--ink-3)' }}>{totalForecast} due total</div>
+            <div className="text-xs tabular-nums" style={{ color: 'var(--ink-3)' }}>{totalForecast.toLocaleString()} {totalForecast === 1 ? 'review' : 'reviews'}</div>
           </div>
 
           <div className="flex-1 min-h-[120px] grid grid-cols-7 items-stretch gap-2 pt-1.5">

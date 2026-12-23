@@ -341,15 +341,22 @@ export function useRowFollow(listRef: RefObject<HTMLElement | null>, tailRef: Re
     const onScroll = () => {
       if (t.offsetHeight && !settling) t.style.height = `${Math.max(0, Math.min(t.offsetHeight, need()))}px`;
     };
+    // Selecting or pausing changes a row's look, not its size. Without this, Select All
+    // would make room for every row at once: a long empty end of the page.
+    const maySize = (r: MutationRecord, row: HTMLElement) => {
+      if (r.attributeName !== 'class' || row.classList.contains('focus')) return true;
+      const words = (c: string) => c.split(/\s+/).filter((w) => w && w !== 'sel').join(' ');
+      return r.target === row && words(r.oldValue ?? '') !== words(row.className);
+    };
     const observer = new MutationObserver((recs) => {
       const rows = new Set<HTMLElement>();
       for (const r of recs) {
         const row = (r.target as HTMLElement).closest?.('.ac-d');
-        if (row instanceof HTMLElement) rows.add(row);
+        if (row instanceof HTMLElement && maySize(r, row)) rows.add(row);
       }
       rows.forEach(settle);
     });
-    observer.observe(list, { attributes: true, subtree: true, attributeFilter: ['class', 'data-open'] });
+    observer.observe(list, { attributes: true, attributeOldValue: true, subtree: true, attributeFilter: ['class', 'data-open'] });
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => {
       observer.disconnect();

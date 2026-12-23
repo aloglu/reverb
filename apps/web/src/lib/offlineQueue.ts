@@ -19,7 +19,20 @@ export function createClientReviewId(): string {
 }
 
 const STORAGE_KEY = 'reverb:pending-reviews:v1';
-let inFlightFlush: Promise<number> | null = null;
+let inFlightFlush: Promise<FlushResult> | null = null;
+
+export interface FlushResult {
+  /** Answers that the server saved. */
+  sent: number;
+  /** Answers that the server can never save, because their card is gone. */
+  refused: number;
+}
+
+/** What to do with an answer that the server did not save, by the status of the reply (0: no reply). */
+export function afterFailure(status: number): 'keep' | 'sign-in' | 'refused' {
+  if (status === 401) return 'sign-in';
+  return status === 400 || status === 404 ? 'refused' : 'keep';
+}
 
 function readQueue(): QueuedReview[] {
   try {
@@ -71,7 +84,7 @@ export function enqueueReview(item: Omit<QueuedReview, 'id'>): void {
  * Attempts to flush any queued review submissions from flaky mobile connections.
  * Serialized with an in-flight lock so concurrent callers never duplicate reviews.
  */
-export function flushPendingReviews(): Promise<number> {
+export function flushPendingReviews(): Promise<FlushResult> {
   if (inFlightFlush) return inFlightFlush;
   inFlightFlush = runFlush().finally(() => {
     inFlightFlush = null;
@@ -79,13 +92,14 @@ export function flushPendingReviews(): Promise<number> {
   return inFlightFlush;
 }
 
-async function runFlush(): Promise<number> {
+async function runFlush(): Promise<FlushResult> {
   const snapshot = readQueue();
-  if (snapshot.length === 0) return 0;
+  if (snapshot.length === 0) return { sent: 0, refused: 0 };
 
   const processedIds = new Set<string>();
   const retryIds = new Set<string>();
-  let flushed = 0;
+  let sent = 0;
+  let refused = 0;
 
   for (const item of snapshot) {
     processedIds.add(item.id);
@@ -105,9 +119,10 @@ async function runFlush(): Promise<number> {
         }),
       });
       if (res.ok) {
-        flushed++;
-      } else if (res.status === 400 || res.status === 404) {
-        // Permanent error (e.g. card deleted) — drop from queue instead of looping forever
+        sent++;
+      } else if (afterFailure(res.status) === 'refused') {
+        // The card is gone: sending again cannot help.
+        refused++;
       } else {
         retryIds.add(item.id);
       }
@@ -120,5 +135,5 @@ async function runFlush(): Promise<number> {
   const latest = readQueue();
   const nextQueue = latest.filter((item) => !processedIds.has(item.id) || retryIds.has(item.id));
   writeQueue(nextQueue);
-  return flushed;
+  return { sent, refused };
 }

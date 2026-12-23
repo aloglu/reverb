@@ -770,6 +770,37 @@ body {
 @media (min-width: 560px) {
   .stack-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
 }
+/* Phones with many stacks: one low row for each stack, so the shelf stays one or two
+   screens long. Two or three stacks keep the full folders. */
+@media (max-width: 559px) {
+  .stack-grid[data-many="true"] { gap: 10px; }
+  .stack-grid[data-many="true"] > .pile { margin-bottom: 8px; }
+  [data-many="true"] > .folder { padding-top: 0; }
+  [data-many="true"] > .folder > .folder-sheet { display: none; }
+  /* The tag moves from the back sheet to the row itself, beside Edit. */
+  [data-many="true"] > .folder > .folder-sheet-2 { position: static; z-index: auto; border: 0; background: none; transform: none; }
+  [data-many="true"] .folder-tab {
+    top: 50%;
+    right: 62px;
+    bottom: auto;
+    left: auto;
+    z-index: 4;
+    margin-top: -11px;
+    padding: 0 9px;
+    border-radius: 7px;
+  }
+  [data-many="true"] .folder-front {
+    min-height: 0;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 14px 12px 16px;
+  }
+  [data-many="true"] .folder-words { flex: 1; padding-right: 72px; }
+  [data-many="true"] .folder-open { font-size: 16px; }
+  [data-many="true"] .folder-foot { padding: 0; border: 0; }
+  [data-many="true"] .folder-last { display: none; }
+}
 @media (min-width: 900px) {
   .home { padding-top: 20px; }
   .stack-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
@@ -851,8 +882,9 @@ body {
   letter-spacing: -0.04em;
   line-height: 0.9;
 }
-/* Each number keeps its own width (start), so the new number's width can be measured. */
-.pile-num > span { grid-area: 1 / 1; justify-self: start; }
+/* Each number keeps its own width (start), so the new number's width can be measured.
+   The room at the end is for the last digit: the tight letter spacing would cut its edge. */
+.pile-num > span { grid-area: 1 / 1; justify-self: start; padding-right: 0.05em; }
 .pile-unit { font-size: 15px; font-weight: 600; color: var(--ink-2); }
 /* Words that change with the count (BoxScreen rollWords): one span per word; the words that
    change roll in a box clipped as the number is. overflow: clip, not hidden: a hidden box
@@ -1066,6 +1098,49 @@ body {
 .card-mover.exiting .card-flipper.flipped .card-front {
   visibility: hidden;
 }
+
+/* ---------- Card pictures (components/ZoomImage.tsx) ---------- */
+.card-pic {
+  display: flex;
+  max-width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 12px;
+  background: none;
+  cursor: zoom-in;
+}
+
+.pic-view {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  background: color-mix(in srgb, var(--desk) 97%, transparent);
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  animation: picViewIn 0.2s ease both;
+}
+.pic-view > img {
+  width: 100vw;
+  height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) 12px max(12px, env(safe-area-inset-bottom));
+  object-fit: contain;
+  cursor: zoom-in;
+  will-change: transform;
+}
+.pic-view > img[data-zoomed] { cursor: zoom-out; }
+.pic-view[data-leaving] { opacity: 0; transition: opacity 0.18s ease; animation: none; }
+.pic-view .pic-view-close {
+  position: absolute;
+  top: max(14px, env(safe-area-inset-top));
+  right: 14px;
+}
+@keyframes picViewIn { from { opacity: 0; } }
+html[data-motion="reduced"] .pic-view { animation: none; }
 
 /* ---------- Card Markdown Formatting (components/RichText.tsx) ---------- */
 .md-rich {
@@ -1403,6 +1478,8 @@ body {
 
 /* Toast open & close transition */
 .toast-pill {
+  width: max-content;
+  bottom: calc(var(--bottom-bar-space, 0px) + max(1.5rem, env(safe-area-inset-bottom)));
   opacity: 0;
   transform: translate3d(0, 10px, 0) scale(0.97);
   transition: opacity 0.2s ease, transform 0.24s var(--spring);
@@ -1412,6 +1489,14 @@ body {
 .toast-pill[data-state="open"] {
   opacity: 1;
   transform: translate3d(0, 0, 0) scale(1);
+}
+/* Phones, during study: above the Show Answer and rating keys, not on them. */
+@media (max-width: 639px) {
+  html.study-locked .toast-pill { bottom: calc(108px + env(safe-area-inset-bottom)); }
+}
+/* A low window: the keys are near the bottom, so the toast goes above them too. */
+@media (min-width: 640px) and (max-height: 800px) {
+  html.study-locked .toast-pill { top: 560px; bottom: auto; }
 }
 /* A toast with a key (Undo) takes taps while it shows. */
 .toast-pill[data-state="open"]:has(.toast-act) { pointer-events: auto; }

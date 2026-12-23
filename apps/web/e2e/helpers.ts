@@ -1,5 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 
+/** The secret of the test server (playwright.config.ts). */
+export const SERVER_SECRET = 'e2e-only-secret-0123456789abcdef0123456789abcdef';
+
 export interface NewCard {
   front: string;
   back?: string;

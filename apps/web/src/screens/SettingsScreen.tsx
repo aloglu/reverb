@@ -27,6 +27,7 @@ import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
 import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
+import type { ShowToast } from '../lib/toast';
 import { canAutoFocus } from '../lib/presence';
 
 /** "Added Nov 2 · Used today": when a passkey was added, and when it last signed in. */
@@ -78,7 +79,7 @@ interface SettingsScreenProps {
   onOpenHelp: (topic?: string) => void;
   /** 0: signed out. More than 0: unsent answers, not signed out. -1: no connection. */
   onLogout: (force?: boolean) => Promise<number>;
-  onToast: (msg: string) => void;
+  onToast: ShowToast;
 }
 
 /** "Today", "Yesterday", "3 days ago", or a date; "Never" before the first review. */
@@ -172,7 +173,7 @@ function SettingsContent({
   const [resetCopied, setResetCopied] = useState(false);
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
-    latestVersion?: string;
+    latestVersion?: string | null;
     updateAvailable?: boolean;
     releaseUrl?: string;
   }>(() => settingsData().version ?? { currentVersion: '' });
@@ -206,12 +207,14 @@ function SettingsContent({
     try {
       const res = await apiFetch<{
         currentVersion: string;
-        latestVersion: string;
+        /** Null when the project has no release yet. */
+        latestVersion: string | null;
         updateAvailable: boolean;
         releaseUrl: string;
       }>('/api/version/check');
       setVersionInfo(res);
-      onToast(res.updateAvailable ? `Update available: v${res.latestVersion}` : 'You are up to date');
+      if (res.latestVersion === null) onToast('reverb has no numbered release yet, so there is nothing to compare with', 'info');
+      else onToast(res.updateAvailable ? `Update available: v${res.latestVersion}` : 'You are up to date');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not check for updates');
     } finally {
@@ -233,8 +236,12 @@ function SettingsContent({
     }
   }
 
+  // A saved key stays when only the model changes. A key for one provider is of no use to another.
+  const byokKeyKept = Boolean(aiCfg?.byokConfigured && aiCfg.byokProvider === byokProvider);
+  const srvKeyKept = Boolean(aiCfg?.serverKeyConfigured && aiCfg.serverProvider === srvProvider);
+
   async function handleSaveByok() {
-    if (!byokKey.trim()) {
+    if (!byokKey.trim() && !byokKeyKept) {
       onToast('Paste an API key first');
       return;
     }
@@ -247,13 +254,13 @@ function SettingsContent({
           aiAccessMode: 'byok',
           provider: byokProvider,
           model: byokModel.trim() || undefined,
-          apiKey: byokKey.trim(),
+          apiKey: byokKey.trim() || undefined,
         }),
       });
       setByokKey('');
       playClick(500);
       setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: 'byok', byokConfigured: true, byokProvider } : cur));
-      onToast('API key encrypted and saved');
+      onToast(byokKey.trim() ? 'API key encrypted and saved' : 'Model saved');
       onRefreshAccount().catch(() => {});
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save key');
@@ -263,7 +270,7 @@ function SettingsContent({
   }
 
   async function handleSaveServerKey() {
-    if (!srvKey.trim()) {
+    if (!srvKey.trim() && !srvKeyKept) {
       onToast('Paste an API key first');
       return;
     }
@@ -275,7 +282,7 @@ function SettingsContent({
         body: JSON.stringify({
           provider: srvProvider,
           model: srvModel.trim() || undefined,
-          apiKey: srvKey.trim(),
+          apiKey: srvKey.trim() || undefined,
         }),
       });
       setSrvKey('');
@@ -283,7 +290,7 @@ function SettingsContent({
       setAiCfg((cur) =>
         cur ? { ...cur, serverKeyConfigured: true, serverProvider: srvProvider, serverModel: srvModel || cur.serverModel } : cur,
       );
-      onToast('Server AI key encrypted and saved');
+      onToast(srvKey.trim() ? 'Server AI key encrypted and saved' : 'Model saved');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to save server key');
     } finally {
@@ -704,7 +711,7 @@ function SettingsContent({
                     data-bwignore="true"
                     value={byokKey}
                     onChange={(e) => setByokKey(e.target.value)}
-                    placeholder={aiCfg.byokConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
+                    placeholder={byokKeyKept ? 'Saved — paste new key to replace' : 'Paste API key'}
                   />
                   <button className="t-btn primary" onClick={handleSaveByok}>
                     Save
@@ -761,7 +768,7 @@ function SettingsContent({
                         data-bwignore="true"
                         value={srvKey}
                         onChange={(e) => setSrvKey(e.target.value)}
-                        placeholder={aiCfg.serverKeyConfigured ? 'Saved — paste new key to replace' : 'Paste API key'}
+                        placeholder={srvKeyKept ? 'Saved — paste new key to replace' : 'Paste API key'}
                       />
                       <button className="t-btn primary" onClick={handleSaveServerKey}>
                         Save

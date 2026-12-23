@@ -8,8 +8,16 @@ import {
   type TypedRecallResult,
   hasClozeBlanks,
 } from '@reverb/shared';
-import { apiFetch, type StudyCardItem } from '../lib/api';
-import { createClientReviewId, enqueueReview, flushPendingReviews, removePendingReview } from '../lib/offlineQueue';
+import { ApiError, apiFetch, type StudyCardItem } from '../lib/api';
+import {
+  afterFailure,
+  createClientReviewId,
+  enqueueReview,
+  flushPendingReviews,
+  getPendingReviewCount,
+  removePendingReview,
+} from '../lib/offlineQueue';
+import type { ShowToast } from '../lib/toast';
 import { playClick, playPaperFlip } from '../lib/sound';
 import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
 import { useScreenReady, useScreenShown } from '../components/ScreenStage';
@@ -37,8 +45,11 @@ interface StudyScreenProps {
   totalDue: number;
   onStudyAll: () => void;
   onDone: () => void;
-  onReviewed: () => void;
-  onToast: (msg: string) => void;
+  /** An answer changed the counts. `soon`: the session is near its end, which shows them. */
+  onReviewed: (soon: boolean) => void;
+  /** The server says that the session has ended. */
+  onSignedOut: () => void;
+  onToast: ShowToast;
 }
 
 /** One showing of a card. A card answered "Again" is shown again as a new entry. */
@@ -55,6 +66,8 @@ interface UndoEntry {
   clientReviewId: string;
   reviewLogId?: string;
   pendingPromise: Promise<void>;
+  /** The server can never save this answer (its card is gone), so there is nothing to undo there. */
+  refused?: boolean;
 }
 
 const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }[] = [
@@ -77,6 +90,7 @@ export function StudyScreen({
   onStudyAll,
   onDone,
   onReviewed,
+  onSignedOut,
   onToast,
 }: StudyScreenProps) {
   const [studyMode, setStudyMode] = useState<StudyMode>(startInPractice ? 'free' : 'fsrs');
@@ -237,11 +251,20 @@ export function StudyScreen({
     return () => window.clearTimeout(timer);
   }, [current, exitingDir, idx, insertWaitingAt, learnAheadMs, queue.length, waitTick, waitingCount]);
 
+  /** Compare what was typed with the answer. Nothing typed: nothing to compare. */
+  const checkTyped = useCallback((): TypedRecallResult | null => {
+    if (!current || recallMode !== 'type' || typedInput.trim() === '') return null;
+    const expected = current.cardType === 'cloze' ? extractClozeAnswers(current.front).join(' ') : current.back;
+    return diffTypedRecall(typedInput, expected);
+  }, [current, recallMode, typedInput]);
+
   const flipCard = useCallback(() => {
     if (!current || exitingDir !== null) return;
+    // A typed answer counts, also when the card turns by a tap or by Show Answer instead of Enter.
+    if (!flipped) setDiffResult(checkTyped());
     playPaperFlip();
-    setFlipped((f) => !f);
-  }, [current, exitingDir]);
+    setFlipped(!flipped);
+  }, [checkTyped, current, exitingDir, flipped]);
 
   const commitRating = useCallback(
     async (rating: RatingValue) => {
@@ -273,6 +296,7 @@ export function StudyScreen({
         cardShownAtRef.current = Date.now();
       };
 
+      const nearEnd = currentIdx + 3 >= queueRef.current.length;
       setResults((prev) => prev.map((r, i) => (i === currentIdx ? rating : r)));
 
       if (advanceTimerRef.current) {
@@ -336,17 +360,28 @@ export function StudyScreen({
           if (res.leech) {
             onToast(`Leech: you forgot this card ${res.lapses} times. Rewrite it or pause it.`);
           }
-          onReviewed();
-        } catch {
+          onReviewed(nearEnd);
+          // The server answers again: send the answers it missed.
+          if (getPendingReviewCount() > 0) void flushPendingReviews();
+        } catch (err) {
+          const status = err instanceof ApiError ? err.status : 0;
+          const next = afterFailure(status);
+          if (next === 'refused') {
+            entry.refused = true;
+            onToast('This card was deleted, so your answer was not saved', 'error');
+            return;
+          }
           enqueueReview(payload);
-          onToast('Offline — review queued and will sync automatically');
+          if (next === 'sign-in') onSignedOut();
+          else if (status === 0) onToast('Offline: answer kept on this device and sent later', 'info');
+          else onToast('Server problem: answer kept on this device and sent later', 'error');
         }
       })();
 
       setUndoStack((prev) => [...prev.slice(-19), entry]);
       await entry.pendingPromise;
     },
-    [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onToast, recallMode, reducedMotion, studyMode, undoing],
+    [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onSignedOut, onToast, recallMode, reducedMotion, studyMode, undoing],
   );
 
   const handleUndo = useCallback(async () => {
@@ -358,7 +393,7 @@ export function StudyScreen({
       await entry.pendingPromise;
       const removedFromOffline = removePendingReview(entry.clientReviewId);
       let restoredIntervals: Record<RatingValue, string> | undefined;
-      if (!removedFromOffline) {
+      if (!removedFromOffline && !entry.refused) {
         const res = await apiFetch<{ ok: boolean; intervals?: Record<RatingValue, string> }>('/api/study/undo', {
           method: 'POST',
           body: JSON.stringify({
@@ -393,7 +428,7 @@ export function StudyScreen({
       setDiffResult(null);
       cardShownAtRef.current = Date.now();
       playClick(340, 0.035);
-      onReviewed();
+      onReviewed(true);
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not undo last review');
     } finally {
@@ -440,13 +475,9 @@ export function StudyScreen({
   function handleCheckTyped(e: React.FormEvent) {
     e.preventDefault();
     if (!current) return;
-    const expected =
-      current.cardType === 'cloze'
-        ? extractClozeAnswers(current.front).join(' ')
-        : current.back;
-    const res = diffTypedRecall(typedInput, expected);
+    const res = checkTyped();
     setDiffResult(res);
-    playClick(res.exactMatch ? 540 : 220, 0.04);
+    if (res) playClick(res.exactMatch ? 540 : 220, 0.04);
     if (!flipped && !flipTimerRef.current) {
       if (reducedMotion) {
         playPaperFlip();
@@ -718,7 +749,9 @@ export function StudyScreen({
               >
 
                 <div className={`card-flipper ${flipped ? 'flipped' : ''}`}>
-                <div className="card-face card-front">
+                {/* The face that is turned away is not there for screen readers and the Tab key either:
+                    before the flip it would give the answer away. */}
+                <div className="card-face card-front" aria-hidden={flipped} inert={flipped}>
                   <CardFrontContent card={current} />
                   {/* The typed field opens and closes with a height animation: the card makes room for it. */}
                   <Reveal open={recallMode === 'type' && !flipped} className="reveal-even w-full max-w-xs">
@@ -740,7 +773,7 @@ export function StudyScreen({
                   </Reveal>
                 </div>
 
-                <div className="card-face card-back">
+                <div className="card-face card-back" aria-hidden={!flipped} inert={!flipped}>
                   <CardBackContent card={current} />
 
                   {/* Quiet, understated typed-recall feedback on the flipped card */}

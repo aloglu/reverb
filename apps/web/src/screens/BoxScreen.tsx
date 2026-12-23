@@ -24,6 +24,9 @@ interface BoxScreenProps {
   loaded: boolean;
 }
 
+/** With more stacks than this, phones show one low row for each stack. */
+const FULL_FOLDERS = 5;
+
 /**
  * Home is one shelf. The first place on it is Today: the pile of due cards,
  * the same size as a stack, so every row and column lines up. With nothing
@@ -41,7 +44,7 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
     <section className="home w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10">
       {/* With nothing on the shelf, the outline's own "today" tag names the place. */}
       {!noStacks && <h1 className="home-title">Today</h1>}
-      <div className="stack-grid">
+      <div className="stack-grid" data-many={stacks.length > FULL_FOLDERS}>
         {noStacks ? (
           <EmptySlot
             title="No stacks yet"
@@ -72,7 +75,7 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
               </div>
               <div className="folder-sheet" />
               <div className="folder-front">
-                <div className="flex flex-col gap-1 min-w-0">
+                <div className="folder-words flex flex-col gap-1 min-w-0">
                   {/* The name is the folder's button: its hit area covers the whole folder. */}
                   <button
                     type="button"
@@ -89,8 +92,8 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
                     {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
                   </div>
                 </div>
-                <div className="flex items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--line)' }}>
-                  <span className="text-xs font-medium" style={{ color: 'var(--ink-3)' }}>
+                <div className="folder-foot flex items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--line)' }}>
+                  <span className="folder-last text-xs font-medium" style={{ color: 'var(--ink-3)' }}>
                     {lastReviewText(stack.lastReviewAt)}
                   </span>
                   <button
@@ -381,7 +384,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   // The words beside the number and the time line belong to this effect too: when the count
   // changes, the words that change roll with the number (see rollWords), in the same frame.
   const unitText = shownDue === 1 ? 'card due' : 'cards due';
-  const estText = estimate ?? 'Due now';
+  const estText = estimate ?? '';
   useLayoutEffect(() => {
     if (state !== 'due') return;
     if (unitRef.current) rollWords(unitRef.current, unitText);

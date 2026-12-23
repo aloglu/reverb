@@ -18,6 +18,8 @@ interface BackupList {
   backups: BackupInfo[];
   settings: BackupSettings;
   keepChoices: number[];
+  /** The last automatic backup failed. Null when it worked. */
+  failure: { at: number; reason: string } | null;
 }
 interface Checked {
   id: string;
@@ -211,6 +213,11 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
             {making ? 'Preparing…' : 'Export Backup'}
           </button>
         </div>
+        {list?.failure && (
+          <p role="status" className="px-4 pb-3 text-xs font-semibold leading-relaxed" style={{ color: 'var(--c-again)' }}>
+            The automatic backup failed ({formatWhen(list.failure.at)}). {list.failure.reason}
+          </p>
+        )}
         {list && list.backups.length > 0 && (
           <>
             <ItemList label="Saved backups">

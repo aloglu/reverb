@@ -429,7 +429,7 @@ test('stack page: batch Move has an Undo; batch Delete asks in the bar', async (
 
   await page.getByRole('checkbox', { name: 'Select Batch two' }).check();
   await bar.getByRole('button', { name: 'Delete' }).click();
-  await expect(bar.getByText('Delete 1 card and its review history?')).toBeVisible();
+  await expect(bar.getByText('Delete 1 card?')).toBeVisible();
   expect((await serverCards(page, stack.id)).length).toBe(2);
   await bar.getByRole('button', { name: 'Cancel' }).click();
   await bar.getByRole('button', { name: 'Delete' }).click();

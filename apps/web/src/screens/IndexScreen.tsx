@@ -10,6 +10,7 @@ import { AnchoredMenu } from '../components/AnchoredMenu';
 import { playClick } from '../lib/sound';
 import { motionReduced, useHeld } from '../lib/presence';
 import type { ShowToast } from '../lib/toast';
+import { count } from '../lib/words';
 import { SheetModal } from '../components/ModalPortal';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 import { Icon } from './create/icons';
@@ -130,14 +131,18 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
     const format = file.name.toLowerCase().endsWith('.csv') ? 'csv' : 'json';
     try {
       const content = await file.text();
-      const res = await apiFetch<{ imported: number }>(`/api/transfer/stacks/${encodeURIComponent(stack.id)}/import`, {
+      const res = await apiFetch<{ imported: number; skipped: number }>(`/api/transfer/stacks/${encodeURIComponent(stack.id)}/import`, {
         method: 'POST',
         body: JSON.stringify({ format, content }),
       });
       playClick(520);
       await loadCards();
       await onChanged();
-      onToast(`Imported ${res.imported} card${res.imported === 1 ? '' : 's'}`);
+      const imported = `Imported ${count(res.imported, 'card')}`;
+      onToast(
+        res.skipped === 0 ? imported : `${imported}. ${count(res.skipped, 'card')} had no front text and ${res.skipped === 1 ? 'was' : 'were'} left out.`,
+        res.skipped === 0 ? 'success' : 'info',
+      );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Import failed');
     }
@@ -146,7 +151,10 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   async function handleExport(format: 'json' | 'csv') {
     try {
       const outcome = await exportStackFile(stack.id, format);
-      if (outcome !== 'cancelled') playClick(460);
+      if (outcome === 'cancelled') return;
+      playClick(460);
+      // Say it now, not when the file is needed.
+      if (cards.some((c) => c.frontImageId || c.backImageId)) onToast('Exported without the images: a stack file holds only words', 'info');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Export failed');
     }
@@ -400,6 +408,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
               </label>
             </div>
             <StackCardList
+              stackId={stack.id}
               cards={cards}
               selected={selected}
               leaving={leaving}
@@ -433,7 +442,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
                 {confirmBatchDelete ? (
                   <>
                     <span className="ix-dock-q">
-                      Delete {heldCount} card{heldCount === 1 ? '' : 's'} and {heldCount === 1 ? 'its' : 'their'} review history?
+                      Delete {heldCount} card{heldCount === 1 ? '' : 's'}?
                     </span>
                     <button type="button" className="t-btn" onClick={() => setConfirmBatchDelete(false)}>
                       Cancel
@@ -581,7 +590,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
         <div className="flex flex-col gap-4">
           <div className="text-base font-bold">Delete “{stack.name}”?</div>
           <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-            This permanently removes the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it.
+            This permanently removes the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it. Your past
+            answers still count in Stats.
           </p>
           <div className="flex justify-end gap-2">
             <button className="t-btn" onClick={() => setConfirmDelete(false)}>

@@ -246,12 +246,38 @@ function CardRow({
   );
 }
 
+/** Rows added at a time. Each row is a small editor, so thousands at once make the page slow. */
+const ROWS_STEP = 60;
+/** How far below the screen the next rows are made, so scrolling never reaches an empty end. */
+const ROWS_AHEAD_PX = 1600;
+/** Rows shown for each stack: coming back to a stack finds the page as long as it was left. */
+const rowsShown = new Map<string, number>();
+
+/** The number of rows to show, and the block that adds more when it comes near the screen. */
+function useGrowingList(key: string, total: number) {
+  const [limit, setLimit] = useState(() => rowsShown.get(key) ?? ROWS_STEP);
+  const end = useRef<HTMLDivElement>(null);
+  const more = limit < total;
+  useEffect(() => {
+    rowsShown.set(key, limit);
+    if (!more || !end.current) return;
+    // A new observer after each step reports at once, so it also fills a tall screen.
+    const seen = new IntersectionObserver((entries) => entries.some((e) => e.isIntersecting) && setLimit((n) => n + ROWS_STEP), {
+      rootMargin: `0px 0px ${ROWS_AHEAD_PX}px 0px`,
+    });
+    seen.observe(end.current);
+    return () => seen.disconnect();
+  }, [key, limit, more]);
+  return { limit, more, end };
+}
+
 /**
  * The cards of a stack. Each card is changed where it is; the checkbox only
  * selects. Cards that leave (deleted, moved) fade, then their room closes;
  * cards that come back open their room, then fade in.
  */
 export function StackCardList({
+  stackId,
   cards,
   selected,
   leaving,
@@ -263,6 +289,7 @@ export function StackCardList({
   onToast,
   tailRef,
 }: {
+  stackId: string;
   cards: CardItem[];
   selected: Record<string, boolean>;
   leaving: Set<string>;
@@ -279,12 +306,13 @@ export function StackCardList({
   const [menu, setMenu] = useState<{ anchor: HTMLElement; items: AnchoredMenuItem[]; byKeyboard: boolean; rowId: string } | null>(null);
   const list = useRef<HTMLDivElement>(null);
   useRowFollow(list, tailRef);
+  const { limit, more, end } = useGrowingList(stackId, cards.length);
   const closeMenu = useCallback(() => setMenu(null), []);
 
   return (
     <>
       <div ref={list}>
-        {cards.map((c) => (
+        {cards.slice(0, limit).map((c) => (
           <div key={c.id} className={`ix-rw ${leaving.has(c.id) ? 'gone' : ''} ${arriving.has(c.id) ? 'arrive' : ''}`}>
             <div>
               <CardRow
@@ -308,6 +336,7 @@ export function StackCardList({
           </div>
         ))}
       </div>
+      {more && <div ref={end} aria-hidden="true" />}
       <AnchoredMenu label="Image" anchor={menu?.anchor ?? null} items={menu?.items ?? []} focusFirst={menu?.byKeyboard} onClose={closeMenu} />
     </>
   );

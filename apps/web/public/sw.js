@@ -1,9 +1,63 @@
-const CACHE_NAME = 'reverb-shell-v2';
-const SHELL_URLS = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
+// The app shell for opening reverb without a connection: the page and every file it needs.
+// Cards and answers are never here: they come from /api/, which this file leaves alone.
+const CACHE_NAME = 'reverb-shell-v3';
+const FIXED_URLS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
+
+/** The /assets/ files that a page or a stylesheet names. */
+const assetsIn = (text, base) =>
+  [...text.matchAll(/(?:src|href)="([^"]+)"|url\(\s*["']?([^"')]+)["']?\s*\)/g)]
+    .map((m) => new URL(m[1] || m[2], base))
+    .filter((url) => url.origin === self.location.origin && url.pathname.startsWith('/assets/'))
+    .map((url) => url.href);
+
+/**
+ * Keep one version of the app: the files of this page go in first, then the page,
+ * then the files of the old version go out. If a file cannot be loaded, nothing
+ * changes and the old version stays complete.
+ */
+async function keepShell(html, headers) {
+  const cache = await caches.open(CACHE_NAME);
+  const wanted = new Set();
+  const add = async (href) => {
+    if (wanted.has(href)) return;
+    wanted.add(href);
+    let res = await cache.match(href);
+    if (!res) {
+      res = await fetch(href);
+      const type = res.headers.get('content-type') || '';
+      if (!res.ok || type.includes('text/html')) throw new Error(`No ${href}`);
+      await cache.put(href, res.clone());
+    }
+    if (href.endsWith('.css')) await Promise.all(assetsIn(await res.text(), href).map(add));
+  };
+  await Promise.all(assetsIn(html, self.location.origin).map(add));
+  // The page keeps its headers, because the security policy is one of them. The text is no longer compressed.
+  const kept = new Headers(headers);
+  kept.delete('content-encoding');
+  kept.delete('content-length');
+  await cache.put('/', new Response(html, { headers: kept }));
+  for (const request of await cache.keys()) {
+    if (new URL(request.url).pathname.startsWith('/assets/') && !wanted.has(request.url)) await cache.delete(request);
+  }
+}
+
+/** After a page load: keep the new version if there is one. */
+async function refreshShell(res) {
+  const html = await res.text();
+  const kept = await caches.match('/', { cacheName: CACHE_NAME });
+  if (!kept || (await kept.text()) !== html) await keepShell(html, res.headers);
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL_URLS)).then(() => self.skipWaiting()),
+    (async () => {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.addAll(FIXED_URLS);
+      const page = await fetch('/', { cache: 'no-cache' });
+      if (!page.ok) throw new Error('No page');
+      await keepShell(await page.text(), page.headers);
+      await self.skipWaiting();
+    })(),
   );
 });
 
@@ -25,40 +79,26 @@ self.addEventListener('fetch', (event) => {
   // Never cache API calls so auth and FSRS state stay fresh
   if (url.pathname.startsWith('/api/')) return;
 
-  // Cache-first for Vite immutable hashed assets
+  // The name of an /assets/ file changes with its content, so a kept copy is always right.
   if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(caches.match(request).then((kept) => kept || fetch(request)));
+    return;
+  }
+
+  if (request.mode === 'navigate') {
     event.respondWith(
-      caches.match(request).then(
-        (cached) =>
-          cached ||
-          fetch(request).then((res) => {
-            if (res.ok) {
-              const copy = res.clone();
-              caches.open(CACHE_NAME).then((cache) => cache.put(request, copy));
-            }
-            return res;
-          }),
-      ),
+      fetch(request)
+        .then(async (res) => {
+          // 502 to 504: a proxy answers, but reverb does not. The app says so better than the proxy's page.
+          if (res.status >= 502 && res.status <= 504) return (await caches.match('/')) || res;
+          const type = res.headers.get('content-type') || '';
+          if (res.ok && !res.redirected && type.includes('text/html')) event.waitUntil(refreshShell(res.clone()).catch(() => undefined));
+          return res;
+        })
+        .catch(async () => (await caches.match('/')) || Response.error()),
     );
     return;
   }
 
-  // Network-first with cached fallback for app shell navigations
-  event.respondWith(
-    fetch(request)
-      .then((res) => {
-        if (res.ok && request.mode === 'navigate') {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put('/', copy));
-        }
-        return res;
-      })
-      .catch(() =>
-        caches.match(request).then((hit) => {
-          if (hit) return hit;
-          if (request.mode === 'navigate') return caches.match('/');
-          return Response.error();
-        }),
-      ),
-  );
+  event.respondWith(fetch(request).catch(async () => (await caches.match(request)) || Response.error()));
 });

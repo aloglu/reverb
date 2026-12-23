@@ -9,6 +9,7 @@ import {
 } from '@reverb/shared';
 import {
   apiFetch,
+  ApiError,
   type AdminUserItem,
   type AuthStatus,
   type PasskeyItem,
@@ -19,8 +20,9 @@ import { playClick, setSoundPack } from './lib/sound';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
+import { count } from './lib/words';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
-import { forgetStats, prefetchStats } from './lib/statsData';
+import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
 
 import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
@@ -28,6 +30,7 @@ import { NewStackSheet } from './components/NewStackSheet';
 import { ScreenStage } from './components/ScreenStage';
 import { StackSaveToast, type StackSaveToastState } from './components/StackSaveToast';
 import { AuthScreen } from './screens/AuthScreen';
+import { UnreachableScreen } from './screens/UnreachableScreen';
 import { BoxScreen } from './screens/BoxScreen';
 import { StudyScreen } from './screens/StudyScreen';
 import { IndexScreen } from './screens/IndexScreen';
@@ -122,6 +125,8 @@ function loadCachedPreferences(): UserPreferences {
 
 export function App() {
   const [status, setStatus] = useState<AuthStatus | null>(null);
+  /** The first data did not arrive: no connection, or the server is off. */
+  const [unreachable, setUnreachable] = useState(false);
   const [preferences, setPreferences] = useState<UserPreferences>(loadCachedPreferences);
   const [reducedMotionActive, setReducedMotionActive] = useState<boolean>(() =>
     resolveReducedMotion(loadCachedPreferences().reducedMotion),
@@ -167,6 +172,8 @@ export function App() {
   }, []);
 
   const activeScreen = route.screen;
+  const activeScreenRef = useRef(activeScreen);
+  activeScreenRef.current = activeScreen;
   // The screen currently occupying the viewport (lags behind activeScreen while the old screen exits).
   const [displayedScreen, setDisplayedScreen] = useState<ScreenName | null>(activeScreen);
   // Saved scroll positions by URL path, restored on both Back button and swipe-back.
@@ -207,7 +214,8 @@ export function App() {
       instantNavRef.current = { instant: true, scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
       setTokenPath(parseTokenFromPath());
       setRoute(nextRoute);
-      if (nextRoute.screen === 'box') {
+      // After a study session, the effect that watches for its end loads the stacks.
+      if (nextRoute.screen === 'box' && activeScreenRef.current !== 'study') {
         apiFetch<{ stacks: StackSummary[]; totalDue: number; today: TodaySummary }>('/api/stacks')
           .then((data) => {
             setStacks(data.stacks);
@@ -333,12 +341,58 @@ export function App() {
     setTotalDue(data.totalDue);
     setToday(data.today);
     setStacksLoaded(true);
-    prefetchStats();
+    // During study the answers change the numbers all the time: they load when the session ends.
+    if (activeScreenRef.current !== 'study') prefetchStatsSoon();
   }, []);
+
+  // Counts during a study session: each answer changes them, but nobody needs them after each
+  // answer. They load when the session is near its end (`soon`), or at most every 15 seconds.
+  const answersTimer = useRef<number | null>(null);
+  const refreshAfterAnswer = useCallback(
+    (soon: boolean) => {
+      if (answersTimer.current !== null && !soon) return;
+      if (answersTimer.current !== null) window.clearTimeout(answersTimer.current);
+      answersTimer.current = null;
+      if (soon) {
+        loadStacks().catch(() => {});
+        return;
+      }
+      answersTimer.current = window.setTimeout(() => {
+        answersTimer.current = null;
+        loadStacks().catch(() => {});
+      }, 15_000);
+    },
+    [loadStacks],
+  );
+  const wasStudying = useRef(false);
+  useEffect(() => {
+    if (activeScreen === 'study') {
+      wasStudying.current = true;
+      return;
+    }
+    if (!wasStudying.current) return;
+    wasStudying.current = false;
+    if (answersTimer.current !== null) window.clearTimeout(answersTimer.current);
+    answersTimer.current = null;
+    loadStacks().catch(() => {});
+    prefetchStats();
+  }, [activeScreen, loadStacks]);
+
+  /** Send the answers that wait on this device, and say what happened to them. */
+  const sendKeptAnswers = useCallback(async () => {
+    const { sent, refused } = await flushPendingReviews();
+    if (refused > 0) {
+      showToast(`${count(refused, 'kept answer')} could not be saved: the card was deleted`, 'error');
+    } else if (sent > 0) {
+      showToast(`Synced ${count(sent, 'offline review')}`, 'success');
+    }
+    return sent;
+  }, [showToast]);
 
   const loadAccount = useCallback(async () => {
     const data = await apiFetch<AuthStatus>('/api/auth/status');
     setStatus(data);
+    setUnreachable(false);
     if (data.user) {
       if (parseTokenFromPath()) {
         setTokenPath(null);
@@ -356,7 +410,7 @@ export function App() {
           .then((res) => setPreferences(res.preferences))
           .catch(() => {});
       }
-      await flushPendingReviews().catch(() => 0);
+      await sendKeptAnswers();
       // Settings data loads now, so Settings later opens complete.
       void prefetchSettings();
       await loadStacks();
@@ -367,24 +421,42 @@ export function App() {
         setAdminUsers(adm.users);
       }
     }
-  }, [loadStacks]);
+  }, [loadStacks, sendKeptAnswers]);
 
+  /** Load everything. Without an answer from the server, say so: that is not the same as signed out. */
+  const openApp = useCallback(() => loadAccount().catch(() => setUnreachable(true)), [loadAccount]);
   useEffect(() => {
-    loadAccount().catch(() => setStatus({ initialized: true, user: null }));
-  }, [loadAccount]);
+    void openApp();
+  }, [openApp]);
 
+  // The connection is back, or the app is on screen again: send what waits on this device.
+  const waitingForServer = unreachable && !stacksLoaded;
   useEffect(() => {
-    const onOnline = () => {
-      flushPendingReviews().then((n) => {
-        if (n > 0) {
-          showToast(`Synced ${n} offline review${n === 1 ? '' : 's'}`);
-          loadStacks().catch(() => {});
-        }
+    const onBack = () => {
+      if (document.visibilityState === 'hidden') return;
+      if (waitingForServer) return void openApp();
+      if (getPendingReviewCount() === 0) return;
+      void sendKeptAnswers().then((sent) => {
+        if (sent > 0) loadStacks().catch(() => {});
       });
     };
-    window.addEventListener('online', onOnline);
-    return () => window.removeEventListener('online', onOnline);
-  }, [loadStacks, showToast]);
+    window.addEventListener('online', onBack);
+    document.addEventListener('visibilitychange', onBack);
+    return () => {
+      window.removeEventListener('online', onBack);
+      document.removeEventListener('visibilitychange', onBack);
+    };
+  }, [loadStacks, openApp, sendKeptAnswers, waitingForServer]);
+
+  /** The server says that the session has ended: go to sign-in. Answers on this device wait there. */
+  const handleSignedOut = useCallback(() => {
+    setStacks([]);
+    setStacksLoaded(false);
+    forgetSettings();
+    forgetStats();
+    setUnreachable(false);
+    setStatus({ initialized: true, user: null });
+  }, []);
 
   // Phones: the bottom tab bar, except where the screen has its own Back (study and Create).
   const showBottomBar = Boolean(status?.user) && !tokenPath && activeScreen !== 'study' && activeScreen !== 'create';
@@ -465,7 +537,7 @@ export function App() {
    * be reached: only the server can end the session, so the user stays signed in.
    */
   async function handleLogout(force = false): Promise<number> {
-    await flushPendingReviews().catch(() => 0);
+    await flushPendingReviews();
     const pending = getPendingReviewCount();
     if (pending > 0 && !force) return pending;
     forgetSettings();
@@ -473,9 +545,9 @@ export function App() {
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch (err) {
-      // fetch() throws TypeError when there is no connection. An HTTP error
-      // (for example an expired session) still means that we can sign out here.
-      if (err instanceof TypeError) {
+      // Status 0: no connection. An HTTP error (for example an expired
+      // session) still means that we can sign out here.
+      if (err instanceof ApiError && err.status === 0) {
         showToast('Could not sign out. Connect to the internet and try again.', 'error');
         return -1;
       }
@@ -553,13 +625,9 @@ export function App() {
             dueHere={stk ? stk.dueCount : totalDue}
             totalDue={totalDue}
             onStudyAll={() => navigateTo('study')}
-            onDone={() => {
-              loadStacks();
-              navigateTo('box', null, false, true);
-            }}
-            onReviewed={() => {
-              loadStacks();
-            }}
+            onDone={() => navigateTo('box', null, false, true)}
+            onReviewed={refreshAfterAnswer}
+            onSignedOut={handleSignedOut}
             onToast={showToast}
           />
         )}
@@ -639,6 +707,8 @@ export function App() {
     );
   }
 
+  if (waitingForServer) return <UnreachableScreen onRetry={openApp} />;
+
   if (!status) {
     return (
       <div className="min-h-dvh flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
@@ -648,7 +718,7 @@ export function App() {
   }
 
   if (!status.user || tokenPath) {
-    return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={loadAccount} />;
+    return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={openApp} />;
   }
 
   return (
@@ -682,7 +752,7 @@ export function App() {
       {toast &&
         createPortal(
           <div
-            className="toast-pill fixed bottom-[calc(var(--bottom-bar-space,0px)+max(1.5rem,env(safe-area-inset-bottom)))] left-1/2 -translate-x-1/2 z-[60] min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
+            className="toast-pill fixed left-1/2 -translate-x-1/2 z-[60] min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
             data-state={toastVisible ? 'open' : 'closed'}
             style={
               toast.tone === 'success'

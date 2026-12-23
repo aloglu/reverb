@@ -1,5 +1,6 @@
 import { parseCloze } from '@reverb/shared';
 import type { CardType } from '@reverb/shared';
+import { ZoomImage } from './ZoomImage';
 import { RichInline, RichText } from './RichText';
 
 /** What a card face needs: the study queue and the Create preview both give this. */
@@ -16,12 +17,9 @@ export interface CardFaceData {
 
 export function CardFrontContent({ card }: { card: CardFaceData }) {
   const img = card.frontImageId ? (
-    <img
+    <ZoomImage
       src={`/api/media/${encodeURIComponent(card.frontImageId)}`}
-      alt=""
       className="max-h-[160px] sm:max-h-[210px] max-w-full rounded-xl object-contain"
-      style={{ border: '1px solid var(--line)' }}
-      draggable={false}
     />
   ) : null;
 
@@ -52,12 +50,9 @@ export function CardFrontContent({ card }: { card: CardFaceData }) {
 
 export function CardBackContent({ card }: { card: CardFaceData }) {
   const backImg = card.backImageId ? (
-    <img
+    <ZoomImage
       src={`/api/media/${encodeURIComponent(card.backImageId)}`}
-      alt=""
       className="max-h-[155px] sm:max-h-[200px] max-w-full rounded-xl object-contain"
-      style={{ border: '1px solid var(--line)' }}
-      draggable={false}
     />
   ) : null;
 
