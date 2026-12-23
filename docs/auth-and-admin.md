@@ -4,9 +4,19 @@ reverb uses Passkeys (WebAuthn) exclusively. There are no passwords and no email
 
 ## First-Run Admin Setup
 
-When you start reverb with an empty database, the app opens **First-Run Setup**. Enter your display name and register a Passkey. That account becomes the instance admin, and first-run setup locks permanently.
+When you start reverb with an empty database, the app opens **First-Run Setup**. Enter your display name and the setup code, then register a Passkey. That account becomes the instance admin, and first-run setup locks permanently.
 
-> **Security note:** Register your admin Passkey right away when bringing a new instance online. Anyone who reaches an uninitialized instance first can claim the admin account.
+The setup code proves that you run the server, so nobody else can claim a new instance. reverb prints it in the log at each start until there is an admin. To print it again:
+
+```bash
+docker exec reverb reverb setup-code
+```
+
+The code comes from `REVERB_SECRET`. If you change the secret before setup, the code changes too.
+
+## Staying Signed In
+
+A sign-in lasts 30 days, and each day you use reverb starts the 30 days again. You sign in again only on a device you did not use for 30 days, or after a sign-out or a restore.
 
 ## Adding Another Device
 

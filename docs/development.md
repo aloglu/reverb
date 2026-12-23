@@ -39,6 +39,8 @@ npm run build                     # the tests use the built app
 npm run test:e2e
 ```
 
+To run two parts of the suite side by side, give each its own port and output folder: `E2E_PORT=3132 npx playwright test --shard=1/2 --output=/tmp/e2e-1`.
+
 If a test fails, `apps/web/test-results/` has a trace of it. Open it with `npx playwright show-trace <path>/trace.zip`.
 
 ## Running Locally
@@ -51,4 +53,12 @@ npm run build
 npm run start --workspace=@reverb/server
 ```
 
-Open `http://localhost:3000` in your browser. Passkeys work on `http://localhost` without TLS.
+Open `http://localhost:3000` in your browser. Passkeys work on `http://localhost` without TLS. First-run setup asks for the setup code, which the server prints when it starts.
+
+## Releases
+
+Each push to `main` builds the image `ghcr.io/aloglu/reverb:edge`. A release tag builds the version's image and moves `latest` to it:
+
+1. Set the new version in `package.json`, for example `0.2.0`, and commit it.
+2. Tag that commit and push the tag: `git tag v0.2.0 && git push origin v0.2.0`. The build stops if the tag and `package.json` differ.
+3. Make a GitHub release from the tag. **Check for Updates** in Settings compares the running version with the newest GitHub release.

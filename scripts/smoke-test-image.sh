@@ -52,6 +52,11 @@ echo "ok: app page loads with a CSP"
 curl -fsS "http://127.0.0.1:$PORT/api/auth/status" | grep -q '"initialized":false' || fail "API did not answer"
 echo "ok: API answers"
 
+# A new server prints its setup code, and the CLI prints the same one.
+code=$(docker exec "$NAME" reverb setup-code) || fail "reverb setup-code failed"
+docker logs "$NAME" 2>&1 | grep -q "$code" || fail "the setup code is not in the log"
+echo "ok: the setup code is in the log"
+
 # 4. The CLI works inside the container, and the backup is one zip file with a sound database.
 docker exec "$NAME" reverb backup --keep 1 | grep -q "Backup saved" || fail "reverb backup failed"
 docker exec -w /app "$NAME" sh -c 'node -e "

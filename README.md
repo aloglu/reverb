@@ -21,7 +21,10 @@
    ```bash
    docker compose up -d
    ```
-4. Open your HTTPS `APP_URL` in a browser right away to register the first admin Passkey. *(The first person to open an empty instance becomes the admin—complete setup immediately before sharing your URL publicly.)*
+4. Open your HTTPS `APP_URL` in a browser and register the first admin Passkey. Setup asks for a code, so only you can become the admin. The code is in the server log:
+   ```bash
+   docker logs reverb
+   ```
 5. In **Settings → Data**, check that automatic backups are on, and plan a copy on another machine. See [Backups](docs/deployment.md#backups).
 
 ## Documentation

@@ -40,6 +40,14 @@ If you leave **Model ID** empty, reverb uses a low-cost current model:
 - The **Monthly Token Limit** counts only requests whose cost reverb must estimate. OpenRouter reports the real cost of a finished draft, so the token limit applies to OpenRouter only for failed attempts.
 - A request that fails after the model answered (for example, an answer in the wrong format) still counts, because the provider charges for it. **Monthly Usage** shows `est.` when some of the month's spend is an estimate.
 
+## Long Drafts
+
+A draft of many cards can take several minutes. reverb waits up to 10 minutes for the provider, then stops and says so. That is enough for the largest draft (100 cards) with usual models.
+
+A proxy in front of reverb can have a shorter limit of its own. Cloudflare, for example, ends a request that gets no answer for about 100 seconds. If long drafts fail behind a proxy, ask for fewer cards at a time, choose a faster model, or raise the proxy's limit.
+
+To change only the model, leave the key field empty: the saved key stays. A different provider needs its own key.
+
 ## Staging Workflow & Smart Deck Detection
 
 Generated cards never bypass your review:

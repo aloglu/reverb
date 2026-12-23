@@ -37,7 +37,7 @@
 
 ### Multi-User & Auth
 - **Passkey-only (WebAuthn):** No usernames/passwords and no SMTP/email requirement. HTTPS (or `localhost`) is a documented prerequisite.
-- **Instance Admin:** First-run setup creates the admin. Admin onboards members via one-time invite links and can generate one-time recovery links for locked-out users.
+- **Instance Admin:** First-run setup creates the admin. It asks for a setup code that is printed in the server log, so only the person who runs the server can claim it. Admin onboards members via one-time invite links and can generate one-time recovery links for locked-out users.
 - **Admin recovery:** Container CLI command to mint a one-time admin recovery link if locked out.
 
 ### Optional AI Generation

@@ -2,6 +2,14 @@
 
 reverb runs as a single Docker container (`ghcr.io/aloglu/reverb:latest`). It stores its SQLite database in `/data/reverb.db` and serves both the PWA and API on port `3000`.
 
+## Image Versions
+
+| Tag | What it is |
+| --- | --- |
+| `latest` | The newest release. |
+| `0.2.0`, `0.2` | One release, or the newest release of that series. |
+| `edge` | The newest state of `main`. It can have unfinished changes. |
+
 ## Environment Variables
 
 | Variable | Required | Default | Purpose |
