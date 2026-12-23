@@ -26,9 +26,11 @@ export default defineConfig({
     storageState: `e2e/.auth/admin-${PORT}.json`,
     trace: 'retain-on-failure',
   },
+  // A test runs at both sizes. Tag it '@once' when the size makes no difference to what it checks:
+  // then it runs at the phone size only.
   projects: [
     { name: 'phone', use: { ...devices['Pixel 7'], browserName: 'chromium' } },
-    { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
+    { name: 'desktop', use: { ...devices['Desktop Chrome'] }, grepInvert: /@once/ },
   ],
   webServer: {
     // The AI provider is replaced: see e2e/fake-ai.mjs.

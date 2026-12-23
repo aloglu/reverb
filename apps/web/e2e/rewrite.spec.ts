@@ -17,7 +17,7 @@ const suggested = (page: Page) => sheet(page).locator('.rw-new .ac-d');
 test.beforeEach(({ page }) => aiOn(page));
 test.afterEach(({ page }) => aiOff(page));
 
-test('on the stack page: leave one suggestion out, change one, and the rest take the place of the card', async ({ page }) => {
+test('on the stack page: leave one suggestion out, change one, and the rest take the place of the card', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [LIVER, { front: 'Largest organ?', back: 'The skin' }]);
   const { id } = await serverCard(page, stack.id, LIVER.front);
   forgotten(id, 9);
@@ -64,7 +64,7 @@ test('on the stack page: leave one suggestion out, change one, and the rest take
   expect(cards.find((c) => c.id === id)?.front, 'the card itself is the first one').toBe(PARTS[0].front);
 });
 
-test('in Study: the leech message offers it, and the card comes back in its new words', async ({ page }) => {
+test('in Study: the leech message offers it, and the card comes back in its new words', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [LIVER, { front: 'Largest organ?', back: 'The skin' }]);
   const { id } = await serverCard(page, stack.id, LIVER.front);
   forgotten(id, 7);
@@ -97,7 +97,7 @@ test('in Study: the leech message offers it, and the card comes back in its new 
   expect((await serverCards(page, stack.id)).length).toBe(2);
 });
 
-test('a problem shows in the sheet; Try Again asks for something else; closing changes nothing', async ({ page }) => {
+test('a problem shows in the sheet; Try Again asks for something else; closing changes nothing', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [LIVER]);
   const { id } = await serverCard(page, stack.id, LIVER.front);
   forgotten(id, 8);
@@ -134,7 +134,7 @@ test('a problem shows in the sheet; Try Again asks for something else; closing c
   await expect(suggested(page)).toHaveCount(1);
 });
 
-test('without AI there is no Rewrite key', async ({ page }) => {
+test('without AI there is no Rewrite key', { tag: '@once' }, async ({ page }) => {
   await aiOff(page);
   const stack = await makeStack(page, [LIVER]);
   const { id } = await serverCard(page, stack.id, LIVER.front);

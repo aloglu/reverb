@@ -42,9 +42,8 @@ const wideScreen = async (page: Page, info: { project: { name: string } }) => {
   if (info.project.name === 'desktop') await page.setViewportSize({ width: 1280, height: 900 });
 };
 
-test('motion: opening a stack never shows the session-end panel', async ({ page }, info) => {
-  await wideScreen(page, info);
-  const name = `Motion entry ${info.project.name} ${Date.now() % 1e6}`;
+test('motion: opening a stack never shows the session-end panel', { tag: '@once' }, async ({ page }) => {
+  const name = `Motion entry ${Date.now() % 1e6}`;
   await makeStack(page, [{ front: 'Entry one', back: '1' }], name);
   await page.goto('/');
   await page.waitForTimeout(900);
@@ -93,8 +92,7 @@ function sequenceFaults(f: Frame[], sel: string, from: string, to: string): stri
   return out;
 }
 
-test('motion: a confirmation swaps with its button in sequence, exit then entry', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: a confirmation swaps with its button in sequence, exit then entry', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const button = page.getByRole('button', { name: 'Sign Out Others' });
   await button.scrollIntoViewIfNeeded();
@@ -135,8 +133,7 @@ test('motion: Edit Member changes into the delete question and back in one sheet
   expect(settleTime(f, '.sheet-panel')).toBeGreaterThan(100);
 });
 
-test('motion: Settings opens complete, with no blank page and no late section', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: Settings opens complete, with no blank page and no late section', { tag: '@once' }, async ({ page }) => {
   await page.goto('/stats');
   await page.waitForTimeout(1000);
   // The page on screen: not the one that waits for its data, and not the one that leaves.
@@ -149,8 +146,7 @@ test('motion: Settings opens complete, with no blank page and no late section', 
   expect(first(`${layer} #settings-ai`)).toBe(heading);
 });
 
-test('motion: on a slow connection Settings waits for the saved backups, so they do not push the page down', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: on a slow connection Settings waits for the saved backups, so they do not push the page down', { tag: '@once' }, async ({ page }) => {
   await page.route('**/api/backups', async (route) => {
     await new Promise((r) => setTimeout(r, 700));
     const backups = [{ name: 'reverb-backup-1.zip', kind: 'auto', bytes: 90_000, createdAt: Date.now() - 3_600_000 }];
@@ -164,8 +160,7 @@ test('motion: on a slow connection Settings waits for the saved backups, so they
   await expect(page.getByRole('list', { name: 'Saved backups' })).toBeVisible();
 });
 
-test('motion: the typed field opens and closes with its height, and Free Practice swaps the card', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: the typed field opens and closes with its height, and Free Practice swaps the card', { tag: '@once' }, async ({ page }) => {
   const st = await makeStack(page, [{ front: 'Typed one', back: '1' }, { front: 'Typed two', back: '2' }]);
   await page.goto(`/study/${st.slug}`);
   await page.waitForTimeout(900);
@@ -278,9 +273,8 @@ test('motion: pages change in sequence, sideways between Today, Stats and Settin
   expect(travel(f).dy, 'back up to Today: it comes in from above').toBeLessThan(-3);
 });
 
-test('motion: the stack page comes in with its cards, never with "No cards" first', async ({ page }, info) => {
-  await wideScreen(page, info);
-  const name = `Motion index ${info.project.name} ${Date.now() % 1e6}`;
+test('motion: the stack page comes in with its cards, never with "No cards" first', { tag: '@once' }, async ({ page }) => {
+  const name = `Motion index ${Date.now() % 1e6}`;
   await makeStack(page, [{ front: 'Index one', back: '1' }], name);
   await page.goto('/');
   await page.waitForTimeout(1000);
@@ -323,8 +317,7 @@ test('motion: Today key opens room before the badge pops, and the badge goes bef
   expect(badgeGone, 'the badge has shrunk before the room closes').toBeLessThanOrEqual(shrinkStart + 1);
 });
 
-test('motion: the study counter keeps its place while its number rolls', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: the study counter keeps its place while its number rolls', { tag: '@once' }, async ({ page }) => {
   const st = await makeStack(page, [{ front: 'Count one', back: '1' }, { front: 'Count two', back: '2' }]);
   await page.goto(`/study/${st.slug}`);
   await page.waitForTimeout(1000);
@@ -343,8 +336,7 @@ test('motion: the study counter keeps its place while its number rolls', async (
   expect(f[f.length - 1].s[left]!.text).toBe('1');
 });
 
-test('motion: on a slow server, Today never shows "No stacks yet" before the stacks arrive', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: on a slow server, Today never shows "No stacks yet" before the stacks arrive', { tag: '@once' }, async ({ page }) => {
   await makeStack(page, [{ front: 'Slow one', back: '1' }]);
   await page.route('**/api/stacks', async (route) => {
     await new Promise((r) => setTimeout(r, 800));
@@ -359,9 +351,8 @@ test('motion: on a slow server, Today never shows "No stacks yet" before the sta
   expect(f.some((x) => x.s['.home-title']), 'Today shows after the stacks arrive').toBe(true);
 });
 
-test('motion: after a reload on a stack page, the stack page still plays its exit with its cards', async ({ page }, info) => {
-  await wideScreen(page, info);
-  const { slug } = await makeStack(page, [{ front: 'Reload one', back: '1' }], `Reload ${info.project.name} ${Date.now() % 1e6}`);
+test('motion: after a reload on a stack page, the stack page still plays its exit with its cards', { tag: '@once' }, async ({ page }) => {
+  const { slug } = await makeStack(page, [{ front: 'Reload one', back: '1' }], `Reload ${Date.now() % 1e6}`);
   await page.goto(`/stacks/${slug}/edit`);
   await expect(page.getByText('Reload one')).toBeVisible();
   await page.waitForTimeout(600);
@@ -371,7 +362,7 @@ test('motion: after a reload on a stack page, the stack page still plays its exi
   expect(shown.length, 'the leaving stack page shows during its exit').toBeGreaterThan(2);
 });
 
-test('motion: with reduced motion, a new page also starts at its top', async ({ page }) => {
+test('motion: with reduced motion, a new page also starts at its top', { tag: '@once' }, async ({ page }) => {
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await page.goto('/settings');
   await expect(page.getByRole('button', { name: 'Help' })).toBeAttached();
@@ -403,8 +394,7 @@ test('motion: on the last card, the rating keys leave with the card, then "Sessi
   expect(panelIn!.t, 'no extra pause before Session complete').toBeLessThan(540);
 });
 
-test('motion: the line under Automatic Backups closes when set to Off and opens again, never a cut', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: the line under Automatic Backups closes when set to Off and opens again, never a cut', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const data = page.locator('#settings-data');
   await data.scrollIntoViewIfNeeded();
@@ -428,8 +418,7 @@ test('motion: the line under Automatic Backups closes when set to Off and opens 
   }
 });
 
-test('motion: renaming a passkey swaps its lines and the name field with motion, both ways', async ({ page }, info) => {
-  await wideScreen(page, info);
+test('motion: renaming a passkey swaps its lines and the name field with motion, both ways', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const acct = page.locator('#settings-account');
   await acct.scrollIntoViewIfNeeded();
@@ -474,7 +463,7 @@ test('motion: a stack row opens and closes with no cut; a deleted row fades, the
   expect(faded, 'the deleted row has faded before its room closes').toBeLessThanOrEqual(rises);
 });
 
-test('motion: renaming a passkey, the field and its keys rise in on one path, and the row keeps its height', async ({ page }) => {
+test('motion: renaming a passkey, the field and its keys rise in on one path, and the row keeps its height', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const row = page.getByRole('list', { name: 'Your passkeys' }).locator('.item-row').first();
   await row.scrollIntoViewIfNeeded();

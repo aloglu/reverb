@@ -34,7 +34,7 @@ test('Create: a long stack name stays inside the screen', async ({ page }) => {
   expect(await overflowing(page, 'select, input, textarea, button')).toEqual([]);
 });
 
-test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…"', async ({ page }) => {
+test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…"', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'f', back: 'b' }]);
   await page.goto('/create');
   const picker = page.getByRole('combobox', { name: 'Stack' });
@@ -51,7 +51,7 @@ test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…
   await expect(page.getByRole('combobox', { name: 'Stack' })).toHaveValue(stack.id);
 });
 
-test('Study edit sheet: a named dialog with the card in it, focus kept inside', async ({ page }) => {
+test('Study edit sheet: a named dialog with the card in it, focus kept inside', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Sheet card', back: 'Sheet back', hint: 'Sheet hint' }]);
   await page.goto(`/study/${stack.slug}`);
   const opener = page.getByRole('button', { name: 'More', exact: true });
@@ -77,7 +77,7 @@ test('Study edit sheet: a named dialog with the card in it, focus kept inside', 
   await expect(opener).toBeFocused();
 });
 
-test('checkboxes: theme colour when checked, and a 44px tap area', async ({ page }) => {
+test('checkboxes: a 44px tap area', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Check one', back: 'b' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   const box = page.getByRole('checkbox', { name: 'Select Check one' });
@@ -89,22 +89,12 @@ test('checkboxes: theme colour when checked, and a 44px tap area', async ({ page
   // A tap near the box, inside the tap area, checks it.
   await page.mouse.click(area.x + 3, area.y + 3);
   await expect(box).toBeChecked();
-  const accent = await page.evaluate(() => {
-    const probe = document.createElement('div');
-    probe.style.color = 'var(--accent)';
-    document.body.append(probe);
-    const color = getComputedStyle(probe).color;
-    probe.remove();
-    return color;
-  });
-  // The colour changes with a short transition: wait for it to end.
-  await expect.poll(() => box.evaluate((el) => getComputedStyle(el).backgroundColor)).toBe(accent);
 });
 
 test.describe('small phone, 320px wide', () => {
   test.use({ viewport: { width: 320, height: 640 } });
 
-  test('navigation: every button is inside the screen, also with a 4-digit due count', async ({ page }) => {
+  test('navigation: every button is inside the screen, also with a 4-digit due count', { tag: '@once' }, async ({ page }) => {
     // A four-digit due count makes the badge wider.
     // The daily limit for new cards keeps a test stack at 20 due, so the test sets the count.
     await makeStack(page, [{ front: 'f', back: 'b' }]);
@@ -120,7 +110,7 @@ test.describe('small phone, 320px wide', () => {
     expect(await overflowing(page, 'nav button, nav span, main button')).toEqual([]);
   });
 
-  test('a long stack name stays inside the screen on the home and stack pages', async ({ page }) => {
+  test('a long stack name stays inside the screen on the home and stack pages', { tag: '@once' }, async ({ page }) => {
     const long = `A very long stack name ${'x'.repeat(50)}`;
     const stack = await makeStack(page, [{ front: 'f', back: 'b' }], long);
     for (const path of ['/', `/stacks/${stack.slug}/edit`]) {
@@ -131,7 +121,7 @@ test.describe('small phone, 320px wide', () => {
     }
   });
 
-  test('Settings: the Account row shows Sign Out in full', async ({ page }) => {
+  test('Settings: the Account row shows Sign Out in full', { tag: '@once' }, async ({ page }) => {
     // A longer name, as real users have: with "Tester" the row fits by chance.
     const status = (await (await page.request.get('/api/auth/status')).json()) as { user: { id: string; displayName: string } };
     const rename = (displayName: string) =>
@@ -165,7 +155,7 @@ async function checkSignOut(page: Page) {
   expect(overlap).toBe(false);
 }
 
-test('New Stack: a closed, unsaved sheet does not keep its name or colour', async ({ page }) => {
+test('New Stack: a closed, unsaved sheet does not keep its name or colour', { tag: '@once' }, async ({ page }) => {
   await page.goto('/');
   await page.waitForTimeout(800);
   const nav = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true });

@@ -33,6 +33,8 @@ npm run typecheck
 
 The browser tests in `apps/web/e2e/` drive the real app in Chromium, at a phone size and a desktop size. They start the built server with an empty data folder and sign in with a virtual passkey, so they need no setup and do not touch your data.
 
+A test runs at both sizes, unless it has the tag `@once`: then it runs at the phone size only. Use the tag when the layout, the motion, or the keyboard makes no difference to what the test checks. Test what must keep working, not a design choice such as a colour, a font size, or a width.
+
 ```bash
 npx playwright install chromium   # once
 npm run build                     # the tests use the built app

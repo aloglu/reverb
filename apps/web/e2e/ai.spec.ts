@@ -14,6 +14,13 @@ async function record(page: Page, selectors: string[], act: () => Promise<unknow
 const stackKey = (page: Page) => page.getByRole('combobox', { name: 'Stack' });
 const keyText = (page: Page) => page.locator('select.dd-stack > .dd-key');
 const mainKey = (page: Page) => page.locator('.ac-main');
+/** Choose a stack and select Add in one moment, however slow the machine is: the server did not hear about the stack yet. */
+const chooseAndAdd = (page: Page, stackId: string) =>
+  stackKey(page).evaluate((el, id) => {
+    (el as HTMLSelectElement).value = id;
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    document.querySelector<HTMLButtonElement>('.ac-main')!.click();
+  }, stackId);
 const notes = (page: Page) => page.getByLabel('Notes or topic');
 const rows = (page: Page) => page.locator('.ac-d');
 const fronts = (page: Page) => page.locator('.ac-d .ac-f').allTextContents();
@@ -98,7 +105,7 @@ test('drafts come in; leave one out, change one, and the rest go into the new st
   expect(await boardOf(page)).toMatchObject({ drafts: [], notes: '' });
 });
 
-test('leaving the page does not stop the draft: a message says when it is ready, and everything is still there', async ({ page }) => {
+test('leaving the page does not stop the draft: a message says when it is ready, and everything is still there', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS, gapMs: 700 });
   await expect(rows(page)).toHaveCount(1);
   await expect(mainKey(page)).toBeDisabled();
@@ -122,7 +129,7 @@ test('leaving the page does not stop the draft: a message says when it is ready,
   await expect(rows(page).nth(3)).toContainText('The membrane wall');
 });
 
-test('notes stay when the page is left before drafting', async ({ page }) => {
+test('notes stay when the page is left before drafting', { tag: '@once' }, async ({ page }) => {
   await page.goto('/create');
   await aiKey(page).click();
   await notes(page).fill('A long thought that must not get lost');
@@ -135,7 +142,7 @@ test('notes stay when the page is left before drafting', async ({ page }) => {
   await expect(page.getByRole('radio', { name: 'Cloze' })).toBeChecked();
 });
 
-test('Draft More adds under the drafts and keeps the edits', async ({ page }) => {
+test('Draft More adds under the drafts and keeps the edits', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS.slice(0, 2) });
   await ready(page, 2);
   await rows(page).first().locator('.ac-f').click();
@@ -154,7 +161,7 @@ test('Draft More adds under the drafts and keeps the edits', async ({ page }) =>
   expect(await modelGot(page)).toContain('What does the mitochondrion make? MINE');
 });
 
-test('Stop keeps the cards that are ready', async ({ page }) => {
+test('Stop keeps the cards that are ready', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS, gapMs: 900 });
   await expect(rows(page)).toHaveCount(1);
   await page.getByRole('button', { name: 'Stop' }).click();
@@ -166,7 +173,7 @@ test('Stop keeps the cards that are ready', async ({ page }) => {
   expect(n).toBeLessThan(4);
 });
 
-test('a change in words: old words leave before new ones come, and Undo Change brings them back', async ({ page }) => {
+test('a change in words: old words leave before new ones come, and Undo Change brings them back', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS });
   await ready(page, 4);
   await modelWrites(page, { cards: [basic('Energy maker?', 'ATP', 1), basic('A new one?', 'Yes', null)], gapMs: 300 });
@@ -201,7 +208,7 @@ test('a change in words: old words leave before new ones come, and Undo Change b
   await expect(undo).toHaveCount(0);
 });
 
-test('a change can remove a draft: it is left out, not gone, and Undo Change puts it back', async ({ page }) => {
+test('a change can remove a draft: it is left out, not gone, and Undo Change puts it back', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS });
   await ready(page, 4);
   await modelWrites(page, { cards: [], remove: [2] });
@@ -216,7 +223,7 @@ test('a change can remove a draft: it is left out, not gone, and Undo Change put
   await expect(rows(page).nth(1)).not.toHaveClass(/off/);
 });
 
-test('Redo writes one draft again; its row stays open and the others can still be changed', async ({ page }) => {
+test('Redo writes one draft again; its row stays open and the others can still be changed', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS });
   await ready(page, 4);
   await modelWrites(page, { cards: [basic('Which organelle makes ATP?', 'The mitochondrion')], gapMs: 700 });
@@ -236,7 +243,7 @@ test('Redo writes one draft again; its row stays open and the others can still b
   await expect.poll(async () => (await boardOf(page)).drafts[0].front).toBe('Which organelle makes ATP? Say it.');
 });
 
-test('Start Over asks first, then clears the notes and drafts with motion', async ({ page }) => {
+test('Start Over asks first, then clears the notes and drafts with motion', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS });
   await ready(page, 4);
   await page.getByRole('button', { name: 'Start Over' }).click();
@@ -257,7 +264,7 @@ test('Start Over asks first, then clears the notes and drafts with motion', asyn
   expect((await boardOf(page)).notes).toBe('');
 });
 
-test('a problem stays on the page in plain words; the notes stay too', async ({ page }) => {
+test('a problem stays on the page in plain words; the notes stay too', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: [], status: 402, error: 'Insufficient credits' });
   const note = page.getByRole('status').filter({ hasText: 'no credit left' });
   await expect(note).toBeVisible();
@@ -271,7 +278,7 @@ test('a problem stays on the page in plain words; the notes stay too', async ({ 
   await expect(page.getByRole('status').filter({ hasText: 'broke off after 2 cards' })).toBeVisible();
 });
 
-test('notes that are too long say so and cannot be sent', async ({ page }) => {
+test('notes that are too long say so and cannot be sent', { tag: '@once' }, async ({ page }) => {
   await page.goto('/create');
   await aiKey(page).click();
   await notes(page).fill('word '.repeat(11_000));
@@ -281,7 +288,7 @@ test('notes that are too long say so and cannot be sent', async ({ page }) => {
   await expect(mainKey(page)).toBeEnabled();
 });
 
-test('drafts keep their own stack; Manual keeps the other one', async ({ page }) => {
+test('drafts keep their own stack; Manual keeps the other one', { tag: '@once' }, async ({ page }) => {
   const a = await makeStack(page, [{ front: 'x' }]);
   const b = await makeStack(page, [{ front: 'x' }]);
   await draft(page, { cards: CELLS }, 'Cells', a.id);
@@ -294,7 +301,7 @@ test('drafts keep their own stack; Manual keeps the other one', async ({ page })
   await expect(stackKey(page)).toHaveValue(b.id);
 });
 
-test('AI Instructions of a stack are saved in Edit Stack and reach the model', async ({ page }) => {
+test('AI Instructions of a stack are saved in Edit Stack and reach the model', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   await page.getByRole('button', { name: 'Edit Stack' }).click();
@@ -331,7 +338,7 @@ test('a tap on the last draft, under the main key, opens it without a jump; the 
 
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAADwAAAAoCAIAAAAt2Q6oAAAAQklEQVR4nO3OAQkAIBAAMYMZzGAGNIb3MFiArXv2OOv7QDpMWlo6QFpaOkBaWjpAWlo6QFpaOkBaWjpAWlo6YGT6AQqML8RlwPrUAAAAAElFTkSuQmCC';
 
-test('a picture on a draft moves to the back: it leaves the front first, then comes in on the back, and it is kept', async ({ page }) => {
+test('a picture on a draft moves to the back: it leaves the front first, then comes in on the back, and it is kept', { tag: '@once' }, async ({ page }) => {
   await draft(page, { cards: CELLS });
   await ready(page, 4);
   const row = rows(page).first();
@@ -368,7 +375,7 @@ test('a picture on a draft moves to the back: it leaves the front first, then co
   expect(await page.locator(backPic).evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
 });
 
-test('a kept draft with an empty front is not counted, not added, and stays in the list', async ({ page }) => {
+test('a kept draft with an empty front is not counted, not added, and stays in the list', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await draft(page, { cards: CELLS }, 'Cells', stack.id);
   await ready(page, 4);
@@ -384,7 +391,7 @@ test('a kept draft with an empty front is not counted, not added, and stays in t
   await expect(rows(page).first()).toBeVisible();
 });
 
-test('another stack leaves out the drafts that it has already; one can be put back; Add right after the choice waits for it', async ({ page }) => {
+test('another stack leaves out the drafts that it has already; one can be put back; Add right after the choice waits for it', { tag: '@once' }, async ({ page }) => {
   const own = await makeStack(page, [{ front: 'x' }]);
   const has = await makeStack(page, [{ front: 'What do ribosomes build?', back: 'Proteins' }]);
   await draft(page, { cards: CELLS }, 'Cell organelles', own.id);
@@ -401,8 +408,7 @@ test('another stack leaves out the drafts that it has already; one can be put ba
   await page.waitForTimeout(900);
   await expect(mainKey(page)).toHaveText('Add 4 Cards');
   // At once: the server did not hear about the stack yet.
-  await stackKey(page).selectOption(has.id);
-  await mainKey(page).click();
+  await chooseAndAdd(page, has.id);
   await expect(mainKey(page)).toHaveText('Add 3 Cards');
   await page.waitForTimeout(500);
   expect((await serverCards(page, has.id)).length, 'nothing is added before the user sees it').toBe(1);
@@ -411,7 +417,7 @@ test('another stack leaves out the drafts that it has already; one can be put ba
   expect((await serverCards(page, has.id)).length).toBe(4);
 });
 
-test('the Add key never stays empty: its words change again in the moment that the old ones are gone', async ({ page }) => {
+test('the Add key never stays empty: its words change again in the moment that the old ones are gone', { tag: '@once' }, async ({ page }) => {
   const own = await makeStack(page, [{ front: 'x' }]);
   const has = await makeStack(page, [{ front: 'What do ribosomes build?', back: 'Proteins' }]);
   await draft(page, { cards: CELLS }, 'Cell organelles', own.id);
@@ -438,14 +444,13 @@ test('the Add key never stays empty: its words change again in the moment that t
       return { ok: res.ok, status: res.status, headers: res.headers, json: async () => data, text: async () => JSON.stringify(data) } as Response;
     };
   });
-  await stackKey(page).selectOption(has.id);
-  await mainKey(page).click();
+  await chooseAndAdd(page, has.id);
   await expect(mainKey(page)).toHaveText('Add 3 Cards');
   await expect(mainKey(page).locator('.swap-layer')).not.toHaveAttribute('data-leaving');
   await expect(mainKey(page).locator('.swap-layer')).toHaveCSS('opacity', '1');
 });
 
-test('Settings tests an AI key before it saves it', async ({ page }) => {
+test('Settings tests an AI key before it saves it', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const box = page.locator('#settings-ai');
   const save = box.getByRole('button', { name: /^(Save|Testing…)$/ }).first();

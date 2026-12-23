@@ -30,7 +30,7 @@ test.describe('the server does not answer', () => {
   // A page.route() must see every request.
   test.use({ serviceWorkers: 'block' });
 
-  test('opening the app says so, not Sign In, and Try Again opens it', async ({ page }) => {
+  test('opening the app says so, not Sign In, and Try Again opens it', { tag: '@once' }, async ({ page }) => {
     let down = true;
     await page.route('**/api/**', (route) => (down ? route.abort() : route.continue()));
     await page.goto('/');
@@ -42,7 +42,7 @@ test.describe('the server does not answer', () => {
     await expect(page.getByRole('button', { name: /settings/i }).first()).toBeVisible();
   });
 
-  test('an answer that meets a server error is kept, and the next good answer sends it', async ({ page }) => {
+  test('an answer that meets a server error is kept, and the next good answer sends it', { tag: '@once' }, async ({ page }) => {
     const stack = await makeStack(page, [{ front: 'First', back: '1' }, { front: 'Second', back: '2' }]);
     let broken = true;
     await page.route('**/api/study/review', (route) => (broken ? route.fulfill({ status: 500, json: { error: 'x' } }) : route.continue()));
@@ -68,7 +68,7 @@ test.describe('the server does not answer', () => {
     await expect.poll(async () => (await serverCard(page, stack.id, first)).isDue).toBe(false);
   });
 
-  test('an answer to a deleted card says that it was not saved', async ({ page }) => {
+  test('an answer to a deleted card says that it was not saved', { tag: '@once' }, async ({ page }) => {
     const stack = await makeStack(page, [{ front: 'Gone soon', back: '1' }]);
     await page.goto(`/study/${stack.slug}`);
     await expect(cardFront(page)).toContainText('Gone soon');
@@ -79,7 +79,7 @@ test.describe('the server does not answer', () => {
     expect(await page.evaluate(() => localStorage.getItem('reverb:pending-reviews:v1'))).toBeNull();
   });
 
-  test('an ended session goes to Sign In and keeps the answer', async ({ page }) => {
+  test('an ended session goes to Sign In and keeps the answer', { tag: '@once' }, async ({ page }) => {
     const stack = await makeStack(page, [{ front: 'Session card', back: '1' }]);
     await page.route('**/api/study/review', (route) => route.fulfill({ status: 401, json: { error: 'Not signed in.' } }));
     await page.goto(`/study/${stack.slug}`);
@@ -89,7 +89,7 @@ test.describe('the server does not answer', () => {
     await expect(page.getByText('Your session ended. 1 answer on this device will be saved after you sign in.')).toBeVisible();
   });
 
-  test('answers do not load the counts and the stats again each time', async ({ page }) => {
+  test('answers do not load the counts and the stats again each time', { tag: '@once' }, async ({ page }) => {
     const stack = await makeStack(page, Array.from({ length: 9 }, (_, i) => ({ front: `Quiet ${i}`, back: 'x' })));
     await page.goto(`/study/${stack.slug}`);
     await expect(cardFront(page)).toBeVisible();
@@ -113,7 +113,7 @@ test.describe('the server does not answer', () => {
   });
 });
 
-test('after one visit, the app opens without a connection', async ({ page, context }) => {
+test('after one visit, the app opens without a connection', { tag: '@once' }, async ({ page, context }) => {
   await page.goto('/');
   await page.evaluate(() => navigator.serviceWorker.ready);
   // Every file of the app is there, and only this version's.
@@ -133,7 +133,7 @@ test('after one visit, the app opens without a connection', async ({ page, conte
   await expect(page.getByRole('button', { name: /settings/i }).first()).toBeVisible();
 });
 
-test('Typed recall: Show Answer after typing compares the answer too', async ({ page }) => {
+test('Typed recall: Show Answer after typing compares the answer too', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Bridge city', back: 'İstanbul' }]);
   await page.goto(`/study/${stack.slug}`);
   await studyMenu(page, 'Study Options');
@@ -146,7 +146,7 @@ test('Typed recall: Show Answer after typing compares the answer too', async ({ 
   await expect(cardBack(page)).toContainText('✓ Matched');
 });
 
-test('the answer is hidden from screen readers until the card flips', async ({ page }) => {
+test('the answer is hidden from screen readers until the card flips', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Hidden side', back: 'Secret answer' }]);
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toContainText('Hidden side');
@@ -156,7 +156,7 @@ test('the answer is hidden from screen readers until the card flips', async ({ p
   expect(await page.getByRole('main').ariaSnapshot()).toContain('Secret answer');
 });
 
-test('a card picture opens large, zooms, and closes without flipping the card', async ({ page }) => {
+test('a card picture opens large, zooms, and closes without flipping the card', { tag: '@once' }, async ({ page }) => {
   const id = await uploadPicture(page);
   const res = await page.request.post('/api/stacks', { data: { name: `Pictures ${Date.now().toString(36)}` } });
   const stackId = ((await res.json()) as { id: string }).id;
@@ -190,7 +190,7 @@ test('a card picture opens large, zooms, and closes without flipping the card', 
   await ratingKey(page, 'Good').waitFor({ state: 'attached' });
 });
 
-test('a long stack makes its rows as you scroll, and Select All takes every card', async ({ page }) => {
+test('a long stack makes its rows as you scroll, and Select All takes every card', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, []);
   const cards = Array.from({ length: 260 }, (_, i) => ({ front: `Row ${i + 1}`, back: 'x' }));
   const csv = `front,back\n${cards.map((c) => `${c.front},${c.back}`).join('\n')}\n`;
@@ -212,7 +212,7 @@ test('a long stack makes its rows as you scroll, and Select All takes every card
     .toBe(260);
 });
 
-test('Today: many stacks are low rows on a phone', async ({ page }, info) => {
+test('Today: many stacks show their due tags, never on the names', async ({ page }) => {
   await makeStack(page, [{ front: 'Row stack card', back: 'x' }], `Biology of the cell and its parts ${Date.now().toString(36)}`);
   await page.route('**/api/stacks', async (route) => {
     const res = await route.fetch();
@@ -227,9 +227,6 @@ test('Today: many stacks are low rows on a phone', async ({ page }, info) => {
   await expect(folder).toBeVisible();
   await page.waitForTimeout(700);
   await shot(page, 'today-many');
-  const height = (await folder.boundingBox())!.height;
-  if (info.project.name === 'phone') expect(height).toBeLessThan(90);
-  else expect(height).toBeGreaterThan(120);
   // The tag shows on top of its row, and never lies on the name.
   const tag = page.locator('.folder-tab', { hasText: '9 due' }).first();
   expect(await tag.evaluate((el) => {
@@ -251,7 +248,7 @@ test('Today: many stacks are low rows on a phone', async ({ page }, info) => {
 test.describe('Settings', () => {
   test.use({ serviceWorkers: 'block' });
 
-  test('a failed automatic backup shows in Data', async ({ page }) => {
+  test('a failed automatic backup shows in Data', { tag: '@once' }, async ({ page }) => {
     await page.route('**/api/backups', async (route) => {
       const res = await route.fetch();
       await route.fulfill({ response: res, json: { ...(await res.json()), failure: { at: Date.now(), reason: 'The disk is full.' } } });
@@ -263,7 +260,7 @@ test.describe('Settings', () => {
     await shot(page, 'backup-failed');
   });
 
-  test('Check for Updates is honest when there is no release', async ({ page }) => {
+  test('Check for Updates is honest when there is no release', { tag: '@once' }, async ({ page }) => {
     await page.route('**/api/version/check', (route) =>
       route.fulfill({ json: { currentVersion: '0.1.0', latestVersion: null, updateAvailable: false, releaseUrl: 'https://github.com/aloglu/reverb/releases' } }),
     );
@@ -273,7 +270,7 @@ test.describe('Settings', () => {
     await expect(page.getByText(/up to date/i)).toHaveCount(0);
   });
 
-  test('the AI model changes without the key; another provider asks for its key', async ({ page }) => {
+  test('the AI model changes without the key; another provider asks for its key', { tag: '@once' }, async ({ page }) => {
     await page.goto('/settings');
     await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok', provider: 'openrouter', apiKey: 'sk-test-0123456789' } });
     await page.reload();

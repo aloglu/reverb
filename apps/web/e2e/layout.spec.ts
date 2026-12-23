@@ -110,7 +110,7 @@ test('home: the Today folder shows the cards due and studies all stacks', async 
   await expect(cardFront(page)).toBeVisible();
 });
 
-test('home: with nothing due, the Today folder is clear and offers Free Practice', async ({ page }) => {
+test('home: with nothing due, the Today folder is clear and offers Free Practice', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Nothing due', back: 'x' }]);
   const nextDueAt = Date.now() + 3 * 3600_000;
   await page.route('**/api/stacks', async (route) => {
@@ -143,7 +143,7 @@ test('home: with nothing due, the Today folder is clear and offers Free Practice
 
 // ---------- Stack page ----------
 
-test('stack page: Study starts this stack, Add Card opens Create for it', async ({ page }) => {
+test('stack page: Study starts this stack, Add Card opens Create for it', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Stack action card', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   await page.getByRole('button', { name: 'Study 1', exact: true }).click();
@@ -156,7 +156,7 @@ test('stack page: Study starts this stack, Add Card opens Create for it', async 
   await expect(page.getByLabel('Stack', { exact: true })).toHaveValue(stack.id);
 });
 
-test('stack page: Delete asks first, in place of the row keys', async ({ page }) => {
+test('stack page: Delete asks first, in place of the row keys', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Keep this card', back: 'x' },
     { front: 'Delete this card', back: 'y' },
@@ -180,7 +180,7 @@ test('stack page: Delete asks first, in place of the row keys', async ({ page })
   await expect(page.locator('[data-card]', { hasText: 'Delete this card' })).toHaveCount(0);
 });
 
-test('stack page: the ⋯ menu works with the keyboard', async ({ page }) => {
+test('stack page: the ⋯ menu works with the keyboard', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Menu card', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   const more = page.getByRole('button', { name: 'More stack actions' });
@@ -203,7 +203,7 @@ test('stack page: the ⋯ menu works with the keyboard', async ({ page }) => {
   await expect(menu).toHaveCount(0);
 });
 
-test('stack page: Delete Stack from the menu asks first', async ({ page }) => {
+test('stack page: Delete Stack from the menu asks first', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Doomed card', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   await page.getByRole('button', { name: 'More stack actions' }).click();
@@ -235,12 +235,7 @@ test('stack page: export, then import the file into another stack', async ({ pag
   await expect.poll(async () => (await serverCards(page, to.id)).length).toBe(2);
 });
 
-test('Help: JSON and CSV transfer points to the stack menu', async ({ page }) => {
-  await page.goto('/help');
-  await expect(page.locator('#help-backups').getByText(/use the menu beside Add Card/)).toBeVisible();
-});
-
-test('stack page: a card changes in its own row, with no window, and saves on its own', async ({ page }) => {
+test('stack page: a card changes in its own row, with no window, and saves on its own', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Row one', back: 'a' },
     { front: 'Row two', back: 'b' },
@@ -261,7 +256,7 @@ test('stack page: a card changes in its own row, with no window, and saves on it
   await expect(row).not.toHaveClass(/\bfocus\b/);
 });
 
-test('stack page: a front left empty is not saved; the old front comes back', async ({ page }) => {
+test('stack page: a front left empty is not saved; the old front comes back', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Never empty', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   // The row is found by its place: its words change during the test.
@@ -276,26 +271,16 @@ test('stack page: a front left empty is not saved; the old front comes back', as
   expect((await serverCards(page, stack.id))[0].front).toBe('Never empty');
 });
 
-test('stack page: Pause in a row is an icon key that stays pressed', async ({ page }) => {
+test('stack page: Pause in a row pauses the card, and its key stays pressed', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Pause me', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   const row = page.locator('[data-card]', { hasText: 'Pause me' });
   await row.getByText('Pause me').click();
   const pause = row.getByRole('button', { name: 'Pause card' });
-  await expect(pause).toHaveText('');
   await pause.click();
   await expect(pause).toHaveAttribute('aria-pressed', 'true');
   await expect(row.getByText('paused', { exact: true })).toBeVisible();
   await expect.poll(async () => (await serverCards(page, stack.id))[0].suspended).toBe(true);
-  // The keys in the row have one gap between every two of them.
-  const gaps = await row.locator('.ac-rk').evaluate((rk) => {
-    const keys = Array.from(rk.querySelectorAll('button'));
-    return keys.slice(1).map((k, i) => {
-      const prev = keys[i].getBoundingClientRect();
-      return Math.round(k.getBoundingClientRect().left - prev.right);
-    });
-  });
-  expect(gaps.filter((g) => g < 20)).toEqual([6, 6, 6]);
 });
 
 // ---------- Add Cards: one column ----------
@@ -387,7 +372,7 @@ test('phone: the bar stays visible when using fields and dropdowns', async ({ pa
   await expect.poll(inViewport).toBe(true);
 });
 
-test('stack page: a batch action saves the open row first', async ({ page }) => {
+test('stack page: a batch action saves the open row first', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Open row', back: 'x' },
     { front: 'Other row', back: 'y' },
@@ -406,7 +391,7 @@ test('stack page: a batch action saves the open row first', async ({ page }) => 
   ]);
 });
 
-test('stack page: batch Move has an Undo; batch Delete asks in the bar', async ({ page }) => {
+test('stack page: batch Move has an Undo; batch Delete asks in the bar', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Batch one', back: 'x' },
     { front: 'Batch two', back: 'y' },
@@ -465,13 +450,9 @@ test('the Add key opens a stack of Cards and Stack, and closes it the way it ope
   await add.click();
   await page.getByRole('menuitem', { name: 'Stack' }).click();
   await expect(page.getByRole('dialog', { name: 'New Stack' })).toBeVisible();
-  // Home has no separate New Stack key any more.
-  await page.keyboard.press('Escape');
-  await page.goto('/');
-  await expect(page.locator('main').getByRole('button', { name: 'New Stack' })).toHaveCount(0);
 });
 
-test('confirmations leave with an exit, not at once', async ({ page }) => {
+test('confirmations leave with an exit, not at once', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Exit check', back: 'x' }]);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/stacks/${stack.slug}/edit`);
@@ -543,22 +524,20 @@ test('opening a sheet locks background scroll and restores scroll position on cl
   expect(Math.abs(afterY - beforeY)).toBeLessThanOrEqual(2);
 });
 
-test('landscape guard shows on short phone landscape viewports and stays hidden on tablet and desktop', async ({ page }, info) => {
+test('landscape guard shows on short phone landscape viewports and stays hidden on tablets', { tag: '@once' }, async ({ page }) => {
   await page.goto('/');
   const guard = page.locator('.landscape-guard');
   await expect(guard).toBeHidden();
 
-  if (info.project.name === 'phone') {
-    await page.setViewportSize({ width: 844, height: 390 });
-    await expect(guard).toBeVisible();
-    await page.setViewportSize({ width: 1024, height: 768 });
-    await expect(guard).toBeHidden();
-  }
+  await page.setViewportSize({ width: 844, height: 390 });
+  await expect(guard).toBeVisible();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await expect(guard).toBeHidden();
 });
 
-test('Stats opens immediately from cache on revisit', async ({ page }, info) => {
+test('Stats opens immediately from cache on revisit', { tag: '@once' }, async ({ page }) => {
   await page.goto('/');
-  const nav = info.project.name === 'phone' ? page.locator('nav.bottom-bar') : page.locator('header nav');
+  const nav = page.locator('nav.bottom-bar');
   await nav.getByRole('button', { name: 'Stats' }).click();
   await expect(page.getByText('7-Day Forecast')).toBeVisible();
 
@@ -571,23 +550,7 @@ test('Stats opens immediately from cache on revisit', async ({ page }, info) => 
   await expect(page.getByText('7-Day Forecast')).toBeVisible();
 });
 
-test('Today, Stats, and Settings headings share the same 28px size', async ({ page }) => {
-  await makeStack(page, [{ front: 'Heading check', back: 'x' }]);
-  const sizes: number[] = [];
-  for (const [url, name] of [
-    ['/', 'Today'],
-    ['/stats', 'Stats'],
-    ['/settings', 'Settings'],
-  ] as const) {
-    await page.goto(url);
-    const h1 = page.getByRole('heading', { name, level: 1 });
-    await expect(h1).toBeVisible();
-    sizes.push(await h1.evaluate((el) => parseFloat(getComputedStyle(el).fontSize)));
-  }
-  expect(sizes).toEqual([28, 28, 28]);
-});
-
-test('Settings labels stay on one line on a 375px phone and backup rows stack vertically', async ({ page }, info) => {
+test('Settings labels stay on one line on a 375px phone', async ({ page }, info) => {
   if (info.project.name !== 'phone') test.skip();
   await page.setViewportSize({ width: 375, height: 812 });
   await page.goto('/settings');
@@ -599,17 +562,6 @@ test('Settings labels stay on one line on a 375px phone and backup rows stack ve
     const box = (await el.boundingBox())!;
     expect(box.height, `${label} must fit on one line`).toBeLessThanOrEqual(24);
   }
-
-  // Ensure at least one backup exists and verify its date/time and details stack vertically.
-  const data = page.locator('#settings-data');
-  if ((await data.locator('.item-list .item-row').count()) === 0) {
-    await data.getByRole('button', { name: 'Export Backup' }).click();
-    await expect(data.locator('.item-list .item-row').first()).toBeVisible();
-  }
-  const row = data.locator('.item-list .item-row').first();
-  const titleBox = (await row.locator('.item-title').boundingBox())!;
-  const detailBox = (await row.locator('.item-detail').boundingBox())!;
-  expect(detailBox.y).toBeGreaterThanOrEqual(titleBox.y + titleBox.height - 1);
 });
 
 test('desktop Settings sidebar marks Preferences immediately when opening from Today', async ({ page }, info) => {
@@ -623,19 +575,3 @@ test('desktop Settings sidebar marks Preferences immediately when opening from T
   await expect(nav.getByRole('link', { name: 'AI' })).not.toHaveAttribute('aria-current', 'location');
 });
 
-test('Add Cards stack dropdown aligns stack name and card count vertically', async ({ page }) => {
-  const stack = await makeStack(page, [{ front: 'Align', back: 'x' }]);
-  await page.goto('/create');
-  await page.getByRole('combobox', { name: 'Stack' }).selectOption(stack.id);
-  const nm = page.locator('select.dd-stack .dd-val .dd-nm');
-  const ct = page.locator('select.dd-stack .dd-val .dd-ct');
-  if ((await nm.count()) === 0) test.skip();
-  await expect(nm).toBeVisible();
-  // The browser copies the chosen option into the key again when the options change,
-  // so for a moment the text may not be there: measure until both parts are.
-  await expect(async () => {
-    const [nmBox, ctBox] = await Promise.all([nm.boundingBox({ timeout: 500 }), ct.boundingBox({ timeout: 500 })]);
-    expect(nmBox && ctBox, 'both parts are there').toBeTruthy();
-    expect(Math.abs(nmBox!.y + nmBox!.height / 2 - (ctBox!.y + ctBox!.height / 2))).toBeLessThanOrEqual(2.5);
-  }).toPass({ timeout: 5_000 });
-});

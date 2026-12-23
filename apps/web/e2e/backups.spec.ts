@@ -4,7 +4,7 @@ import { makeStack } from './helpers';
 
 // The restore itself signs everyone out, so the server tests cover it
 // (apps/server/src/services/backup.test.ts). Here: make, list, check, cancel.
-test('admin makes a backup, sees it in the list, and checks a file before a restore', async ({ page }, info) => {
+test('admin makes a backup, sees it in the list, and checks a file before a restore', { tag: '@once' }, async ({ page }, info) => {
   await makeStack(page, [{ front: 'Backup Q', back: 'Backup A' }], 'Backup stack');
   await page.goto('/settings');
   const data = page.locator('#settings-data');

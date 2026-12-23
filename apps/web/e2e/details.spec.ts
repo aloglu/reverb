@@ -3,20 +3,9 @@ import { cardFront, makeStack, serverCards } from './helpers';
 
 const isPhone = (info: { project: { name: string } }) => info.project.name === 'phone';
 
-async function cssVar(page: Page, name: string) {
-  return page.evaluate((n) => {
-    const probe = document.createElement('div');
-    probe.style.color = `var(${n})`;
-    document.body.appendChild(probe);
-    const c = getComputedStyle(probe).color;
-    probe.remove();
-    return c;
-  }, name);
-}
-
 // ---------- Stats ----------
 
-test('Stats: no filler captions; Retention says when it shows', async ({ page }) => {
+test('Stats: before the first answers, Retention says when it shows', { tag: '@once' }, async ({ page }) => {
   await makeStack(page, [{ front: 'Stats tile card', back: 'x' }]);
   // A new user: no answers yet, so no retention.
   await page.route('**/api/stats', async (route) => {
@@ -25,15 +14,12 @@ test('Stats: no filler captions; Retention says when it shows', async ({ page })
   });
   await page.goto('/stats');
   await expect(page.getByText('After your first answers')).toBeVisible();
-  await expect(page.getByText('FSRS recall')).toHaveCount(0);
-  await expect(page.getByText('Daily habit')).toHaveCount(0);
   await expect(page.getByText('Day streak')).toBeVisible();
-  // Each of the three tiles has a second line, so they look the same.
   await expect(page.getByText(/^Best: \d+ days?$/)).toBeVisible();
   await expect(page.getByText(/^\d+ min$/)).toBeVisible();
 });
 
-test('Settings: Clear Study History asks first, empties Stats, and keeps the cards', async ({ page }, info) => {
+test('Settings: Clear Study History asks first, empties Stats, and keeps the cards', { tag: '@once' }, async ({ page }, info) => {
   const { id } = await makeStack(page, [{ front: 'History card', back: 'x' }]);
   const [card] = await serverCards(page, id);
   expect((await page.request.post('/api/study/review', { data: { cardId: card.id, rating: 4 } })).ok()).toBe(true);
@@ -95,7 +81,7 @@ test('Settings: the preset actions are in a menu with clear names', async ({ pag
   await expect(page.getByLabel('Name of the new preset')).toBeHidden();
 });
 
-test('Stats: the heatmap names the weekdays and the row dates, and marks today', async ({ page }) => {
+test('Stats: the heatmap names the weekdays and the row dates, and marks today', { tag: '@once' }, async ({ page }) => {
   await page.goto('/stats');
   const map = page.getByRole('group', { name: 'Answers per day, last 4 weeks' });
   await expect(map).toBeVisible();
@@ -115,7 +101,7 @@ test('Stats: the heatmap names the weekdays and the row dates, and marks today',
   await expect(map.locator('.heatmap-weekday').last()).toHaveText(todayLetter);
 });
 
-test('Stats: Stack Health says what the bar is, and "N due" stays on one line', async ({ page }) => {
+test('Stats: Stack Health says what the bar is, and "N due" stays on one line', { tag: '@once' }, async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
   const name = `Stack health ${Date.now().toString(36)} with a long name ${'word '.repeat(5)}`.trim();
   await makeStack(page, [{ front: 'Health card', back: 'x' }], name);
@@ -132,7 +118,7 @@ test('Stats: Stack Health says what the bar is, and "N due" stays on one line', 
 
 // ---------- Settings ----------
 
-test('Settings: the theme picker shows swatches and works with arrows', async ({ page }) => {
+test('Settings: the theme picker shows swatches and works with arrows', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const group = page.getByRole('radiogroup', { name: 'Theme' });
   await expect(group.getByRole('radio')).toHaveCount(5);
@@ -152,16 +138,6 @@ test('Settings: the theme picker shows swatches and works with arrows', async ({
     await page.waitForLoadState('networkidle');
     await page.request.patch('/api/me/preferences', { data: { theme: 'paper' } });
   }
-});
-
-test('Settings: all row controls (dropdowns and number fields) have one width', async ({ page }) => {
-  await page.goto('/settings');
-  await expect(page.getByLabel('Max Interval')).toBeVisible();
-  const widths = await page.locator('select.setting-select, .t-field.setting-control').evaluateAll((els) =>
-    els.filter((e) => e.getClientRects().length > 0).map((e) => Math.round(e.getBoundingClientRect().width)),
-  );
-  expect(widths.length).toBeGreaterThan(8);
-  expect(new Set(widths).size).toBe(1);
 });
 
 test('desktop: Settings has a section menu that follows the scroll', async ({ page }, info) => {
@@ -243,34 +219,6 @@ test('phone: Settings has no section menu', async ({ page }, info) => {
 
 // ---------- Study ----------
 
-test('rating keys show 1-4 where there is a keyboard, not on touch screens', async ({ page }, info) => {
-  const stack = await makeStack(page, [{ front: 'Key numbers', back: 'x' }]);
-  await page.goto(`/study/${stack.slug}`);
-  await expect(cardFront(page)).toBeVisible();
-  await page.keyboard.press('Space');
-  const good = page.locator('.r-key', { hasText: 'Good' });
-  await expect(good).toHaveAttribute('aria-keyshortcuts', '3');
-  // The keys show only their names: the numbers are in the shortcut list in Help.
-  await expect(good).toHaveText(/^\s*Good/);
-  await expect(good).not.toContainText('3');
-  void info;
-});
-
-test('the study progress bar keeps the accent colour (green means mature or done)', async ({ page }) => {
-  const stack = await makeStack(page, [
-    { front: 'Progress one', back: 'x' },
-    { front: 'Progress two', back: 'y' },
-  ]);
-  await page.goto(`/study/${stack.slug}`);
-  await expect(cardFront(page)).toBeVisible();
-  await page.keyboard.press('Space');
-  await expect(page.locator('.card-flipper.flipped')).toBeVisible();
-  await page.keyboard.press('4');
-  await expect(page.getByText('1 / 2')).toBeVisible();
-  const bar = page.locator('[style*="width: 50%"]').first();
-  await expect(bar).toHaveCSS('background-color', await cssVar(page, '--accent'));
-});
-
 // ---------- Stacks ----------
 
 test('stack folders show the card count and the last review; the name studies, Edit opens the stack', async ({ page }) => {
@@ -299,22 +247,13 @@ test('phone: one stack folder per row, at full width', async ({ page }, info) =>
   expect(Math.abs(folder.width - today.width)).toBeLessThan(1);
 });
 
-test('stack page: hidden words show marked, without {{ }}', async ({ page }) => {
+test('stack page: hidden words show marked, without {{ }}', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Mitochondria are the {{powerhouse}} of the cell', cardType: 'cloze' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
   const row = page.locator('[data-card]', { hasText: 'Mitochondria are the' });
   await expect(row).toContainText('Mitochondria are the powerhouse of the cell');
   await expect(row).not.toContainText('{{');
   await expect(row.locator('.blank')).toHaveText('powerhouse');
-});
-
-test('stack page: the selection bar is on the theme surface, not dark', async ({ page }) => {
-  const stack = await makeStack(page, [{ front: 'Dock colour', back: 'x' }]);
-  await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByRole('checkbox', { name: 'Select Dock colour' }).check();
-  const dock = page.locator('.floating-dock');
-  await expect(dock).toHaveAttribute('data-open', 'true');
-  await expect(dock).toHaveCSS('background-color', await cssVar(page, '--surface'));
 });
 
 test('desktop: the header has one key per place; the current key stays pressed; Today shows the due count elsewhere', async ({ page }, info) => {
@@ -336,7 +275,6 @@ test('desktop: the header has one key per place; the current key stays pressed; 
   await expect(today).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
   const badge = page.locator('header .count-badge');
   await expect(badge).toBeVisible();
-  await expect(badge).toHaveCSS('background-color', await cssVar(page, '--accent'));
 });
 
 test('Settings: Edit Member is one clear form, with limits only when the shared key is on', async ({ page, browser }, info) => {
@@ -438,37 +376,11 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await expect(page.locator('#settings-members')).not.toContainText(name);
 });
 
-test('desktop: in Crisp Studio the current top key has a fill of its own, in light and dark', async ({ page }, info) => {
-  test.skip(info.project.name !== 'desktop');
-  try {
-    for (const appearance of ['light', 'dark']) {
-      await page.request.patch('/api/me/preferences', { data: { theme: 'studio', appearance } });
-      await page.goto('/stats');
-      const keys = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).locator('.nav-key');
-      const fill = (n: string) => keys.filter({ hasText: n }).evaluate((el) => getComputedStyle(el).backgroundImage);
-      expect(await fill('Stats'), `${appearance}: the current key is tinted`).toContain('gradient');
-      expect(await fill('Today'), `${appearance}: other keys are plain`).toBe('none');
-    }
-    // The other themes keep their coloured word only.
-    await page.request.patch('/api/me/preferences', { data: { theme: 'paper', appearance: 'light' } });
-    await page.goto('/stats');
-    const stats = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true }).locator('.nav-key', { hasText: 'Stats' });
-    expect(await stats.evaluate((el) => getComputedStyle(el).backgroundImage)).toBe('none');
-  } finally {
-    await page.request.patch('/api/me/preferences', { data: { theme: 'paper', appearance: 'light' } });
-  }
-});
-
-test('Settings: Data is for the admin only, with no notes; Help explains backups and stack files', async ({ page, browser }, info) => {
+test('Settings: Data is for the admin only; a member has no Data section', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'desktop', 'One run is enough: the rows are the same on a phone.');
   await page.goto('/settings');
   const data = page.locator('#settings-data');
   await expect(data.getByText('Auto Backups')).toBeVisible();
-  for (const gone of ['No saved backups', 'AI keys are not included', 'Replace all data', 'JSON or CSV']) {
-    await expect(data, `no "${gone}" note`).not.toContainText(gone);
-  }
-  await page.goto('/help');
-  await expect(page.locator('#help-backups')).toContainText('menu beside Add Card');
 
   // A member has no Data section and no Data link.
   const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
@@ -495,7 +407,7 @@ test('Settings: Data is for the admin only, with no notes; Help explains backups
   await guest.close();
 });
 
-test('Settings: a passkey has a name and its dates, and can be renamed', async ({ page }) => {
+test('Settings: a passkey has a name and its dates, and can be renamed', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const acct = page.locator('#settings-account');
   const list = acct.getByRole('list', { name: 'Your passkeys' });
@@ -566,7 +478,7 @@ test('Settings: raising Cards per Draft opens a centered warning pop-up and leav
   }
 });
 
-test('Settings (Safari/WebKit custom dropdown): warning dialog does not lock body position or freeze dropdowns', async ({ page }) => {
+test('Settings (Safari/WebKit custom dropdown): warning dialog does not lock body position or freeze dropdowns', { tag: '@once' }, async ({ page }) => {
   const beforeAi = ((await (await page.request.get('/api/ai/config')).json()) as { aiAccessMode: string }).aiAccessMode;
   await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok' } });
   await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });

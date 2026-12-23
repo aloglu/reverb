@@ -14,7 +14,7 @@ async function setLearnAhead(page: Page, minutes: number) {
   expect(res.ok()).toBe(true);
 }
 
-test('Again: the card comes back after the other cards, then Easy ends the session', async ({ page }) => {
+test('Again: the card comes back after the other cards, then Easy ends the session', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Requeue one', back: '1' },
     { front: 'Requeue two', back: '2' },
@@ -44,7 +44,7 @@ test('Again: the card comes back after the other cards, then Easy ends the sessi
   await expect(page.getByTestId('waiting-note')).toHaveCount(0);
 });
 
-test('a waiting card that becomes due goes in front of the next card', async ({ page }) => {
+test('a waiting card that becomes due goes in front of the next card', { tag: '@once' }, async ({ page }) => {
   await page.clock.install();
   const stack = await makeStack(page, [
     { front: 'Due card one', back: '1' },
@@ -66,7 +66,7 @@ test('a waiting card that becomes due goes in front of the next card', async ({ 
   await expect(page.getByText('2 / 4')).toBeVisible();
 });
 
-test('Good on a new card: its 10-minute step also comes back in the session', async ({ page }) => {
+test('Good on a new card: its 10-minute step also comes back in the session', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Ten minute step', back: 'x' }]);
   await page.goto(`/study/${stack.slug}`);
   await answer(page, 'Ten minute step', '3');
@@ -77,7 +77,7 @@ test('Good on a new card: its 10-minute step also comes back in the session', as
   await expect(page.locator('.r-key', { hasText: 'Good' })).toContainText(/in \d+d/);
 });
 
-test('undo of Again removes the repeat', async ({ page }) => {
+test('undo of Again removes the repeat', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Undo repeat', back: 'x' }]);
   await page.goto(`/study/${stack.slug}`);
   await answer(page, 'Undo repeat', '1');
@@ -94,7 +94,7 @@ test('undo of Again removes the repeat', async ({ page }) => {
   await expect(page.getByText('1 answer in 1 min')).toBeVisible();
 });
 
-test('learn ahead limit 0: the card waits for its step, and the session says when it comes back', async ({ page }) => {
+test('learn ahead limit 0: the card waits for its step, and the session says when it comes back', { tag: '@once' }, async ({ page }) => {
   await page.clock.install();
   await setLearnAhead(page, 0);
   try {
@@ -112,7 +112,7 @@ test('learn ahead limit 0: the card waits for its step, and the session says whe
   }
 });
 
-test('Keep Going: after one stack, study the cards due in the other stacks', async ({ page }) => {
+test('Keep Going: after one stack, study the cards due in the other stacks', { tag: '@once' }, async ({ page }) => {
   const done = await makeStack(page, [{ front: 'Only card here', back: 'x' }]);
   await makeStack(page, [{ front: 'Due elsewhere', back: 'y' }]);
   await page.goto(`/study/${done.slug}`);
@@ -126,7 +126,7 @@ test('Keep Going: after one stack, study the cards due in the other stacks', asy
   await expect(cardFront(page)).toBeVisible();
 });
 
-test('Settings: the learn ahead limit is saved', async ({ page }) => {
+test('Settings: the learn ahead limit is saved', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const field = page.getByLabel('Learn Ahead');
   await expect(field).toHaveValue('20');

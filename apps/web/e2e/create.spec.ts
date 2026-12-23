@@ -133,7 +133,7 @@ test('Manual: write on the card, hide a word, flip, add a hint; the card flies i
   expect(card.cardType).toBe('cloze');
 });
 
-test('Manual: a tap on a hidden word shows the word again', async ({ page }) => {
+test('Manual: a tap on a hidden word shows the word again', { tag: '@once' }, async ({ page }) => {
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await front(page).click();
@@ -146,7 +146,7 @@ test('Manual: a tap on a hidden word shows the word again', async ({ page }) => 
   await expect(front(page)).toHaveText('Water boils at 100 degrees');
 });
 
-test('Manual: a card that fails to save comes back as it was, with a message', async ({ page }) => {
+test('Manual: a card that fails to save comes back as it was, with a message', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -255,7 +255,7 @@ test('New Stack: Esc brings the key back with the stack it had', async ({ page }
 
 // ---------- The dropdowns ----------
 
-test('dropdown: a new choice changes the key in sequence (old words out, then new words in), never a cut', async ({ page }) => {
+test('dropdown: a new choice changes the key in sequence (old words out, then new words in), never a cut', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const select = page.getByRole('combobox', { name: 'Sound Pack' });
   await expect(select).toBeVisible();
@@ -276,7 +276,7 @@ test('dropdown: a new choice changes the key in sequence (old words out, then ne
   }
 });
 
-test('dropdown: the list opens with motion and closes with the same motion backwards', async ({ page }) => {
+test('dropdown: the list opens with motion and closes with the same motion backwards', { tag: '@once' }, async ({ page }) => {
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   const key = stackKey(page);
@@ -306,7 +306,7 @@ test('dropdown: the list opens with motion and closes with the same motion backw
   expect(c.filter((v) => v > 0.05 && v < 0.95).length, 'the list fades out over frames').toBeGreaterThan(2);
 });
 
-test('dropdown: long lists show our scroll bar, which follows the list', async ({ page }) => {
+test('dropdown: long lists show our scroll bar, which follows the list', { tag: '@once' }, async ({ page }) => {
   for (let i = 0; i < 12; i++) await makeStack(page, [{ front: 'x' }], `Scroll ${Date.now().toString(36)} ${i}`);
   await page.goto('/create');
   const key = stackKey(page);
@@ -335,7 +335,7 @@ async function choosePicture(page: Page, act: () => Promise<unknown>, pic = file
   await (await chooser).setFiles(pic);
 }
 
-test('Manual: a picture comes in on the card, is replaced and removed with motion, and is saved with the card', async ({ page }) => {
+test('Manual: a picture comes in on the card, is replaced and removed with motion, and is saved with the card', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -366,7 +366,7 @@ test('Manual: a picture comes in on the card, is replaced and removed with motio
   expect(cards.filter((c) => c.frontImageId).length).toBe(1);
 });
 
-test('Manual: hiding a word grows a pill out of the text, and a tap melts it back, both with motion', async ({ page }) => {
+test('Manual: hiding a word grows a pill out of the text, and a tap melts it back, both with motion', { tag: '@once' }, async ({ page }) => {
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await front(page).click();
@@ -404,7 +404,7 @@ test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens i
   }
 });
 
-test('Manual: the card waits while AI Assist is open, and comes back with Manual', async ({ page }) => {
+test('Manual: the card waits while AI Assist is open, and comes back with Manual', { tag: '@once' }, async ({ page }) => {
   await aiOn(page);
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
@@ -418,7 +418,7 @@ test('Manual: the card waits while AI Assist is open, and comes back with Manual
   await expect(addKey(page)).toBeEnabled();
 });
 
-test('Manual: AI Assist opened while a card is being added does not bring the added card back', async ({ page }) => {
+test('Manual: AI Assist opened while a card is being added does not bring the added card back', { tag: '@once' }, async ({ page }) => {
   await aiOn(page);
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
@@ -439,7 +439,7 @@ test('Manual: AI Assist opened while a card is being added does not bring the ad
   await expect(addKey(page)).toBeDisabled();
 });
 
-test('Manual: back to Manual before AI Assist is in, the card and Add Card stay as they were', async ({ page }) => {
+test('Manual: back to Manual before AI Assist is in, the card and Add Card stay as they were', { tag: '@once' }, async ({ page }) => {
   await aiOn(page);
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
@@ -452,7 +452,7 @@ test('Manual: back to Manual before AI Assist is in, the card and Add Card stay 
   await expect(addKey(page)).toBeEnabled();
 });
 
-test('Manual: adding a card from the front keeps the flip motion on the next card', async ({ page }) => {
+test('Manual: adding a card from the front keeps the flip motion on the next card', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -467,7 +467,7 @@ test('Manual: adding a card from the front keeps the flip motion on the next car
   expect(animations).toBeGreaterThan(0);
 });
 
-test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not wipe the new card', async ({ page }) => {
+test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not wipe the new card', { tag: '@once' }, async ({ page }) => {
   await aiOn(page);
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
@@ -490,7 +490,7 @@ test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not
   await expect(addKey(page)).toBeEnabled();
 });
 
-test('Manual: an image that finishes uploading while AI Assist is open comes back with Manual', async ({ page }) => {
+test('Manual: an image that finishes uploading while AI Assist is open comes back with Manual', { tag: '@once' }, async ({ page }) => {
   await aiOn(page);
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
@@ -517,7 +517,7 @@ test('Manual: an image that finishes uploading while AI Assist is open comes bac
   await expect(addKey(page)).toBeEnabled();
 });
 
-test('Manual: Preview button appears only when Markdown is present and shows clear bold contrast', async ({ page }) => {
+test('Manual: Preview button appears only when Markdown is present and shows clear bold contrast', { tag: '@once' }, async ({ page }) => {
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
 
@@ -548,7 +548,7 @@ test('Manual: Preview button appears only when Markdown is present and shows cle
   expect(weights.bold).toBeGreaterThanOrEqual(700);
 });
 
-test('Add Cards: pending New stack can be discarded directly', async ({ page }) => {
+test('Add Cards: pending New stack can be discarded directly', { tag: '@once' }, async ({ page }) => {
   const existing = await makeStack(page, [{ front: 'x' }], `Existing ${Date.now().toString(36)}`);
   await page.goto('/create');
   await stackKey(page).selectOption(existing.id);

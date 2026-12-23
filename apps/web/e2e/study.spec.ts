@@ -40,6 +40,7 @@ test('buttons: Show Answer, then each rating key shows its next interval', async
   for (const label of ['Again', 'Hard', 'Good', 'Easy'] as const) {
     await expect(ratingKey(page, label)).toContainText(/in \d+(m|h|d|mo|y)/);
   }
+  await expect(ratingKey(page, 'Good')).toHaveAttribute('aria-keyshortcuts', '3');
   // A new card: Again comes back in minutes, Easy in days.
   await expect(ratingKey(page, 'Again')).toContainText(/in \d+m/);
   await expect(ratingKey(page, 'Easy')).toContainText(/in \d+d/);
@@ -50,7 +51,7 @@ test('buttons: Show Answer, then each rating key shows its next interval', async
     .toBeGreaterThan(DAY);
 });
 
-test('tap the card to flip it back and forth', async ({ page }) => {
+test('tap the card to flip it back and forth', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Tap flip', back: 'Flipped answer' }]);
   await page.goto(`/study/${stack.slug}`);
 
@@ -62,7 +63,7 @@ test('tap the card to flip it back and forth', async ({ page }) => {
   await expect(page.locator('.card-flipper.flipped')).toHaveCount(0);
 });
 
-test('undo with Z brings the card back and removes the answer on the server', async ({ page }) => {
+test('undo with Z brings the card back and removes the answer on the server', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Undo me', back: '1' },
     { front: 'Second', back: '2' },
@@ -84,7 +85,7 @@ test('undo with Z brings the card back and removes the answer on the server', as
   await expect(page.getByRole('button', { name: 'Undo last rating' })).toHaveCount(0);
 });
 
-test('Typed recall: a wrong answer shows a diff, a right one shows Matched; the user still rates', async ({ page }) => {
+test('Typed recall: a wrong answer shows a diff, a right one shows Matched; the user still rates', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Typed one', back: 'Photosynthesis' },
     { front: 'Typed two', back: 'Photosynthesis' },
@@ -115,7 +116,7 @@ test('Typed recall: a wrong answer shows a diff, a right one shows Matched; the 
   await expect(page.getByText('Session complete')).toBeVisible();
 });
 
-test('Free Practice does not change the schedule', async ({ page }) => {
+test('Free Practice does not change the schedule', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Practice card', back: 'x' }]);
   const before = await serverCard(page, stack.id, 'Practice card');
   await page.goto(`/study/${stack.slug}`);
@@ -132,7 +133,7 @@ test('Free Practice does not change the schedule', async ({ page }) => {
   expect(after.isDue).toBe(true);
 });
 
-test('cloze card hides the word on the front and shows it on the back; hints open on request', async ({ page }) => {
+test('cloze card hides the word on the front and shows it on the back; hints open on request', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Mitochondria are the {{powerhouse}} of the cell', cardType: 'cloze', hint: 'Energy' },
   ]);
@@ -153,7 +154,7 @@ test('cloze card hides the word on the front and shows it on the back; hints ope
   await expect(page.getByRole('button', { name: 'Hint' })).toHaveCount(0);
 });
 
-test('edit a card during review: the Manual card, saved on its own, and the change shows at once', async ({ page }) => {
+test('edit a card during review: the Manual card, saved on its own, and the change shows at once', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Capitol of France', back: 'Paris' }]);
   await page.goto(`/study/${stack.slug}`);
   await studyMenu(page, 'Edit Card');
@@ -178,7 +179,7 @@ test('edit a card during review: the Manual card, saved on its own, and the chan
   await expect(page.getByText('0 / 1')).toBeVisible();
 });
 
-test('daily limits: 20 new cards by default, and Today only lowers it', async ({ page }) => {
+test('daily limits: 20 new cards by default, and Today only lowers it', { tag: '@once' }, async ({ page }) => {
   const cards = Array.from({ length: 22 }, (_, i) => ({ front: `New ${i + 1}`, back: 'x' }));
   const stack = await makeStack(page, cards);
   await page.goto(`/study/${stack.slug}`);
@@ -190,7 +191,7 @@ test('daily limits: 20 new cards by default, and Today only lowers it', async ({
   await expect(page.getByText('0 / 3')).toBeVisible();
 });
 
-test('an answer given offline is kept and sent when the connection returns', async ({ page, context }) => {
+test('an answer given offline is kept and sent when the connection returns', { tag: '@once' }, async ({ page, context }) => {
   const stack = await makeStack(page, [{ front: 'Offline card', back: 'x' }]);
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toContainText('Offline card');
@@ -205,7 +206,7 @@ test('an answer given offline is kept and sent when the connection returns', asy
   await expect.poll(async () => (await serverCard(page, stack.id, 'Offline card')).isDue).toBe(false);
 });
 
-test('a stack with nothing due says so and offers Free Practice', async ({ page }) => {
+test('a stack with nothing due says so and offers Free Practice', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Done soon', back: 'x' }]);
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toContainText('Done soon');
@@ -219,7 +220,7 @@ test('a stack with nothing due says so and offers Free Practice', async ({ page 
   await expect(cardFront(page)).toContainText('Done soon');
 });
 
-test('line breaks show on the card, and an edit keeps them', async ({ page }) => {
+test('line breaks show on the card, and an edit keeps them', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'line one\nline two', back: 'answer' }]);
   await page.goto(`/study/${stack.slug}`);
   // Two lines: the second line is lower than the first.
@@ -241,7 +242,7 @@ test('line breaks show on the card, and an edit keeps them', async ({ page }) =>
   await expect.poll(async () => (await serverCard(page, stack.id, 'line one\nline two!')).back).toBe('answer');
 });
 
-test('an edit made just before Back is still saved', async ({ page }) => {
+test('an edit made just before Back is still saved', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Capitol of France', back: 'Paris' }]);
   await page.goto('/');
   // Into the study page inside the app, so Back stays in the app.
@@ -262,7 +263,7 @@ test('an edit made just before Back is still saved', async ({ page }) => {
   await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => `${c.front}|${c.back}`)).toEqual(['Capital of France|Paris']);
 });
 
-test('a card edited to hide a word becomes a cloze card at once: its front hides the word', async ({ page }) => {
+test('a card edited to hide a word becomes a cloze card at once: its front hides the word', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'The nucleus holds DNA', back: 'cell part' }]);
   await page.goto(`/study/${stack.slug}`);
   await studyMenu(page, 'Edit Card');
@@ -355,7 +356,7 @@ test('Study locks outer scroll on phone and displays readable hint text', async 
   expect(fontSize).toBeGreaterThanOrEqual(14);
 });
 
-test('Markdown renders bold, italic, code, lists, and safe links without flipping on link click', async ({ page }) => {
+test('Markdown renders bold, italic, code, lists, and safe links without flipping on link click', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     {
       front: '**Bold** and *italic* with `code` and [docs](https://example.com)',
