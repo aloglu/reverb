@@ -119,7 +119,8 @@ test('motion: Edit Member changes into the delete question and back in one sheet
     await route.fulfill({ response: res, json: { ...data, users: [...data.users, other] } });
   });
   await page.goto('/settings');
-  await page.locator('#settings-members').getByRole('button', { name: 'Edit' }).nth(1).click();
+  // The last row: other tests can leave members above it.
+  await page.locator('#settings-members').getByRole('button', { name: 'Edit' }).last().click();
   await page.waitForTimeout(700);
   const layer = '.sheet-panel > .swap-box > .swap-layer';
   let f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Delete Member…' }).click(), 700);
