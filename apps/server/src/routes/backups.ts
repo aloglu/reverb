@@ -18,7 +18,7 @@ import {
   dataBytes,
   newStaging,
 } from '../services/restore.js';
-import { RestoreBusyError } from '../services/restoreMode.js';
+import { RestoreBusyError, type StopRuns } from '../services/restoreMode.js';
 import { noIdleLimit } from '../services/idleLimit.js';
 
 const settingsSchema = z.object({
@@ -27,7 +27,7 @@ const settingsSchema = z.object({
 });
 
 /** Backups: admin only. A backup holds every member's data. */
-export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig) {
+export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig, stopRuns: StopRuns) {
   const app = new Hono();
   // One backup or restore at a time, shared with the automatic backups.
   const alone = runAlone;
@@ -135,7 +135,7 @@ export function createBackupRoutes(handle: DatabaseHandle, config: ServerConfig)
 
   /** Replace all data with a checked backup. Everyone signs in again after it. */
   app.post('/restore/:id', async (c) => {
-    const result = await noIdleLimit(c, () => alone(() => applyRestore(handle, config.dataDir, config.backupDir, c.req.param('id')))).catch(
+    const result = await noIdleLimit(c, () => alone(() => applyRestore(handle, config.dataDir, config.backupDir, c.req.param('id'), stopRuns))).catch(
       (err: unknown) => (err instanceof BackupFileError || err instanceof RestoreBusyError ? { error: err.message } : Promise.reject(err)),
     );
     if (!result) return c.json(BUSY, 409);

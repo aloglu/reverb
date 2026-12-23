@@ -12,6 +12,7 @@ import { loadStudyPlanInput, planFor, studyDayBounds, studyDayKey } from '../ser
 import { loadStudyOptions, schedulerForStack } from '../services/presets.js';
 
 // FSRS card states (ts-fsrs State enum).
+const STATE_NEW = 0;
 const STATE_LEARNING = 1;
 const STATE_RELEARNING = 3;
 
@@ -275,6 +276,10 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
       if (log.mode === 'fsrs') {
         if (!log.previousStateJson) {
           return c.json({ error: 'This review cannot be undone.' }, 409);
+        }
+        // A rewritten card starts from the beginning. The old answer was to other words.
+        if (restoredCard.state === STATE_NEW && log.stateAfter !== STATE_NEW) {
+          return c.json({ error: 'This card was rewritten since, so the answer cannot be undone.' }, 409);
         }
         const prevParsed = previousCardStateSchema.safeParse(JSON.parse(log.previousStateJson));
         if (!prevParsed.success) {

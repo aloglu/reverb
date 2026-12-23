@@ -138,8 +138,9 @@ test('desktop: Settings has a section menu that follows the scroll', async ({ pa
       }),
     )
     .toBe(true);
-  // A scroll by hand moves the mark too.
-  await page.evaluate(() => window.scrollTo(0, 0));
+  // A scroll by hand moves the mark too. (A real one: a script's scroll does not end the click's hold.)
+  await page.mouse.move(700, 400);
+  await page.mouse.wheel(0, -20_000);
   await expect(nav.getByRole('link', { name: 'Preferences' })).toHaveAttribute('aria-current', 'location');
 });
 

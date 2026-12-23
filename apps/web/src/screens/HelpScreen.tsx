@@ -53,6 +53,17 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     ].join('\n\n'),
   },
   {
+    id: 'ai',
+    title: 'Drafting cards with AI',
+    body: [
+      'AI Assist, in Add Cards, writes cards from your notes, from an article, or about a topic. In the notes you can also say how many cards you want, for whom, and in which language. Choose an AI key in Settings first.',
+      'The work runs on the server: you can leave the page or lock your phone, and the drafts wait for you. Nothing is added before you select Add Cards.',
+      'Tap a draft to change it. Redo writes that one again. To change all of them, say what you want under the number of drafts, for example “shorter answers” or “remove the easy ones”. Undo Change brings the old drafts back. Draft More adds cards from the same notes and keeps the drafts that you have.',
+      'Each stack can have its own AI Instructions, for example “answers in Spanish, with one example”. To set them, open the stack and select Edit Stack.',
+      'A card that you forgot 8 times is marked as a leech. Rewrite, in the message that Study shows or under the open card on the stack page, suggests a clearer card, or one card for each fact. Your card changes only when you select Replace. The new cards start from the beginning.',
+    ].join('\n\n'),
+  },
+  {
     id: 'backups',
     title: 'Backups and stack files',
     body: [

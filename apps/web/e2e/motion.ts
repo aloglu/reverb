@@ -133,7 +133,8 @@ export function cuts(frames: Frame[], sel: string, minPx = 2): string[] {
   };
   for (let i = 1; i < frames.length; i++) {
     const d = step(i);
-    if (d === null || d <= minPx) continue;
+    // A busy machine skips frames: one step is then as long as two or three.
+    if (d === null || d <= minPx * Math.max(1, (frames[i].t - frames[i - 1].t) / 17)) continue;
     const before = step(i - 1);
     const after = step(i + 1);
     // If the element just appeared at i - 1 (before === null) or disappears at i + 1 (after === null),

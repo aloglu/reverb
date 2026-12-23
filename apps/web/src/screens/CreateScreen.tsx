@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { hasClozeBlanks, MAX_DRAFT_CARDS } from '@reverb/shared';
+import { useEffect, useRef, useState } from 'react';
+import { hasClozeBlanks } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { canAutoFocus, motionReduced } from '../lib/presence';
-import { EASE, useHeightChange } from '../lib/motion';
+import { EASE } from '../lib/motion';
+import { addDraftCards, currentBoard, editBoard, loadBoard, saveBoard, startDrafts, useDraftBoard, watchBoard, type Draft, type DraftTask } from '../lib/draftBoard';
 import { Reveal } from '../components/Field';
 import { Segmented } from '../components/Segmented';
 import { NEW_STACK, StackPicker, type StackChoice } from '../components/StackPicker';
-import { LABEL, RISE, SIDE, Swap } from '../components/Swap';
+import { LABEL, SIDE, Swap } from '../components/Swap';
 import { CardEditor, EMPTY_CARD, type CardData, type CardEditorHandle } from './create/CardEditor';
-import { DraftList, type Draft } from './create/DraftList';
+import { AiAssist, tooLong } from './create/AiAssist';
 import { Icon } from './create/icons';
-import { dealIn, dealOut, flyCopyInto } from './create/motion';
+import { flyCopyInto } from './create/motion';
 import type { StackSaveToastState } from '../components/StackSaveToast';
 
 interface CreateScreenProps {
@@ -25,8 +26,6 @@ interface CreateScreenProps {
   onCardAdded: () => Promise<void>;
   onToast: (msg: string) => void;
 }
-
-type Style = 'mixed' | 'basic' | 'cloze';
 
 const LAST_STACK_KEY = 'reverb.lastStack';
 
@@ -48,6 +47,10 @@ function defaultStackId(stacks: { id: string }[]): string | undefined {
   }
   return stacks.find((s) => s.id === last)?.id ?? stacks[0]?.id;
 }
+
+/** The stack that the key shows, as the board keeps it. */
+const boardStack = (stackId: string, newName: string | undefined) =>
+  stackId === NEW_STACK ? { stackId: null, newStackName: newName?.trim() || null } : { stackId, newStackName: null };
 
 const plural = (n: number) => `${n} Card${n === 1 ? '' : 's'}`;
 
@@ -106,19 +109,27 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
     ...stacks.map((s) => ({ id: s.id, name: s.name, count: countOf(s.id) })),
   ];
 
-  const chooseStack = (id: string) => {
+  /** The user chose a stack: it is also the stack of the drafts that wait. */
+  const keepChoice = (id: string, newName?: string) => {
     stackChosenRef.current = true;
+    stackBefore.current = null;
+    if (modeRef.current === 'ai') editBoard(boardStack(id, newName));
+  };
+  const chooseStack = (id: string) => {
+    keepChoice(id);
     if (id !== NEW_STACK && pending?.id === NEW_STACK) setPending(null);
     setStackId(id);
   };
   const discardPending = () => {
     playClick(300, 0.02);
+    const id = defaultStackId(stacks) ?? NEW_STACK;
+    keepChoice(id);
     setPending(null);
-    setStackId(defaultStackId(stacks) ?? NEW_STACK);
+    setStackId(id);
   };
   const showDiscardPending = stackId === NEW_STACK && pending?.id === NEW_STACK && stacks.length > 0;
   const nameStack = (name: string) => {
-    stackChosenRef.current = true;
+    keepChoice(NEW_STACK, name);
     setPending(name ? { id: NEW_STACK, name } : null);
     setStackId(NEW_STACK);
   };
@@ -231,12 +242,11 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   }
 
   // ---------- AI Assist ----------
-  const [notes, setNotes] = useState('');
-  const [style, setStyle] = useState<Style>('mixed');
-  const [drafts, setDrafts] = useState<Draft[]>([]);
-  const [batch, setBatch] = useState(0);
-  const [drafting, setDrafting] = useState(false);
+  const board = useDraftBoard();
   const [committing, setCommitting] = useState(false);
+  // Added drafts have left the board, but they stay on screen until the page leaves.
+  const [added, setAdded] = useState<Draft[] | null>(null);
+  const drafts = added ?? board.drafts;
   const committingRef = useRef(false);
   const mountedRef = useRef(true);
   const saveTimerRef = useRef<number | null>(null);
@@ -247,86 +257,54 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
   }, []);
-  const listRef = useRef<HTMLDivElement>(null);
+  // The board can have changed on another device.
+  useEffect(() => {
+    if (aiEnabled) void loadBoard();
+    return () => void saveBoard();
+  }, [aiEnabled]);
+  const aiOpen = mode === 'ai';
+  useEffect(() => (aiOpen ? watchBoard() : undefined), [aiOpen]);
+
+  // Drafts that wait have their stack: the key shows it while AI Assist is open.
+  const stackBefore = useRef<{ stackId: string; pending: typeof pending } | null>(null);
+  const boardInUse = board.drafts.length > 0 || board.task !== null;
+  useEffect(() => {
+    if (!aiOpen || !boardInUse || committingRef.current) return;
+    const known = board.stackId !== null && stacks.some((s) => s.id === board.stackId);
+    if (!known && !board.newStackName) return;
+    if (known ? stackId === board.stackId : stackId === NEW_STACK && pending?.name === board.newStackName) return;
+    stackBefore.current ??= { stackId, pending };
+    stackChosenRef.current = true;
+    setPending(known ? null : { id: NEW_STACK, name: board.newStackName ?? '' });
+    setStackId(known ? board.stackId! : NEW_STACK);
+  }, [aiOpen, boardInUse, board.stackId, board.newStackName, stacks, stackId, pending]);
+
   // Only drafts with a front (text or image) can be added: the key counts those.
   const kept = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId)).length;
+  const waiting = board.drafts.filter((d) => !d.off).length;
 
-  const updateDraft = useCallback((id: string, patch: Partial<Draft>) => {
-    setDrafts((list) => list.map((d) => (d.id === id ? { ...d, ...patch } : d)));
-  }, []);
-
-  async function draftCards() {
-    if (notes.trim().length < 3) {
+  async function start(kind: DraftTask, more?: { request?: string; draftId?: string }): Promise<boolean> {
+    if (kind === 'draft' && board.notes.trim().length < 3) {
       onToast('Paste some notes or name a topic first');
-      return;
+      return false;
     }
-    setDrafting(true);
-    try {
-      const excludeFronts = drafts
-        .map((d) => d.front.trim())
-        .filter(Boolean)
-        .slice(0, MAX_DRAFT_CARDS);
-      const res = await apiFetch<{
-        suggestedStackName: string | null;
-        cards: { cardType: string; front: string; back: string; hint: string }[];
-        skippedDuplicates?: number;
-      }>('/api/ai/draft', {
-        method: 'POST',
-        body: JSON.stringify({
-          notes: notes.trim(),
-          style,
-          count: 5,
-          ...(stackId !== NEW_STACK ? { stackId } : {}),
-          ...(excludeFronts.length > 0 ? { excludeFronts } : {}),
-        }),
-      });
-      if (res.cards.length === 0) {
-        onToast('All drafted cards were already in this stack. Try a more specific prompt.');
-        return;
-      }
-      // Draft Again replaces every draft: the old ones leave first, then the new ones come in.
-      if (listRef.current) await dealOut(Array.from(listRef.current.querySelectorAll<HTMLElement>('.ac-d')));
-      playClick(520);
-      const stamp = Date.now();
-      setDrafts(
-        res.cards.map((c, i) => ({
-          id: `d${stamp}_${i}`,
-          front: c.front,
-          back: c.back,
-          hint: c.hint ?? '',
-          hintOn: Boolean(c.hint),
-          frontImageId: null,
-          backImageId: null,
-          off: false,
-        })),
-      );
-      setBatch((n) => n + 1);
-      if (res.suggestedStackName) {
-        const name = res.suggestedStackName.trim();
-        const fold = (v: string) => v.replace(/\u0130/g, 'i').normalize('NFC').trim().toLowerCase().replace(/\u0307/g, '');
-        const match = stacks.find((s) => fold(s.name) === fold(name));
-        if (match) chooseStack(match.id);
-        else nameStack(name);
-      }
-      if ((res.skippedDuplicates ?? 0) > 0) {
-        onToast(
-          res.skippedDuplicates === 1
-            ? 'Skipped 1 duplicate already in this stack'
-            : `Skipped ${res.skippedDuplicates} duplicates already in this stack`,
-        );
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Drafting failed');
-    } finally {
-      setDrafting(false);
-    }
+    return startDrafts(kind, { notes: board.notes, style: board.style, ...boardStack(stackId, pending?.name) }, more);
   }
 
   async function addDrafts() {
-    const toAdd = drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId));
+    const wanted = () => currentBoard().drafts.filter((d) => !d.off && (d.front.trim() || d.frontImageId));
+    const toAdd = wanted();
     if (toAdd.length === 0 || committingRef.current) return;
     committingRef.current = true;
     setCommitting(true);
+    // The stack was chosen a moment ago, and it has some of these cards: the board says so
+    // now, and the key has a new number. The user looks before anything is added.
+    await saveBoard();
+    if (wanted().length !== toAdd.length || !mountedRef.current) {
+      committingRef.current = false;
+      if (mountedRef.current) setCommitting(false);
+      return;
+    }
     let targetName = stacks.find((s) => s.id === stackId)?.name ?? pending?.name ?? 'stack';
     try {
       const target = await targetStack();
@@ -335,9 +313,11 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       playClick(540);
       onStackToast({ phase: 'saving', count: toAdd.length, stackName: targetName });
 
-      await apiFetch<{ ids: string[]; count: number }>('/api/cards/bulk', {
-        method: 'POST',
-        body: JSON.stringify({
+      const adding = new Set(toAdd.map((d) => d.id));
+      const stays = board.drafts.filter((d) => !d.off && !adding.has(d.id));
+      if (stays.length === 0) setAdded(board.drafts);
+      await addDraftCards(
+        {
           stackId: target,
           cards: toAdd.map((d) => ({
             cardType: hasClozeBlanks(d.front) ? 'cloze' : 'basic',
@@ -347,11 +327,9 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
             frontImageId: d.frontImageId,
             backImageId: d.backImageId,
           })),
-        }),
-      });
-
-      const adding = new Set(toAdd.map((d) => d.id));
-      const stays = drafts.filter((d) => !d.off && !adding.has(d.id));
+        },
+        [...adding],
+      );
       void onCardAdded();
 
       if (!mountedRef.current) {
@@ -361,7 +339,6 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
 
       if (stays.length > 0) {
         onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName }, 1500);
-        setDrafts(stays);
         onToast(stays.length === 1 ? '1 draft has no front, so it was not added.' : `${stays.length} drafts have no front, so they were not added.`);
         return;
       }
@@ -382,6 +359,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
       onStackToast({ phase: 'success', count: toAdd.length, stackName: targetName, onToday: true }, 1100);
       onAiSaved();
     } catch {
+      if (mountedRef.current) setAdded(null);
       onStackToast({ phase: 'error', count: toAdd.length, stackName: targetName }, 2600);
     } finally {
       committingRef.current = false;
@@ -394,30 +372,26 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
   const dockLabel =
     mode === 'manual'
       ? 'Add Card'
-      : !hasDrafts
-        ? drafting
-          ? 'Drafting…'
-          : 'Draft Cards'
-        : committing
-          ? 'Adding…'
-          : kept
-            ? `Add ${plural(kept)}`
-            : 'No Cards to Add';
-  const dockDisabled = mode === 'manual' ? !canAdd || saving : hasDrafts ? kept === 0 || committing || drafting : drafting;
+      : board.task === 'draft'
+        ? 'Drafting…'
+        : board.task === 'change'
+          ? 'Changing…'
+          : !hasDrafts
+            ? 'Draft Cards'
+            : committing
+              ? 'Adding…'
+              : kept
+                ? `Add ${plural(kept)}`
+                : 'No Cards to Add';
+  const dockDisabled = mode === 'manual' ? !canAdd || saving : hasDrafts ? kept === 0 || committing || board.task !== null : board.task !== null || tooLong(board.notes);
   const onDock = () => {
     if (mode === 'manual') void addCard();
     else if (hasDrafts) void addDrafts();
-    else void draftCards();
+    else {
+      playClick(420);
+      void start('draft');
+    }
   };
-
-  // The drafts area comes in after the drafts arrive; the head of the list fades in with the first rows.
-  const headRef = useRef<HTMLDivElement>(null);
-  // Drafts come in and go: the AI area grows and shrinks to them, so the main key under it never jumps.
-  useHeightChange(headRef, `${drafts.length}:${batch}`);
-  useLayoutEffect(() => {
-    const head = headRef.current?.querySelector<HTMLElement>('.ac-dhead');
-    if (head && batch > 0) dealIn([head]);
-  }, [batch]);
 
   return (
     <section className="ac-screen">
@@ -447,6 +421,12 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
                 editorGen.current += 1;
               }
               modeRef.current = m;
+              // The stack of the drafts is not the stack that Manual adds to.
+              if (m === 'manual' && stackBefore.current) {
+                setStackId(stackBefore.current.stackId);
+                setPending(stackBefore.current.pending);
+                stackBefore.current = null;
+              }
               // Back to Manual: the card that comes back decides Add Card (the
               // same editor can come back before its exit ends, and not report).
               if (m === 'manual') setCanAdd(!!parked.current && (parked.current.front.trim() !== '' || parked.current.frontImageId !== null));
@@ -454,7 +434,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
             }}
             options={[
               { value: 'manual', label: 'Manual' },
-              { value: 'ai', label: 'AI Assist' },
+              { value: 'ai', label: waiting > 0 ? `AI Assist (${waiting})` : 'AI Assist' },
             ]}
           />
         )}
@@ -500,43 +480,7 @@ export function CreateScreen({ stacks, initialStackId, initialMode = 'manual', a
             }}
           />
         ) : (
-          <div ref={headRef}>
-            <div className="ac-notes">
-              <textarea
-                id="create-notes-or-topic"
-                aria-label="Notes or topic"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Paste notes or an article, or name a topic"
-              />
-            </div>
-            <div className="ac-tools">
-              <Segmented
-                ariaLabel="Card style"
-                value={style}
-                onChange={setStyle}
-                options={[
-                  { value: 'mixed', label: 'Both' },
-                  { value: 'basic', label: 'Basic' },
-                  { value: 'cloze', label: 'Cloze' },
-                ]}
-              />
-              <Swap id={hasDrafts ? 'again' : 'none'} as="span" motion={() => RISE(200)} size="width">
-                {hasDrafts ? (
-                  <button type="button" className="t-btn" disabled={drafting || committing} onClick={() => void draftCards()}>
-                    <Swap as="span" id={drafting ? 'drafting' : 'again'} motion={() => LABEL} size="width">
-                      {drafting ? 'Drafting…' : 'Draft Again'}
-                    </Swap>
-                  </button>
-                ) : null}
-              </Swap>
-            </div>
-            {hasDrafts && (
-              <div style={committing ? { pointerEvents: 'none' } : undefined}>
-                <DraftList drafts={drafts} batch={batch} update={updateDraft} onError={onToast} listRef={listRef} />
-              </div>
-            )}
-          </div>
+          <AiAssist board={board} drafts={drafts} adding={committing} start={start} onError={onToast} />
         )}
       </Swap>
 

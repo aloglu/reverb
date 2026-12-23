@@ -2,13 +2,15 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
-import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD, MAX_DRAFT_CARDS } from '@reverb/shared';
-import type { ReverbDb } from '../db/client.js';
+import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD } from '@reverb/shared';
+import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, media, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { createInitialFsrsFields, formatDueShort } from '../services/fsrs.js';
+import { createInitialFsrsFields, formatDueShort, previewIntervals } from '../services/fsrs.js';
+import { schedulerForStack } from '../services/presets.js';
 import { cleanupOrphanedMedia, collectCardMediaIds } from './media.js';
+import { MAX_REWRITE_CARDS, MAX_WAITING_DRAFTS, type DraftBoards } from '../services/draftBoard.js';
 
 const updateCardSchema = z.object({
   stackId: z.string().min(1).optional(),
@@ -42,11 +44,17 @@ const batchSchema = z.object({
 
 const bulkCreateCardsSchema = z.object({
   stackId: z.string().min(1),
-  // One AI request can draft MAX_DRAFT_CARDS cards, and they are all added together.
-  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(MAX_DRAFT_CARDS),
+  // All waiting AI drafts are added together.
+  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(MAX_WAITING_DRAFTS),
+  /** The AI drafts that these cards were: they leave the board together with the save. */
+  draftIds: z.array(z.string().min(1).max(120)).max(MAX_WAITING_DRAFTS).default([]),
 });
 
-export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
+const rewriteCardSchema = z.object({
+  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(MAX_REWRITE_CARDS),
+});
+
+export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner, boards: DraftBoards) {
   const app = new Hono();
 
   app.get('/', async (c) => {
@@ -189,7 +197,11 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
       };
     });
 
-    await db.insert(cards).values(rows);
+    // Together: a draft must never be a card and still wait, and never be lost.
+    await transaction(async () => {
+      await db.insert(cards).values(rows);
+      if (parsed.data.draftIds.length > 0) await boards.saved(session.user.id, parsed.data.draftIds);
+    });
     return c.json({ ids: rows.map((r) => r.id), count: rows.length }, 201);
   });
 
@@ -256,6 +268,57 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig) {
     }
 
     return c.json({ ok: true });
+  });
+
+  /**
+   * Put new cards in the place of one that was hard to remember. The first takes over the
+   * card itself (its history stays) and the rest are added. All of them start from the
+   * beginning: the old schedule was for other words.
+   */
+  app.post('/:id/rewrite', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    const userId = session.user.id;
+
+    const parsed = rewriteCardSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success || parsed.data.cards.some((item) => !item.front && !item.frontImageId)) {
+      return c.json({ error: 'Please fill in each card front.' }, 400);
+    }
+    const items = parsed.data.cards;
+    for (const id of new Set(items.flatMap((item) => [item.frontImageId, item.backImageId]))) {
+      if (!(await verifyOwnedMedia(db, userId, id))) return c.json({ error: 'Attached image not found.' }, 400);
+    }
+
+    const now = Date.now();
+    const rows = items.map((item) => ({
+      cardType: cardTypeOf(item.front),
+      front: item.front,
+      back: item.back,
+      hint: item.hint,
+      frontImageId: item.frontImageId ?? null,
+      backImageId: item.backImageId ?? null,
+      suspended: false,
+      ...createInitialFsrsFields(now),
+      updatedAt: now,
+    }));
+    const added = rows.slice(1).map((row, i) => ({ ...row, id: `crd_${crypto.randomUUID()}`, createdAt: now - i }));
+    const old = await transaction(async () => {
+      const [cur] = await db.select().from(cards).where(and(eq(cards.id, c.req.param('id')), eq(cards.userId, userId))).limit(1);
+      if (!cur) return null;
+      await db.update(cards).set(rows[0]).where(eq(cards.id, cur.id));
+      if (added.length > 0) await db.insert(cards).values(added.map((row) => ({ ...row, stackId: cur.stackId, userId })));
+      return cur;
+    });
+    if (!old) return c.json({ error: 'Card not found.' }, 404);
+    await cleanupOrphanedMedia(db, config, userId, [old.frontImageId, old.backImageId]);
+
+    const scheduler = await schedulerForStack(db, userId, old.stackId);
+    const { cardType, front, back, hint, frontImageId, backImageId } = rows[0];
+    return c.json({
+      card: { id: old.id, cardType, front, back, hint, frontImageId, backImageId },
+      addedIds: added.map((row) => row.id),
+      intervals: previewIntervals({ ...old, ...rows[0] }, now, scheduler),
+    });
   });
 
   app.post('/batch', async (c) => {

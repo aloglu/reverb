@@ -31,7 +31,8 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'] } },
   ],
   webServer: {
-    command: 'node ../server/dist/index.js',
+    // The AI provider is replaced: see e2e/fake-ai.mjs.
+    command: 'node --import ./e2e/fake-ai.mjs ../server/dist/index.js',
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
     env: {

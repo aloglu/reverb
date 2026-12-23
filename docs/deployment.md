@@ -173,7 +173,7 @@ In **Settings → Data**, select **Choose Backup…** and pick a backup zip file
 
 Select **Restore This Backup** to continue. Then reverb:
 
-1. waits until the requests that run now are complete (AI card requests excepted). Meanwhile, and until the restore ends, members see "reverb is restoring a backup". This usually takes a few seconds.
+1. stops AI drafts that are being written, and waits until the requests that run now are complete. Meanwhile, and until the restore ends, members see "reverb is restoring a backup". This usually takes a few seconds.
 2. saves a backup of the current data, named `…-before-restore.zip`. With it you can undo the restore. Keep does not remove it.
 3. replaces all data on the server with the data in the backup.
 4. signs out everyone. Each member signs in again with their passkey.

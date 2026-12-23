@@ -8,9 +8,9 @@ import { aiKeys, aiUsageLogs, cards, stacks, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import {
   buildDraftPrompts,
+  createDuplicateFilter,
   DraftGenerationError,
   DraftTimeoutError,
-  filterDuplicateDrafts,
   normalizeCardKey,
   selectExistingCardFronts,
   toDraftUsage,
@@ -21,6 +21,44 @@ const testConfig = loadConfig({
   REVERB_SECRET: '0123456789abcdef0123456789abcdef',
   APP_URL: 'http://localhost:3000',
 });
+
+/** Hand over each card, as the real generator does. */
+const byCard =
+  (generate: DraftGeneratorFn): DraftGeneratorFn =>
+  async (params) => {
+    const result = await generate(params);
+    for (const c of result.cards) params.onCard?.(c, result.suggestedStackName);
+    return result;
+  };
+
+type App = ReturnType<typeof createApp>;
+interface Board {
+  notes: string;
+  style: string;
+  stackId: string | null;
+  newStackName: string | null;
+  task: string | null;
+  note: { text: string; tone: string } | null;
+  canUndo: boolean;
+  drafts: { id: string; front: string; back: string; hint: string; hintOn: boolean; off: boolean; frontImageId: string | null }[];
+}
+
+/** Read the board when the run is done. */
+async function finished(app: App, headers: Record<string, string>): Promise<Board> {
+  for (let i = 0; i < 400; i++) {
+    const board = (await (await app.request('/api/ai/drafts', { headers })).json()) as Board;
+    if (!board.task) return board;
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  throw new Error('The run did not end.');
+}
+
+/** Start a run and wait for its end. `error` is set if it was refused. */
+async function runDraft(app: App, headers: Record<string, string>, body: object) {
+  const res = await app.request('/api/ai/drafts', { method: 'POST', headers, body: JSON.stringify(body) });
+  if (res.status !== 202) return { status: res.status, error: ((await res.json()) as { error: string }).error, board: null as unknown as Board };
+  return { status: 202, error: '', board: await finished(app, headers) };
+}
 
 test('AI keys are encrypted at rest, drafts land in staging without saving cards, and budget caps enforce 429', async () => {
   const handle = openDatabase(':memory:');
@@ -42,7 +80,7 @@ test('AI keys are encrypted at rest, drafts land in staging without saving cards
       cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}`,
     };
 
-    const mockGenerator: DraftGeneratorFn = async (params) => {
+    const mockGenerator = byCard(async (params) => {
       assert.equal(params.apiKey, 'sk-secret-provider-key-999');
       return {
         suggestedStackName: 'Economics',
@@ -59,9 +97,9 @@ test('AI keys are encrypted at rest, drafts land in staging without saving cards
         costMicroUsd: 15_000, // $0.015 (exceeds $0.01 cap for next request)
         estimated: true,
       };
-    };
+    });
 
-    const app = createApp(testConfig, handle, { aiGenerator: mockGenerator });
+    const app = createApp(testConfig, handle, { aiKeyTest: async () => ({}), aiGenerator: mockGenerator });
 
     // 1. Admin saves server AI key
     const putKey = await app.request('/api/admin/ai-key', {
@@ -81,27 +119,19 @@ test('AI keys are encrypted at rest, drafts land in staging without saving cards
     assert.notEqual(storedKeys[0].encryptedKey, 'sk-secret-provider-key-999');
 
     // 2. First draft succeeds and returns staged cards WITHOUT inserting into cards table
-    const draft1 = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'English phrasal verbs', style: 'mixed', count: 3 }),
-    });
-    assert.equal(draft1.status, 200);
-    const body1 = (await draft1.json()) as { suggestedStackName: string | null; cards: { front: string }[] };
-    assert.equal(body1.suggestedStackName, 'Economics');
-    assert.equal(body1.cards.length, 1);
-    assert.equal(body1.cards[0].front, 'iron out');
+    const draft1 = await runDraft(app, headers, { notes: 'English phrasal verbs', style: 'mixed' });
+    assert.equal(draft1.status, 202);
+    assert.equal(draft1.board.newStackName, 'Economics');
+    assert.deepEqual(draft1.board.drafts.map((d) => d.front), ['iron out']);
+    assert.equal(draft1.board.drafts[0].hintOn, true);
 
     const savedCards = await handle.db.select().from(cards);
     assert.equal(savedCards.length, 0);
 
     // 3. Second draft is blocked with 429 because monthly budget ($0.01) was exceeded
-    const draft2 = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'More phrasal verbs', style: 'mixed', count: 3 }),
-    });
+    const draft2 = await runDraft(app, headers, { notes: 'More phrasal verbs', style: 'mixed' });
     assert.equal(draft2.status, 429);
+    assert.match(draft2.error, /spend limit/);
   } finally {
     handle.close();
   }
@@ -173,7 +203,7 @@ test('a failed draft attempt that used tokens is logged, so retries count toward
     const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` };
 
     let calls = 0;
-    const flakyGenerator: DraftGeneratorFn = async () => {
+    const flakyGenerator = byCard(async () => {
       calls += 1;
       if (calls === 1) {
         throw new DraftGenerationError(new Error('No object generated: response did not match schema.'), {
@@ -190,8 +220,8 @@ test('a failed draft attempt that used tokens is logged, so retries count toward
         costMicroUsd: 210,
         estimated: false,
       };
-    };
-    const app = createApp(testConfig, handle, { aiGenerator: flakyGenerator });
+    });
+    const app = createApp(testConfig, handle, { aiKeyTest: async () => ({}), aiGenerator: flakyGenerator });
 
     await app.request('/api/admin/ai-key', {
       method: 'PUT',
@@ -199,12 +229,9 @@ test('a failed draft attempt that used tokens is logged, so retries count toward
       body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-secret-provider-key-999' }),
     });
 
-    const res = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'Photosynthesis basics' }),
-    });
-    assert.equal(res.status, 200);
+    const { board } = await runDraft(app, headers, { notes: 'Photosynthesis basics' });
+    assert.equal(board.drafts.length, 1);
+    assert.equal(board.note, null);
     assert.equal(calls, 2);
 
     const logs = await handle.db.select().from(aiUsageLogs);
@@ -249,25 +276,24 @@ test('the token cap counts only estimated spend, and the 429 message names the l
       costMicroUsd: 300,
       estimated,
     });
-    const app = createApp(testConfig, handle, { aiGenerator: generator });
+    const app = createApp(testConfig, handle, { aiKeyTest: async () => ({}), aiGenerator: generator });
     await app.request('/api/admin/ai-key', {
       method: 'PUT',
       headers,
       body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-secret-provider-key-999' }),
     });
-    const draft = () =>
-      app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Cell biology' }) });
+    const draft = () => runDraft(app, headers, { notes: 'Cell biology' });
 
     // Exact-cost drafts (1,500 tokens each) pass a 1,000-token cap.
-    assert.equal((await draft()).status, 200);
-    assert.equal((await draft()).status, 200);
+    assert.equal((await draft()).status, 202);
+    assert.equal((await draft()).status, 202);
 
     // One estimated draft reaches the cap; the next one is refused.
     estimated = true;
-    assert.equal((await draft()).status, 200);
+    assert.equal((await draft()).status, 202);
     const blocked = await draft();
     assert.equal(blocked.status, 429);
-    assert.match(((await blocked.json()) as { error: string }).error, /token cap/);
+    assert.match(blocked.error, /token cap/);
   } finally {
     handle.close();
   }
@@ -286,13 +312,13 @@ test('a model that stops before any answer is logged once and not retried', asyn
         inputTokens: 700, outputTokens: 4000, costMicroUsd: 2070, estimated: true,
       });
     };
-    const app = createApp(testConfig, handle, { aiGenerator: generator });
+    const app = createApp(testConfig, handle, { aiKeyTest: async () => ({}), aiGenerator: generator });
     await app.request('/api/admin/ai-key', {
       method: 'PUT', headers, body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-secret-provider-key-999' }),
     });
-    const res = await app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Long notes' }) });
-    assert.equal(res.status, 502);
-    assert.match(((await res.json()) as { error: string }).error, /stopped before it wrote the cards/);
+    const { board } = await runDraft(app, headers, { notes: 'Long notes' });
+    assert.equal(board.note?.tone, 'error');
+    assert.match(board.note!.text, /stopped before it wrote the cards/);
     assert.equal(calls, 1);
     const logs = await handle.db.select().from(aiUsageLogs);
     assert.deepEqual(logs.map((l) => l.costMicroUsd), [2070]);
@@ -333,51 +359,45 @@ test('selectExistingCardFronts returns all cards for small stacks and balances k
   assert.ok(picked.some((line) => line.includes('Card number 59')));
 });
 
-test('filterDuplicateDrafts drops stack duplicates, rephrased same-answer duplicates, and within-batch duplicates', () => {
-  const res = filterDuplicateDrafts(
-    [
-      { front: 'İstanbul hangi kıtadadır?', back: 'Avrupa ve Asya' },
-      { front: '{{Arduino}} nedir?', back: '' },
-      { front: 'Arduino nedir', back: '' },
-      { front: 'ESP32 nedir?', back: 'Wi-Fi ve Bluetooth destekli mikrodenetleyici' },
-      { front: 'Sivas Kongresi hangi tarihte toplandı?', back: '4–11 Eylül 1919' },
-      { front: 'Amasya Genelgesi hangi tarihte yayımlandı?', back: '22 Haziran 1919' },
-      { front: 'Amasya Genelgesi hangi tarihte yayımlandı', back: '22 Haziran 1919' },
-    ],
-    [
-      { front: 'istanbul hangi kıtadadır', back: 'Avrupa ve Asya' },
-      { front: 'Sivas Kongresi hangi tarihler arasında toplandı?', back: '4–11 Eylül 1919' },
-    ],
-  );
-  assert.equal(res.skippedDuplicates, 4);
+test('the duplicate filter drops stack duplicates, rephrased same-answer duplicates, and within-batch duplicates', () => {
+  const isNew = createDuplicateFilter([
+    { front: 'istanbul hangi kıtadadır', back: 'Avrupa ve Asya' },
+    { front: 'Sivas Kongresi hangi tarihler arasında toplandı?', back: '4–11 Eylül 1919' },
+  ]);
+  const kept = [
+    { front: 'İstanbul hangi kıtadadır?', back: 'Avrupa ve Asya' },
+    { front: '{{Arduino}} nedir?', back: '' },
+    { front: 'Arduino nedir', back: '' },
+    { front: 'ESP32 nedir?', back: 'Wi-Fi ve Bluetooth destekli mikrodenetleyici' },
+    { front: 'Sivas Kongresi hangi tarihte toplandı?', back: '4–11 Eylül 1919' },
+    { front: 'Amasya Genelgesi hangi tarihte yayımlandı?', back: '22 Haziran 1919' },
+    { front: 'Amasya Genelgesi hangi tarihte yayımlandı', back: '22 Haziran 1919' },
+  ].filter(isNew);
   assert.deepEqual(
-    res.cards.map((c) => c.front),
+    kept.map((c) => c.front),
     ['{{Arduino}} nedir?', 'ESP32 nedir?', 'Amasya Genelgesi hangi tarihte yayımlandı?'],
   );
 });
 
 test('buildDraftPrompts separates instructions from user cards and includes language and stack rules', () => {
   const { system, prompt } = buildDraftPrompts({
-    provider: 'openrouter',
-    apiKey: 'sk-test',
-    model: 'anthropic/claude-haiku-5.5',
     notes: 'Elektronik hakkında 5 kart yap, yeni deste adı Pratik Elektronik olsun',
     style: 'mixed',
-    count: 5,
+    maxCards: 25,
     existingStackNames: ['Elektronik'],
     selectedStackName: 'Elektronik',
     existingCardFronts: ['LED nedir?'],
     excludeFronts: ['Ohm kanunu nedir?'],
   });
-  assert.match(system, /same language/i);
+  assert.match(system, /in the language of the notes/i);
   assert.match(system, /deste/i);
   assert.ok(!system.includes('LED nedir?'));
   assert.match(prompt, /<existing_cards>\nLED nedir\?\n<\/existing_cards>/);
-  assert.match(prompt, /<previous_drafts>\nOhm kanunu nedir\?\n<\/previous_drafts>/);
+  assert.match(prompt, /<waiting_drafts>\nOhm kanunu nedir\?\n<\/waiting_drafts>/);
   assert.match(prompt, /<notes>/);
 });
 
-test('POST /api/ai/draft sends selected stack cards, enforces ownership, and filters slipped duplicates', async () => {
+test('a draft run gets the selected stack cards, enforces ownership, and filters slipped duplicates', async () => {
   const handle = openDatabase(':memory:');
   try {
     const now = Date.now();
@@ -404,7 +424,7 @@ test('POST /api/ai/draft sends selected stack cards, enforces ownership, and fil
         { cardType: 'basic', front: 'What is a breadboard?', back: 'Solderless prototyping board.', hint: '' },
       ],
     };
-    const generator: DraftGeneratorFn = async (params) => {
+    const generator = byCard(async (params) => {
       seenParams = params;
       return {
         ...nextResponse,
@@ -413,93 +433,67 @@ test('POST /api/ai/draft sends selected stack cards, enforces ownership, and fil
         costMicroUsd: 100,
         estimated: true,
       };
-    };
+    });
 
-    const app = createApp(testConfig, handle, { aiGenerator: generator });
+    const app = createApp(testConfig, handle, { aiKeyTest: async () => ({}), aiGenerator: generator });
     await app.request('/api/admin/ai-key', {
       method: 'PUT',
       headers,
       body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-secret-provider-key-999' }),
     });
 
-    // 1. Passes selected stack cards and excludeFronts, and filters slipped duplicate
-    const res1 = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({
-        notes: 'More beginner electronics cards',
-        stackId: 'stk_a',
-        excludeFronts: ['What is an LED?'],
-      }),
-    });
-    assert.equal(res1.status, 200);
-    const body1 = (await res1.json()) as { cards: { front: string }[]; skippedDuplicates: number };
+    const startOver = () => app.request('/api/ai/drafts', { method: 'DELETE', headers });
+
+    // 1. Passes the cards of the selected stack, and leaves out a repeat of one
+    const { board: board1 } = await runDraft(app, headers, { notes: 'More beginner electronics cards', stackId: 'stk_a' });
     assert.deepEqual(seenParams!.existingCardFronts, ['What is a resistor? — Limits current.']);
-    assert.deepEqual(seenParams!.excludeFronts, ['What is an LED?']);
+    assert.deepEqual(seenParams!.exampleCards?.map((c) => c.front), ['What is a resistor?']);
+    assert.deepEqual(seenParams!.excludeFronts, []);
     assert.equal(seenParams!.maxCards, 25);
-    assert.equal(body1.skippedDuplicates, 1);
-    assert.deepEqual(body1.cards.map((c) => c.front), ['What is a breadboard?']);
+    assert.deepEqual(board1.drafts.map((c) => c.front), ['What is a breadboard?']);
+    assert.match(board1.note!.text, /Left out 1 card/);
+    assert.equal(board1.stackId, 'stk_a');
 
-    // 1b. Updating aiMaxDraftCards preference raises the maxCards limit passed to the generator
-    const prefRes = await app.request('/api/me/preferences', {
-      method: 'PATCH',
-      headers,
-      body: JSON.stringify({ aiMaxDraftCards: 75 }),
-    });
+    // 1b. The next run is told about the waiting drafts, gets the user's own limit, and adds
+    const prefRes = await app.request('/api/me/preferences', { method: 'PATCH', headers, body: JSON.stringify({ aiMaxDraftCards: 75 }) });
     assert.equal(prefRes.status, 200);
-    const resMax = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'Make 60 electronics cards', stackId: 'stk_a', count: 60 }),
-    });
-    assert.equal(resMax.status, 200);
+    const { board: again } = await runDraft(app, headers, { notes: 'More beginner electronics cards', stackId: 'stk_a' });
     assert.equal(seenParams!.maxCards, 75);
-    assert.equal(seenParams!.count, 60);
+    assert.deepEqual(seenParams!.excludeFronts, ['What is a breadboard?']);
+    assert.equal(again.drafts.length, 1, 'the same cards again add nothing');
+    assert.match(again.note!.text, /Nothing new to add/);
 
-    // 2. Another user's stackId is ignored so their cards never leak
-    const res2 = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'More electronics', stackId: 'stk_b' }),
-    });
-    assert.equal(res2.status, 200);
+    // 2. Another user's stack is ignored so their cards never leak
+    await startOver();
+    const { board: board2 } = await runDraft(app, headers, { notes: 'More electronics', stackId: 'stk_b' });
     assert.deepEqual(seenParams!.existingCardFronts, []);
+    assert.equal(board2.stackId, null);
 
-    // 3. Suggesting a brand-new stack does not filter against the old stack
+    // 3. A brand-new stack is not filtered against the old stack
+    await startOver();
     nextResponse = {
       suggestedStackName: 'Brand New Stack',
       cards: [{ cardType: 'basic', front: 'What is a resistor?', back: 'Limits current.', hint: '' }],
     };
-    const res3 = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'Make a new stack called Brand New Stack', stackId: 'stk_a' }),
-    });
-    assert.equal(res3.status, 200);
-    const body3 = (await res3.json()) as { suggestedStackName: string; cards: { front: string }[]; skippedDuplicates: number };
-    assert.equal(body3.suggestedStackName, 'Brand New Stack');
-    assert.equal(body3.skippedDuplicates, 0);
-    assert.equal(body3.cards.length, 1);
+    const { board: board3 } = await runDraft(app, headers, { notes: 'Make a new stack called Brand New Stack', stackId: 'stk_a' });
+    assert.equal(board3.newStackName, 'Brand New Stack');
+    assert.equal(board3.stackId, null);
+    assert.equal(board3.drafts.length, 1);
+    assert.equal(board3.note, null);
 
-    // 4. All duplicates returns empty cards list cleanly
-    nextResponse = {
-      cards: [{ cardType: 'basic', front: 'What is a resistor?', back: 'Limits current.', hint: '' }],
-    };
-    const res4 = await app.request('/api/ai/draft', {
-      method: 'POST',
-      headers,
-      body: JSON.stringify({ notes: 'More electronics', stackId: 'stk_a' }),
-    });
-    assert.equal(res4.status, 200);
-    const body4 = (await res4.json()) as { cards: { front: string }[]; skippedDuplicates: number };
-    assert.equal(body4.cards.length, 0);
-    assert.equal(body4.skippedDuplicates, 1);
+    // 4. The name of a stack that is there already goes to that stack, and its cards count
+    await startOver();
+    nextResponse = { ...nextResponse, suggestedStackName: 'electronics' };
+    const { board: board4 } = await runDraft(app, headers, { notes: 'Add to electronics' });
+    assert.equal(board4.stackId, 'stk_a');
+    assert.equal(board4.drafts.length, 0);
+    assert.match(board4.note!.text, /Nothing new to add/);
   } finally {
     handle.close();
   }
 });
 
-test('eight drafts sent together on the shared key make one model call; own-key drafts are not limited', async () => {
+test('eight drafts sent together on the shared key make one model call', async () => {
   const handle = openDatabase(':memory:');
   try {
     await handle.db.insert(users).values({
@@ -509,19 +503,21 @@ test('eight drafts sent together on the shared key make one model call; own-key 
     const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` };
     let calls = 0;
     const app = createApp(testConfig, handle, {
-      aiGenerator: async () => {
+      aiKeyTest: async () => ({}), aiGenerator: byCard(async () => {
         calls++;
         await new Promise((r) => setTimeout(r, 20));
         return { cards: [{ cardType: 'basic', front: 'q', back: 'a', hint: '' }], inputTokens: 1, outputTokens: 1, costMicroUsd: 1, estimated: true };
-      },
+      }),
     });
     const put = (url: string, body: object) => app.request(url, { method: 'PUT', headers, body: JSON.stringify(body) });
-    const draft = () => app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Capitals' }) });
+    const draft = () => app.request('/api/ai/drafts', { method: 'POST', headers, body: JSON.stringify({ notes: 'Capitals' }) });
     await put('/api/admin/ai-key', { provider: 'openrouter', model: 'm1', apiKey: 'sk-12345678' });
     const statuses = (await Promise.all(Array.from({ length: 8 }, draft))).map((r) => r.status).sort();
-    assert.deepEqual(statuses, [200, 429, 429, 429, 429, 429, 429, 429]);
+    assert.deepEqual(statuses, [202, 409, 409, 409, 409, 409, 409, 409]);
+    await finished(app, headers);
     assert.equal(calls, 1);
-    assert.equal((await draft()).status, 200, 'the place is free again');
+    assert.equal((await draft()).status, 202, 'the place is free again');
+    await finished(app, headers);
 
     // Another model with the saved key; another provider needs its own key.
     assert.equal((await put('/api/admin/ai-key', { provider: 'openrouter', model: 'm2' })).status, 200);
@@ -533,7 +529,9 @@ test('eight drafts sent together on the shared key make one model call; own-key 
     assert.equal((await byok({ provider: 'openai', model: 'x', apiKey: 'sk-12345678' })).status, 200);
     assert.equal((await byok({ provider: 'openai', model: 'y' })).status, 200);
     assert.deepEqual((await handle.db.select().from(aiKeys)).map((k) => k.model).sort(), ['m2', 'y']);
-    assert.deepEqual((await Promise.all([draft(), draft()])).map((r) => r.status), [200, 200]);
+    assert.equal((await draft()).status, 202);
+    await finished(app, headers);
+    assert.equal(calls, 3);
   } finally {
     handle.close();
   }
@@ -549,15 +547,16 @@ test('a draft that takes too long ends with a clear message and is not tried aga
     const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${ses.rawToken}` };
     let calls = 0;
     const app = createApp(testConfig, handle, {
-      aiGenerator: async () => {
+      aiKeyTest: async () => ({}), aiGenerator: async () => {
         calls++;
         throw new DraftTimeoutError('late');
       },
     });
     await app.request('/api/admin/ai-key', { method: 'PUT', headers, body: JSON.stringify({ provider: 'openrouter', apiKey: 'sk-12345678' }) });
-    const res = await app.request('/api/ai/draft', { method: 'POST', headers, body: JSON.stringify({ notes: 'Capitals' }) });
-    assert.equal(res.status, 502);
-    assert.match(((await res.json()) as { error: string }).error, /took too long/);
+    const { board } = await runDraft(app, headers, { notes: 'Capitals' });
+    assert.equal(board.notes, 'Capitals', 'the notes are still there');
+    assert.equal(board.note?.tone, 'error');
+    assert.match(board.note!.text, /took too long/);
     assert.equal(calls, 1);
   } finally {
     handle.close();

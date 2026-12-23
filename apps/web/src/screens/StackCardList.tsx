@@ -53,6 +53,7 @@ function CardRow({
   menuOpen,
   onSaved,
   onPause,
+  onRewrite,
   onDelete,
   onToast,
 }: {
@@ -66,6 +67,8 @@ function CardRow({
   menuOpen: boolean;
   onSaved: (patch: CardPatch) => void;
   onPause: () => void;
+  /** Only for a card that is forgotten too often, with AI. */
+  onRewrite?: () => void;
   onDelete: () => Promise<boolean>;
   onToast: (msg: string) => void;
 }) {
@@ -205,6 +208,18 @@ function CardRow({
       }
       keysEnd={
         <>
+          {onRewrite && (
+            <button
+              type="button"
+              className="t-btn"
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onRewrite();
+              }}
+            >
+              Rewrite
+            </button>
+          )}
           <button
             type="button"
             className={`t-btn icon-only ${card.suspended ? 'active' : ''}`}
@@ -285,6 +300,8 @@ export function StackCardList({
   onToggle,
   onSaved,
   onPause,
+  onRewrite,
+  rewrites,
   onDelete,
   onToast,
   tailRef,
@@ -297,6 +314,9 @@ export function StackCardList({
   onToggle: (id: string) => void;
   onSaved: (id: string, patch: CardPatch) => void;
   onPause: (card: CardItem) => void;
+  onRewrite?: (id: string) => void;
+  /** How often a card got other words from outside its row: the row then starts again with them. */
+  rewrites: Record<string, number>;
   onDelete: (id: string) => Promise<boolean>;
   onToast: (msg: string) => void;
   /** An empty block under the list box (see useRowFollow). */
@@ -316,6 +336,7 @@ export function StackCardList({
           <div key={c.id} className={`ix-rw ${leaving.has(c.id) ? 'gone' : ''} ${arriving.has(c.id) ? 'arrive' : ''}`}>
             <div>
               <CardRow
+                key={rewrites[c.id] ?? 0}
                 card={c}
                 checked={Boolean(selected[c.id])}
                 focused={focusedId === c.id}
@@ -329,6 +350,7 @@ export function StackCardList({
                 menuOpen={menu?.rowId === c.id}
                 onSaved={(patch) => onSaved(c.id, patch)}
                 onPause={() => onPause(c)}
+                onRewrite={onRewrite && c.isLeech && c.front.trim() ? () => onRewrite(c.id) : undefined}
                 onDelete={() => onDelete(c.id)}
                 onToast={onToast}
               />

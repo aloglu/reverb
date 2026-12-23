@@ -23,6 +23,7 @@ import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
 import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
+import { boardOnScreen, forgetBoard, loadBoard, onDraftsDone, type Board } from './lib/draftBoard';
 
 import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
@@ -453,6 +454,7 @@ export function App() {
     setStacksLoaded(false);
     forgetSettings();
     forgetStats();
+    forgetBoard();
     setUnreachable(false);
     setStatus({ initialized: true, user: null });
   }, []);
@@ -506,6 +508,31 @@ export function App() {
     navigateTo('create', stackSlug);
   }
 
+  // AI drafts go on without their page. When they are ready and the user is somewhere else, say
+  // so; during a study session, only when it ends.
+  const aiEnabled = Boolean(status?.user) && status?.user?.aiAccessMode !== 'off';
+  useEffect(() => {
+    if (aiEnabled) void loadBoard();
+  }, [aiEnabled]);
+  const [draftsDone, setDraftsDone] = useState<Board | null>(null);
+  useEffect(() => onDraftsDone((board) => setDraftsDone(boardOnScreen() ? null : board)), []);
+  useEffect(() => {
+    if (!draftsDone || activeScreen === 'study') return;
+    setDraftsDone(null);
+    if (boardOnScreen()) return;
+    const ready = draftsDone.drafts.filter((d) => !d.off).length;
+    const failed = draftsDone.note?.tone === 'error';
+    if (ready === 0 && !draftsDone.note) return;
+    showToast(
+      ready > 0 ? `${count(ready, 'draft')} ${ready === 1 ? 'is' : 'are'} ready` : draftsDone.note!.text,
+      ready > 0 ? 'success' : failed ? 'error' : 'info',
+      // In Manual, the AI Assist key beside it shows how many wait.
+      activeScreen === 'create' ? undefined : { label: ready > 0 ? 'Review' : 'Open', run: () => openCreateForStack(route.stackSlug, 'ai', activeScreen) },
+    );
+    // openCreateForStack is new in each render, but does the same.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [draftsDone, activeScreen, showToast]);
+
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
     const previous = preferences;
     const optimistic = { ...preferences, ...patch };
@@ -552,6 +579,7 @@ export function App() {
       }
     }
     clearPendingReviews();
+    forgetBoard();
     setStacks([]);
     setStacksLoaded(false);
     setTotalDue(0);
@@ -620,6 +648,7 @@ export function App() {
             showIntervals={preferences.showIntervals}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
+            aiEnabled={aiEnabled}
             startInPractice={practiceStart}
             dueHere={stk ? stk.dueCount : totalDue}
             totalDue={totalDue}
@@ -636,6 +665,7 @@ export function App() {
             key={stk.id}
             stack={stk}
             allStacks={stacks}
+            aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => navigateTo('box', null, false, true)}
             onAddCards={() => openCreateForStack(stk.slug, 'manual', 'index')}
             onStudy={() => navigateTo('study', stk.slug)}

@@ -141,10 +141,10 @@ test('a batch action takes a whole large stack', async () => {
     assert.equal(all.length, 5001);
     assert.deepEqual(await call('POST', '/api/cards/batch', { cardIds: all, action: 'suspend' }), { status: 200, body: { updated: 5001 } });
     assert.deepEqual(await call('POST', '/api/cards/batch', { cardIds: all, action: 'delete' }), { status: 200, body: { updated: 5001 } });
-    // As many drafts as AI Assist can make are added in one request.
+    // As many drafts as can wait in AI Assist are added in one request.
     const drafts = (n: number) => ({ stackId: id, cards: Array.from({ length: n }, (_, i) => ({ front: `d${i}` })) });
-    assert.equal((await call('POST', '/api/cards/bulk', drafts(100))).status, 201);
-    assert.equal((await call('POST', '/api/cards/bulk', drafts(101))).status, 400);
+    assert.equal((await call('POST', '/api/cards/bulk', drafts(300))).status, 201);
+    assert.equal((await call('POST', '/api/cards/bulk', drafts(301))).status, 400);
   } finally {
     handle.close();
   }

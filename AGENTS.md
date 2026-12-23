@@ -47,7 +47,8 @@
   - Admin can add server keys, toggle shared-key access per user, and enforce per-user monthly spend limits (exact USD cost where supported like OpenRouter; token-based estimated USD spend + monthly token/request fallback cap otherwise).
   - Users can also plug in their own API key (BYOK) or disable AI.
   - All stored API keys are encrypted at rest with AES-256-GCM using a subkey derived from `REVERB_SECRET`.
-- **Staging workflow:** Generated cards always land in a staging review queue (keep, edit, or drop) inside the full-screen Create view before being saved to an existing or new stack.
+- **Staging workflow:** Generated cards always land in a staging review queue (keep, edit, or drop) inside the full-screen Create view before being saved to an existing or new stack. The notes and drafts are kept on the server and the model runs there, so leaving the page never loses them. More drafts, a change in words, and a redo of one card add to the queue or change it; they never replace it.
+- **Rewriting a leech:** A card forgotten 8 or more times can be rewritten by AI from the study message or its row in Stack Index. The suggestions are reviewed in a sheet (keep, edit, or drop), and the card changes only when the user accepts them.
 
 ---
 

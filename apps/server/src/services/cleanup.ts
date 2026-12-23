@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { and, eq, lt, notExists, or } from 'drizzle-orm';
 import type { DatabaseHandle } from '../db/client.js';
-import { authTokens, cards, media, sessions } from '../db/schema.js';
+import { aiDrafts, authTokens, cards, media, sessions } from '../db/schema.js';
 import { mediaFileName } from '../routes/media.js';
 import type { ServerConfig } from '../env.js';
 
@@ -24,7 +24,7 @@ export interface CleanupResult {
  * Remove data that nothing uses any more:
  * - expired sessions;
  * - invite and recovery links that expired or were used more than 30 days ago;
- * - uploaded images that no card uses, after one day;
+ * - uploaded images that no card and no AI draft uses, after one day;
  * - image files that have no database row (left after a crash), after one day.
  */
 export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, now = Date.now()): Promise<CleanupResult> {
@@ -44,35 +44,29 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
   ).length;
 
   const mediaDir = path.join(config.dataDir, 'media');
+  const unused = and(
+    notExists(
+      db
+        .select({ id: cards.id })
+        .from(cards)
+        .where(or(eq(cards.frontImageId, media.id), eq(cards.backImageId, media.id))),
+    ),
+    notExists(
+      db
+        .select({ id: aiDrafts.id })
+        .from(aiDrafts)
+        .where(or(eq(aiDrafts.frontImageId, media.id), eq(aiDrafts.backImageId, media.id))),
+    ),
+  );
   const orphans = await db
     .select({ id: media.id, ext: media.ext })
     .from(media)
-    .where(
-      and(
-        lt(media.createdAt, now - MEDIA_GRACE_MS),
-        notExists(
-          db
-            .select({ id: cards.id })
-            .from(cards)
-            .where(or(eq(cards.frontImageId, media.id), eq(cards.backImageId, media.id))),
-        ),
-      ),
-    );
+    .where(and(lt(media.createdAt, now - MEDIA_GRACE_MS), unused));
   for (const row of orphans) {
     // Delete the row first: if the file removal fails, the next run finds the file below.
     const deleted = await db
       .delete(media)
-      .where(
-        and(
-          eq(media.id, row.id),
-          notExists(
-            db
-              .select({ id: cards.id })
-              .from(cards)
-              .where(or(eq(cards.frontImageId, media.id), eq(cards.backImageId, media.id))),
-          ),
-        ),
-      )
+      .where(and(eq(media.id, row.id), unused))
       .returning({ id: media.id });
     if (deleted.length === 0) continue; // A card started to use it a moment ago.
     result.media++;

@@ -22,7 +22,7 @@ import { playClick, playPaperFlip } from '../lib/sound';
 import { SheetModal } from '../components/ModalPortal';
 import { ThemePicker } from '../components/ThemePicker';
 import { SettingsNav } from '../components/SettingsNav';
-import { Swap } from '../components/Swap';
+import { LABEL, Swap } from '../components/Swap';
 import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
@@ -104,6 +104,17 @@ const AI_PROVIDER_OPTIONS: SelectOption[] = [
   { value: 'openai', label: 'OpenAI' },
   { value: 'google', label: 'Google Gemini' },
 ];
+
+/** Save for an AI key. The provider is asked first, so it can take a few seconds. */
+function SaveKey({ testing, onClick }: { testing: boolean; onClick: () => void }) {
+  return (
+    <button type="button" className="t-btn primary" disabled={testing} onClick={onClick}>
+      <Swap as="span" id={testing ? 'testing' : 'save'} motion={() => LABEL} size="width">
+        {testing ? 'Testing…' : 'Save'}
+      </Swap>
+    </button>
+  );
+}
 
 export function SettingsScreen(props: SettingsScreenProps) {
   const [ready, setReady] = useState(settingsReady);
@@ -248,7 +259,7 @@ function SettingsContent({
     if (busyAction) return;
     setBusyAction('byok');
     try {
-      await apiFetch('/api/ai/config', {
+      const { warning } = await apiFetch<{ warning?: string }>('/api/ai/config', {
         method: 'PUT',
         body: JSON.stringify({
           aiAccessMode: 'byok',
@@ -260,10 +271,11 @@ function SettingsContent({
       setByokKey('');
       playClick(500);
       setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: 'byok', byokConfigured: true, byokProvider } : cur));
-      onToast(byokKey.trim() ? 'API key encrypted and saved' : 'Model saved');
+      if (warning) onToast(warning, 'error');
+      else onToast(byokKey.trim() ? 'API key works and is saved' : 'Model works and is saved', 'success');
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to save key');
+      onToast(err instanceof Error ? err.message : 'Failed to save key', 'error');
     } finally {
       setBusyAction(null);
     }
@@ -277,7 +289,7 @@ function SettingsContent({
     if (busyAction) return;
     setBusyAction('serverKey');
     try {
-      await apiFetch('/api/admin/ai-key', {
+      const { warning } = await apiFetch<{ warning?: string }>('/api/admin/ai-key', {
         method: 'PUT',
         body: JSON.stringify({
           provider: srvProvider,
@@ -290,9 +302,10 @@ function SettingsContent({
       setAiCfg((cur) =>
         cur ? { ...cur, serverKeyConfigured: true, serverProvider: srvProvider, serverModel: srvModel || cur.serverModel } : cur,
       );
-      onToast(srvKey.trim() ? 'Server AI key encrypted and saved' : 'Model saved');
+      if (warning) onToast(warning, 'error');
+      else onToast(srvKey.trim() ? 'API key works and is saved' : 'Model works and is saved', 'success');
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to save server key');
+      onToast(err instanceof Error ? err.message : 'Failed to save server key', 'error');
     } finally {
       setBusyAction(null);
     }
@@ -713,9 +726,7 @@ function SettingsContent({
                     onChange={(e) => setByokKey(e.target.value)}
                     placeholder={byokKeyKept ? 'Saved — paste new key to replace' : 'Paste API key'}
                   />
-                  <button className="t-btn primary" onClick={handleSaveByok}>
-                    Save
-                  </button>
+                  <SaveKey testing={busyAction === 'byok'} onClick={handleSaveByok} />
                 </div>
               </div>
             </Reveal>
@@ -770,9 +781,7 @@ function SettingsContent({
                         onChange={(e) => setSrvKey(e.target.value)}
                         placeholder={srvKeyKept ? 'Saved — paste new key to replace' : 'Paste API key'}
                       />
-                      <button className="t-btn primary" onClick={handleSaveServerKey}>
-                        Save
-                      </button>
+                      <SaveKey testing={busyAction === 'serverKey'} onClick={handleSaveServerKey} />
                     </div>
                   </>
                 )}

@@ -266,6 +266,36 @@ CREATE TABLE IF NOT EXISTS ai_usage_logs (
 );
 CREATE INDEX IF NOT EXISTS idx_ai_usage_user_date ON ai_usage_logs(user_id, created_at);
 
+CREATE TABLE IF NOT EXISTS ai_boards (
+  user_id TEXT PRIMARY KEY NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  notes TEXT NOT NULL DEFAULT '',
+  style TEXT NOT NULL DEFAULT 'mixed',
+  stack_id TEXT,
+  new_stack_name TEXT,
+  task TEXT,
+  task_draft_id TEXT,
+  note TEXT,
+  note_tone TEXT NOT NULL DEFAULT 'info',
+  updated_at INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS ai_drafts (
+  id TEXT PRIMARY KEY NOT NULL,
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  front TEXT NOT NULL DEFAULT '',
+  back TEXT NOT NULL DEFAULT '',
+  hint TEXT NOT NULL DEFAULT '',
+  hint_on INTEGER NOT NULL DEFAULT 0,
+  front_image_id TEXT,
+  back_image_id TEXT,
+  off INTEGER NOT NULL DEFAULT 0,
+  known_in TEXT,
+  before TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ai_drafts_user ON ai_drafts(user_id, position);
+
 CREATE TABLE IF NOT EXISTS media (
   id TEXT PRIMARY KEY NOT NULL,
   user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -490,6 +520,16 @@ const MIGRATIONS: Migration[] = [
       }
       // Without it, deleting a card reads the whole table to find the card's answers.
       sqlite.exec('CREATE INDEX IF NOT EXISTS idx_review_logs_card_id ON review_logs(card_id);');
+    },
+  },
+  {
+    // AI instructions for each stack. (The tables for AI drafts are new: INIT_SQL makes them.)
+    version: 11,
+    up(sqlite) {
+      const cols = sqlite.prepare('PRAGMA table_info(stacks)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'ai_instructions')) {
+        sqlite.exec("ALTER TABLE stacks ADD COLUMN ai_instructions TEXT NOT NULL DEFAULT '';");
+      }
     },
   },
 ];

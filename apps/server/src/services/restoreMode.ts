@@ -29,9 +29,6 @@ export const restoreGate: MiddlewareHandler = async (c, next) => {
     c.header('Retry-After', '10');
     return c.json({ error: 'reverb is restoring a backup. Try again in a moment.' }, 503);
   }
-  // AI requests wait for the provider, often longer than the 30 s limit, and
-  // only add one usage row at the end. A restore does not wait for them.
-  if (c.req.path.startsWith('/api/ai/')) return next();
   running++;
   try {
     await next();
@@ -41,14 +38,22 @@ export const restoreGate: MiddlewareHandler = async (c, next) => {
   }
 };
 
+/** AI runs go on without a request, so a restore has to stop them itself. Resolves to false if one does not end. */
+export type StopRuns = () => Promise<boolean>;
+
+const BUSY = 'Some requests did not finish. Try the restore again in a moment.';
+
 /**
  * Run `fn` in restore mode: new requests get 503, and `fn` starts when the
- * requests that run now have finished. If they do not finish in 30 seconds,
- * restore mode ends and RestoreBusyError is thrown; nothing changed.
+ * requests that run now have finished and the AI runs have stopped. If they do
+ * not end in 30 seconds, restore mode ends and RestoreBusyError is thrown;
+ * nothing changed.
  */
-export async function inRestoreMode<T>(fn: () => Promise<T>, drainLimitMs = DRAIN_LIMIT_MS): Promise<T> {
+export async function inRestoreMode<T>(fn: () => Promise<T>, drainLimitMs = DRAIN_LIMIT_MS, stopRuns?: StopRuns): Promise<T> {
   restoring = true;
   try {
+    // First: a request can wait for the AI model too.
+    await stopRuns?.();
     if (running > 0) {
       const drained = await new Promise<boolean>((resolve) => {
         const t = setTimeout(() => resolve(false), drainLimitMs);
@@ -58,8 +63,10 @@ export async function inRestoreMode<T>(fn: () => Promise<T>, drainLimitMs = DRAI
         };
       });
       onIdle = null;
-      if (!drained) throw new RestoreBusyError('Some requests did not finish. Try the restore again in a moment.');
+      if (!drained) throw new RestoreBusyError(BUSY);
     }
+    // Again: one of the last requests can have started a run.
+    if (stopRuns && !(await stopRuns())) throw new RestoreBusyError(BUSY);
     return await fn();
   } finally {
     onIdle = null;

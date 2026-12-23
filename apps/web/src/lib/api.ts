@@ -64,6 +64,8 @@ export interface StackSummary {
   /** The time of the last answer in this stack, or null. */
   lastReviewAt: number | null;
   createdAt: number;
+  /** What the AI model must always do for this stack. */
+  aiInstructions: string;
   study: StackStudyOptions;
 }
 

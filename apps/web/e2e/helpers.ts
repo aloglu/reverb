@@ -1,3 +1,5 @@
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { expect, type Page } from '@playwright/test';
 
 /** The secret of the test server (playwright.config.ts). */
@@ -35,6 +37,18 @@ export async function makeStack(page: Page, cards: NewCard[], name?: string) {
   const list = (await (await page.request.get('/api/stacks')).json()) as { stacks: { id: string; slug: string }[] };
   const slug = list.stacks.find((s) => s.id === id)!.slug;
   return { id, slug, name: stackName };
+}
+
+/** The card was learned, and then forgotten `lapses` times. By answers alone this takes weeks. */
+export function forgotten(cardId: string, lapses: number) {
+  const db = new DatabaseSync(path.join(process.env.E2E_DATA_DIR!, 'reverb.db'));
+  try {
+    db.exec('PRAGMA busy_timeout = 2000');
+    db.prepare('UPDATE cards SET state = 2, stability = 2, difficulty = 9, reps = 30, lapses = ?, scheduled_days = 2, last_review = ?, due = ? WHERE id = ?').run(
+      lapses, Date.now() - 3 * 86_400_000, Date.now() - 86_400_000, cardId);
+  } finally {
+    db.close();
+  }
 }
 
 export async function serverCards(page: Page, stackId: string): Promise<ServerCard[]> {

@@ -19,7 +19,8 @@ import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, reviewLogs, se
 import { mediaFileName } from '../routes/media.js';
 import type { ServerConfig } from '../env.js';
 import { encryptSecret, setupCodeMatches } from '../services/crypto.js';
-import { DEFAULT_MODELS } from '../services/ai.js';
+import { DEFAULT_MODELS, testAiKey, type KeyTestFn } from '../services/ai.js';
+import { testSavedKey } from '../routes/ai.js';
 import {
   createSession,
   deleteSessionByCookie,
@@ -549,7 +550,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
   return auth;
 }
 
-export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
+export function createAdminRoutes(db: ReverbDb, config: ServerConfig, keyTest: KeyTestFn = testAiKey) {
   const admin = new Hono();
 
   admin.use('*', async (c, next) => {
@@ -712,9 +713,13 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
     if (!parsed.data.apiKey) {
       // A key works only with its own provider.
       if (existing[0]?.provider !== parsed.data.provider) return c.json({ error: 'Paste an API key for this provider.' }, 400);
+      const tested = await testSavedKey(existing[0], chosenModel, config, keyTest);
+      if (tested.refused) return c.json({ error: tested.refused }, 400);
       await db.update(aiKeys).set({ model: chosenModel, updatedAt: Date.now() }).where(eq(aiKeys.id, existing[0].id));
-      return c.json({ ok: true });
+      return c.json({ ok: true, warning: tested.warning });
     }
+    const tested = await keyTest(parsed.data.provider, parsed.data.apiKey, chosenModel);
+    if (tested.refused) return c.json({ error: tested.refused }, 400);
     const enc = encryptSecret(parsed.data.apiKey, config.keys.encryptionKey);
 
     if (existing.length > 0) {
@@ -743,7 +748,7 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
       });
     }
 
-    return c.json({ ok: true });
+    return c.json({ ok: true, warning: tested.warning });
   });
 
   admin.delete('/ai-key', async (c) => {

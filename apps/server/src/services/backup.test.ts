@@ -523,19 +523,22 @@ test('an image deleted while the zip is written does not stop the backup or the 
   }
 });
 
-test('a restore does not wait for AI requests, which can take a long time', async () => {
+test('a restore stops the AI runs first, so it does not wait long for a request that asks the AI model', async () => {
   const app = new Hono();
   app.use('/api/*', restoreGate);
-  let finish!: () => void;
-  app.post('/api/ai/drafts', async (c) => {
-    await new Promise<void>((r) => (finish = r));
+  let stopRun!: () => void;
+  app.post('/api/ai/rewrite', async (c) => {
+    await new Promise<void>((r) => (stopRun = r));
     return c.json({ ok: true });
   });
-  const ai = app.request('/api/ai/drafts', { method: 'POST' });
+  const ai = app.request('/api/ai/rewrite', { method: 'POST' });
   await new Promise((r) => setTimeout(r, 5));
-  assert.equal(await inRestoreMode(async () => 'restored', 50), 'restored');
-  finish();
-  await ai;
+  const stop = async () => {
+    stopRun();
+    return true;
+  };
+  assert.equal(await inRestoreMode(async () => 'restored', 50, stop), 'restored');
+  assert.equal((await ai).status, 200);
 });
 
 test('a backup with an image name that points outside the media folder is refused', async () => {

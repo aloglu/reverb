@@ -27,7 +27,8 @@ import { createVersionRoutes } from './routes/version.js';
 import { createBackupRoutes } from './routes/backups.js';
 import { scheduleBackups } from './services/backupSchedule.js';
 import { isRestoring, restoreGate } from './services/restoreMode.js';
-import type { DraftGeneratorFn } from './services/ai.js';
+import { generateFlashcards, type DraftGeneratorFn, type KeyTestFn } from './services/ai.js';
+import { DraftBoards } from './services/draftBoard.js';
 import { RateLimiter } from './services/rateLimit.js';
 import { clientIp } from './auth/clientIp.js';
 
@@ -44,7 +45,7 @@ function inlineScriptHashes(html: string): string[] {
 export function createApp(
   config: ServerConfig,
   dbHandle: DatabaseHandle,
-  opts?: { aiGenerator?: DraftGeneratorFn; signInLimit?: RateLimiter; draftLimit?: RateLimiter },
+  opts?: { aiGenerator?: DraftGeneratorFn; aiKeyTest?: KeyTestFn; signInLimit?: RateLimiter; draftLimit?: RateLimiter },
 ) {
   const app = new Hono();
   const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
@@ -149,19 +150,20 @@ export function createApp(
     }
   });
 
+  const boards = new DraftBoards(dbHandle.db, config, dbHandle.transaction, opts?.aiGenerator ?? generateFlashcards);
   app.route('/api/auth', createAuthRoutes(dbHandle.db, config, dbHandle.transaction));
-  app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
+  app.route('/api/admin', createAdminRoutes(dbHandle.db, config, opts?.aiKeyTest));
   app.route('/api/stacks', createStackRoutes(dbHandle.db, config));
-  app.route('/api/cards', createCardRoutes(dbHandle.db, config));
+  app.route('/api/cards', createCardRoutes(dbHandle.db, config, dbHandle.transaction, boards));
   app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config));
   app.route('/api/presets', createPresetRoutes(dbHandle.db, config));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
-  app.route('/api/ai', createAiRoutes(dbHandle.db, config, opts?.aiGenerator, opts?.draftLimit));
+  app.route('/api/ai', createAiRoutes(dbHandle.db, config, boards, opts?.draftLimit, opts?.aiKeyTest));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
-  app.route('/api/backups', createBackupRoutes(dbHandle, config));
+  app.route('/api/backups', createBackupRoutes(dbHandle, config, () => boards.stopAll()));
 
   // Unmatched API paths return JSON 404 rather than SPA HTML
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));

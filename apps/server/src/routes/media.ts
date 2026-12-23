@@ -4,7 +4,7 @@ import path from 'node:path';
 import { Hono } from 'hono';
 import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
-import { cards, media } from '../db/schema.js';
+import { aiDrafts, cards, media } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 
@@ -94,7 +94,7 @@ export function detectImageFormat(buf: Buffer): { mimeType: string; ext: string 
 }
 
 /**
- * Delete media rows and files on disk that are no longer referenced by any card.
+ * Delete media rows and files on disk that no card and no AI draft uses.
  */
 export async function cleanupOrphanedMedia(
   db: ReverbDb,
@@ -110,7 +110,11 @@ export async function cleanupOrphanedMedia(
     .select({ front: cards.frontImageId, back: cards.backImageId })
     .from(cards)
     .where(and(eq(cards.userId, userId), or(isNotNull(cards.frontImageId), isNotNull(cards.backImageId))));
-  const used = new Set(usedRows.flatMap((r) => [r.front, r.back]));
+  const draftRows = await db
+    .select({ front: aiDrafts.frontImageId, back: aiDrafts.backImageId })
+    .from(aiDrafts)
+    .where(eq(aiDrafts.userId, userId));
+  const used = new Set([...usedRows, ...draftRows].flatMap((r) => [r.front, r.back]));
 
   for (const mediaId of uniqueIds) {
     if (used.has(mediaId)) continue;
@@ -242,7 +246,7 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
     if (found.length === 0) return c.json({ error: 'Image not found.' }, 404);
 
     const row = found[0];
-    // Clear any card references to this image so cards do not keep dangling IDs
+    // Clear any references to this image, so no card and no draft keeps a dangling ID
     await db
       .update(cards)
       .set({ frontImageId: null })
@@ -251,6 +255,14 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       .update(cards)
       .set({ backImageId: null })
       .where(and(eq(cards.userId, session.user.id), eq(cards.backImageId, row.id)));
+    await db
+      .update(aiDrafts)
+      .set({ frontImageId: null })
+      .where(and(eq(aiDrafts.userId, session.user.id), eq(aiDrafts.frontImageId, row.id)));
+    await db
+      .update(aiDrafts)
+      .set({ backImageId: null })
+      .where(and(eq(aiDrafts.userId, session.user.id), eq(aiDrafts.backImageId, row.id)));
 
     const name = mediaFileName(row);
     try {

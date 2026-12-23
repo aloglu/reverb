@@ -23,6 +23,7 @@ import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../l
 import { useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { SheetModal } from '../components/ModalPortal';
 import { StudyCardEdit, type StudyCardEditHandle } from './StudyCardEdit';
+import { RewriteSheet, type RewriteResult } from './RewriteSheet';
 import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
 import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
@@ -43,6 +44,8 @@ interface StudyScreenProps {
   dueHere: number;
   /** Cards due now in all stacks. */
   totalDue: number;
+  /** With AI, a card that is forgotten too often can be written again. */
+  aiEnabled: boolean;
   onStudyAll: () => void;
   onDone: () => void;
   /** An answer changed the counts. `soon`: the session is near its end, which shows them. */
@@ -87,6 +90,7 @@ export function StudyScreen({
   startInPractice = false,
   dueHere,
   totalDue,
+  aiEnabled,
   onStudyAll,
   onDone,
   onReviewed,
@@ -139,6 +143,7 @@ export function StudyScreen({
   const [editing, setEditing] = useState(false);
   const editRef = useRef<StudyCardEditHandle>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [rewriting, setRewriting] = useState<StudyCardItem | null>(null);
 
 
   const cardShownAtRef = useRef<number>(Date.now());
@@ -358,7 +363,16 @@ export function StudyScreen({
             setWaitingCount(waitingRef.current.length);
           }
           if (res.leech) {
-            onToast(`Leech: you forgot this card ${res.lapses} times. Rewrite it or pause it.`);
+            if (aiEnabled && current.front.trim()) {
+              onToast(`Leech: you forgot this card ${res.lapses} times.`, 'info', {
+                label: 'Rewrite',
+                run: () => {
+                  playClick(420);
+                  // Its newest words: it may have been edited since.
+                  setRewriting(queueRef.current.find((c) => c.id === current.id) ?? current);
+                },
+              });
+            } else onToast(`Leech: you forgot this card ${res.lapses} times. Rewrite it or pause it.`);
           }
           onReviewed(nearEnd);
           // The server answers again: send the answers it missed.
@@ -381,7 +395,7 @@ export function StudyScreen({
       setUndoStack((prev) => [...prev.slice(-19), entry]);
       await entry.pendingPromise;
     },
-    [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onSignedOut, onToast, recallMode, reducedMotion, studyMode, undoing],
+    [aiEnabled, current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onSignedOut, onToast, recallMode, reducedMotion, studyMode, undoing],
   );
 
   const handleUndo = useCallback(async () => {
@@ -438,7 +452,7 @@ export function StudyScreen({
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (editing || optionsOpen) return;
+      if (editing || optionsOpen || rewriting) return;
       const active = document.activeElement as HTMLElement | null;
       const tag = (active?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) return;
@@ -470,7 +484,7 @@ export function StudyScreen({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [commitRating, current, editing, flipCard, flipped, handleUndo, optionsOpen, reducedMotion, undoStack.length, undoing]);
+  }, [commitRating, current, editing, flipCard, flipped, handleUndo, optionsOpen, reducedMotion, rewriting, undoStack.length, undoing]);
 
   function handleCheckTyped(e: React.FormEvent) {
     e.preventDefault();
@@ -502,6 +516,26 @@ export function StudyScreen({
   function closeQuickEdit() {
     editRef.current?.leave();
     setEditing(false);
+  }
+
+  /** The card has other words now. If it comes back in this session, it comes back as a new card. */
+  function cardRewritten({ card, intervals }: RewriteResult) {
+    const next = <T extends StudyCardItem>(c: T): T =>
+      c.id === card.id
+        ? { ...c, cardType: card.cardType, front: card.front, back: card.back, hint: card.hint, frontImageId: card.frontImageId, backImageId: card.backImageId, intervals }
+        : c;
+    setQueue((prev) => prev.map(next));
+    waitingRef.current = waitingRef.current.map((w) => ({ ...w, card: next(w.card) }));
+    // The answers before this were to the old words.
+    setUndoStack([]);
+    if (current?.id === card.id) {
+      setFlipped(false);
+      setHintShown(false);
+      setTypedInput('');
+      setDiffResult(null);
+    }
+    setRewriting(null);
+    onReviewed(true);
   }
 
   const exitDistance = typeof window !== 'undefined' ? Math.max(280, Math.round(window.innerWidth * 0.62)) : 520;
@@ -971,6 +1005,7 @@ export function StudyScreen({
           />
         )}
       </SheetModal>
+      <RewriteSheet card={rewriting} onClose={() => setRewriting(null)} onDone={cardRewritten} onToast={onToast} />
     </section>
     )}
     </Swap>

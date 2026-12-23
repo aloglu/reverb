@@ -7,7 +7,7 @@ import { pipeline } from 'node:stream/promises';
 import zlib from 'node:zlib';
 import yauzl from 'yauzl';
 import { openDatabase, RESTORE_FAILED_NOTE, SCHEMA_VERSION, type DatabaseHandle } from '../db/client.js';
-import { inRestoreMode } from './restoreMode.js';
+import { inRestoreMode, type StopRuns } from './restoreMode.js';
 import { isMediaFile, mediaFileName, mediaRowOk } from '../routes/media.js';
 import {
   BACKUP_FORMAT,
@@ -229,6 +229,7 @@ export async function applyRestore(
   dataDir: string,
   backupDir: string,
   id: string,
+  stopRuns?: StopRuns,
 ): Promise<{ safetyBackup: string }> {
   const dir = stagingDir(dataDir, id);
   if (!fs.existsSync(path.join(dir, 'checked'))) throw new BackupFileError('Check the backup before you restore it.');
@@ -363,7 +364,7 @@ export async function applyRestore(
     fs.rmSync(note, { force: true });
     for (const d of [old, oldMedia, newMedia, dir]) fs.rmSync(d, { recursive: true, force: true });
     return { safetyBackup: safety.name };
-  });
+  }, undefined, stopRuns);
 }
 
 /** What the note says: where the data from before the restore is, and how to put it back. */

@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
+import { aiOff, aiOn } from './ai';
 import { makeStack, serverCards } from './helpers';
 import { cuts, instantEntries, instantExits, jumps, startRecording, stopRecording, type Frame } from './motion';
 
@@ -32,6 +33,8 @@ const keyText = (page: Page) => page.locator('select.dd-stack > .dd-key');
 const front = (page: Page) => page.locator('#create-front');
 const back = (page: Page) => page.locator('#create-back');
 const addKey = (page: Page) => page.locator('.ac-main');
+
+test.afterEach(({ page }) => aiOff(page));
 
 /** The element's box once it has stopped moving (the page and the key's words animate in first). */
 async function restingBox(page: Page, sel: string) {
@@ -250,100 +253,6 @@ test('New Stack: Esc brings the key back with the stack it had', async ({ page }
   await expect(keyText(page)).not.toContainText('Never mind');
 });
 
-// ---------- AI Assist (the server's AI is replaced by fixed drafts) ----------
-
-const DRAFTS = [
-  { cardType: 'basic', front: 'What does the mitochondrion make?', back: 'ATP', hint: 'Energy' },
-  { cardType: 'cloze', front: 'The {{nucleus}} holds the DNA.', back: '', hint: '' },
-  { cardType: 'basic', front: 'What do ribosomes build?', back: 'Proteins', hint: '' },
-  { cardType: 'basic', front: 'What surrounds the cell?', back: 'The membrane', hint: '' },
-];
-
-async function withAi(page: Page, suggested: string | null, cards = DRAFTS) {
-  await page.route('**/api/auth/status', async (route) => {
-    const res = await route.fetch();
-    const body = await res.json();
-    body.user.aiAccessMode = 'byok';
-    await route.fulfill({ response: res, json: body });
-  });
-  let calls = 0;
-  await page.route('**/api/ai/draft', async (route) => {
-    calls++;
-    await new Promise((r) => setTimeout(r, 150));
-    const list = calls === 1 ? cards : cards.map((c) => ({ ...c, front: `${c.front} (again)` }));
-    await route.fulfill({ json: { suggestedStackName: suggested, cards: list } });
-  });
-}
-
-test('AI Assist: drafts come in; leave one out, change one, and the rest fly into a new suggested stack', async ({ page }) => {
-  const name = `Cells ${Date.now().toString(36)}`;
-  await withAi(page, name);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await page.getByLabel('Notes or topic').fill('Cell organelles and what they do');
-
-  const rows = '.ac-d';
-  const f = await record(page, [rows, '.ac-main'], () => addKey(page).click(), 1200);
-  await expect(page.locator(rows)).toHaveCount(4);
-  expect(cuts(f, '.ac-main'), 'the main key never moves in one frame').toEqual([]);
-  expect(instantEntries(f, rows), 'the drafts are dealt in').toEqual([]);
-  await expect(addKey(page)).toHaveText('Add 4 Cards');
-  // The suggested stack does not exist yet: the key shows it as new.
-  await expect(keyText(page)).toContainText(name);
-  await expect(keyText(page)).toContainText('New');
-  // A draft with a hint shows its hint line.
-  await expect(page.locator(rows).first().locator('.ac-m')).toContainText('Energy');
-
-  // Leave one out: it stays in the list, the main key counts 3.
-  await page.locator(rows).nth(2).getByRole('button', { name: 'Leave this draft out' }).click();
-  await expect(page.locator(rows).nth(2)).toHaveClass(/off/);
-  await expect(addKey(page)).toHaveText('Add 3 Cards');
-
-  // Change a draft where it is: its keys open under it.
-  const first = page.locator(rows).first();
-  await first.locator('.ac-f').click();
-  await expect(first).toHaveClass(/focus/);
-  await expect(first.getByRole('button', { name: 'Hide word' })).toBeVisible();
-  await page.keyboard.press('End');
-  await page.keyboard.type(' (ATP)');
-
-  await startRecording(page, ['.stack-toast']);
-  await addKey(page).click();
-  // Shuffle stack toast shows success and carries over as the app returns to Today.
-  await expect(page.locator('.stack-toast')).toContainText('Stacked 3 cards');
-  expect(instantEntries(await stopRecording(page), '.stack-toast'), 'the toast comes in with motion').toEqual([]);
-  await expect(page).toHaveURL(/\/$/);
-  await expect(page.getByRole('button', { name: `Study ${name}, 3 due` })).toBeVisible();
-  const list = (await (await page.request.get('/api/stacks')).json()) as { stacks: { id: string; name: string }[] };
-  const made = list.stacks.find((s) => s.name === name)!;
-  const cards = await serverCards(page, made.id);
-  expect(cards.map((c) => c.front).sort()).toEqual(
-    ['The {{nucleus}} holds the DNA.', 'What does the mitochondrion make? (ATP)', 'What surrounds the cell?'].sort(),
-  );
-});
-
-test('AI Assist: Draft Again: the old drafts leave before the new ones come in', async ({ page }) => {
-  await withAi(page, null);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await page.getByLabel('Notes or topic').fill('Cells');
-  await addKey(page).click();
-  await expect(page.locator('.ac-d')).toHaveCount(4);
-  await page.waitForTimeout(600);
-
-  const oldRow = '.ac-d:not(:has-text("(again)"))';
-  const newRow = '.ac-d:has-text("(again)")';
-  const f = await record(page, [oldRow, newRow], () => page.getByRole('button', { name: 'Draft Again' }).click(), 1400);
-  await expect(page.locator(newRow)).toHaveCount(4);
-  // Never both at once: each frame shows old drafts or new drafts, not both.
-  const both = f.filter((x) => (x.s[oldRow]?.op ?? 0) > 0.05 && (x.s[newRow]?.op ?? 0) > 0.05);
-  expect(both.map((x) => x.t)).toEqual([]);
-  expect(instantExits(f, oldRow), 'the old drafts leave with motion').toEqual([]);
-  expect(instantEntries(f, newRow), 'the new drafts come in with motion').toEqual([]);
-});
-
 // ---------- The dropdowns ----------
 
 test('dropdown: a new choice changes the key in sequence (old words out, then new words in), never a cut', async ({ page }) => {
@@ -471,70 +380,6 @@ test('Manual: hiding a word grows a pill out of the text, and a tap melts it bac
   await expect(page.locator(pill)).toHaveCount(0);
 });
 
-test('AI Assist: a tap on the last draft, under the main key, opens it without a jump; the page follows it', async ({ page, hasTouch }) => {
-  const many = Array.from({ length: 12 }, (_, i) => ({ cardType: 'basic', front: `Question number ${i + 1}?`, back: `Answer ${i + 1}`, hint: '' }));
-  await withAi(page, null, many);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await page.getByLabel('Notes or topic').fill('Many');
-  await addKey(page).click();
-  await expect(page.locator('.ac-d')).toHaveCount(12);
-  await page.waitForTimeout(900);
-  // Scroll so the last draft sits just above the main key, then open it.
-  const last = page.locator('.ac-d').last();
-  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
-  await page.waitForTimeout(300);
-  const box = (await last.locator('.ac-f').boundingBox())!;
-  const tap = async () => {
-    if (hasTouch) await page.touchscreen.tap(box.x + 20, box.y + box.height / 2);
-    else await page.mouse.click(box.x + 20, box.y + box.height / 2);
-  };
-  const row = '.ac-d:last-child';
-  const f = await record(page, [row, '.ac-main'], tap, 1200);
-  await expect(last).toHaveClass(/focus/);
-  expect(jumps(f, row, 40), 'the draft never jumps').toEqual([]);
-  expect(jumps(f, '.ac-main', 2), 'the main key stays where it is').toEqual([]);
-  // The open draft ends above the main key.
-  const rb = (await last.boundingBox())!;
-  const kb = (await page.locator('.ac-dock').boundingBox())!;
-  expect(rb.y + rb.height).toBeLessThanOrEqual(kb.y + 8);
-});
-
-test('AI Assist: a picture on a draft moves to the back: it leaves the front first, then comes in on the back', async ({ page }) => {
-  await withAi(page, null);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await page.getByLabel('Notes or topic').fill('Cells');
-  await addKey(page).click();
-  const row = page.locator('.ac-d').first();
-  await row.locator('.ac-f').click();
-  await choosePicture(page, async () => {
-    await row.getByRole('button', { name: 'Image', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Add to Front…' }).click();
-  });
-  const frontPic = '.ac-d:first-child .ac-pw[data-side="0"] img';
-  const backPic = '.ac-d:first-child .ac-pw[data-side="1"] img';
-  await expect(page.locator(frontPic)).toBeVisible();
-  await page.waitForTimeout(500);
-  await page.locator(frontPic).click();
-  const frontSlot = '.ac-d:first-child .ac-pw[data-side="0"] > .reveal-box';
-  const backSlot = '.ac-d:first-child .ac-pw[data-side="1"] > .reveal-box';
-  const f = await record(page, [frontSlot, backSlot, backPic], () => page.getByRole('menuitem', { name: 'Move to Back' }).click(), 1400);
-  await expect(page.locator(backPic)).toBeVisible();
-  // The front's slot folds shut (it keeps the picture inside while it folds).
-  await expect(page.locator(frontSlot)).toHaveAttribute('data-open', 'false');
-  await expect(page.locator(frontPic)).not.toBeVisible();
-  // A slot shows its picture while it is open more than a sliver.
-  const shows = (x: Frame, sel: string) => (x.s[sel]?.h ?? 0) > 4;
-  const both = f.filter((x) => shows(x, frontSlot) && shows(x, backSlot));
-  expect(both.map((x) => x.t), 'never both at once').toEqual([]);
-  expect(instantEntries(f, backPic), 'the picture comes in on the back with motion').toEqual([]);
-  expect(movingFrames(f, frontSlot), 'the front slot folds over frames').toBeGreaterThan(4);
-  expect(movingFrames(f, backSlot), 'the back slot opens over frames').toBeGreaterThan(4);
-});
-
 test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens it, and picks with arrows and Enter', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'Keyboard');
   await page.goto('/settings');
@@ -560,7 +405,7 @@ test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens i
 });
 
 test('Manual: the card waits while AI Assist is open, and comes back with Manual', async ({ page }) => {
-  await withAi(page, null);
+  await aiOn(page);
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await front(page).click();
@@ -573,31 +418,8 @@ test('Manual: the card waits while AI Assist is open, and comes back with Manual
   await expect(addKey(page)).toBeEnabled();
 });
 
-test('AI Assist: a kept draft with an empty front is not counted, not added, and stays in the list', async ({ page }) => {
-  await withAi(page, null);
-  const stack = await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await stackKey(page).selectOption(stack.id);
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await page.getByLabel('Notes or topic').fill('Cell organelles and what they do');
-  await addKey(page).click();
-  await expect(page.locator('.ac-d')).toHaveCount(4);
-  await expect(addKey(page)).toHaveText('Add 4 Cards');
-  const first = page.locator('.ac-d').first();
-  await first.locator('.ac-f').click();
-  await page.keyboard.press('ControlOrMeta+A');
-  await page.keyboard.press('Backspace');
-  await expect(addKey(page)).toHaveText('Add 3 Cards');
-  await addKey(page).click();
-  await expect(page.getByText('1 draft has no front, so it was not added.')).toBeVisible();
-  await expect.poll(async () => (await serverCards(page, stack.id)).length).toBe(4);
-  // The draft stays, with its back, to be finished.
-  await expect(page.locator('.ac-d')).toHaveCount(1);
-  await expect(page.locator('.ac-d').first()).toBeVisible();
-});
-
 test('Manual: AI Assist opened while a card is being added does not bring the added card back', async ({ page }) => {
-  await withAi(page, null);
+  await aiOn(page);
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -618,7 +440,7 @@ test('Manual: AI Assist opened while a card is being added does not bring the ad
 });
 
 test('Manual: back to Manual before AI Assist is in, the card and Add Card stay as they were', async ({ page }) => {
-  await withAi(page, null);
+  await aiOn(page);
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await front(page).click();
@@ -646,7 +468,7 @@ test('Manual: adding a card from the front keeps the flip motion on the next car
 });
 
 test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not wipe the new card', async ({ page }) => {
-  await withAi(page, null);
+  await aiOn(page);
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   await stackKey(page).selectOption(stack.id);
@@ -669,7 +491,7 @@ test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not
 });
 
 test('Manual: an image that finishes uploading while AI Assist is open comes back with Manual', async ({ page }) => {
-  await withAi(page, null);
+  await aiOn(page);
   await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
   let releaseUpload!: () => void;

@@ -95,6 +95,8 @@ export const stacks = sqliteTable(
     newLimitToday: integer('new_limit_today'),
     reviewLimitToday: integer('review_limit_today'),
     limitsTodayDay: text('limits_today_day'),
+    /** What AI Assist always does for this stack, for example a card layout. */
+    aiInstructions: text('ai_instructions').notNull().default(''),
     createdAt: integer('created_at').notNull(),
     updatedAt: integer('updated_at').notNull(),
   },
@@ -224,6 +226,56 @@ export const aiUsageLogs = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('idx_ai_usage_user_date').on(t.userId, t.createdAt)],
+);
+
+/**
+ * AI Assist work that is not saved as cards yet: one board for each user. It is here, not in
+ * the page, so drafts go on while the phone is locked and wait until the user comes back.
+ */
+export const aiBoards = sqliteTable('ai_boards', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  notes: text('notes').notNull().default(''),
+  style: text('style', { enum: ['mixed', 'basic', 'cloze'] }).notNull().default('mixed'),
+  /** The stack that the drafts go to. No foreign key: a deleted stack reads as none. */
+  stackId: text('stack_id'),
+  /** The name of a stack that is not made yet. */
+  newStackName: text('new_stack_name'),
+  /** What the model does now, or null. */
+  task: text('task', { enum: ['draft', 'change', 'redo'] }),
+  /** The draft that is being redone. */
+  taskDraftId: text('task_draft_id'),
+  /** What the last run has to say, for example why it failed. */
+  note: text('note'),
+  noteTone: text('note_tone', { enum: ['info', 'error'] }).notNull().default('info'),
+  updatedAt: integer('updated_at').notNull(),
+});
+
+export const aiDrafts = sqliteTable(
+  'ai_drafts',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    position: integer('position').notNull(),
+    front: text('front').notNull().default(''),
+    back: text('back').notNull().default(''),
+    hint: text('hint').notNull().default(''),
+    /** The hint line shows (and is saved). Off keeps its words for later. */
+    hintOn: integer('hint_on', { mode: 'boolean' }).notNull().default(false),
+    frontImageId: text('front_image_id'),
+    backImageId: text('back_image_id'),
+    /** Left out: stays in the list, is not added. */
+    off: integer('off', { mode: 'boolean' }).notNull().default(false),
+    /** The stack that has this card already, if reverb left the draft out for it. The user can still put it back. */
+    knownIn: text('known_in'),
+    /** For Undo: the words before the last change (JSON), or "new" if the change made this draft. */
+    before: text('before'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [index('idx_ai_drafts_user').on(t.userId, t.position)],
 );
 
 export const media = sqliteTable(

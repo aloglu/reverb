@@ -1764,6 +1764,9 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .t-field-affix.pre { left: 10px; }
 .t-field-affix.post { right: 10px; }
 
+.t-area { height: auto; padding: 8px 11px; line-height: 1.45; resize: none; field-sizing: content; min-height: 74px; max-height: 180px; }
+.t-area::placeholder { color: var(--ink-3); }
+
 .t-select {
   font-weight: 600;
   padding-right: 10px;
@@ -2003,6 +2006,20 @@ button.settings-nav-link { border: 0; background: none; font-family: inherit; cu
 }
 .ac-sheet-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
 .ac-sheet-saved { flex: 1; font-size: 12.5px; font-weight: 600; }
+
+/* ---------- Rewrite Card: the card now, then what could take its place ---------- */
+.rw-old .ac-d.off .ac-txt { opacity: 0.75; }
+.rw-new { margin-top: 10px; }
+/* The sheet has the colour of the rows: a line shows where each one ends. */
+.rw-new .ac-d:not(.focus):not(.off) { box-shadow: 0 1px 2px rgba(0, 0, 0, 0.07), 0 0 0 1px var(--line-strong); }
+/* Room for the shadows of the rows: the sheet and the swap cut off what is outside. */
+.rw-new .ac-dl { padding-bottom: 4px; }
+.rw-wait { display: grid; gap: 10px; }
+.rw-wait .ac-shim { height: 72px; border-radius: 16px; }
+.rw-keys { display: flex; gap: 10px; margin-top: 16px; }
+.rw-keys .t-btn { height: 42px; }
+.rw-keys .primary { flex: 1; }
+.rw-keys .t-btn:disabled { opacity: 0.45; cursor: default; }
 
 /* ---------- Stack page: the card list ---------- */
 .index-split { display: grid; grid-template-columns: minmax(0, 1fr); }
@@ -2975,9 +2992,20 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 .ac-notes textarea { flex: 1; display: block; width: 100%; resize: none; border: 0; outline: none; background: none; padding: 24px; font: inherit; font-size: 16px; line-height: 1.6; color: var(--ink); }
 .ac-notes textarea::placeholder { color: var(--ink-3); opacity: 0.8; }
 .ac-drafts { margin-top: 26px; }
-.ac-dhead { display: flex; align-items: baseline; justify-content: space-between; margin: 0 4px 10px; }
-.ac-dhead b { font-size: 14px; }
-.ac-dhead span { font-size: 12.5px; color: var(--ink-3); }
+/* What the last run has to say (nothing new, broke off, why it failed). */
+.ac-note { margin: 0; padding: 14px 4px 0; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
+.ac-note[data-tone="error"] { color: var(--c-again); }
+.ac-dhead { margin: 0 4px 10px; }
+.ac-dhead-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+.ac-dhead b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.ac-acts { display: flex; gap: 18px; font-size: 13px; }
+.ac-acts .text-link::after { inset: -14px -8px; }
+.text-link.danger { color: var(--c-again); }
+/* Ask for a change of all drafts. */
+.ac-ask { display: flex; gap: 8px; margin-bottom: 14px; }
+.ac-ask .t-input { flex: 1; min-width: 0; height: 42px; border-radius: 11px; }
+.ac-ask .t-btn { height: 42px; border-radius: 11px; padding-inline: 16px; }
+.ac-ask .t-btn:disabled { color: var(--ink-3); }
 .ac-dl { display: flex; flex-direction: column; gap: 10px; }
 .ac-tail { flex-shrink: 0; }
 /* A draft in the list: you edit it where it is. */
@@ -3036,6 +3064,7 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 .ac-rk { display: flex; align-items: center; gap: 6px; }
 .ac-rowkeys .t-btn { height: 34px; border-radius: 10px; }
 .ac-rowkeys .t-btn.icon-only { width: 38px; padding: 0; }
+.ac-rowkeys .t-btn:disabled { opacity: 0.45; cursor: default; }
 .ac-sp { flex: 1; }
 /* A question that takes the place of the keys (before a delete). */
 .ac-q { min-width: 0; padding-left: 2px; font-size: 13.5px; font-weight: 600; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -3043,6 +3072,9 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 .ac-d.off .ac-txt { opacity: 0.42; }
 .ac-d.off .blank { background: none; }
 .ac-d.off .ac-x { color: var(--ink-2); }
+/* The AI model is writing: the words that it may change are faint. */
+.ac-dl[aria-busy="true"] .ac-d:not(.off) .ac-txt, .ac-d[aria-busy="true"] .ac-txt { opacity: 0.4; }
+.ac-d.ac-still .reveal-box, .ac-d.ac-still .reveal-box * { transition: none !important; }
 
 /* iOS Safari zooms in on a field under 16px (see the block above): the new
    dropdowns and the draft lines follow the same rule on phones. Keep LAST. */

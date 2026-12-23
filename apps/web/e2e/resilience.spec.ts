@@ -282,7 +282,7 @@ test.describe('Settings', () => {
     await expect(ai.getByPlaceholder('Saved — paste new key to replace')).toBeVisible();
     await ai.getByPlaceholder('Model ID (optional)').first().fill('some/model');
     await ai.getByRole('button', { name: 'Save' }).first().click();
-    await expect(page.getByText('Model saved')).toBeVisible();
+    await expect(page.getByText('Model works and is saved')).toBeVisible();
     const cfg = (await (await page.request.get('/api/ai/config')).json()) as { byokModel: string; byokConfigured: boolean };
     expect(cfg).toMatchObject({ byokModel: 'some/model', byokConfigured: true });
     await page.request.put('/api/ai/config', { data: { aiAccessMode: 'off' } });

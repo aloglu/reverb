@@ -65,6 +65,8 @@ export function EditRow({
   keysEnd,
   asking,
   fillKey = 0,
+  locked = false,
+  rowRef,
   onFocusRow,
   onBlurRow,
   update,
@@ -88,6 +90,9 @@ export function EditRow({
   asking?: ReactNode;
   /** A new value writes `card` into the lines again (for example after a change is undone). */
   fillKey?: number;
+  /** The AI model is writing this card: nothing in it can be changed. */
+  locked?: boolean;
+  rowRef?: RefObject<HTMLDivElement | null>;
   onFocusRow: () => void;
   onBlurRow: () => void;
   update: (patch: Partial<RowCard>) => void;
@@ -95,7 +100,8 @@ export function EditRow({
   openMenu: (anchor: HTMLElement, items: AnchoredMenuItem[], byKeyboard: boolean) => void;
   menuOpen: boolean;
 }) {
-  const row = useRef<HTMLDivElement>(null);
+  const ownRow = useRef<HTMLDivElement>(null);
+  const row = rowRef ?? ownRow;
   const f = useRef<HTMLDivElement>(null);
   const b = useRef<HTMLDivElement>(null);
   const h = useRef<HTMLDivElement>(null);
@@ -173,7 +179,7 @@ export function EditRow({
     }
   };
 
-  const editable = off ? 'false' : undefined;
+  const editable = off || locked ? 'false' : undefined;
   const hasHint = card.hintOn && (focused || card.hint.trim() !== '');
 
   return (
@@ -181,6 +187,7 @@ export function EditRow({
       ref={row}
       className={`ac-d ${className} ${focused ? 'focus' : ''} ${off ? 'off' : ''}`}
       {...attrs}
+      aria-busy={locked || undefined}
       onFocus={(e) => {
         if ((e.target as HTMLElement).closest('.ac-aside')) return;
         if (!off) onFocusRow();
@@ -208,7 +215,7 @@ export function EditRow({
       }}
       onClick={(e) => {
         const t = e.target as HTMLElement;
-        if (off || t.closest('.ac-aside')) return;
+        if (off || locked || t.closest('.ac-aside')) return;
         const wasReady = ready.current;
         ready.current = true;
         const blank = t.closest('.ac-f .blank');
@@ -259,6 +266,7 @@ export function EditRow({
                     className="t-btn icon-only"
                     aria-label="Hide word"
                     title="Hide word: select a word first"
+                    disabled={locked}
                     onClick={() => {
                       if (f.current && hideSelection(f.current)) save();
                     }}
@@ -271,12 +279,12 @@ export function EditRow({
                     aria-label="Image"
                     title="Image"
                     aria-haspopup="menu"
-                    disabled={Boolean(card.frontImageId && card.backImageId)}
+                    disabled={locked || Boolean(card.frontImageId && card.backImageId)}
                     onClick={(e) => imageKeyMenu(e.currentTarget, e.detail === 0)}
                   >
                     <Icon name="image" />
                   </button>
-                  <button type="button" className={`t-btn icon-only ${card.hintOn ? 'active' : ''}`} aria-label="Hint" aria-pressed={card.hintOn} title="Hint" onClick={toggleHint}>
+                  <button type="button" className={`t-btn icon-only ${card.hintOn ? 'active' : ''}`} aria-label="Hint" aria-pressed={card.hintOn} title="Hint" disabled={locked} onClick={toggleHint}>
                     <Icon name="hint" />
                   </button>
                   {keysEnd && (

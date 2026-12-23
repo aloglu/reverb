@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, asc, count, desc, gte, max, sql } from 'drizzle-orm';
-import { createStackSchema, MATURE_INTERVAL_DAYS, stackStudyOptionsSchema } from '@reverb/shared';
+import { createStackSchema, MATURE_INTERVAL_DAYS, MAX_AI_INSTRUCTIONS, stackStudyOptionsSchema } from '@reverb/shared';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -14,6 +14,7 @@ const updateStackSchema = z
   .object({
     name: z.string().trim().min(1).max(80).optional(),
     tabColor: z.string().trim().min(1).max(32).optional(),
+    aiInstructions: z.string().trim().max(MAX_AI_INSTRUCTIONS).optional(),
   })
   .merge(stackStudyOptionsSchema);
 
@@ -64,6 +65,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         slug: st.slug || slugifyStackName(st.name),
         name: st.name,
         tabColor: st.tabColor,
+        aiInstructions: st.aiInstructions,
         totalCards,
         dueCount,
         matureCount,
@@ -169,6 +171,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         name: nextName,
         slug: nextSlug,
         tabColor: parsed.data.tabColor ?? existing[0].tabColor,
+        aiInstructions: parsed.data.aiInstructions ?? existing[0].aiInstructions,
         ...studyOptions,
         updatedAt: Date.now(),
       })

@@ -1,16 +1,13 @@
-import { generateText, Output } from 'ai';
+import { APICallError, generateText, Output, RetryError, streamText } from 'ai';
 import { createOpenAI } from '@ai-sdk/openai';
 import { createAnthropic } from '@ai-sdk/anthropic';
 import { createGoogleGenerativeAI } from '@ai-sdk/google';
 import { createOpenRouter } from '@openrouter/ai-sdk-provider';
 import { and, eq, gte } from 'drizzle-orm';
-import {
-  createGeneratedCardsBatchSchema,
-  DEFAULT_MAX_DRAFT_CARDS,
-  type AiProvider,
-} from '@reverb/shared';
+import { changedCardsSchema, generatedCardsSchema, type AiProvider, type DraftStyle } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { aiUsageLogs } from '../db/schema.js';
+import { buildDraftPrompts, type PromptCard, type PromptInput } from './aiPrompt.js';
 
 // The low-cost, current model of each provider. Checked on 2026-12-04 against
 // the model lists in the provider SDKs and the OpenRouter model list.
@@ -50,19 +47,14 @@ export const EXISTING_CARD_BACK_MAX_CHARS = 45;
 /** Prefix length used for word matching so inflected words (e.g. Turkish suffixes) still match. */
 const KEYWORD_PREFIX_LEN = 5;
 
-export interface DraftGenerationParams {
+export interface DraftGenerationParams extends PromptInput {
   provider: AiProvider;
   apiKey: string;
   model: string;
-  notes: string;
-  style: 'mixed' | 'basic' | 'cloze';
-  count: number;
-  /** Maximum cards allowed for this request (user preference; defaults to 25). */
-  maxCards?: number;
-  existingStackNames?: string[];
-  selectedStackName?: string;
-  existingCardFronts?: string[];
-  excludeFronts?: string[];
+  /** Called with each card as soon as the model has written it, and the stack that the notes name. */
+  onCard?: (card: GeneratedCard, stackName?: string) => void;
+  /** The user stops the draft. The cards that are written by then stay. */
+  signal?: AbortSignal;
   /** Only for tests: another limit than DRAFT_TIMEOUT_MS. */
   timeoutMs?: number;
 }
@@ -75,14 +67,24 @@ export interface DraftUsage {
   estimated: boolean;
 }
 
+export interface GeneratedCard {
+  cardType: 'basic' | 'cloze';
+  front: string;
+  back: string;
+  hint: string;
+  /** For a change: the number of the draft that this card replaces (from 1). */
+  replaces?: number | null;
+}
+
 export interface DraftGenerationResult extends DraftUsage {
   suggestedStackName?: string;
-  cards: {
-    cardType: 'basic' | 'cloze';
-    front: string;
-    back: string;
-    hint: string;
-  }[];
+  cards: GeneratedCard[];
+  /** For a change: the numbers of the drafts (from 1) that the user does not want any more. */
+  remove?: number[];
+  /** Cards that could not be used (no answer, no blank) and were left out. */
+  unusable?: number;
+  /** The answer ended before the model was done: the user stopped it, or it hit a limit or an error. */
+  cutShort?: 'stopped' | 'length' | 'error';
 }
 
 /**
@@ -240,20 +242,19 @@ function highWordOverlap(a: Set<string>, b: Set<string>): boolean {
   return shared / smaller >= 0.85;
 }
 
+type CardWords = { front: string; back?: string };
+
 /**
- * Drop generated cards that match any existing card or an earlier card
- * in the same batch after normalization (exact front, exact front+back, or
- * near-identical wording with the same answer).
+ * Finds cards that repeat an existing card or an earlier card of the same run, after
+ * normalization: the same front, the same front and back, or nearly the same words with the
+ * same answer. Takes one card at a time, because drafts come in one after the other.
  */
-export function filterDuplicateDrafts<T extends { front: string; back?: string }>(
-  drafts: T[],
-  existingCards: (string | { front: string; back?: string })[],
-): { cards: T[]; skippedDuplicates: number } {
+export function createDuplicateFilter(existingCards: (string | CardWords)[], { remembers = true } = {}) {
   const seenFronts = new Set<string>();
   const seenFull = new Set<string>();
   const byAnswer = new Map<string, Set<string>[]>();
 
-  const remember = (card: { front: string; back?: string }) => {
+  const remember = (card: CardWords) => {
     const frontKey = normalizeCardKey(card.front);
     if (frontKey) seenFronts.add(frontKey);
     const backKey = card.back ? normalizeCardKey(card.back) : '';
@@ -268,44 +269,25 @@ export function filterDuplicateDrafts<T extends { front: string; back?: string }
       }
     }
   };
+  for (const item of existingCards) remember(typeof item === 'string' ? { front: item } : item);
 
-  for (const item of existingCards) {
-    remember(typeof item === 'string' ? { front: item } : item);
-  }
-
-  const kept: T[] = [];
-  let skippedDuplicates = 0;
-  for (const card of drafts) {
+  /** True if the card is new. It is then remembered, unless `remembers` is false: cards are compared with `existingCards` only. */
+  return (card: CardWords): boolean => {
     const frontKey = normalizeCardKey(card.front);
     const backKey = card.back ? normalizeCardKey(card.back) : '';
-    const fullKey = frontKey && backKey ? `${frontKey} ${backKey}` : '';
+    if ((frontKey && seenFronts.has(frontKey)) || (frontKey && backKey && seenFull.has(`${frontKey} ${backKey}`))) return false;
     const ansKey = normalizedAnswerKey(card);
-    const words = ansKey ? significantWords(`${card.front} ${card.back ?? ''}`) : null;
-
-    const isExactDup = (frontKey && seenFronts.has(frontKey)) || (fullKey && seenFull.has(fullKey));
-    const isNearDup =
-      !isExactDup &&
-      ansKey &&
-      words &&
-      (byAnswer.get(ansKey)?.some((prev) => highWordOverlap(prev, words)) ?? false);
-
-    if (isExactDup || isNearDup) {
-      skippedDuplicates += 1;
-      continue;
+    if (ansKey) {
+      const words = significantWords(`${card.front} ${card.back ?? ''}`);
+      if (byAnswer.get(ansKey)?.some((prev) => highWordOverlap(prev, words))) return false;
     }
-    remember(card);
-    kept.push(card);
-  }
-  return { cards: kept, skippedDuplicates };
+    if (remembers) remember(card);
+    return true;
+  };
 }
 
 export type DraftGeneratorFn = (params: DraftGenerationParams) => Promise<DraftGenerationResult>;
 
-/**
- * An error from a draft attempt that still used tokens (for example, the model
- * answered in the wrong format). The route logs `usage` so that the attempt
- * counts toward the user's monthly limits.
- */
 /**
  * A draft that takes longer than this is stuck. It is far above what a large
  * batch (100 cards) needs, so it never cuts one short.
@@ -315,6 +297,11 @@ export const DRAFT_TIMEOUT_MS = 10 * 60 * 1000;
 /** The model did not answer in time. A retry would only make the user wait as long again. */
 export class DraftTimeoutError extends Error {}
 
+/**
+ * An error from a draft attempt that still used tokens (for example, the model
+ * answered in the wrong format). `usage` is logged, so that the attempt counts
+ * toward the user's monthly limits.
+ */
 export class DraftGenerationError extends Error {
   readonly usage: DraftUsage | null;
   constructor(cause: unknown, usage: DraftUsage | null) {
@@ -398,114 +385,249 @@ function buildLanguageModel(provider: AiProvider, apiKey: string, model: string)
   }
 }
 
-export function buildDraftPrompts(params: DraftGenerationParams): { system: string; prompt: string } {
-  const styleInstruction =
-    params.style === 'cloze'
-      ? 'Generate ONLY cloze cards using {{word}} double-curly-brace syntax for blanks.'
-      : params.style === 'basic'
-        ? 'Generate ONLY basic front/back question-and-answer cards.'
-        : 'Mix basic front/back cards and cloze cards (using {{word}} double-curly-brace syntax for blanks).';
-
-  const existingStacksLine =
-    params.existingStackNames && params.existingStackNames.length > 0
-      ? `Existing stacks: ${params.existingStackNames.join(', ')}.`
-      : 'The user has no stacks yet.';
-
-  const maxCards = params.maxCards ?? DEFAULT_MAX_DRAFT_CARDS;
-  const system = [
-    'You create concise, high-clarity spaced repetition flashcards.',
-    '',
-    'AUDIENCE & FOCUS:',
-    '- Strictly follow the user’s stated skill level, practical or theoretical focus, and any topics to include or avoid.',
-    '- Never pad larger batches with off-level academic trivia or equations unless the user asks for them.',
-    '- When notes are pasted, stick to the facts in those notes. When only a topic is named, pick concrete, useful facts.',
-    '- Each card must test one clear, self-contained concept. Avoid long paragraphs.',
-    '',
-    'LANGUAGE:',
-    '- Write every card (front, back, and hint) in the same language as the user’s notes, unless they ask for another language or a translation deck.',
-    '',
-    'CARD STYLE & QUALITY:',
-    `- ${styleInstruction}`,
-    '- Basic cards: write one specific, unambiguous question or prompt on the front, and a short, direct answer on the back.',
-    '- Formatting: strictly follow any layout or formatting requests in the user’s prompt. Card fronts and backs support single line breaks (\\n), blank lines (\\n\\n — use \\n\\n when the user asks for a line break or blank line between parts, such as a definition followed by an example sentence), and basic Markdown (**bold**, *italic*, ~~strikethrough~~, `code`, fenced code blocks, and bullet lists).',
-    '- Cloze cards: hide ONLY the single key term, name, or number using {{word}} (1-3 words, usually 1 blank per card). Never hide vague words, generic verbs, or long phrases that have many valid answers. A knowledgeable learner must be able to deduce the exact missing word from the sentence alone; if not, rewrite the sentence or use a basic card when style allows. In agglutinative languages such as Turkish, keep suffixes outside {{...}} when natural. Leave back empty unless a brief extra note genuinely helps.',
-    '- Hints: leave hint empty unless a short clue genuinely helps recall without giving away the answer.',
-    `- Count: if the user specifies a card count (up to ${maxCards}), follow that count; otherwise generate around ${params.count} cards.`,
-    '',
-    'AVOIDING DUPLICATES:',
-    '- If <existing_cards> is provided, those cards are already in the selected stack. Do not repeat, rephrase, or test the same underlying fact from a different or reversed angle (for example, if a card already asks for the year an event happened or hides that date in a cloze, do not add another card asking which event happened in that year, or vice versa).',
-    '- Within the batch you generate, every card must test a distinct fact — never create two cards covering the same event, person, date, or concept from different angles.',
-    '- If <previous_drafts> is provided, do not repeat or rephrase those previous drafts either.',
-    '- If the user’s notes clearly ask for a different or brand-new stack, ignore <existing_cards>.',
-    '',
-    'STACK NAME:',
-    `- ${existingStacksLine}`,
-    '- If the user explicitly names a stack or deck to create or add to — in ANY language (for example "stack", "deck", "deste", "yığın", "set", "new stack called X", "X adlı deste") — even inside a long prompt, set suggestedStackName to that name (reusing the exact casing of an existing stack if it matches case-insensitively). Otherwise omit suggestedStackName.',
-  ].join('\n');
-
-  const promptParts: string[] = [];
-  if (params.selectedStackName) {
-    promptParts.push(`<selected_stack>${params.selectedStackName}</selected_stack>`);
-  }
-  if (params.existingCardFronts && params.existingCardFronts.length > 0) {
-    promptParts.push(`<existing_cards>\n${params.existingCardFronts.join('\n')}\n</existing_cards>`);
-  }
-  if (params.excludeFronts && params.excludeFronts.length > 0) {
-    const cleaned = params.excludeFronts.map((f) => compactCardFront(f)).filter(Boolean);
-    if (cleaned.length > 0) {
-      promptParts.push(`<previous_drafts>\n${cleaned.join('\n')}\n</previous_drafts>`);
-    }
-  }
-  promptParts.push(`<notes>\n${params.notes}\n</notes>`);
-
-  return { system, prompt: promptParts.join('\n\n') };
+/**
+ * One card from the model, cleaned, or null if it cannot be studied. Each card is checked on
+ * its own, so one bad card never costs the others.
+ */
+export function cleanCard(raw: unknown, style: DraftStyle = 'mixed'): GeneratedCard | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+  const front = text(r.front, 4000)
+    // The blank syntax of other apps: {{c1::word}} or {{c1::word::hint}}.
+    .replace(/\{\{c\d+::([^{}]*?)(?:::[^{}]*)?\}\}/g, '{{$1}}')
+    // An empty blank hides nothing.
+    .replace(/\{\{\s*\}\}/g, '')
+    .trim();
+  const back = text(r.back, 4000);
+  const hint = text(r.hint, 500);
+  if (!front) return null;
+  const cloze = /\{\{[^}]+\}\}/.test(front);
+  // No blank and no answer: there is nothing to recall.
+  if (!cloze && !back) return null;
+  // The user asked for the other type only.
+  if (style === (cloze ? 'basic' : 'cloze') && !(cloze && back)) return null;
+  // Everything is hidden: there is nothing to go by.
+  if (cloze && !back && !hint && !/[\p{L}\p{N}]/u.test(front.replace(/\{\{[^}]+\}\}/g, ''))) return null;
+  const replaces = typeof r.replaces === 'number' ? r.replaces : null;
+  return { cardType: cloze ? 'cloze' : 'basic', front, back, hint, replaces };
 }
 
-export async function generateFlashcards(params: DraftGenerationParams): Promise<DraftGenerationResult> {
-  const model = buildLanguageModel(params.provider, params.apiKey, params.model);
-  const { system, prompt } = buildDraftPrompts(params);
-
-  const maxCards = params.maxCards ?? DEFAULT_MAX_DRAFT_CARDS;
-  let result;
-  const deadline = AbortSignal.timeout(params.timeoutMs ?? DRAFT_TIMEOUT_MS);
+/** Some models write text around the JSON, or a code block: take the JSON out of it. */
+function findJson(text: string): { cards?: unknown; suggestedStackName?: unknown; remove?: unknown } | null {
+  const from = text.indexOf('{');
+  const to = text.lastIndexOf('}');
+  if (from < 0 || to <= from) return null;
   try {
-    result = await generateText({
-      model,
-      abortSignal: deadline,
-      output: Output.object({ schema: createGeneratedCardsBatchSchema(maxCards) }),
-      system,
-      prompt,
-    });
+    return JSON.parse(text.slice(from, to + 1)) as { cards?: unknown };
+  } catch {
+    return null;
+  }
+}
+
+/** About how many tokens a text is. Used only when the provider could not report it. */
+const roughTokens = (text: string) => Math.ceil(text.length / 3);
+
+/**
+ * Ask the model, and take each card as it comes. If the answer breaks off (Stop, a limit, a
+ * lost connection), the cards that were complete by then are the result.
+ */
+export async function generateFlashcards(params: DraftGenerationParams): Promise<DraftGenerationResult> {
+  const { system, prompt } = buildDraftPrompts(params);
+  const deadline = AbortSignal.timeout(params.timeoutMs ?? DRAFT_TIMEOUT_MS);
+  const signal = params.signal ? AbortSignal.any([deadline, params.signal]) : deadline;
+  const change = params.task?.kind === 'change';
+
+  let failure: unknown;
+  const stream = streamText({
+    model: buildLanguageModel(params.provider, params.apiKey, params.model),
+    abortSignal: signal,
+    output: Output.object({ schema: change ? changedCardsSchema : generatedCardsSchema }),
+    system,
+    prompt,
+    onError: ({ error }) => {
+      failure = error;
+    },
+  });
+
+  const cards: GeneratedCard[] = [];
+  let read = 0;
+  let unusable = 0;
+  let written = '';
+  let stackName: unknown;
+  let last: unknown[] = [];
+  let remove: unknown;
+  const notesKey = normalizeCardKey(params.notes);
+  /** The model sometimes picks a stack that only fits the topic: the name must be in the notes. */
+  const namedStack = (): string | undefined => {
+    const name = typeof stackName === 'string' ? stackName.trim().slice(0, 80) : '';
+    const key = normalizeCardKey(name);
+    return key && notesKey.includes(key) ? name : undefined;
+  };
+  /** Take the cards up to `count`. The model may write more than it was asked for: those are left out. */
+  const take = (list: unknown[], count: number) => {
+    for (; read < count; read++) {
+      // A change can ask for the other card type.
+      const card = cleanCard(list[read], change ? 'mixed' : params.style);
+      if (!card) unusable += 1;
+      else if (cards.length < params.maxCards) {
+        cards.push(card);
+        params.onCard?.(card, namedStack());
+      }
+    }
+  };
+
+  try {
+    for await (const partial of stream.partialOutputStream) {
+      const now = partial as { cards?: unknown[]; suggestedStackName?: unknown; remove?: unknown };
+      remove = now.remove;
+      stackName = now.suggestedStackName ?? stackName;
+      last = Array.isArray(now.cards) ? now.cards : last;
+      // The last card in the list is still being written.
+      take(last, last.length - 1);
+    }
   } catch (err) {
-    if (deadline.aborted) throw new DraftTimeoutError('The AI model did not answer in time.', { cause: err });
-    // A wrong-format answer still used tokens: the error carries the usage.
-    const failedUsage = (err as { usage?: RawUsage } | null)?.usage;
-    throw new DraftGenerationError(
-      err,
-      failedUsage ? toDraftUsage(params.model, failedUsage, undefined) : null,
-    );
+    failure ??= err;
   }
 
-  const usage = toDraftUsage(params.model, result.usage, result.providerMetadata);
-  let output;
-  try {
-    // Throws when the model gave no answer (for example, it stopped for length): the tokens were still used.
-    output = result.output;
-  } catch (err) {
-    throw new DraftGenerationError(err, usage);
+  // Each of these fails on its own when the answer broke off.
+  const settle = <T>(p: PromiseLike<T>) => Promise.resolve(p).then((v) => v, () => undefined);
+  const [rawUsage, meta, finish, text] = await Promise.all([
+    settle(stream.usage),
+    settle(stream.providerMetadata),
+    settle(stream.finishReason),
+    settle(stream.text),
+  ]);
+  written = text ?? JSON.stringify(last);
+  const stopped = signal.aborted;
+  const complete = !failure && !stopped && finish !== 'length' && finish !== 'error';
+  if (complete) take(last, last.length);
+  if (complete && read === 0) {
+    const found = findJson(written);
+    if (Array.isArray(found?.cards)) {
+      take(found.cards, found.cards.length);
+      stackName = found.suggestedStackName;
+      last = found.cards;
+      remove = found.remove;
+    }
+  }
+
+  const reported = rawUsage && (rawUsage.inputTokens || rawUsage.outputTokens);
+  // A stopped answer has no token count, but the provider charges for it: count it roughly.
+  const reachedModel = written.length > 2 || stopped;
+  const usage = reported
+    ? toDraftUsage(params.model, rawUsage, meta)
+    : reachedModel
+      ? toDraftUsage(params.model, { inputTokens: roughTokens(system + prompt), outputTokens: roughTokens(written) }, undefined)
+      : null;
+
+  if (cards.length === 0) {
+    if (deadline.aborted) throw new DraftTimeoutError('The AI model did not answer in time.', { cause: failure });
+    if (failure) throw new DraftGenerationError(failure, usage);
+    if (finish === 'length') throw new DraftGenerationError(new Error('No output generated.'), usage);
+    // An empty list is an answer ("nothing new to add"). No list at all is not.
+    if (!stopped && !/"cards"\s*:/.test(written)) throw new DraftGenerationError(new Error('The answer had no cards in it (wrong format).'), usage);
   }
 
   return {
-    suggestedStackName: output.suggestedStackName?.trim() || undefined,
-    cards: output.cards.map((c) => ({
-      cardType: c.cardType,
-      front: c.front.trim(),
-      back: c.back.trim(),
-      hint: (c.hint ?? '').trim(),
-    })),
-    ...usage,
+    suggestedStackName: namedStack(),
+    cards,
+    // A list that broke off can miss the card that takes the place of a removed one.
+    remove: change && complete && Array.isArray(remove) ? remove.filter((n): n is number => typeof n === 'number') : undefined,
+    unusable,
+    cutShort: params.signal?.aborted ? 'stopped' : finish === 'length' ? 'length' : failure || stopped ? 'error' : undefined,
+    ...(usage ?? { inputTokens: 0, outputTokens: 0, costMicroUsd: 0, estimated: true }),
   };
 }
+
+export interface AiFailure {
+  message: string;
+  /** Another try can work: a wrong format, or a provider that was busy for a moment. */
+  retry: boolean;
+  /** It cannot work with this key or this model. */
+  wrong?: 'key' | 'model';
+}
+
+/** Say what went wrong in words that tell the user what to do. */
+export function explainAiError(err: unknown, model: string): AiFailure {
+  if (err instanceof DraftTimeoutError) {
+    return { message: 'The AI model took too long. Ask for fewer cards, or choose a faster model.', retry: false };
+  }
+  let cause: unknown = err;
+  if (cause instanceof DraftGenerationError) cause = cause.cause;
+  if (RetryError.isInstance(cause)) cause = cause.lastError;
+  const raw = cause instanceof Error ? cause.message : String(cause);
+  const lower = raw.toLowerCase();
+  const status = APICallError.isInstance(cause) ? cause.statusCode : undefined;
+
+  // The model stopped before it wrote an answer (usually its output limit). A retry would stop the same way.
+  if (lower.includes('no output generated')) {
+    return { message: 'The AI model stopped before it wrote the cards. Ask for fewer cards or use shorter notes.', retry: false };
+  }
+  if (status === 401 || status === 403 || /invalid api key|api key not valid|unauthorized/.test(lower)) {
+    return { message: 'The provider refused the API key. Check it in Settings, under AI.', retry: false, wrong: 'key' };
+  }
+  if (lower.includes('in-flight')) {
+    return { message: 'The credit at the AI provider is too low for this request while others run. Wait a moment, or add credit there.', retry: false };
+  }
+  if (status === 402 || /insufficient (credits|balance|quota)|exceeded your current quota|credit balance is too low/.test(lower)) {
+    return { message: 'The account at the AI provider has no credit left. Add credit there, then try again.', retry: false };
+  }
+  if (status === 404 || /model.{0,60}(not found|does not exist)|not a valid model|no endpoints found/.test(lower)) {
+    return { message: `The provider does not know the model "${model}". Check the Model ID in Settings, under AI.`, retry: false, wrong: 'model' };
+  }
+  if (status === 429 || lower.includes('rate limit')) {
+    return { message: 'The provider is limiting requests right now. Wait a moment and try again.', retry: false };
+  }
+  if (status !== undefined && status >= 400 && status < 500) {
+    return { message: `The provider refused the request: ${raw.replace(/\s+/g, ' ').slice(0, 160)}`, retry: false };
+  }
+  if (lower.includes('wrong format')) {
+    return { message: 'The AI model answered in a wrong format. Try again, or choose another model.', retry: true };
+  }
+  if (status === undefined && /fetch failed|cannot connect|network|econn|enotfound|socket/.test(lower)) {
+    return { message: 'The server could not reach the AI provider. Check its internet connection.', retry: true };
+  }
+  return { message: 'The AI provider had a problem. Try again in a moment.', retry: true };
+}
+
+/** A test of a key that takes longer than this says nothing about the key. */
+const KEY_TEST_TIMEOUT_MS = 20_000;
+
+export interface KeyTest {
+  /** The key or the model is wrong: do not save it. */
+  refused?: string;
+  /** The key could not be tested, or cannot be used right now. It can still be right. */
+  warning?: string;
+}
+export type KeyTestFn = (provider: AiProvider, apiKey: string, model: string) => Promise<KeyTest>;
+
+/** Send the shortest request there is, so a wrong key or model shows in Settings and not at the first draft. */
+export const testAiKey: KeyTestFn = async (provider, apiKey, model) => {
+  const signal = AbortSignal.timeout(KEY_TEST_TIMEOUT_MS);
+  try {
+    // An answer that is cut off is fine too: the provider took the key and the model.
+    await generateText({ model: buildLanguageModel(provider, apiKey, model), prompt: 'Reply with OK.', maxOutputTokens: 64, maxRetries: 0, abortSignal: signal });
+    return {};
+  } catch (err) {
+    if (signal.aborted) return { warning: 'Saved, but the AI provider did not answer the test in time.' };
+    const why = explainAiError(err, model);
+    if (why.wrong === 'key') return { refused: 'The provider refused this API key, so it was not saved.' };
+    if (why.wrong === 'model') return { refused: `The provider does not know the model "${model}", so it was not saved.` };
+    return { warning: `Saved, but the test failed. ${why.message}` };
+  }
+};
+
+/** Whole cards of a stack that show the model its layout and tone: the newest ones that are not very long. */
+export function pickExampleCards(stackCards: { front: string; back: string; hint?: string; createdAt: number }[], count = 3): PromptCard[] {
+  return [...stackCards]
+    .filter((c) => c.front.trim() && c.front.length + c.back.length <= 600)
+    .sort((a, b) => b.createdAt - a.createdAt)
+    .slice(0, count)
+    .map((c) => ({ front: c.front, back: c.back, hint: c.hint }));
+}
+
+export { buildDraftPrompts } from './aiPrompt.js';
 
 export async function getMonthlyUsage(
   db: ReverbDb,

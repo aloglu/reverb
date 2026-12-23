@@ -163,35 +163,35 @@ export const createCardSchema = z.object({
   backImageId: z.string().min(1).max(120).nullable().optional(),
 });
 
-export const generatedCardSchema = z.object({
-  cardType: cardTypeSchema.describe('"basic" for front/back Q&A, or "cloze" for a sentence with {{blank}} markers.'),
-  front: z
-    .string()
-    .min(1)
-    .describe('For basic cards: one clear, specific question or prompt. For cloze cards: a complete sentence with {{key term}} hidden.'),
-  back: z
-    .string()
-    .describe('For basic cards: a short, direct answer. For cloze cards: leave empty unless a brief extra note genuinely helps.'),
-  hint: z
-    .string()
-    .optional()
-    .default('')
-    .describe('Optional short clue that helps recall without giving away the answer. Leave empty when not needed.'),
+/** The longest notes one AI draft takes: about 25 pages of text. */
+export const MAX_DRAFT_NOTES = 50_000;
+/** The longest saved AI instructions of a stack, and the longest "change these drafts" request. */
+export const MAX_AI_INSTRUCTIONS = 1_000;
+export const draftStyleSchema = z.enum(['mixed', 'basic', 'cloze']);
+export type DraftStyle = z.infer<typeof draftStyleSchema>;
+
+/**
+ * The shape that the AI model must answer in. Every field is required, and there are no
+ * length or count limits: OpenAI refuses optional fields, and with a limit in the shape one
+ * bad card would throw away the whole answer. The server checks each card on its own
+ * (services/ai.ts).
+ */
+const generatedCardSchema = z.object({
+  cardType: cardTypeSchema,
+  front: z.string().describe('The question, or for cloze the whole sentence with {{the hidden part}}.'),
+  back: z.string().describe('The answer. Empty for cloze, unless a short note helps.'),
+  hint: z.string().describe('Usually empty.'),
 });
-
-export function createGeneratedCardsBatchSchema(maxCards: number = DEFAULT_MAX_DRAFT_CARDS) {
-  return z.object({
-    suggestedStackName: z
-      .string()
-      .trim()
-      .min(1)
-      .max(80)
-      .optional()
-      .describe(
-        'Set ONLY if the user explicitly names a stack or deck to create or add to (in any language, e.g. "stack", "deck", "deste", "yığın", "set"). Reuse exact casing if it matches an existing stack; otherwise omit.',
-      ),
-    cards: z.array(generatedCardSchema).min(1).max(maxCards),
-  });
-}
-
-export const generatedCardsBatchSchema = createGeneratedCardsBatchSchema(MAX_DRAFT_CARDS);
+export const generatedCardsSchema = z.object({
+  suggestedStackName: z.string().nullable().describe('The stack that the user names in the notes, or null.'),
+  cards: z.array(generatedCardSchema),
+});
+/** The same for a change of drafts: each card says which draft it replaces. */
+export const changedCardsSchema = z.object({
+  cards: z.array(
+    generatedCardSchema.extend({
+      replaces: z.number().nullable().describe('The number of the draft that this card replaces, or null for a new card.'),
+    }),
+  ),
+  remove: z.array(z.number()).describe('The numbers of the drafts to take out. Usually empty.'),
+});

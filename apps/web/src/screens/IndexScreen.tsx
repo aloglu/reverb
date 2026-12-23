@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { MAX_AI_INSTRUCTIONS } from '@reverb/shared';
 import { apiFetch, exportStackFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
 import { rememberPresets, settingsData } from '../lib/settingsData';
 import { useScreenReady } from '../components/ScreenStage';
@@ -14,6 +15,7 @@ import { count } from '../lib/words';
 import { SheetModal } from '../components/ModalPortal';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 import { Icon } from './create/icons';
+import { RewriteSheet, type RewriteResult } from './RewriteSheet';
 import { rowSavesDone, StackCardList, type CardPatch } from './StackCardList';
 
 /** Rows that leave fade (0.14s), then their room closes (0.3s): see .ix-rw.gone. */
@@ -23,6 +25,7 @@ const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, motio
 interface IndexScreenProps {
   stack: StackSummary;
   allStacks: StackSummary[];
+  aiEnabled: boolean;
   onBack: () => void;
   onAddCards: () => void;
   onStudy: () => void;
@@ -31,7 +34,7 @@ interface IndexScreenProps {
   onToast: ShowToast;
 }
 
-export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
+export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, onStudy, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -43,6 +46,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   const [limitFields, setLimitFields] = useState({ newLimit: '', reviewLimit: '', newLimitToday: '', reviewLimitToday: '' });
   const [stackName, setStackName] = useState(stack.name);
   const [stackColor, setStackColor] = useState(stack.tabColor);
+  const [aiInstructions, setAiInstructions] = useState(stack.aiInstructions);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [moveAnchor, setMoveAnchor] = useState<HTMLElement | null>(null);
@@ -99,6 +103,26 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not update card');
     }
+  }
+
+  // ---------- A card that is forgotten too often ----------
+  const [rewriting, setRewriting] = useState<CardItem | null>(null);
+  const [rewrites, setRewrites] = useState<Record<string, number>>({});
+  const cardsRef = useRef(cards);
+  cardsRef.current = cards;
+  async function openRewrite(id: string) {
+    // The open row saves first: the AI model reads the card that the server has.
+    await rowSavesDone();
+    playClick(420);
+    setRewriting(cardsRef.current.find((c) => c.id === id) ?? null);
+  }
+  async function cardRewritten({ card, addedIds }: RewriteResult) {
+    setRewriting(null);
+    setArriving(new Set(addedIds));
+    await loadCards();
+    setRewrites((prev) => ({ ...prev, [card.id]: (prev[card.id] ?? 0) + 1 }));
+    window.setTimeout(() => setArriving(new Set()), 700);
+    await onChanged();
   }
 
   /** Rows leave in order: each fades, then its room closes; then the list loads again. */
@@ -163,6 +187,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
   function openRenameModal() {
     setStackName(stack.name);
     setStackColor(stack.tabColor);
+    setAiInstructions(stack.aiInstructions);
     setStackPresetId(stack.study.presetId);
     const text = (v: number | null) => (v === null ? '' : String(v));
     setLimitFields({
@@ -190,6 +215,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
         body: JSON.stringify({
           name: stackName.trim(),
           tabColor: stackColor,
+          ...(aiEnabled ? { aiInstructions: aiInstructions.trim() } : {}),
           ...(presets.length > 0 ? { presetId: stackPresetId } : {}),
           ...limitValues(limitFields),
         }),
@@ -416,6 +442,8 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
               onToggle={(id) => setSelected((prev) => ({ ...prev, [id]: !prev[id] }))}
               onSaved={cardSaved}
               onPause={pauseCard}
+              onRewrite={aiEnabled ? (id) => void openRewrite(id) : undefined}
+              rewrites={rewrites}
               onDelete={deleteCard}
               onToast={onToast}
               tailRef={tailRef}
@@ -425,6 +453,7 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
       </div>
       </div>
       <div className="ac-tail" ref={tailRef} />
+      <RewriteSheet card={rewriting} onClose={() => setRewriting(null)} onDone={(result) => void cardRewritten(result)} onToast={onToast} />
 
       {/* The batch bar: it rises in when cards are selected. The count shows once, in the list header. */}
       {typeof document !== 'undefined' &&
@@ -576,6 +605,22 @@ export function IndexScreen({ stack, allStacks, onBack, onAddCards, onStudy, onS
               fields={limitFields}
               onFieldsChange={setLimitFields}
             />
+          )}
+          {aiEnabled && (
+            <div className="flex flex-col gap-1">
+              <label htmlFor="index-ai" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+                AI Instructions
+              </label>
+              <textarea
+                id="index-ai"
+                className="t-input t-area w-full"
+                rows={3}
+                maxLength={MAX_AI_INSTRUCTIONS}
+                placeholder="For each AI draft, like “answers in Spanish, with one example”"
+                value={aiInstructions}
+                onChange={(e) => setAiInstructions(e.target.value)}
+              />
+            </div>
           )}
           <div className="flex justify-end gap-2">
             <button type="submit" className="t-btn primary" disabled={busy}>
