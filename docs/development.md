@@ -59,7 +59,7 @@ Open `http://localhost:3000` in your browser. Passkeys work on `http://localhost
 
 ## Releases
 
-Each push to `main` builds the image `ghcr.io/aloglu/reverb:edge`. A release tag builds the version's image and moves `latest` to it:
+Each push to `main` runs the tests and checks the Docker image, but publishes nothing. Only a release tag publishes an image, and it moves `latest` to it:
 
 1. Set the new version in `package.json`, for example `0.2.0`, and commit it.
 2. Tag that commit with a signed tag and push the tag: `git tag -s v0.2.0 -m "v0.2.0" && git push origin v0.2.0`. The build stops if the tag and `package.json` differ.
