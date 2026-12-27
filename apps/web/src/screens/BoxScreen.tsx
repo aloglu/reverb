@@ -42,7 +42,6 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
 
   return (
     <section className="home w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-10">
-      {/* With nothing on the shelf, the outline's own "today" tag names the place. */}
       {!noStacks && <h1 className="home-title">Today</h1>}
       <div className="stack-grid" data-many={stacks.length > FULL_FOLDERS}>
         {noStacks ? (
@@ -111,6 +110,9 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
             </div>
           );
         })}
+        {!noStacks && <button className="new-stack-slot" onClick={onNewStack}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New Stack
+        </button>}
       </div>
     </section>
   );

@@ -158,6 +158,15 @@ test('desktop: Settings has a section menu that follows the scroll', async ({ pa
       }),
     )
     .toBe(true);
+  // Account can reach the top before the browser finishes scrolling.
+  // Wait for that scroll to end before sending a separate wheel gesture.
+  let previousY = -1;
+  await expect.poll(async () => {
+    const y = await page.evaluate(() => window.scrollY);
+    const settled = y === previousY;
+    previousY = y;
+    return settled;
+  }, { intervals: [200] }).toBe(true);
   // A scroll by hand moves the mark too. (A real one: a script's scroll does not end the click's hold.)
   await page.mouse.move(700, 400);
   await page.mouse.wheel(0, -20_000);
@@ -265,7 +274,7 @@ test('desktop: the header has one key per place; the current key stays pressed; 
   await expect(today).toHaveAttribute('aria-current', 'page');
   await expect(today).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 2)');
   // On Today the folder shows the count: no badge.
-  await expect(page.locator('header .count-badge')).toHaveCount(0);
+  await expect(today.locator('.count-badge')).toHaveCount(0);
 
   await nav.getByRole('button', { name: 'Stats' }).click();
   await expect(page).toHaveURL(/\/stats$/);
@@ -273,7 +282,7 @@ test('desktop: the header has one key per place; the current key stays pressed; 
   await expect(today).not.toHaveAttribute('aria-current', 'page');
   // The key comes back up with its spring: wait for the transition to end.
   await expect(today).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)');
-  const badge = page.locator('header .count-badge');
+  const badge = today.locator('.count-badge');
   await expect(badge).toBeVisible();
 });
 
@@ -310,45 +319,6 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await expect(dialog.getByText(/^Member since /)).toBeVisible();
   await expect(dialog.getByText(/token cap counts/i)).toHaveCount(0);
 
-  const shared = dialog.getByRole('switch', { name: 'Server Shared Key' });
-  if ((await shared.getAttribute('aria-checked')) === 'true') await shared.click();
-  await expect(dialog.getByLabel('Monthly Spend Limit')).toBeHidden();
-  await shared.click();
-  await expect(dialog.getByLabel('Monthly Spend Limit')).toBeVisible();
-  await expect(dialog.getByLabel('Monthly Token Limit')).toBeVisible();
-  // The unit is inside the field, and the meter follows the limit before Save.
-  const spend = dialog.getByLabel('Monthly Spend Limit');
-  await expect(dialog.locator('.t-field', { has: page.locator('#member-budget') })).toContainText('$');
-  await expect(dialog.locator('.t-field', { has: page.locator('#member-tokens') })).toContainText('tokens');
-  // Tokens show in full, with commas, after the field is left.
-  const tokens = dialog.getByLabel('Monthly Token Limit');
-  await expect(tokens).toHaveValue('250,000');
-  await tokens.fill('1500000');
-  await tokens.blur();
-  await expect(tokens).toHaveValue('1,500,000');
-  await spend.fill('4');
-  await expect(dialog.getByText('$0.00 of $4.00')).toBeVisible();
-  await expect(dialog.getByRole('meter', { name: 'Monthly usage' })).toBeVisible();
-  // An empty field, or 0, means no limit.
-  await spend.fill('0');
-  await expect(dialog.getByText('$0.00, no limit')).toBeVisible();
-  await spend.blur();
-  await expect(spend).toHaveValue('');
-  await expect(spend).toHaveAttribute('placeholder', 'No limit');
-  await spend.fill('3');
-  await spend.blur();
-  await expect(spend).toHaveValue('3.00');
-
-  // Save stores the full numbers.
-  await dialog.getByRole('button', { name: 'Save Changes' }).click();
-  await expect(dialog).toBeHidden();
-  const saved = ((await (await page.request.get('/api/admin/users')).json()) as {
-    users: { displayName: string; monthlyBudgetCents: number; monthlyTokenCap: number }[];
-  }).users.find((u) => u.displayName === name)!;
-  expect([saved.monthlyBudgetCents, saved.monthlyTokenCap]).toEqual([300, 1_500_000]);
-  await row.getByRole('button', { name: 'Edit' }).click();
-  await expect(dialog.getByLabel('Monthly Token Limit')).toHaveValue('1,500,000');
-
   // The passkey reset link shows in the window.
   await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
   const link = dialog.getByLabel('Passkey reset link');
@@ -358,7 +328,7 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await expect(dialog.getByRole('button', { name: 'Make New Link' })).toBeVisible();
 
   // Delete asks first, like Delete Stack. Cancel goes back to the form, and its changes stay.
-  await dialog.getByLabel('Monthly Spend Limit').fill('7');
+  await dialog.locator('#member-name').fill('Changed name');
   await dialog.getByRole('button', { name: 'Delete Member…' }).click();
   const ask = page.getByRole('dialog', { name: 'Delete Member' });
   await expect(ask.getByText(`Delete “${name}”?`)).toBeVisible();
@@ -369,7 +339,7 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
     await page.screenshot({ path: `${process.env.SHOT_DIR}/member-${test.info().project.name}.png` });
   }
   await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog.getByLabel('Monthly Spend Limit')).toHaveValue('7.00');
+  await expect(dialog.locator('#member-name')).toHaveValue('Changed name');
   await dialog.getByRole('button', { name: 'Delete Member…' }).click();
   await ask.getByRole('button', { name: 'Delete Member' }).click();
   await expect(ask).toBeHidden();
@@ -430,102 +400,4 @@ test('Settings: a passkey has a name and its dates, and can be renamed', { tag: 
   await acct.getByLabel('Passkey name').fill(before);
   await acct.getByRole('button', { name: 'Save' }).click();
   await expect(first.locator('.item-title')).toHaveText(before);
-});
-
-test('Settings: raising Cards per Draft opens a centered warning pop-up and leaves dropdowns interactive', async ({ page }) => {
-  const beforeAi = ((await (await page.request.get('/api/ai/config')).json()) as { aiAccessMode: string }).aiAccessMode;
-  await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok' } });
-  await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
-  try {
-    await page.goto('/settings');
-    const ai = page.locator('#settings-ai');
-    const select = ai.getByLabel('Cards per Draft');
-    await expect(select).toBeVisible();
-    await expect(select).toHaveValue('25');
-
-    // Picking a limit above 25 opens a centered dialog (not a bottom sheet) and does not save yet.
-    await select.selectOption('50');
-    const dialog = page.getByRole('dialog', { name: 'Raise Cards per Draft' });
-    await expect(dialog).toBeVisible();
-    await expect(dialog).toHaveClass(/dialog-panel/);
-    const vp = page.viewportSize()!;
-    const box = (await dialog.boundingBox())!;
-    expect(Math.abs(box.y + box.height / 2 - vp.height / 2), 'warning pop-up is vertically centered').toBeLessThan(80);
-    expect(vp.height - (box.y + box.height), 'warning pop-up is not pinned to the bottom edge').toBeGreaterThan(60);
-
-    // Cancelling keeps 25 and leaves dropdowns interactive.
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toBeHidden();
-    await expect(select).toHaveValue('25');
-
-    // Selecting 50 again still triggers the dialog, and confirming saves it.
-    await select.selectOption('50');
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'Use Up to 50' }).click();
-    await expect(dialog).toBeHidden();
-    await expect(select).toHaveValue('50');
-
-    // Dropdowns remain interactive after confirming: lowering back to 25 applies immediately with no dialog.
-    await select.selectOption('25');
-    await expect(select).toHaveValue('25');
-    await expect(dialog).toBeHidden();
-    const keySource = ai.getByLabel('Key Source');
-    await keySource.selectOption('off');
-    await expect(keySource).toHaveValue('off');
-  } finally {
-    await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
-    await page.request.put('/api/ai/config', { data: { aiAccessMode: beforeAi } });
-  }
-});
-
-test('Settings (Safari/WebKit custom dropdown): warning dialog does not lock body position or freeze dropdowns', { tag: '@once' }, async ({ page }) => {
-  const beforeAi = ((await (await page.request.get('/api/ai/config')).json()) as { aiAccessMode: string }).aiAccessMode;
-  await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok' } });
-  await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
-  // Simulate iOS Safari WebKit so Select uses the custom popover dropdown path.
-  await page.addInitScript(() => {
-    Object.defineProperty(navigator, 'userAgent', {
-      get: () => 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1',
-    });
-  });
-  try {
-    await page.goto('/settings');
-    const ai = page.locator('#settings-ai');
-    const trigger = ai.getByRole('combobox', { name: 'Cards per Draft' });
-    await expect(trigger).toBeVisible();
-    await expect(trigger).toContainText('Up to 25');
-
-    // Open custom dropdown, pick Up to 50 -> centered warning dialog opens without position:fixed on body.
-    await trigger.click();
-    const list = page.getByRole('listbox', { name: 'Cards per Draft' });
-    await expect(list).toBeVisible();
-    await list.getByRole('option', { name: 'Up to 50' }).click();
-
-    const dialog = page.getByRole('dialog', { name: 'Raise Cards per Draft' });
-    await expect(dialog).toBeVisible();
-    expect(await page.evaluate(() => document.body.style.position)).not.toBe('fixed');
-
-    // Cancel keeps Up to 25 and leaves dropdowns fully clickable.
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
-    await expect(dialog).toBeHidden();
-    await expect(trigger).toContainText('Up to 25');
-
-    // Re-open Cards per Draft and confirm Up to 50.
-    await trigger.click();
-    await page.getByRole('listbox', { name: 'Cards per Draft' }).getByRole('option', { name: 'Up to 50' }).click();
-    await expect(dialog).toBeVisible();
-    await dialog.getByRole('button', { name: 'Use Up to 50' }).click();
-    await expect(dialog).toBeHidden();
-    await expect(trigger).toContainText('Up to 50');
-
-    // Other dropdowns (Key Source) also open and work normally afterward.
-    const keySource = ai.getByRole('combobox', { name: 'Key Source' });
-    await keySource.click();
-    await expect(page.getByRole('listbox', { name: 'Key Source' })).toBeVisible();
-    await page.getByRole('listbox', { name: 'Key Source' }).getByRole('option', { name: 'Disabled' }).click();
-    await expect(keySource).toContainText('Disabled');
-  } finally {
-    await page.request.patch('/api/me/preferences', { data: { aiMaxDraftCards: 25 } });
-    await page.request.put('/api/ai/config', { data: { aiAccessMode: beforeAi } });
-  }
 });

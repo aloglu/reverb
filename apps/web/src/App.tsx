@@ -1,3 +1,5 @@
+import { DraftsScreen, useBatches } from './components/Library';
+import { ReviewBatch } from './screens/CreateScreen';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
@@ -23,7 +25,7 @@ import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
 import { forgetSettings, prefetchSettings } from './lib/settingsData';
 import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
-import { boardOnScreen, forgetBoard, loadBoard, onDraftsDone, type Board } from './lib/draftBoard';
+import {draftsChanged, forgetBoard, saveBoard, hasDraftEdits} from './lib/draftBoard';
 
 import { TopBar, type ScreenName } from './components/TopBar';
 import { BottomBar } from './components/BottomBar';
@@ -157,7 +159,6 @@ export function App() {
     screen: 'box',
     stackSlug: null,
   });
-  const [createMode, setCreateMode] = useState<'manual' | 'ai'>('manual');
   const [toast, setToast] = useState<{ msg: string; tone: 'info' | 'success' | 'error'; action?: ToastAction } | null>(null);
   const [toastVisible, setToastVisible] = useState(false);
   const [tokenPath, setTokenPath] = useState(parseTokenFromPath);
@@ -193,6 +194,32 @@ export function App() {
   const [newStackOpen, setNewStackOpen] = useState(false);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
+  const stackRequest = useRef(0);
+  const [stackRevision, setStackRevision] = useState<string | null>();
+  const loadStacks = useCallback(async () => {
+    const request = ++stackRequest.current;
+    const data = await apiFetch<{
+      stacks: StackSummary[];
+      totalDue: number;
+      today: TodaySummary;
+      libraryRevision: string | null;
+    }>('/api/stacks');
+    if (request !== stackRequest.current) return;
+    setStackRevision(data.libraryRevision);
+    setStacks(data.stacks);
+    setTotalDue(data.totalDue);
+    setToday(data.today);
+    setStacksLoaded(true);
+    // During study the answers change the numbers all the time: they load when the session ends.
+    if (activeScreenRef.current !== 'study') prefetchStatsSoon();
+  }, []);
+
+  const inbox = useBatches(status?.user?.id, async (revision) => {
+    if (activeScreen === 'study' || stackRevision === undefined) return;
+    if (stackRevision !== revision) await loadStacks();
+  });
+  const draftCount = inbox.batches.reduce((n, b) => n + b.count, 0);
+
   const navigateTo = useCallback(
     (screen: ScreenName, stackSlug: string | null = null, replace = false, back = false) => {
       const nextPath = buildRoutePath(screen, stackSlug);
@@ -207,7 +234,7 @@ export function App() {
         }
       }
       if (screen !== 'study') setPracticeStart(false);
-      setRoute({ screen, stackSlug });
+      setRoute(parseRoute(window.location.pathname,window.location.search));
     },
     [],
   );
@@ -223,19 +250,11 @@ export function App() {
       setTokenPath(parseTokenFromPath());
       setRoute(nextRoute);
       // After a study session, the effect that watches for its end loads the stacks.
-      if (nextRoute.screen === 'box' && activeScreenRef.current !== 'study') {
-        apiFetch<{ stacks: StackSummary[]; totalDue: number; today: TodaySummary }>('/api/stacks')
-          .then((data) => {
-            setStacks(data.stacks);
-            setTotalDue(data.totalDue);
-            setToday(data.today);
-          })
-          .catch(() => {});
-      }
+      if (nextRoute.screen === 'box' && activeScreenRef.current !== 'study') loadStacks().catch(() => {});
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, []);
+  }, [loadStacks]);
 
   const hideToast = useCallback(() => {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
@@ -342,16 +361,6 @@ export function App() {
     };
   }, [preferences]);
 
-  const loadStacks = useCallback(async () => {
-    const data = await apiFetch<{ stacks: StackSummary[]; totalDue: number; today: TodaySummary }>('/api/stacks');
-    setStacks(data.stacks);
-    setTotalDue(data.totalDue);
-    setToday(data.today);
-    setStacksLoaded(true);
-    // During study the answers change the numbers all the time: they load when the session ends.
-    if (activeScreenRef.current !== 'study') prefetchStatsSoon();
-  }, []);
-
   // Counts during a study session: each answer changes them, but nobody needs them after each
   // answer. They load when the session is near its end (`soon`), or at most every 15 seconds.
   const answersTimer = useRef<number | null>(null);
@@ -457,6 +466,8 @@ export function App() {
 
   /** The server says that the session has ended: go to sign-in. Answers on this device wait there. */
   const handleSignedOut = useCallback(() => {
+    stackRequest.current++;
+    setStackRevision(undefined);
     setStacks([]);
     setStacksLoaded(false);
     forgetSettings();
@@ -467,11 +478,11 @@ export function App() {
   }, []);
 
   // Phones: the bottom tab bar, except where the screen has its own Back (study and Create).
-  const showBottomBar = Boolean(status?.user) && !tokenPath && activeScreen !== 'study' && activeScreen !== 'create';
+  const showBottomBar = Boolean(status?.user) && !tokenPath && activeScreen !== 'study' && activeScreen !== 'create' && activeScreen !== 'batch';
   // Keep bottom padding on `main` tied to the currently displayed screen so a scrolled page
   // (like Today) does not shrink by ~96px and jump upward while playing its exit animation.
   const spaceScreen = displayedScreen ?? activeScreen;
-  const hasBottomBarSpace = Boolean(status?.user) && !tokenPath && spaceScreen !== 'study' && spaceScreen !== 'create';
+  const hasBottomBarSpace = Boolean(status?.user) && !tokenPath && spaceScreen !== 'study' && spaceScreen !== 'create' && spaceScreen !== 'batch';
   useLayoutEffect(() => {
     document.body.classList.toggle('has-bottom-bar', hasBottomBarSpace);
     return () => document.body.classList.remove('has-bottom-bar');
@@ -485,18 +496,7 @@ export function App() {
       return;
     }
     playClick(320, 0.024);
-    if (next === 'create') {
-      setCreateMode('manual');
-      const contextualSlug =
-        (activeScreen === 'index' || activeScreen === 'study') && route.stackSlug ? route.stackSlug : null;
-      setCreateReturnTo(
-        contextualSlug
-          ? { screen: activeScreen, stackSlug: contextualSlug }
-          : { screen: 'box', stackSlug: null },
-      );
-      navigateTo('create', contextualSlug);
-      return;
-    }
+    if (next === 'box') draftsChanged();
     navigateTo(next, null);
   }
 
@@ -505,40 +505,10 @@ export function App() {
     setNewStackOpen(true);
   }
 
-  function openCreateForStack(
-    stackSlug: string | null,
-    mode: 'manual' | 'ai' = 'manual',
-    returnScreen: ScreenName = 'box',
-  ) {
-    setCreateMode(mode);
-    setCreateReturnTo({ screen: returnScreen, stackSlug: returnScreen === 'box' ? null : stackSlug });
-    navigateTo('create', stackSlug);
+  function openCreateForStack(stackSlug:string,returnScreen:ScreenName='box') {
+    setCreateReturnTo({screen:returnScreen,stackSlug:returnScreen==='box'?null:stackSlug});
+    navigateTo('create',stackSlug);
   }
-
-  // AI drafts go on without their page. When they are ready and the user is somewhere else, say
-  // so; during a study session, only when it ends.
-  const aiEnabled = Boolean(status?.user) && status?.user?.aiAccessMode !== 'off';
-  useEffect(() => {
-    if (aiEnabled) void loadBoard();
-  }, [aiEnabled]);
-  const [draftsDone, setDraftsDone] = useState<Board | null>(null);
-  useEffect(() => onDraftsDone((board) => setDraftsDone(boardOnScreen() ? null : board)), []);
-  useEffect(() => {
-    if (!draftsDone || activeScreen === 'study') return;
-    setDraftsDone(null);
-    if (boardOnScreen()) return;
-    const ready = draftsDone.drafts.filter((d) => !d.off).length;
-    const failed = draftsDone.note?.tone === 'error';
-    if (ready === 0 && !draftsDone.note) return;
-    showToast(
-      ready > 0 ? `${count(ready, 'draft')} ${ready === 1 ? 'is' : 'are'} ready` : draftsDone.note!.text,
-      ready > 0 ? 'success' : failed ? 'error' : 'info',
-      // In Manual, the AI Assist key beside it shows how many wait.
-      activeScreen === 'create' ? undefined : { label: ready > 0 ? 'Review' : 'Open', run: () => openCreateForStack(route.stackSlug, 'ai', activeScreen) },
-    );
-    // openCreateForStack is new in each render, but does the same.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [draftsDone, activeScreen, showToast]);
 
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
     const previous = preferences;
@@ -571,7 +541,8 @@ export function App() {
    */
   async function handleLogout(force = false): Promise<number> {
     await flushPendingReviews();
-    const pending = getPendingReviewCount();
+    await saveBoard();
+    const pending = getPendingReviewCount() + Number(hasDraftEdits());
     if (pending > 0 && !force) return pending;
     forgetSettings();
     forgetStats();
@@ -587,6 +558,8 @@ export function App() {
     }
     clearPendingReviews();
     forgetBoard();
+    stackRequest.current++;
+    setStackRevision(undefined);
     setStacks([]);
     setStacksLoaded(false);
     setTotalDue(0);
@@ -625,13 +598,13 @@ export function App() {
               setPracticeStart(true);
               navigateTo('study');
             }}
-            onAddCards={() => handleNavigate('create')}
+            onAddCards={() => stacks[0] && openCreateForStack(stacks[0].slug)}
             onNewStack={openNewStack}
             onStudyStack={(id) => {
               const target = stacks.find((s) => s.id === id);
               if (!target) return;
               if (target.totalCards === 0) {
-                openCreateForStack(target.slug, 'manual');
+                openCreateForStack(target.slug);
                 return;
               }
               navigateTo('study', target.slug);
@@ -655,7 +628,6 @@ export function App() {
             showIntervals={preferences.showIntervals}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
-            aiEnabled={aiEnabled}
             startInPractice={practiceStart}
             dueHere={stk ? stk.dueCount : totalDue}
             totalDue={totalDue}
@@ -671,10 +643,10 @@ export function App() {
           <IndexScreen
             key={stk.id}
             stack={stk}
+            libraryRevision={stackRevision}
             allStacks={stacks}
-            aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => navigateTo('box', null, false, true)}
-            onAddCards={() => openCreateForStack(stk.slug, 'manual', 'index')}
+            onAddCards={() => openCreateForStack(stk.slug, 'index')}
             onStudy={() => navigateTo('study', stk.slug)}
             onSlugChanged={(nextSlug) => navigateTo('index', nextSlug, true)}
             onChanged={loadStacks}
@@ -684,12 +656,12 @@ export function App() {
 
         {screen === 'stats' && (
           <StatsScreen
-            stacks={stacks}
+            libraryRevision={stackRevision}
             onStudyStack={(id) => {
               const target = stacks.find((s) => s.id === id);
               if (!target) return;
               if (target.totalCards === 0) {
-                openCreateForStack(target.slug, 'manual');
+                openCreateForStack(target.slug);
                 return;
               }
               navigateTo('study', target.slug);
@@ -697,14 +669,13 @@ export function App() {
           />
         )}
 
+        {screen==='drafts' && <DraftsScreen {...inbox} stacks={stacks} onOpen={id=>navigateTo('batch',id)} toast={showToast}/>}
+        {screen==='batch' && <ReviewBatch id={route.batchId} stacks={stacks} onBack={()=>navigateTo('drafts',null,false,true)} onDone={()=>navigateTo('drafts',null,true,true)} onCardAdded={loadStacks} onToast={showToast} onStackToast={updateStackToast}/>}
         {screen === 'create' && (
           <CreateScreen
             stacks={stacks}
             initialStackId={stk?.id ?? null}
-            initialMode={createMode}
-            aiEnabled={status.user.aiAccessMode !== 'off'}
             onBack={() => navigateTo(createReturnTo.screen, createReturnTo.stackSlug, false, true)}
-            onAiSaved={() => navigateTo('box', null)}
             onStackToast={updateStackToast}
             onCardAdded={loadStacks}
             onToast={showToast}
@@ -713,6 +684,7 @@ export function App() {
 
         {screen === 'settings' && (
           <SettingsScreen
+            onRestore={loadStacks}
             user={status.user}
             preferences={preferences}
             stacks={stacks}
@@ -759,7 +731,7 @@ export function App() {
 
   return (
     <div className="min-h-[calc(100dvh-env(safe-area-inset-top)-env(safe-area-inset-bottom))] flex flex-col">
-      <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} onNewStack={openNewStack} />
+      <TopBar activeScreen={activeScreen} dueCount={totalDue} totalCards={totalCards} onNavigate={handleNavigate} draftCount={draftCount} />
       <BottomBar
         open={showBottomBar}
         instant={navRef.current.instant}
@@ -767,7 +739,7 @@ export function App() {
         dueCount={totalDue}
         totalCards={totalCards}
         onNavigate={handleNavigate}
-        onNewStack={openNewStack}
+        draftCount={draftCount}
       />
 
       <main className="flex-1 flex flex-col pt-3 sm:pt-0">

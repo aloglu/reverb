@@ -11,23 +11,21 @@ import { cardFront, makeStack, studyMenu } from './helpers';
 const CONTROLS = 'button, a[href], input:not([type=hidden]), select, textarea, [role=radio]';
 
 async function tooSmall(page: Page): Promise<string[]> {
-  const count = await page.locator(CONTROLS).count();
-  const out: string[] = [];
-  for (let i = 0; i < count; i++) {
-    const el = page.locator(CONTROLS).nth(i);
-    if (!(await el.isVisible())) continue;
-    // The middle of the screen: not under the tab bar at the bottom.
-    await el.evaluate((n) => n.scrollIntoView({ block: 'center' }));
-    const miss = await el.evaluate((node) => {
+  // Check all controls in the browser in one trip. A long library
+  // otherwise spends most of this test waiting on the test process.
+  return page.locator(CONTROLS).evaluateAll((nodes) => {
+    const modal = document.querySelector('[aria-modal="true"]');
+    function measure(node: Element) {
       // The key inside a restyled dropdown is part of its <select>: a tap anywhere on the select opens it.
       const e = ((node as HTMLElement).closest('select') ?? node) as HTMLElement;
       if (e.closest('[aria-hidden="true"], [inert]')) return null;
       // The tab bar slides away while a text field is in use; an open sheet covers the page under it.
       if (e.closest('[data-hidden="true"]')) return null;
-      const modal = document.querySelector('[aria-modal="true"]');
       if (modal && !modal.contains(e)) return null;
       // File fields are hidden behind their button; hidden fields have no box.
       if (getComputedStyle(e).display === 'none' || (e as HTMLInputElement).type === 'file') return null;
+      if (getComputedStyle(e).visibility === 'hidden') return null;
+      e.scrollIntoView({ block: 'center', behavior: 'instant' });
       const r = e.getBoundingClientRect();
       if (r.width === 0 || r.height === 0) return null;
       const cx = r.left + r.width / 2;
@@ -42,10 +40,9 @@ async function tooSmall(page: Page): Promise<string[]> {
       if (bad.length === 0) return null;
       const name = (e.getAttribute('aria-label') || e.textContent || e.getAttribute('placeholder') || e.tagName).trim().slice(0, 30);
       return `${Math.round(r.width)}x${Math.round(r.height)} ${e.tagName.toLowerCase()} "${name}"`;
-    });
-    if (miss) out.push(miss);
-  }
-  return out;
+    }
+    return nodes.map(measure).filter((miss): miss is string => !!miss);
+  });
 }
 
 test('phone: every control has a 44px tap area', async ({ page }, info) => {
@@ -54,6 +51,11 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
   const stack = await makeStack(page, [{ front: 'Tap area card', back: 'x' }]);
   const screens: [string, string, (() => Promise<void>)?][] = [
     ['home', '/'],
+    ['drafts', '/drafts'],
+    ['trash', '/settings', async () => {
+      await page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click();
+      await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
+    }],
     ['stack page', `/stacks/${stack.slug}/edit`],
     ['stack page, cards selected', `/stacks/${stack.slug}/edit`, async () => {
       await page.getByRole('checkbox', { name: 'Select all cards' }).check();
@@ -61,9 +63,9 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
     ['stack page, a row open', `/stacks/${stack.slug}/edit`, async () => {
       await page.getByText('Tap area card').tap();
     }],
-    ['stack page, a row asks before a delete', `/stacks/${stack.slug}/edit`, async () => {
-      await page.getByText('Tap area card').tap();
-      await page.getByRole('button', { name: 'Delete card' }).tap();
+    ['stack page, batch confirmation', `/stacks/${stack.slug}/edit`, async () => {
+      await page.getByRole('checkbox',{name:'Select all cards'}).check();
+      await page.getByRole('toolbar',{name:'Selected cards'}).getByRole('button',{name:'Delete'}).tap();
     }],
     ['study, Edit Card', `/study/${stack.slug}`, async () => {
       await studyMenu(page, 'Edit Card');
@@ -71,6 +73,11 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
     }],
     ['stats', '/stats'],
     ['settings', '/settings'],
+    ['permissions', '/settings', async () => {
+      const server = page.getByRole('switch', { name: 'MCP server' });
+      if (!(await server.isChecked())) await server.click();
+      await page.locator('#settings-connections').getByRole('button', { name: 'Edit', exact: true }).click();
+    }],
     ['help', '/help'],
     ['create', '/create'],
     ['study', `/study/${stack.slug}`, async () => {
@@ -80,12 +87,20 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
     }],
   ];
   const failures: string[] = [];
+  const { enabled } = await (await page.request.get('/api/connections')).json();
   for (const [name, path, prepare] of screens) {
     await page.goto(path);
     await page.locator('main').waitFor();
     if (prepare) await prepare();
     await page.waitForTimeout(700);
     failures.push(...(await tooSmall(page)).map((f) => `${name}: ${f}`));
+    if (name === 'permissions' && !enabled) {
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.getByRole('switch', { name: 'MCP server' }).click();
+      await page.getByRole('button', { name: 'Disable and revoke' }).click();
+      await expect(page.getByRole('switch', { name: 'MCP server' })).not.toBeChecked();
+    }
   }
   expect(failures).toEqual([]);
 });

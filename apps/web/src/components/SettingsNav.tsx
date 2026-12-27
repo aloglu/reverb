@@ -2,8 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useScreenShown } from './ScreenStage';
 
 interface SettingsNavProps {
-  /** Sections to scroll to. An item with `open` is a link to another page instead (Help). */
-  sections: { id: string; label: string; open?: () => void }[];
+  sections: { id: string; label: string }[];
 }
 
 /** Keys that scroll the page. A press of one of them ends a click's hold on the menu. */
@@ -27,7 +26,7 @@ export function SettingsNav({ sections }: SettingsNavProps) {
   // The clicked section, and whether the scroll that the click started has stopped.
   const clickedRef = useRef<{ id: string; settled: boolean } | null>(null);
   const settleTimer = useRef(0);
-  const ids = sections.filter((s) => !s.open).map((s) => s.id).join(',');
+  const ids = sections.map((s) => s.id).join(',');
 
   useEffect(() => {
     if (!shown) return;
@@ -58,7 +57,8 @@ export function SettingsNav({ sections }: SettingsNavProps) {
       setActive(current);
     };
     // Input that scrolls by hand ends the hold at once, also during the click's smooth scroll.
-    const release = () => {
+    const release = (event: Event) => {
+      if (event.target instanceof Element && event.target.closest('[aria-modal="true"]')) return;
       if (!clickedRef.current) return;
       clickedRef.current = null;
       window.requestAnimationFrame(pick);
@@ -66,11 +66,11 @@ export function SettingsNav({ sections }: SettingsNavProps) {
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
-      if (SCROLL_KEYS.has(e.key)) release();
+      if (SCROLL_KEYS.has(e.key)) release(e);
     };
     // A press on the scroll bar is a pointerdown on the root element.
     const onPointer = (e: PointerEvent) => {
-      if (e.target === document.documentElement) release();
+      if (e.target === document.documentElement) release(e);
     };
     pick();
     // Sections that load later can move the others.
@@ -93,19 +93,19 @@ export function SettingsNav({ sections }: SettingsNavProps) {
     };
   }, [ids, shown]);
 
-  const activeIndex = Math.max(0, sections.findIndex((s) => s.id === active));
+  const activeIndex = Math.max(
+    0,
+    sections.findIndex((s) => s.id === active),
+  );
 
   return (
     <nav className="settings-nav" aria-label="Settings sections">
-      <span className="settings-nav-thumb" style={{ transform: `translateY(${activeIndex * 100}%)` }} aria-hidden="true" />
-      {sections.map((s) =>
-        s.open ? (
-          // Opens another page: the arrow says so, and it is never the marked section.
-          <button key={s.id} type="button" className="settings-nav-link settings-nav-out" onClick={s.open}>
-            {s.label}
-            <span aria-hidden="true">↗</span>
-          </button>
-        ) : (
+      <span
+        className="settings-nav-thumb"
+        style={{ transform: `translateY(${activeIndex * 100}%)` }}
+        aria-hidden="true"
+      />
+      {sections.map((s) => (
         <a
           key={s.id}
           href={`#${s.id}`}
@@ -129,8 +129,7 @@ export function SettingsNav({ sections }: SettingsNavProps) {
         >
           {s.label}
         </a>
-        ),
-      )}
+      ))}
     </nav>
   );
 }

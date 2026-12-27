@@ -1,0 +1,403 @@
+import { randomUUID } from 'node:crypto';
+import { Hono } from 'hono';
+import { and, eq, sql } from 'drizzle-orm';
+import { z } from 'zod';
+import { defaultPolicy, ratingSchema, type Activity, type Approval, type Connection } from '@reverb/shared';
+import { getSessionUser, parseUserPreferences } from '../auth/session.js';
+import { cards, mcpRecords, retainedMedia, trash } from '../db/schema.js';
+import { undoReview } from '../routes/study.js';
+import { check, DAY, digest, restoreEvent, retain, trashCards } from '../services/library.js';
+import { define, id, readCards, stack, tools, type Context, type Operation, type Undo } from './actions.js';
+import { connection, drop, get, member, put } from './store.js';
+import './learning.js';
+
+export type Services = Pick<Context, 'handle' | 'config' | 'boards'>;
+type Entry = Activity & { undo?: Undo; userId: string; revision: number };
+type Pending = {
+  view: Approval;
+  tool: string;
+  input: Record<string, unknown>;
+  state: string;
+  userId: string;
+  key: string;
+  hash: string;
+};
+type Receipt = {
+  read?: Pick<Pending, 'tool' | 'input' | 'state'> & { resultHash: string };
+  cardId?: string;
+  hash: string;
+  approvalId?: string;
+  result?: object;
+  revision: number;
+};
+export const decision = z.object({ allow: z.boolean(), hour: z.boolean().optional(), rating: ratingSchema.optional() });
+type Answer = z.infer<typeof decision>;
+export type Reply = { result: object } | { approval: Approval; rating: boolean };
+
+async function prepareUndo(ctx: Context, eventId: string, owner = false): Promise<Operation> {
+  const { db, userId, grant } = ctx;
+  const entry = await get<Entry>(db, 'activity', eventId);
+  check(
+    entry?.userId === userId &&
+      entry.undo &&
+      (owner || (entry.connectionId === grant.id && entry.revision === grant.revision)),
+    'Undo is no longer available.',
+    409,
+  );
+  const undo = entry.undo;
+  const summary = 'Undo · ' + entry.summary;
+  if (undo.type === 'restore') {
+    const [row] = await db
+      .select()
+      .from(trash)
+      .where(and(eq(trash.id, undo.eventId), eq(trash.userId, userId)));
+    check(row, 'This item is no longer in Trash.', 409);
+    const data = JSON.parse(row.payload);
+    const ids: string[] = data.cards.map((c: { stackId: string }) => c.stackId);
+    if (data.stack) ids.push(data.stack.id);
+    if (data.board?.stackId) ids.push(data.board.stackId);
+    return { summary, state: row, stacks: ids, run: () => restoreEvent(db, userId, row.id) };
+  }
+  if (undo.type === 'review') {
+    const [row] = await readCards(ctx, [undo.cardId]);
+    check(digest([row]) === undo.after, 'The card changed after this review.', 409);
+    return {
+      summary,
+      stacks: [row.stackId],
+      state: row,
+      run: async () => {
+        await undoReview(
+          db,
+          ctx.handle.transaction,
+          { id: userId, preferences: parseUserPreferences((await member(db, userId)).preferencesJson) },
+          { reviewLogId: undo.reviewLogId },
+        );
+        return { undone: true };
+      },
+    };
+  }
+  const rows = await readCards(ctx, undo.ids);
+  check(undo.after === digest(rows), 'A card changed after this action.', 409);
+  const destinations = [...new Set(undo.before.map((c) => c.stackId))];
+  for (const s of destinations) await stack(ctx, s);
+  return {
+    summary,
+    state: rows,
+    stacks: [...destinations, ...rows.map((c) => c.stackId)],
+    run: async () => {
+      if (!undo.before.length) await trashCards(db, userId, { ids: undo.ids }, owner ? 'You' : grant.name);
+      for (const { id, stackId, front, back, cardType, hint, suspended, frontImageId, backImageId } of undo.before) {
+        await db
+          .update(cards)
+          .set({ stackId, front, back, cardType, hint, suspended, frontImageId, backImageId, updatedAt: Date.now() })
+          .where(eq(cards.id, id));
+      }
+      return { undone: true };
+    },
+  };
+}
+async function undoOperation(ctx: Context, eventId: string, owner = false) {
+  const op = await prepareUndo(ctx, eventId, owner);
+  return {
+    ...op,
+    run: async () => {
+      const result = await op.run();
+      await ctx.db
+        .update(mcpRecords)
+        .set({ value: sql`json_remove(json_set(value,'$.undoable',json('false'),'$.outcome','Undone'),'$.undo')` })
+        .where(and(eq(mcpRecords.kind, 'activity'), eq(mcpRecords.id, eventId)));
+      await ctx.db.delete(retainedMedia).where(eq(retainedMedia.eventId, eventId));
+      return result;
+    },
+  };
+}
+define(
+  'undo_action',
+  'Undo a recent change made by this connection if the affected items are unchanged.',
+  'undo',
+  true,
+  { activityId: id },
+  (ctx, p) => undoOperation(ctx, p.activityId),
+);
+
+const temporaryKey = (ctx: Context, name: string, op: Operation) =>
+  digest([ctx.grant.id, ctx.grant.revision, name, op.needs, [...new Set(op.stacks)].sort()]);
+const fingerprint = (ctx: Context, op: Operation) =>
+  digest([ctx.grant.revision, op.needs, op.stacks, op.summary, op.state]);
+function rights(ctx: Context, keys: (keyof Connection['rights'])[]) {
+  const values = keys.map((k) => ctx.grant.rights[k]);
+  check(
+    values.every((v) => v === 'ask' || v === 'allow'),
+    'This action is outside the connection’s permissions.',
+    403,
+  );
+  return values.includes('ask');
+}
+async function saveResult(ctx: Context, key: string, r: Receipt) {
+  await put(ctx.db, 'result', key, r, ctx.userId, ctx.grant.id, Date.now() + DAY);
+}
+async function execute(ctx: Context, name: string, op: Operation, answer?: Answer) {
+  const result = await op.run(answer?.rating);
+  if (!tools.get(name)!.write || ['start_study', 'end_study', 'next_card', 'reveal_answer'].includes(name))
+    return result;
+  const id = randomUUID(),
+    time = Date.now();
+  const entry: Entry = {
+    id,
+    time,
+    revision: ctx.grant.revision,
+    name: ctx.grant.name,
+    userId: ctx.userId,
+    connectionId: ctx.grant.id,
+    summary:
+      op.requireChoice && answer?.rating
+        ? op.summary.replace(/ · [^·]*$/, ' · ' + ['', 'Again', 'Hard', 'Good', 'Easy'][answer.rating])
+        : op.summary.slice(0, 250),
+    outcome: 'Completed',
+    undoable: !!ctx.undo,
+    undo: ctx.undo,
+  };
+  await put(ctx.db, 'activity', id, entry, ctx.userId, ctx.grant.id, time + 30 * DAY);
+  if (!['submit_drafts', 'update_drafts', 'discard_batch'].includes(name))
+    await put(ctx.db, 'libraryRevision', ctx.userId, id, ctx.userId);
+  if (ctx.undo?.type === 'cards') await retain(ctx.db, id, ctx.undo.before);
+  return { ...result, activityId: id };
+}
+
+async function resolve(ctx: Context, p: Pending, answer: Answer) {
+  const { view, tool: name } = p;
+  check(
+    view.expiresAt > Date.now() && view.connectionId === ctx.grant.id && p.userId === ctx.userId,
+    'Request expired.',
+    409,
+  );
+  await drop(ctx.db, 'pending', view.id);
+  let result: object = { status: 'declined' };
+  if (answer.allow) {
+    const tool = tools.get(name)!;
+    rights(ctx, [tool.permission]);
+    const op = await tool.prepare(ctx, p.input);
+    rights(ctx, op.needs ?? []);
+    check(p.state === fingerprint(ctx, op), 'The item or its permissions changed. Request a new approval.', 409);
+    check(!op.requireChoice || answer.rating, 'Choose a rating.');
+    check(!answer.hour || view.canRemember, 'Only a single approval is available.');
+    if (answer.hour)
+      await put(ctx.db, 'temporary', temporaryKey(ctx, name, op), true, ctx.userId, ctx.grant.id, Date.now() + 3600000);
+    result = await execute(ctx, name, op, answer);
+  }
+  // Read results can contain entire stacks or images. Recheck access on
+  // retrieval instead of retaining a copy after a move or deletion.
+  const read = answer.allow && !tools.get(name)!.write && name !== 'preview_import';
+  const cardId = answer.allow ? await studyCard(ctx, name, p.input) : undefined;
+  await saveResult(ctx, p.key, {
+    ...(read
+      ? { read: { tool: name, input: p.input, state: p.state, resultHash: digest(result) } }
+      : { result, cardId }),
+    hash: p.hash,
+    revision: ctx.grant.revision,
+  });
+  await put(
+    ctx.db,
+    'result',
+    'status:' + view.id,
+    { key: p.key, connectionId: ctx.grant.id },
+    ctx.userId,
+    ctx.grant.id,
+    Date.now() + DAY,
+  );
+  return result;
+}
+
+async function studyCard(ctx: Context, name: string, input: Record<string, unknown>) {
+  if (name !== 'next_card' && name !== 'reveal_answer') return;
+  return (await get<{ current?: { id: string } }>(ctx.db, 'study', String(input.sessionId)))?.current?.id;
+}
+async function replay(ctx: Context, receipt: Receipt) {
+  if (receipt.cardId) await readCards(ctx, [receipt.cardId]);
+  if (!receipt.read) return receipt.result;
+  const { tool: name, input, state } = receipt.read;
+  const tool = tools.get(name)!;
+  check(!tool.write, 'Invalid receipt.');
+  rights(ctx, [tool.permission]);
+  const op = await tool.prepare(ctx, input);
+  rights(ctx, op.needs ?? []);
+  check(state === fingerprint(ctx, op), 'This request changed. Request a new approval.', 409);
+  const result = await op.run();
+  check(digest(result) === receipt.read.resultHash, 'The result changed. Request a new approval.', 409);
+  return result;
+}
+export async function call(
+  services: Services,
+  grant: Connection,
+  name: string,
+  args: unknown,
+  form: boolean,
+  response?: { id: string; answer: Answer },
+  signal?: AbortSignal,
+): Promise<Reply> {
+  const { handle } = services;
+  return handle.transaction(async () => {
+    signal?.throwIfAborted();
+    const db = handle.db;
+    const active = await connection(db, grant.id, grant.userId);
+    check(active.revision === grant.revision, 'Permissions changed. Reconnect.', 403);
+    const ctx: Context = { ...services, db, grant: active, userId: grant.userId };
+    if (name === 'get_request_status') {
+      const { approvalId } = z.object({ approvalId: id }).parse(args);
+      const pending = await get<Pending>(db, 'pending', approvalId);
+      if (pending?.view.connectionId === grant.id) return { result: { status: 'pending' } };
+      const status = await get<{ key: string; connectionId: string }>(db, 'result', 'status:' + approvalId);
+      const receipt = status?.connectionId === grant.id && (await get<Receipt>(db, 'result', status.key));
+      return {
+        result: (receipt && receipt.revision === active.revision && (await replay(ctx, receipt))) || {
+          status: 'unavailable',
+        },
+      };
+    }
+    const tool = tools.get(name);
+    check(tool, 'Unknown tool.');
+    const ask = rights(ctx, [tool.permission]);
+    const input = tool.schema.parse(args);
+    const hash = digest([name, input]);
+    const key = digest([grant.id, tool.write ? input.requestId : (response?.id ?? randomUUID())]);
+    if (response) {
+      const p = await get<Pending>(db, 'pending', response.id);
+      check(p && p.view.form && p.hash === hash && p.view.connectionId === grant.id, 'Invalid or expired form.', 409);
+      const result = await resolve(ctx, p, decision.parse(response.answer));
+      signal?.throwIfAborted();
+      return { result };
+    }
+    const old = tool.write ? await get<Receipt>(db, 'result', key) : undefined;
+    if (old) {
+      check(
+        old.hash === hash && old.revision === active.revision,
+        'Request ID already used. Check activity before trying again.',
+        409,
+      );
+      if (old.result) return { result: (await replay(ctx, old))! };
+      const p = await get<Pending>(db, 'pending', old.approvalId!);
+      check(p, 'Approval expired. Use a new request ID.', 409);
+      return { approval: p.view, rating: p.view.rating };
+    }
+    const op = await tool.prepare(ctx, input);
+    const askMore = rights(ctx, op.needs ?? []);
+    const approved = await get(db, 'temporary', temporaryKey(ctx, name, op));
+    if (op.requireChoice || ((ask || askMore) && !approved)) {
+      const [count] = await db
+        .select({ n: sql<number>`count(*)` })
+        .from(mcpRecords)
+        .where(
+          and(eq(mcpRecords.kind, 'pending'), eq(mcpRecords.connectionId, grant.id), sql`expires_at > ${Date.now()}`),
+        );
+      check(count.n < 20, 'Finish pending approvals first.', 429);
+      const id = randomUUID(),
+        expiresAt = Date.now() + 600000;
+      const details =
+        op.details ??
+        JSON.stringify(input, (k, v) => (k === 'data' ? '[image]' : k === 'requestId' ? undefined : v), 2);
+      const view: Approval = {
+        id,
+        connectionId: grant.id,
+        name: grant.name,
+        summary: op.summary,
+        details,
+        expiresAt,
+        canRemember:
+          !op.requireChoice &&
+          !['trash_cards', 'trash_stack', 'discard_batch', 'import_cards', 'export_stack', 'delete_preset'].includes(
+            name,
+          ),
+        // An assistant sees the form contents before the owner can answer.
+        // Keep private names, previous text and other sources in reverb until approved.
+        form:
+          form &&
+          active.rights.library === 'allow' &&
+          (!op.needs?.includes('otherDrafts') || active.rights.otherDrafts === 'allow') &&
+          details.length + op.summary.length < 3500,
+        rating: !!op.requireChoice,
+      };
+      const p: Pending = { key, hash, tool: name, state: fingerprint(ctx, op), userId: ctx.userId, view, input };
+      await put(db, 'pending', id, p, ctx.userId, grant.id, expiresAt);
+      if (tool.write) await saveResult(ctx, key, { hash, approvalId: id, revision: grant.revision });
+      return { approval: view, rating: !!op.requireChoice };
+    }
+    signal?.throwIfAborted();
+    const result = await execute(ctx, name, op);
+    signal?.throwIfAborted();
+    if (tool.write)
+      await saveResult(ctx, key, { hash, result, cardId: await studyCard(ctx, name, input), revision: grant.revision });
+    return { result };
+  });
+}
+export function approvals(services: Services) {
+  const {
+    handle: { db, transaction },
+    config,
+  } = services;
+  const app = new Hono<{ Variables: { userId: string } }>();
+  app.use('*', async (c, next) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Sign in first.' }, 401);
+    c.set('userId', session.user.id);
+    c.header('Cache-Control', 'no-store');
+    await next();
+  });
+  app.get('/', async (c) => {
+    const userId = c.get('userId');
+    const summaries = await db
+      .select({ summary: sql<string>`json_remove(json_extract(value,'$.view'),'$.details')` })
+      .from(mcpRecords)
+      .where(
+        and(
+          eq(mcpRecords.kind, 'pending'),
+          eq(mcpRecords.userId, userId),
+          sql`expires_at > ${Date.now()} and json_extract(value,'$.view.form')=0`,
+        ),
+      )
+      .orderBy(mcpRecords.expiresAt);
+    const pending = summaries.map((r) => JSON.parse(r.summary));
+    const entries = await db
+      .select({ value: sql<string>`json_remove(value,'$.undo','$.userId')` })
+      .from(mcpRecords)
+      .where(and(eq(mcpRecords.userId, userId), eq(mcpRecords.kind, 'activity'), sql`expires_at > ${Date.now()}`))
+      .orderBy(sql`expires_at DESC`)
+      .limit(100);
+    return c.json({ pending, activity: entries.map((e) => JSON.parse(e.value)) });
+  });
+  app.get('/:id', async (c) => {
+    const p = await get<Pending>(db, 'pending', c.req.param('id'));
+    check(p && p.userId === c.get('userId') && !p.view.form, 'This request has expired or was already handled.', 404);
+    return c.json(p.view);
+  });
+  app.post('/:id', async (c) => {
+    const answer = decision.parse(await c.req.json());
+    const userId = c.get('userId');
+    return transaction(async () => {
+      const p = await get<Pending>(db, 'pending', c.req.param('id'));
+      check(p && p.userId === userId && !p.view.form, 'This request has expired or was already handled.', 409);
+      const grant = await connection(db, p.view.connectionId, userId);
+      await resolve({ ...services, db, userId, grant }, p, answer);
+      return c.json({ ok: true });
+    });
+  });
+  app.post('/:id/undo', async (c) => {
+    const userId = c.get('userId');
+    return transaction(async () => {
+      const grant: Connection = {
+        ...defaultPolicy,
+        id: '',
+        userId,
+        name: 'You',
+        domain: '',
+        revision: 0,
+        createdAt: 0,
+        clientId: '',
+      };
+      const op = await undoOperation({ ...services, db, userId, grant }, c.req.param('id'), true);
+      const result = await op.run();
+      await put(db, 'libraryRevision', userId, randomUUID(), userId);
+      return c.json(result);
+    });
+  });
+  return app;
+}

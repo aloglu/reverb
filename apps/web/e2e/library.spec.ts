@@ -1,0 +1,718 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { expect, test, type Page } from '@playwright/test';
+import { makeStack, serverCards } from './helpers';
+
+const button = (page: Page, name: string) =>
+  (name === 'Edit' ? page.locator('#settings-connections') : page).getByRole('button', { name, exact: true });
+async function checkSheet(page: Page) {
+  const panel = page.getByRole('dialog');
+  await expect(panel).toBeVisible();
+  await expect.poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+  await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+}
+
+test('connect a client, approve a change in reverb, undo and revoke', async ({ page, baseURL }) => {
+  test.setTimeout(60_000);
+  const stack = await makeStack(page, []);
+  await page.goto('/settings');
+  const server = page.getByRole('switch', { name: 'MCP server' });
+  if (!(await server.isChecked())) await server.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const permissions = async () => (await (await page.request.get('/api/connections')).json()).policy.rights;
+  await button(page, 'Edit').click();
+  const permissionsSheet = page.getByRole('dialog', { name: 'MCP permissions' });
+  await checkSheet(page);
+  await expect(
+    permissionsSheet.getByRole('radiogroup', { name: 'Submit drafts' }).getByRole('radio', { name: 'Allow' }),
+  ).toBeChecked();
+  const move = permissionsSheet.getByRole('radiogroup', { name: 'Move cards', exact: true });
+  await move.getByRole('radio', { name: 'Off' }).click();
+  await expect.poll(permissions).toMatchObject({ move: 'off' });
+  await permissionsSheet.getByRole('button', { name: 'Close' }).click();
+  await expect(button(page, 'Copy')).toBeVisible();
+  const resource = baseURL + '/mcp';
+  const redirect_uri = 'http://127.0.0.1:51345/return';
+  const reg = await page.request.post('/oauth/register', {
+    data: { client_name: 'Test assistant', redirect_uris: [redirect_uri] },
+  });
+  const { client_id } = await reg.json();
+  const code_verifier = randomBytes(32).toString('base64url');
+  const code_challenge = createHash('sha256').update(code_verifier).digest('base64url');
+  const url =
+    '/oauth/authorize?' +
+    new URLSearchParams({
+      response_type: 'code',
+      client_id,
+      redirect_uri,
+      resource,
+      code_challenge,
+      code_challenge_method: 'S256',
+    });
+  await page.route(redirect_uri + '*', (route) => route.fulfill({ body: 'Connected' }));
+  await page.goto(url);
+  await expect(button(page, 'Connect')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Connect assistant' })).toBeInViewport();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByRole('checkbox')).toHaveCount(0);
+  await expect(page.getByText('Move cards', { exact: true }).locator('..')).toContainText('Off');
+  await button(page, 'Connect').click();
+  await page.waitForURL(redirect_uri + '*');
+  const code = new URL(page.url()).searchParams.get('code')!;
+  const token = await page.request.post('/oauth/token', {
+    form: { code, resource, client_id, code_verifier, redirect_uri, grant_type: 'authorization_code' },
+  });
+  const { access_token } = await token.json();
+  const version = '2026-07-28';
+  const headers = {
+    authorization: 'Bearer ' + access_token,
+    accept: 'application/json, text/event-stream',
+    'mcp-protocol-version': version,
+    'mcp-method': 'tools/call',
+    'mcp-name': 'create_cards',
+  };
+  const _meta = {
+    'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
+    'io.modelcontextprotocol/protocolVersion': version,
+    'io.modelcontextprotocol/clientCapabilities': {},
+  };
+  async function sendTool(name: string, args: object) {
+    const response = await page.request.post('/mcp', {
+      headers: { ...headers, 'mcp-name': name },
+      data: {
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { _meta, name, arguments: { requestId: randomUUID(), ...args } },
+      },
+    });
+    expect(response.ok(), await response.text()).toBe(true);
+    const result = (await response.json()).result;
+    expect(result.isError).toBeFalsy();
+    return result.structuredContent;
+  }
+  // The assistant sends a batch while the owner is typing a different card.
+  await page.goto('/create?stack=' + stack.slug);
+  const editor = page.locator('#create-front');
+  const manual = 'Manual ' + randomUUID().slice(0, 8);
+  const title = 'Proposed ' + randomUUID().slice(0, 8);
+  await editor.fill(manual);
+  const batch = await sendTool('submit_drafts', {
+    stackId: stack.id, title, drafts: [{ front: 'Assistant suggestion' }],
+  });
+  expect(batch.received).toBe(1);
+  expect(batch.reviewUrl).toBe(baseURL + '/drafts/' + batch.batchId);
+  await expect(editor).toHaveText(manual);
+  await expect(editor).toBeFocused();
+  expect(await serverCards(page, stack.id)).toEqual([]);
+
+  await page.goto(batch.reviewUrl);
+  await expect(page.locator('.ac-dl')).toContainText('Assistant suggestion');
+  await expect(page.locator('#create-front')).toHaveCount(0);
+  await page.goto('/settings');
+  await button(page, 'Edit').click();
+  await move.getByRole('radio', { name: 'Ask' }).click();
+  await expect.poll(permissions).toMatchObject({ move: 'ask' });
+  await permissionsSheet.getByRole('button', { name: 'Close' }).click();
+  const proposed = await sendTool('create_cards', { stackId: stack.id, cards: [{ front: 'Approved' }] });
+  await page.goto(proposed.url);
+  await expect(button(page, 'Approve')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Review request' })).toBeInViewport();
+  const nav = page.getByRole('navigation', { name: 'Main' });
+  const folder = page.locator('.folder-words').filter({ hasText: stack.name });
+  const activity = page.getByRole('button', { name: /Recent activity/ });
+  const refresh = () => page.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
+  await Promise.all([refresh(), button(page, 'Approve').click()]);
+  await expect(activity).toBeVisible();
+  await nav.getByRole('button', { name: /Today/ }).click();
+  await expect(folder).toContainText('1 card');
+  await nav.getByRole('button', { name: 'Settings' }).click();
+  await activity.click();
+  await Promise.all([refresh(), button(page, 'Undo').click()]);
+  await expect.poll(() => serverCards(page, stack.id)).toEqual([]);
+  await nav.getByRole('button', { name: /Today/ }).click();
+  await expect(folder).toContainText('0 cards');
+
+  // While Today is open an external client creates a stack and targets it.
+  const created = await sendTool('create_stack', { name: 'Camera ' + randomUUID().slice(0, 8) });
+  await sendTool('submit_drafts', { stackId: created.id, title: created.name, drafts: [{ front: 'F-stop?' }] });
+  await nav.getByRole('button', { name: /Drafts/ }).click();
+  await page.locator('.draft-inbox').getByText(created.name, { exact: true }).click();
+  await expect(page.getByLabel('Stack', { exact: true })).toHaveValue(created.id);
+  await expect(page.locator('.ac-main')).toBeEnabled();
+  await button(page, 'Back').click();
+  await nav.getByRole('button', { name: /Today/ }).click();
+  await expect(page.locator('.folder-words').filter({ hasText: created.name })).toContainText('0 cards');
+  const external = await sendTool('create_stack', { name: 'External ' + randomUUID().slice(0, 8) });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.locator('.folder-words').filter({ hasText: external.name })).toContainText('0 cards');
+  await button(page, 'Edit ' + external.name).click();
+  await expect(page.getByText('No cards in this stack yet.')).toBeVisible();
+  const change = await sendTool('create_cards', { stackId: external.id, cards: [{ front: 'Added remotely' }] });
+  const approved = await page.request.post('/api/approvals/' + change.approvalId, { data: { allow: true } });
+  expect(approved.ok()).toBe(true);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText('Added remotely', { exact: true })).toBeVisible();
+  await button(page, 'Back').click();
+  await nav.getByRole('button', { name: 'Stats' }).click();
+  await expect(page.getByText(external.name, { exact: true })).toBeVisible();
+  const another = await sendTool('create_stack', { name: 'Stats ' + randomUUID().slice(0, 8) });
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(page.getByText(another.name, { exact: true })).toBeVisible();
+  await nav.getByRole('button', { name: 'Settings' }).click();
+  await button(page, 'Disconnect Test assistant').click();
+  await button(page, 'Revoke').click();
+  await expect(page.getByRole('button', { name: /Test assistant/ })).toHaveCount(0);
+  expect((await page.request.get('/mcp', { headers })).status()).toBe(401);
+  await server.click();
+  await button(page, 'Disable and revoke').click();
+  await expect(server).not.toBeChecked();
+
+  // A submitted batch belongs to the account, even after disconnection.
+  await page.goto('/');
+  const { batches } = await (await page.request.get('/api/library/drafts')).json();
+  const waiting = batches.reduce((n: number, b: { count: number }) => n + b.count, 0);
+  expect(waiting).toBeGreaterThan(0);
+  await expect(nav.getByRole('button', { name: /Drafts/ })).toContainText(String(waiting));
+  await nav.getByRole('button', { name: /Drafts/ }).click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  await expect(page.getByText(manual, { exact: true })).toHaveCount(0);
+  await page.setViewportSize({ width: 320, height: 640 });
+  const rename = button(page, 'Rename ' + title);
+  await rename.click();
+  const field = page.getByLabel('Batch title');
+  await expect(field).toBeFocused();
+  await field.press('Escape');
+  await rename.click();
+  const long = title.padEnd(80, 'a');
+  await field.fill(long);
+  await button(page, 'Confirm rename').click();
+  await expect(button(page, 'Rename ' + long)).toBeInViewport();
+  await expect(button(page, 'Discard ' + long)).toBeInViewport();
+  await button(page, 'Discard ' + long).click();
+  const discard = page.getByRole('dialog', { name: 'Move to Trash?' });
+  await expect(discard).toContainText(long);
+  await checkSheet(page);
+  await discard.getByRole('button', { name: 'Cancel' }).click();
+  await expect(discard).toHaveCount(0);
+  await button(page, 'Discard ' + long).click();
+  await discard.getByRole('button', { name: 'Discard' }).click();
+  await expect(button(page, 'Rename ' + long)).toHaveCount(0);
+  await nav.getByRole('button', { name: 'Settings' }).click();
+  await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: 'Trash' }).click();
+  await checkSheet(page);
+  await button(page, 'Restore ' + long).click();
+  await expect(button(page, 'Restore')).toBeInViewport();
+  await checkSheet(page);
+  await button(page, 'Restore').click();
+  await expect(button(page, 'Restore')).toHaveCount(0);
+  await expect(button(page, 'Restore ' + long)).toHaveCount(0);
+  await button(page, 'Close').click();
+  await nav.getByRole('button', { name: /Drafts/ }).click();
+  await page.locator('.draft-inbox').getByText(long, { exact: true }).click();
+  await expect(page.locator('.ac-dl')).toContainText('Assistant suggestion');
+  await page.locator('.ac-main').click();
+  await expect
+    .poll(async () => (await serverCards(page, stack.id)).map((c) => c.front))
+    .toEqual(['Assistant suggestion']);
+});
+
+test('the whole writing surface focuses the visible side of the card', async ({ page }) => {
+  const stack = await makeStack(page, []);
+  await page.goto('/create?stack=' + stack.slug);
+  for (const side of ['front', 'back']) {
+    if (side === 'back') await page.getByRole('radio', { name: 'Back' }).click();
+    const editor = page.locator('#create-' + side);
+    const paper = page.locator('.ac-face.' + side);
+    await editor.evaluate((el) => (el as HTMLElement).blur());
+    await paper.click({ position: { x: 24, y: 25 } });
+    await expect(editor).toBeFocused();
+    const center = await editor.evaluate((el) => {
+      const r = el.getBoundingClientRect(),
+        face = el.closest('.ac-face')!.getBoundingClientRect();
+      return Math.hypot(r.x + r.width / 2 - face.x - face.width / 2, r.y + r.height / 2 - face.y - face.height / 2);
+    });
+    expect(center).toBeLessThan(1);
+    await page.keyboard.type(side);
+    await expect(editor).toHaveText(side);
+    await paper.click({ position: { x: 80, y: 60 } });
+    await page.keyboard.type('!');
+    await expect(editor).toHaveText(side + '!');
+  }
+});
+
+test('Drafts and Trash settings save on blur and Enter without an extra step', async ({ page }) => {
+  await page.goto('/settings');
+  const limits = page.locator('#settings-library');
+  const batches = limits.getByLabel('Batch limit');
+  const days = limits.getByLabel('Keep in Trash');
+  await expect(limits.getByRole('button')).toHaveCount(0);
+  await expect(batches).toHaveClass(/no-spinner/);
+  await batches.fill('101');
+  await days.fill('32');
+  await days.press('Enter');
+  const get = async () => (await page.request.get('/api/library/settings')).json();
+  await expect.poll(get).toMatchObject({ maxBatches: 101, retention: 32 });
+  await page.reload();
+  await expect(batches).toHaveValue('101');
+  await expect(days).toHaveValue('32');
+  await batches.fill('100');
+  await days.fill('30');
+  await days.press('Enter');
+  await expect.poll(get).toMatchObject({ maxBatches: 100, retention: 30 });
+});
+
+async function reviewFixture(page: Page, fronts: string[]) {
+  const response = await page.request.post('/api/library/drafts/copy', {
+    data: {
+      requestId: randomUUID(),
+      notes: '',
+      style: 'mixed',
+      stackId: null,
+      newStackName: null,
+      drafts: fronts.map((front) => ({
+        front,
+        back: 'Answer',
+        hint: '',
+        hintOn: false,
+        off: false,
+        frontImageId: null,
+        backImageId: null,
+      })),
+    },
+  });
+  expect(response.ok(), await response.text()).toBe(true);
+  return (await response.json()).id as string;
+}
+
+test('Drafts and draft review use the same heading style and margins as Stats', async ({ page }) => {
+  const id = await reviewFixture(page, ['Sample card']);
+  const heading = async (path: string) => {
+    await page.goto(path);
+    const title = page.locator('.screen-layer:not(.screen-layer-clip, .screen-layer-pending) h1');
+    await expect(title).toBeVisible();
+    return title.evaluate((el) => {
+      const style = getComputedStyle(el);
+      const row = el.closest('.ac-top') ?? el;
+      return {
+        left: row.getBoundingClientRect().left,
+        top: el.getBoundingClientRect().top,
+        font: style.font,
+        spacing: style.letterSpacing,
+      };
+    });
+  };
+  const stats = await heading('/stats');
+  expect(await heading('/drafts')).toEqual(stats);
+  expect(await heading('/drafts/' + id)).toEqual(stats);
+});
+
+test('closing draft editors repeatedly returns Add Cards to its original position', async ({ page, isMobile }) => {
+  await page.setViewportSize({ width: isMobile ? 390 : 1280, height: 980 });
+  const id = await reviewFixture(page, ['One', 'Two', 'Three', 'Four', 'Five']);
+  await page.goto('/drafts/' + id);
+  const add = button(page, 'Add 5 Cards');
+  await expect(add).toBeVisible();
+  await page.waitForTimeout(600);
+  const start = (await add.boundingBox())!.y;
+  for (const front of ['One', 'One', 'Three']) {
+    const row = page.locator('[data-draft]', { hasText: front });
+    await row.getByText(front, { exact: true }).click();
+    await expect(row).toHaveClass(/\bfocus\b/);
+    await page.waitForTimeout(650);
+    await page.locator('.ac-top h1').click();
+    await expect(row).not.toHaveClass(/\bfocus\b/);
+    await page.waitForTimeout(650);
+    expect((await add.boundingBox())!.y).toBeCloseTo(start, 0);
+    expect(await page.locator('.ac-tail').evaluate((el) => el.clientHeight)).toBe(0);
+  }
+});
+
+test('closing the last draft in a long list preserves scroll until the user scrolls up', async ({ page }) => {
+  const id = await reviewFixture(page, Array.from({ length: 20 }, (_, i) => 'Question ' + i));
+  await page.goto('/drafts/' + id);
+  const last = page.getByText('Question 19', { exact: true });
+  await expect(last).toBeVisible();
+  await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
+  await last.click();
+  await page.waitForTimeout(650);
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+  await page.mouse.click(5, 200);
+  await expect(page.locator('[data-draft].focus')).toHaveCount(0);
+  await page.waitForTimeout(650);
+  expect(Math.abs((await page.evaluate(() => window.scrollY)) - before)).toBeLessThanOrEqual(1);
+  await page.evaluate(() => window.scrollTo(0, 0));
+  await expect(page.locator('.ac-tail')).toHaveCSS('height', '0px');
+});
+
+test('an unassigned batch needs a destination and Later survives adding other cards', async ({ page }) => {
+  const stack = await makeStack(page, []);
+  const id = await reviewFixture(page, ['One', 'Two']);
+  await page.goto('/drafts/' + id);
+  await expect(page.locator('.ac-main')).toBeDisabled();
+  await page.getByLabel('Stack', { exact: true }).selectOption(stack.id);
+  await page.getByText('Two', { exact: true }).click();
+  await button(page, 'Later').click();
+  await expect(page.locator('.ac-main')).toHaveText('Add 1 Card');
+  await page.locator('.ac-main').click();
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['One']);
+  await page.reload();
+  await expect(page.locator('.ac-dl')).not.toContainText('One');
+  await page.getByText('Two', { exact: true }).click();
+  await button(page, 'Kept for later').click();
+  await page.locator('.ac-main').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+  expect((await serverCards(page, stack.id)).map((c) => c.front).sort()).toEqual(['One', 'Two']);
+});
+
+test('Later protects a draft when the chosen stack already has its front', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Capital?', back: 'Madrid' }]);
+  const id = await reviewFixture(page, ['Capital?', 'New card']);
+  await page.goto('/drafts/' + id);
+  await page.getByText('Capital?', { exact: true }).click();
+  await button(page, 'Later').click();
+  await page.getByLabel('Stack', { exact: true }).selectOption(stack.id);
+  await expect(page.locator('.ac-main')).toHaveText('Add 1 Card');
+  await page.locator('.ac-main').click();
+  await expect(page.locator('.ac-dl')).not.toContainText('New card');
+  await page.reload();
+  await expect(page.locator('.ac-dl')).toContainText('Answer');
+  await page.getByText('Capital?', { exact: true }).click();
+  await button(page, 'Kept for later').click();
+  await button(page, 'Put this draft back').click();
+  await page.locator('.ac-main').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+  expect((await serverCards(page, stack.id)).map((c) => c.back).sort()).toEqual(['Answer', 'Answer', 'Madrid']);
+});
+
+test('a concurrent edit can be recovered without overwriting the other device', async ({ page }) => {
+  const id = await reviewFixture(page, ['Original']);
+  const path = '/api/library/drafts/' + id;
+  await page.goto('/drafts/' + id);
+  await expect(page.locator('.ac-dl')).toContainText('Original');
+  const get = async () => (await page.request.get(path)).json();
+  const [row] = (await get()).drafts;
+  const changed = await page.request.patch(path + '/items/' + row.id, {
+    data: { revision: row.revision, front: 'Newer edit' },
+  });
+  expect(changed.ok()).toBe(true);
+  await button(page, 'Leave this draft out').click();
+  await button(page, 'Save a separate copy').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+  expect((await get()).drafts[0].front).toBe('Newer edit');
+  const list = await (await page.request.get('/api/library/drafts')).json();
+  const copy = list.batches[0];
+  expect(copy.id).not.toBe(id);
+  expect((await (await page.request.get('/api/library/drafts/' + copy.id)).json()).drafts[0]).toMatchObject({
+    front: 'Original',
+    off: true,
+  });
+});
+
+test('a deleted stack and its cards return from Settings', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Return this card', back: 'Answer' }]);
+  await page.goto('/stacks/' + stack.slug + '/edit');
+  await button(page, 'More stack actions').click();
+  await page.getByRole('menuitem', { name: /Delete Stack/i }).click();
+  await button(page, 'Delete Stack').click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goto('/settings');
+  await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: 'Trash' }).click();
+  await button(page, 'Restore ' + stack.name).click();
+  await expect(page.getByText('Return this card', { exact: true })).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveCount(0);
+  await button(page, 'Restore').click();
+  await expect(button(page, 'Restore')).toHaveCount(0);
+  await expect(button(page, 'Restore ' + stack.name)).toHaveCount(0);
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Return this card']);
+});
+
+test('signing in from a review link returns to that batch', { tag: '@once' }, async ({ page }) => {
+  const id = await reviewFixture(page, ['Behind the passkey']);
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
+  await page.goto('/settings');
+  await button(page, '+ Add Passkey').click();
+  await expect(page.getByText('Passkey added', { exact: true })).toBeVisible();
+  await page.context().clearCookies();
+  await page.goto('/drafts/' + id);
+  await expect(page.getByText('Behind the passkey')).toHaveCount(0);
+  await button(page, 'Sign in with Passkey').click();
+  await expect(page.locator('.ac-dl')).toContainText('Behind the passkey');
+  await expect(page).toHaveURL(new RegExp('/drafts/' + id + '$'));
+});
+
+test('draft edits retry after a connection loss', { tag: '@once' }, async ({ page }) => {
+  const id = await reviewFixture(page, ['Waiting']);
+  await page.goto('/drafts/' + id);
+  await page.route('**/api/library/drafts/' + id + '/items/*', (route) => route.abort(), { times: 1 });
+  await button(page, 'Leave this draft out').click();
+  const status = page.getByText(/Waiting for connection/);
+  await expect(status).toBeVisible();
+  await page.evaluate(() => window.dispatchEvent(new Event('online')));
+  await expect(status).toHaveCount(0);
+  await page.reload();
+  await expect(button(page, 'Put this draft back')).toBeVisible();
+});
+
+test('a long card front can be restored without sending it as a stack name', async ({ page }) => {
+  const front = 'Long question ' + randomUUID().repeat(3);
+  const stack = await makeStack(page, [{ front, back: 'Answer' }]);
+  const [card] = await serverCards(page, stack.id);
+  const result = await page.request.delete('/api/cards/' + card.id);
+  expect(result.ok()).toBe(true);
+  await page.setViewportSize({ width: 320, height: 640 });
+  await page.goto('/settings');
+  await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: 'Trash' }).click();
+  await button(page, 'Restore ' + front.slice(0, 100)).click();
+  await expect(button(page, 'Restore')).toBeInViewport();
+  await checkSheet(page);
+  await button(page, 'Restore').click();
+  await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual([front]);
+});
+
+test('Trash and MCP permissions keep Settings in position and use one sheet entrance', async ({ page }, info) => {
+  test.setTimeout(45_000);
+  const desktop = info.project.name === 'desktop';
+  if (!desktop) await page.setViewportSize({ width: 320, height: 680 });
+  await page.goto('/settings');
+  const nav = page.getByRole('navigation', { name: 'Settings sections' });
+  const server = page.getByRole('switch', { name: 'MCP server' });
+  const enabled = await server.isChecked();
+  if (!enabled) await server.click();
+  await expect(button(page, 'Edit')).toBeVisible();
+  for (const [section, trigger, title] of [
+    ['Trash', 'Open Trash', 'Trash'],
+    ['Connections', 'Edit', 'MCP permissions'],
+  ]) {
+    const link = nav.getByRole('link', { name: section, exact: true });
+    if (desktop) {
+      await link.click();
+      await expect(link).toHaveAttribute('aria-current', 'location');
+      await expect(page.getByRole('heading', { name: section, exact: true })).toBeInViewport();
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+    }
+    await button(page, trigger).scrollIntoViewIfNeeded();
+    await page.waitForTimeout(800);
+    const y = await page.evaluate(() => window.scrollY);
+    const before = desktop ? await nav.boundingBox() : null;
+    await page.evaluate(() => {
+      const frames: { scale: number; top: number; height: number; sidebar?: number }[] = [];
+      Object.assign(window, { sheetFrames: frames });
+      const start = performance.now();
+      const sample = () => {
+        const panel = document.querySelector('[role=dialog]');
+        const rect = panel?.getBoundingClientRect();
+        if (panel && rect)
+          frames.push({
+            scale: new DOMMatrix(getComputedStyle(panel).transform).a,
+            top: rect.top,
+            height: rect.height,
+            sidebar: document.querySelector('.settings-nav')?.getBoundingClientRect().top,
+          });
+        if (performance.now() - start < 800) requestAnimationFrame(sample);
+      };
+      requestAnimationFrame(sample);
+    });
+    await button(page, trigger).click();
+    const sheet = page.getByRole('dialog', { name: title });
+    await expect(sheet).toBeVisible();
+    await checkSheet(page);
+    await page.waitForTimeout(850);
+    const frames = await page.evaluate(
+      () => (window as any).sheetFrames as { scale: number; top: number; height: number; sidebar: number }[],
+    );
+    expect(frames.length).toBeGreaterThan(5);
+    expect(frames.every((f) => f.scale === 1)).toBe(true);
+    expect(new Set(frames.map((f) => Math.round(f.top))).size).toBeGreaterThan(3);
+    // Fractional translations can put identical heights on either side of a half pixel.
+    const heights = frames.map((f) => f.height);
+    expect(Math.max(...heights) - Math.min(...heights)).toBeLessThan(0.01);
+    if (desktop) {
+      expect(frames.every((f) => Math.abs(f.sidebar - before!.y) < 1)).toBe(true);
+      await expect(link).toHaveAttribute('aria-current', 'location');
+    }
+    if (section === 'Connections') {
+      const group = sheet.getByRole('radiogroup', { name: 'Move cards' });
+      await expect(sheet.getByRole('combobox')).toHaveCount(0);
+      const thumb = group.locator('.seg-thumb');
+      await group.scrollIntoViewIfNeeded();
+      const start = await thumb.boundingBox();
+      await page.route('**/api/connections/permissions', async (route) => {
+        await new Promise((resolve) => setTimeout(resolve, 450));
+        await route.continue();
+      });
+      const off = group.getByRole('radio', { name: 'Off' });
+      await off.click();
+      await expect(off).toBeChecked();
+      await expect.poll(() => thumb.evaluate((el) => el.getAnimations().length)).toBeGreaterThan(0);
+      await expect.poll(async () => (await thumb.boundingBox())!.x).toBeLessThan(start!.x - 1);
+      await off.press('ArrowRight');
+      await expect(group.getByRole('radio', { name: 'Ask' })).toBeChecked();
+      await expect.poll(async () => (await thumb.boundingBox())!.x).toBeCloseTo(start!.x, 0);
+      await expect(button(page, trigger)).not.toHaveAttribute('aria-disabled', 'true');
+      expect((await (await page.request.get('/api/connections')).json()).policy.rights.move).toBe('ask');
+    }
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    expect(Math.abs((await page.evaluate(() => window.scrollY)) - y)).toBeLessThanOrEqual(1);
+    if (desktop) await expect(button(page, trigger)).toBeFocused();
+  }
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await button(page, 'Edit').click();
+  const panel = page.getByRole('dialog', { name: 'MCP permissions' });
+  await expect(panel).toHaveAttribute('data-state', 'open');
+  await expect(panel).toHaveCSS('transform', 'none');
+  expect(
+    await panel
+      .locator('.seg-thumb')
+      .first()
+      .evaluate((el) => parseFloat(getComputedStyle(el).transitionDuration)),
+  ).toBeLessThan(0.001);
+  await panel.getByRole('button', { name: 'Close' }).click();
+  await expect(panel).toHaveCount(0);
+  if (!enabled) {
+    await server.click();
+    await button(page, 'Disable and revoke').click();
+    await expect(server).not.toBeChecked();
+  }
+});
+
+test('Trash gives each deletion its own confirmation view and Back preserves the selection', async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Remove this card' }, { front: 'Keep this card' }]);
+  expect((await page.request.delete('/api/stacks/' + stack.id)).ok()).toBe(true);
+  await page.goto('/settings');
+  const dialog = page.getByRole('dialog', { name: 'Trash' });
+  const restore = button(page, 'Restore ' + stack.name);
+  const remove = button(page, 'Permanently delete ' + stack.name);
+  const back = dialog.getByRole('button', { name: 'Back', exact: true });
+  const confirm = dialog.getByRole('button', { name: 'Delete', exact: true });
+  const empty = button(page, 'Empty Trash');
+  const card = dialog.getByRole('checkbox', { name: 'Remove this card' });
+  await button(page, 'Open Trash').click();
+  await remove.click();
+  await expect(confirm).toBeVisible();
+  await expect(restore).toHaveCount(0);
+  await expect(empty).toHaveCount(0);
+  await checkSheet(page);
+  await back.click();
+  await restore.click();
+  await expect(button(page, 'Restore all')).toBeVisible();
+  await card.check();
+  await expect(button(page, 'Restore 1')).toBeVisible();
+  await button(page, 'Delete selected permanently').click();
+  await expect(confirm).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await back.click();
+  await expect(card).toBeChecked();
+  await button(page, 'Delete selected permanently').click();
+  await confirm.click();
+  await restore.click();
+  await expect(dialog.getByRole('checkbox', { name: 'Keep this card' })).toBeVisible();
+  await expect(card).toHaveCount(0);
+  await expect(button(page, 'Restore')).toBeVisible();
+  await back.click();
+  await remove.click();
+  await confirm.click();
+  await expect(dialog.locator('.trash-rows')).toBeVisible();
+  await expect(restore).toHaveCount(0);
+
+  const other = await makeStack(page, [{ front: 'Empty Trash test' }]);
+  expect((await page.request.delete('/api/stacks/' + other.id)).ok()).toBe(true);
+  await button(page, 'Close').click();
+  await expect(dialog).toHaveCount(0);
+  await button(page, 'Open Trash').click();
+  await empty.click();
+  await expect(dialog.getByText('Empty Trash permanently?')).toBeVisible();
+  await expect(dialog.locator('.trash-rows')).toHaveCount(0);
+  await back.click();
+  await expect(button(page, 'Restore ' + other.name)).toBeVisible();
+  await empty.click();
+  await confirm.click();
+  await expect(dialog.getByText('Trash is empty.')).toBeVisible();
+});
+
+test('restoring a stack with a reused name keeps both stacks without a rename field', async ({ page }) => {
+  const original = await makeStack(page, [{ front: 'Original card' }]);
+  expect((await page.request.delete('/api/stacks/' + original.id)).ok()).toBe(true);
+  const replacement = await makeStack(page, [], original.name);
+  await page.goto('/settings');
+  await button(page, 'Open Trash').click();
+  await button(page, 'Restore ' + original.name).click();
+  await expect(button(page, 'Restore')).toBeVisible();
+  await expect(page.getByRole('dialog').getByRole('textbox')).toHaveCount(0);
+  await button(page, 'Restore').click();
+  await expect
+    .poll(async () => (await (await page.request.get('/api/stacks')).json()).stacks)
+    .toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ id: original.id, name: original.name + ' (2)' }),
+        expect.objectContaining({ id: replacement.id, name: original.name }),
+      ]),
+    );
+});
+
+test.describe('Popup text at fractional display scaling', () => {
+  test.use({ deviceScaleFactor: 1.25 });
+  test('the last frame and the resting permissions panel render identical text', async ({ page }) => {
+    await page.goto('/settings');
+    const server = page.getByRole('switch', { name: 'MCP server' });
+    const enabled = await server.isChecked();
+    if (!enabled) await server.click();
+    // Geometry alone misses the browser repainting glyphs as a transform ends.
+    await page.evaluate(() => {
+      function pause(event: TransitionEvent) {
+        const panel = event.target;
+        if (!(panel instanceof HTMLElement) || !panel.matches('.sheet-panel')) return;
+        if (!['top', 'transform'].includes(event.propertyName)) return;
+        document.removeEventListener('transitionrun', pause);
+        const slide = panel
+          .getAnimations()
+          .find((a) => a instanceof CSSTransition && a.transitionProperty === event.propertyName)!;
+        slide.pause();
+        slide.currentTime = Number(slide.effect!.getTiming().duration) - 10;
+      }
+      document.addEventListener('transitionrun', pause);
+    });
+    await button(page, 'Edit').click();
+    const sheet = page.getByRole('dialog', { name: 'MCP permissions' });
+    await expect
+      .poll(() => sheet.evaluate((el) => el.getAnimations().some((a) => a.playState === 'paused')))
+      .toBe(true);
+    await page.waitForTimeout(400);
+    const { x, y, width, height } = (await sheet.boundingBox())!;
+    const clip = {
+      x: Math.ceil(x) + 16,
+      y: Math.ceil(y) + 16,
+      width: Math.floor(width) - 32,
+      height: Math.floor(height) - 32,
+    };
+    const before = await page.screenshot({ clip });
+    await sheet.evaluate((el) =>
+      el
+        .getAnimations()
+        .find((a) => a.playState === 'paused')!
+        .finish(),
+    );
+    await page.waitForTimeout(350);
+    const after = await page.screenshot({ clip });
+    expect(after.equals(before)).toBe(true);
+    await page.keyboard.press('Escape');
+    await expect(sheet).toHaveCount(0);
+    if (!enabled) {
+      await server.click();
+      await button(page, 'Disable and revoke').click();
+      await expect(server).not.toBeChecked();
+    }
+  });
+});

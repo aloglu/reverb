@@ -244,7 +244,9 @@ export async function applyRestore(
     // The restored database: current schema, no old sessions, sign-in links or keys.
     const staged = openDatabase(stagedDb);
     try {
-      staged.sqlite.exec('DELETE FROM sessions; DELETE FROM auth_tokens; DELETE FROM ai_keys;');
+      staged.sqlite.exec(
+        "DELETE FROM sessions; DELETE FROM receipts; DELETE FROM mcp_records WHERE kind NOT IN ('activity','blocked'); UPDATE library_settings SET mcp=0; DELETE FROM auth_tokens; DELETE FROM ai_keys;",
+      );
       staged.sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     } finally {
       staged.close();

@@ -46,3 +46,9 @@ docker exec reverb reverb recover-admin
 ```
 
 The command prints a one-time recovery URL (valid for 1 hour) for the admin account.
+
+## Connected assistants
+
+MCP is off by default. In **Settings → Connections**, the administrator can enable the service and restrict individual members. Each member signs in with a passkey and grants access to their own stacks. The assistant uses OAuth tokens. It never needs the member's passkey or an AI provider key.
+
+Disabling access revokes the affected connections. Members must connect again after access is enabled. See [permissions, approvals and revocation](mcp.md#permissions-and-approvals) before enabling the service.

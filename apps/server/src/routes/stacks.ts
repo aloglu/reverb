@@ -1,30 +1,32 @@
-import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, asc, count, desc, gte, max, sql } from 'drizzle-orm';
-import { createStackSchema, MATURE_INTERVAL_DAYS, MAX_AI_INSTRUCTIONS, stackStudyOptionsSchema } from '@reverb/shared';
+import { createStackSchema, MATURE_INTERVAL_DAYS, stackStudyOptionsSchema } from '@reverb/shared';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { cleanupOrphanedMedia } from './media.js';
+import { makeStack, trashCards } from '../services/library.js';
+import { libraryRevision } from '../mcp/store.js';
+import type { TransactionRunner } from '../db/client.js';
 import { answerStackId, loadStudyPlanInput, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const updateStackSchema = z
   .object({
     name: z.string().trim().min(1).max(80).optional(),
     tabColor: z.string().trim().min(1).max(32).optional(),
-    aiInstructions: z.string().trim().max(MAX_AI_INSTRUCTIONS).optional(),
   })
   .merge(stackStudyOptionsSchema);
 
-export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
+export function createStackRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const app = new Hono();
 
   app.get('/', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
+    // Read the marker first so a concurrent write can only cause an extra refresh.
+    const revision = await libraryRevision(db, session.user.id);
     const userStacks = await db
       .select()
       .from(stacks)
@@ -66,7 +68,6 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         slug: st.slug || slugifyStackName(st.name),
         name: st.name,
         tabColor: st.tabColor,
-        aiInstructions: st.aiInstructions,
         totalCards,
         dueCount,
         matureCount,
@@ -86,7 +87,12 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
     });
 
     const totalDue = counts.total;
-    return c.json({ stacks: enriched, totalDue, today: await todaySummary(db, session.user.id, plan, totalDue, now, session.user.preferences.timeZone) });
+    return c.json({
+      stacks: enriched,
+      libraryRevision: revision,
+      totalDue,
+      today: await todaySummary(db, session.user.id, plan, totalDue, now, session.user.preferences.timeZone),
+    });
   });
 
   app.post('/', async (c) => {
@@ -98,23 +104,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
       return c.json({ error: 'Please enter a valid stack name.' }, 400);
     }
 
-    const now = Date.now();
-    const id = `stk_${crypto.randomUUID()}`;
-    const existing = await db.select().from(stacks).where(eq(stacks.userId, session.user.id));
-    const taken = new Set(existing.map((s) => s.slug).filter(Boolean));
-    const slug = pickUniqueSlug(slugifyStackName(parsed.data.name), taken);
-
-    await db.insert(stacks).values({
-      id,
-      userId: session.user.id,
-      name: parsed.data.name,
-      slug,
-      tabColor: parsed.data.tabColor ?? 'accent',
-      sortOrder: existing.length,
-      createdAt: now,
-      updatedAt: now,
-    });
-
+    const { id, slug } = await transaction(() => makeStack(db, session.user.id, parsed.data));
     return c.json({ id, slug, name: parsed.data.name, tabColor: parsed.data.tabColor ?? 'accent' }, 201);
   });
 
@@ -173,7 +163,6 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
         name: nextName,
         slug: nextSlug,
         tabColor: parsed.data.tabColor ?? existing[0].tabColor,
-        aiInstructions: parsed.data.aiInstructions ?? existing[0].aiInstructions,
         ...studyOptions,
         updatedAt: Date.now(),
       })
@@ -187,14 +176,8 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig) {
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const stackId = c.req.param('id');
-    const stackCards = await db
-      .select({ frontImageId: cards.frontImageId, backImageId: cards.backImageId })
-      .from(cards)
-      .where(and(eq(cards.stackId, stackId), eq(cards.userId, session.user.id)));
-    const candidateMedia = stackCards.flatMap((r) => [r.frontImageId, r.backImageId]);
-    await db.delete(stacks).where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)));
-    await cleanupOrphanedMedia(db, config, session.user.id, candidateMedia);
-    return c.json({ ok: true });
+    const trashId = await transaction(() => trashCards(db, session.user.id, { stackId }));
+    return c.json({ ok: true, trashId });
   });
 
   return app;

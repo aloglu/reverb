@@ -53,21 +53,26 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     ].join('\n\n'),
   },
   {
-    id: 'ai',
-    title: 'Drafting cards with AI',
+    title: 'Creating cards and reviewing drafts',
     body: [
-      'AI Assist, in Add Cards, writes cards from your notes, from an article, or about a topic. In the notes you can also say how many cards you want, for whom, and in which language. Choose an AI key in Settings first.',
-      'The work runs on the server: you can leave the page or lock your phone, and the drafts wait for you. Nothing is added before you select Add Cards.',
-      'Tap a draft to change it. Redo writes that one again. To change all of them, say what you want under the number of drafts, for example “shorter answers” or “remove the easy ones”. Undo Change brings the old drafts back. Draft More adds cards from the same notes and keeps the drafts that you have.',
-      'Each stack can have its own AI Instructions, for example “answers in Spanish, with one example”. To set them, open the stack and select Edit Stack.',
-      'A card that you forgot 8 times is marked as a leech. Rewrite, in the message that Study shows or under the open card on the stack page, suggests a clearer card, or one card for each fact. Your card changes only when you select Replace. The new cards start from the beginning.',
+      'On Today, choose New Stack or open a stack with Edit. Choose Add Card to write one card at a time.',
+      'An assistant can send cards to Drafts. Open its review link or choose Drafts, then open a batch. Edit any card, leave it out or keep it for later. Check the stack before adding the cards.',
+      'Open Trash in Settings to restore a card, stack or discarded batch before it expires.',
+    ].join('\n\n'),
+  },
+  {
+    title: 'Connecting an assistant',
+    body: [
+      'An administrator can enable the MCP server in Settings under Connections. Choose Edit beside Permissions, then copy the server URL to your assistant. Check its return address before connecting.',
+      'Permissions apply to all your stacks and assistants. Off blocks an action. Ask requests approval in your assistant or in reverb. An assistant can answer its own forms. Allow skips approval.',
+      'Use Recent activity to check changes and undo eligible actions. Disconnect an assistant to revoke its access.'
     ].join('\n\n'),
   },
   {
     id: 'backups',
     title: 'Backups and stack files',
     body: [
-      'A backup is one zip file with all members, stacks, cards, study history and images. Saved AI keys are not in it. Only the admin can make and restore backups, in Settings under Data.',
+      'A backup is one zip file with all members, stacks, cards, study history and images. It includes drafts and Trash. Assistant connections are excluded. Only the admin can make and restore backups, in Settings under Data.',
       'Automatic backups are saved on this server at 3\u00A0AM, each day or each week. Keep sets how many backups stay; older ones are deleted. Export a backup from time to time, and keep it on another device.',
       'Restore replaces all data on this server with a backup. reverb saves a backup of the current data first. After a restore, everyone signs in again.',
       'To copy one stack, open it and use the menu beside Add Card. You can export the stack as a JSON or CSV file, and import cards from these files. Every member can do this. A stack file holds the words of the cards and which cards are paused. Images and the study schedule are not in it, so imported cards start as new cards.',

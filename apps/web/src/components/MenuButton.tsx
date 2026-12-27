@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { usePresence } from '../lib/presence';
-import { DEAL_EXIT_MS } from './AddMenu';
+const DEAL_EXIT_MS=320;
 
 export interface MenuItem {
   label: string;

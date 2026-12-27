@@ -105,7 +105,7 @@ test.describe('small phone, 320px wide', () => {
     // The badge shows away from Today: the Today screen shows the count itself.
     await page.goto('/stats');
     const nav = page.getByRole('navigation', { name: 'Main' });
-    await expect(nav.getByRole('button', { name: 'Add', exact: true })).toBeVisible();
+    await expect(nav.getByRole('button', { name: /Drafts/ })).toBeVisible();
     await expect(nav).toContainText('999+');
     expect(await overflowing(page, 'nav button, nav span, main button')).toEqual([]);
   });
@@ -158,10 +158,8 @@ async function checkSignOut(page: Page) {
 test('New Stack: a closed, unsaved sheet does not keep its name or colour', { tag: '@once' }, async ({ page }) => {
   await page.goto('/');
   await page.waitForTimeout(800);
-  const nav = page.getByRole('navigation', { name: 'Main' }).filter({ visible: true });
   const open = async () => {
-    await nav.getByRole('button', { name: 'Add', exact: true }).click();
-    await page.getByRole('menuitem', { name: 'Stack' }).click();
+    await page.getByRole('button', { name: 'New Stack', exact: true }).click();
     await expect(page.getByLabel('Name', { exact: true })).toBeVisible();
   };
   await open();

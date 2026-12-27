@@ -29,25 +29,6 @@ export const ratingSchema = z.union([
 ]);
 export type RatingValue = z.infer<typeof ratingSchema>;
 
-export const aiAccessModeSchema = z.enum(['shared', 'byok', 'off']);
-export type AiAccessMode = z.infer<typeof aiAccessModeSchema>;
-
-export const aiProviderSchema = z.enum(['openai', 'anthropic', 'google', 'openrouter']);
-export type AiProvider = z.infer<typeof aiProviderSchema>;
-
-/** Allowed per-draft AI card ceilings; 25 is the safe default, higher values require an intentional setting change. */
-export const AI_MAX_DRAFT_CARDS_CHOICES = [25, 50, 75, 100] as const;
-export const DEFAULT_MAX_DRAFT_CARDS = AI_MAX_DRAFT_CARDS_CHOICES[0];
-/** The highest ceiling a user can opt into for one AI draft request. */
-export const MAX_DRAFT_CARDS = AI_MAX_DRAFT_CARDS_CHOICES[AI_MAX_DRAFT_CARDS_CHOICES.length - 1];
-export const aiMaxDraftCardsSchema = z.union([
-  z.literal(25),
-  z.literal(50),
-  z.literal(75),
-  z.literal(100),
-]);
-export type AiMaxDraftCards = z.infer<typeof aiMaxDraftCardsSchema>;
-
 const userPreferencesObjectSchema = z.object({
   theme: themeIdSchema.default('paper'),
   appearance: appearanceSchema.default('light'),
@@ -61,8 +42,6 @@ const userPreferencesObjectSchema = z.object({
    */
   learnAheadMinutes: z.number().int().min(0).max(1440).default(20),
   reducedMotion: reducedMotionSchema.default('system'),
-  /** Maximum number of cards one AI Assist request may draft at a time. */
-  aiMaxDraftCards: aiMaxDraftCardsSchema.default(DEFAULT_MAX_DRAFT_CARDS),
   /** IANA time zone of the user's device. The study day starts at 4 AM in this zone. */
   timeZone: z.string().trim().min(1).max(64).default('UTC'),
 });
@@ -163,35 +142,7 @@ export const createCardSchema = z.object({
   backImageId: z.string().min(1).max(120).nullable().optional(),
 });
 
-/** The longest notes one AI draft takes: about 25 pages of text. */
+/** Maximum notes length for a draft batch. */
 export const MAX_DRAFT_NOTES = 50_000;
-/** The longest saved AI instructions of a stack, and the longest "change these drafts" request. */
-export const MAX_AI_INSTRUCTIONS = 1_000;
 export const draftStyleSchema = z.enum(['mixed', 'basic', 'cloze']);
 export type DraftStyle = z.infer<typeof draftStyleSchema>;
-
-/**
- * The shape that the AI model must answer in. Every field is required, and there are no
- * length or count limits: OpenAI refuses optional fields, and with a limit in the shape one
- * bad card would throw away the whole answer. The server checks each card on its own
- * (services/ai.ts).
- */
-const generatedCardSchema = z.object({
-  cardType: cardTypeSchema,
-  front: z.string().describe('The question, or for cloze the whole sentence with {{the hidden part}}.'),
-  back: z.string().describe('The answer. Empty for cloze, unless a short note helps.'),
-  hint: z.string().describe('Usually empty.'),
-});
-export const generatedCardsSchema = z.object({
-  suggestedStackName: z.string().nullable().describe('The stack that the user names in the notes, or null.'),
-  cards: z.array(generatedCardSchema),
-});
-/** The same for a change of drafts: each card says which draft it replaces. */
-export const changedCardsSchema = z.object({
-  cards: z.array(
-    generatedCardSchema.extend({
-      replaces: z.number().nullable().describe('The number of the draft that this card replaces, or null for a new card.'),
-    }),
-  ),
-  remove: z.array(z.number()).describe('The numbers of the drafts to take out. Usually empty.'),
-});

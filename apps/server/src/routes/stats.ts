@@ -1,5 +1,5 @@
 import { Hono } from 'hono';
-import { and, count, eq, gte, lt, ne, sql, sum } from 'drizzle-orm';
+import { inArray, and, count, eq, gte, isNull, lt, ne, or, sql, sum } from 'drizzle-orm';
 import { MATURE_INTERVAL_DAYS } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
@@ -12,17 +12,27 @@ const HALF_DAY_MS = DAY_MS / 2;
 /** Reviews are counted in 15-minute groups; every time zone offset is a multiple of 15 minutes. */
 const BUCKET_MS = 15 * 60 * 1000;
 
-/**
- * Reviews counted in 15-minute groups. Every time zone's offset is a multiple
- * of 15 minutes, so a group never spans two study days.
- * The cast matters: node:sqlite sends JS numbers as REAL, and REAL division
- * would give each review its own group.
- */
-export function activityBuckets(db: ReverbDb, userId: string) {
+/** Match answerStackId without joining cards for account-wide statistics. */
+export function withinScope(db: ReverbDb, userId: string, scope?: string[]) {
+  if (!scope) return;
+  return or(
+    and(isNull(reviewLogs.cardId), inArray(reviewLogs.stackId, scope)),
+    inArray(
+      reviewLogs.cardId,
+      db
+        .select({ id: cards.id })
+        .from(cards)
+        .where(and(eq(cards.userId, userId), inArray(cards.stackId, scope))),
+    ),
+  );
+}
+
+// Cast to integer because node:sqlite sends JS numbers as REAL.
+export function activityBuckets(db: ReverbDb, userId: string, scope?: string[]) {
   return db
     .select({ bucket: sql<number>`cast(${reviewLogs.reviewedAt} / ${BUCKET_MS} as integer)`, n: count() })
     .from(reviewLogs)
-    .where(eq(reviewLogs.userId, userId))
+    .where(and(eq(reviewLogs.userId, userId), withinScope(db, userId, scope)))
     .groupBy(sql`1`);
 }
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
@@ -40,8 +50,22 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transactio
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
-    const userId = session.user.id;
-    const zone = safeTimeZone(session.user.preferences.timeZone);
+    return c.json(await learningStats(db,session.user.id,session.user.preferences));
+  });
+
+  app.delete('/history', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+    await transaction(() => clearHistory(db, session.user.id, safeTimeZone(session.user.preferences.timeZone), Date.now()));
+    return c.json({ ok: true });
+  });
+
+  return app;
+}
+
+export async function learningStats(db:ReverbDb,userId:string,preferences:import('@reverb/shared').UserPreferences,scope?:string[]){
+
+    const zone = safeTimeZone(preferences.timeZone);
     const now = Date.now();
     const today = studyDayBounds(now, zone);
     const todayKey = studyDayKey(now, zone);
@@ -55,14 +79,14 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transactio
       db
         .select({ review: sql<number>`${reviewLogs.stateBefore} = ${STATE_REVIEW}`, n: count(), passed })
         .from(reviewLogs)
-        .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
+        .where(and(eq(reviewLogs.userId, userId),withinScope(db,userId,scope), eq(reviewLogs.mode, 'fsrs')))
         .groupBy(sql`1`),
       // 2. Activity, in 15-minute groups, so that days can follow the user's time zone.
-      activityBuckets(db, userId),
+      activityBuckets(db, userId,scope),
       db
         .select({ n: count(), ms: sum(reviewLogs.elapsedMs) })
         .from(reviewLogs)
-        .where(and(eq(reviewLogs.userId, userId), gte(reviewLogs.reviewedAt, today.start))),
+        .where(and(eq(reviewLogs.userId, userId),withinScope(db,userId,scope), gte(reviewLogs.reviewedAt, today.start))),
     ]);
 
     const reviewRet = retentionRows.find((r) => Number(r.review) === 1);
@@ -118,7 +142,11 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transactio
 
     // 5. 7-day forecast of cards already in study (new cards are not counted).
     //    Day 0 also holds overdue cards. One range query instead of 7 separate queries.
-    const studied = and(eq(cards.userId, userId), eq(cards.suspended, false), ne(cards.state, STATE_NEW));
+    const studied = and(
+      and(eq(cards.userId, userId), scope ? inArray(cards.stackId, scope) : undefined),
+      eq(cards.suspended, false),
+      ne(cards.state, STATE_NEW),
+    );
     const forecastDays = Array.from({ length: 7 }, (_, i) => {
       const bounds = studyDayBounds(middleOfDay(i), zone);
       const key = studyDayKey(middleOfDay(i), zone);
@@ -144,16 +172,16 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transactio
           mature: sql<number>`sum(case when ${cards.state} = ${STATE_REVIEW} and ${cards.scheduledDays} >= ${MATURE_INTERVAL_DAYS} then 1 else 0 end)`,
         })
         .from(cards)
-        .where(eq(cards.userId, userId))
+        .where(and(eq(cards.userId, userId),scope?inArray(cards.stackId,scope):undefined))
         .groupBy(cards.stackId),
-      db.select({ id: stacks.id, name: stacks.name }).from(stacks).where(eq(stacks.userId, userId)),
+      db.select({ id: stacks.id, name: stacks.name }).from(stacks).where(and(eq(stacks.userId, userId),scope?inArray(stacks.id,scope):undefined)),
       db
         .select({ stackId: answerStackId, n: count(), passed })
         .from(reviewLogs)
         .leftJoin(cards, eq(reviewLogs.cardId, cards.id))
-        .where(and(eq(reviewLogs.userId, userId), eq(reviewLogs.mode, 'fsrs')))
+        .where(and(eq(reviewLogs.userId, userId),withinScope(db,userId,scope), eq(reviewLogs.mode, 'fsrs')))
         .groupBy(answerStackId),
-      loadStudyPlanInput(db, userId, session.user.preferences, now),
+      loadStudyPlanInput(db, userId, preferences, now),
     ]);
 
     for (const row of forecastRows) {
@@ -206,7 +234,7 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transactio
       };
     });
 
-    return c.json({
+    return ({
       retentionRate,
       retentionAnswers,
       todayCount,
@@ -218,14 +246,4 @@ export function createStatsRoutes(db: ReverbDb, config: ServerConfig, transactio
       maturity,
       stackHealth,
     });
-  });
-
-  app.delete('/history', async (c) => {
-    const session = await getSessionUser(c, db, config);
-    if (!session) return c.json({ error: 'Unauthorized' }, 401);
-    await transaction(() => clearHistory(db, session.user.id, safeTimeZone(session.user.preferences.timeZone), Date.now()));
-    return c.json({ ok: true });
-  });
-
-  return app;
 }

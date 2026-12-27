@@ -38,7 +38,7 @@ const SAVE_AFTER_MS = 700;
 export type CardPatch = Partial<Pick<CardItem, 'front' | 'back' | 'hint' | 'frontImageId' | 'backImageId' | 'suspended'>>;
 
 /**
- * One card on the stack page, changed where it is (as the AI Assist drafts).
+ * One card on the stack page, edited in place.
  * It saves on its own: a short pause in typing, a new picture, or leaving the
  * row. A front left empty is not saved: the old front comes back.
  */
@@ -53,7 +53,6 @@ function CardRow({
   menuOpen,
   onSaved,
   onPause,
-  onRewrite,
   onDelete,
   onToast,
 }: {
@@ -67,8 +66,6 @@ function CardRow({
   menuOpen: boolean;
   onSaved: (patch: CardPatch) => void;
   onPause: () => void;
-  /** Only for a card that is forgotten too often, with AI. */
-  onRewrite?: () => void;
   onDelete: () => Promise<boolean>;
   onToast: (msg: string) => void;
 }) {
@@ -77,7 +74,7 @@ function CardRow({
   // What the server has: only the differences are sent.
   const saved = useRef(toRow(card));
   const [fillKey, setFillKey] = useState(0);
-  const [asking, setAsking] = useState(false);
+
   const [flash, setFlash] = useState(false);
   const timer = useRef<number | null>(null);
   const flashTimer = useRef<number | null>(null);
@@ -146,7 +143,7 @@ function CardRow({
   }, []);
 
   const leave = () => {
-    setAsking(false);
+
     let e = editRef.current;
     // A hint switched on but left empty switches off again.
     if (e.hintOn && e.hint.trim() === '') e = { ...e, hintOn: false };
@@ -208,18 +205,6 @@ function CardRow({
       }
       keysEnd={
         <>
-          {onRewrite && (
-            <button
-              type="button"
-              className="t-btn"
-              onClick={(e) => {
-                e.currentTarget.blur();
-                onRewrite();
-              }}
-            >
-              Rewrite
-            </button>
-          )}
           <button
             type="button"
             className={`t-btn icon-only ${card.suspended ? 'active' : ''}`}
@@ -230,32 +215,23 @@ function CardRow({
           >
             <Icon name="pause" />
           </button>
-          <button type="button" className="t-btn icon-only ix-del" aria-label="Delete card" title="Delete card" onClick={() => setAsking(true)}>
+          <button
+            type="button"
+            className="t-btn icon-only ix-del"
+            aria-label="Delete card"
+            title="Delete card"
+            onClick={async () => {
+              if (gone.current) return;
+              saveNow();
+              await queue.current;
+              if (gone.current) return;
+              gone.current = true;
+              if (!(await onDelete())) gone.current = false;
+            }}
+          >
             <Icon name="trash" />
           </button>
         </>
-      }
-      asking={
-        asking ? (
-          <>
-            <span className="ac-q">Delete this card?</span>
-            <span className="ac-sp" />
-            <button type="button" className="t-btn" onClick={() => setAsking(false)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className="t-btn primary danger-fill"
-              onClick={async () => {
-                gone.current = true;
-                if (timer.current) window.clearTimeout(timer.current);
-                if (!(await onDelete())) gone.current = false;
-              }}
-            >
-              Delete
-            </button>
-          </>
-        ) : undefined
       }
     />
   );
@@ -300,8 +276,6 @@ export function StackCardList({
   onToggle,
   onSaved,
   onPause,
-  onRewrite,
-  rewrites,
   onDelete,
   onToast,
   tailRef,
@@ -314,9 +288,7 @@ export function StackCardList({
   onToggle: (id: string) => void;
   onSaved: (id: string, patch: CardPatch) => void;
   onPause: (card: CardItem) => void;
-  onRewrite?: (id: string) => void;
   /** How often a card got other words from outside its row: the row then starts again with them. */
-  rewrites: Record<string, number>;
   onDelete: (id: string) => Promise<boolean>;
   onToast: (msg: string) => void;
   /** An empty block under the list box (see useRowFollow). */
@@ -336,7 +308,6 @@ export function StackCardList({
           <div key={c.id} className={`ix-rw ${leaving.has(c.id) ? 'gone' : ''} ${arriving.has(c.id) ? 'arrive' : ''}`}>
             <div>
               <CardRow
-                key={rewrites[c.id] ?? 0}
                 card={c}
                 checked={Boolean(selected[c.id])}
                 focused={focusedId === c.id}
@@ -350,7 +321,6 @@ export function StackCardList({
                 menuOpen={menu?.rowId === c.id}
                 onSaved={(patch) => onSaved(c.id, patch)}
                 onPause={() => onPause(c)}
-                onRewrite={onRewrite && c.isLeech && c.front.trim() ? () => onRewrite(c.id) : undefined}
                 onDelete={() => onDelete(c.id)}
                 onToast={onToast}
               />

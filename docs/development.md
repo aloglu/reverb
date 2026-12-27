@@ -10,7 +10,7 @@ reverb uses unified TypeScript with npm workspaces and Node's built-in `node:sql
 ## Workspace Layout
 
 - `packages/shared` — Shared Zod schemas, TypeScript types, `{{word}}` Cloze parser, and typed-recall character diff.
-- `apps/server` — Hono API server, Drizzle ORM + SQLite (WAL), Passkey auth, FSRS scheduler, AI drafting, and CLI (`cli.ts`).
+- `apps/server` — Hono API server, Drizzle ORM + SQLite (WAL), Passkey auth, FSRS scheduler, draft review, MCP, and CLI (`cli.ts`).
 - `apps/web` — React, Vite, Tailwind CSS v4, Warm Paper / Crisp Studio theme tokens, offline review retry queue, and PWA shell.
 
 ## Commands
@@ -64,3 +64,16 @@ Each push to `main` runs the tests and checks the Docker image, but publishes no
 1. Set the new version in `package.json`, for example `0.2.0`, and commit it.
 2. Tag that commit with a signed tag and push the tag: `git tag -s v0.2.0 -m "v0.2.0" && git push origin v0.2.0`. The build stops if the tag and `package.json` differ.
 3. Make a GitHub release from the tag. **Check for Updates** in Settings compares the running version with the newest GitHub release.
+
+## Drafts, Trash and MCP tests
+
+Build first. Use a disposable data folder for manual testing. The [operating guide](mcp.md) includes setup, client examples and protocol limits. For a local client use the same origin as the browser and append `/mcp`.
+
+```sh
+node --test apps/server/dist/mcp/http.test.js
+(cd apps/web && npx playwright test e2e/library.spec.ts e2e/create.spec.ts)
+```
+
+The protocol tests use temporary SQLite databases, synthetic accounts and local HTTP requests. They cover registration, consent, token rotation, shared permissions, account isolation, tool calls, two protocol versions, approvals, retries and undo. The browser tests use the real app and a local MCP test client. No paid assistant account or key is required. Test a real client separately before claiming compatibility.
+
+Keep MCP disabled in fixtures until each test enables it. To check a reverse proxy, verify that unauthenticated discovery identifies the public resource address and a request to the enabled MCP endpoint returns 401 with the metadata challenge. Check that the consent callback returns to the exact registered address.

@@ -1,3 +1,4 @@
+import {trashCards,check,makeStack,makeCards,once} from '../services/library.js';
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -9,8 +10,8 @@ import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields, formatDueShort, previewIntervals } from '../services/fsrs.js';
 import { schedulerForStack } from '../services/presets.js';
-import { cleanupOrphanedMedia, collectCardMediaIds } from './media.js';
-import { MAX_REWRITE_CARDS, MAX_WAITING_DRAFTS, type DraftBoards } from '../services/draftBoard.js';
+import { cleanupOrphanedMedia } from './media.js';
+import { MAX_WAITING_DRAFTS } from '../services/draftBoard.js';
 
 const updateCardSchema = z.object({
   stackId: z.string().min(1).optional(),
@@ -44,17 +45,13 @@ const batchSchema = z.object({
 
 const bulkCreateCardsSchema = z.object({
   stackId: z.string().min(1),
-  // All waiting AI drafts are added together.
+  // Keep the bulk limit for older clients.
   cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(MAX_WAITING_DRAFTS),
-  /** The AI drafts that these cards were: they leave the board together with the save. */
+  /** Reject legacy draft saves that lack revision checks. */
   draftIds: z.array(z.string().min(1).max(120)).max(MAX_WAITING_DRAFTS).default([]),
 });
 
-const rewriteCardSchema = z.object({
-  cards: z.array(createCardSchema.omit({ stackId: true })).min(1).max(MAX_REWRITE_CARDS),
-});
-
-export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner, boards: DraftBoards) {
+export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const app = new Hono();
 
   app.get('/', async (c) => {
@@ -100,47 +97,19 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
-    const parsed = createCardSchema.safeParse(await c.req.json().catch(() => null));
+    const parsed = createCardSchema.extend({newStackName:z.string().trim().min(1).max(80).optional()}).strict()
+      .safeParse(await c.req.json().catch(() => null));
     if (!parsed.success || (!parsed.data.front && !parsed.data.frontImageId)) {
       return c.json({ error: 'Please fill in the card front and choose a stack.' }, 400);
     }
 
-    const targetStack = await db
-      .select()
-      .from(stacks)
-      .where(and(eq(stacks.id, parsed.data.stackId), eq(stacks.userId, session.user.id)))
-      .limit(1);
-    if (targetStack.length === 0) return c.json({ error: 'Stack not found.' }, 404);
-
-    if (
-      !(await verifyOwnedMedia(db, session.user.id, parsed.data.frontImageId)) ||
-      !(await verifyOwnedMedia(db, session.user.id, parsed.data.backImageId))
-    ) {
-      return c.json({ error: 'Attached image not found.' }, 400);
-    }
-
-    const now = Date.now();
-    const id = `crd_${crypto.randomUUID()}`;
-    const detectedType = cardTypeOf(parsed.data.front);
-    const fsrsFields = createInitialFsrsFields(now);
-
-    await db.insert(cards).values({
-      id,
-      stackId: parsed.data.stackId,
-      userId: session.user.id,
-      cardType: detectedType,
-      front: parsed.data.front,
-      back: parsed.data.back,
-      hint: parsed.data.hint,
-      frontImageId: parsed.data.frontImageId ?? null,
-      backImageId: parsed.data.backImageId ?? null,
-      suspended: false,
-      ...fsrsFields,
-      createdAt: now,
-      updatedAt: now,
+    const {newStackName,...card} = parsed.data;
+    const result = await transaction(async()=>{
+      const stackId=card.stackId==='__new__' && newStackName ? (await makeStack(db,session.user.id,{name:newStackName})).id : card.stackId;
+      const [id] = await makeCards(db,session.user.id,stackId,[card]);
+      return {id,stackId,cardType:cardTypeOf(card.front)};
     });
-
-    return c.json({ id, cardType: detectedType }, 201);
+    return c.json(result,201);
   });
 
   app.post('/bulk', async (c) => {
@@ -197,11 +166,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
       };
     });
 
-    // Together: a draft must never be a card and still wait, and never be lost.
-    await transaction(async () => {
-      await db.insert(cards).values(rows);
-      if (parsed.data.draftIds.length > 0) await boards.saved(session.user.id, parsed.data.draftIds);
-    });
+    if (parsed.data.draftIds.length) return c.json({ error: 'Refresh reverb and review the current batch before adding drafts.' }, 409);
+    await db.insert(cards).values(rows);
     return c.json({ ids: rows.map((r) => r.id), count: rows.length }, 201);
   });
 
@@ -270,57 +236,6 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     return c.json({ ok: true });
   });
 
-  /**
-   * Put new cards in the place of one that was hard to remember. The first takes over the
-   * card itself (its history stays) and the rest are added. All of them start from the
-   * beginning: the old schedule was for other words.
-   */
-  app.post('/:id/rewrite', async (c) => {
-    const session = await getSessionUser(c, db, config);
-    if (!session) return c.json({ error: 'Unauthorized' }, 401);
-    const userId = session.user.id;
-
-    const parsed = rewriteCardSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success || parsed.data.cards.some((item) => !item.front && !item.frontImageId)) {
-      return c.json({ error: 'Please fill in each card front.' }, 400);
-    }
-    const items = parsed.data.cards;
-    for (const id of new Set(items.flatMap((item) => [item.frontImageId, item.backImageId]))) {
-      if (!(await verifyOwnedMedia(db, userId, id))) return c.json({ error: 'Attached image not found.' }, 400);
-    }
-
-    const now = Date.now();
-    const rows = items.map((item) => ({
-      cardType: cardTypeOf(item.front),
-      front: item.front,
-      back: item.back,
-      hint: item.hint,
-      frontImageId: item.frontImageId ?? null,
-      backImageId: item.backImageId ?? null,
-      suspended: false,
-      ...createInitialFsrsFields(now),
-      updatedAt: now,
-    }));
-    const added = rows.slice(1).map((row, i) => ({ ...row, id: `crd_${crypto.randomUUID()}`, createdAt: now - i }));
-    const old = await transaction(async () => {
-      const [cur] = await db.select().from(cards).where(and(eq(cards.id, c.req.param('id')), eq(cards.userId, userId))).limit(1);
-      if (!cur) return null;
-      await db.update(cards).set(rows[0]).where(eq(cards.id, cur.id));
-      if (added.length > 0) await db.insert(cards).values(added.map((row) => ({ ...row, stackId: cur.stackId, userId })));
-      return cur;
-    });
-    if (!old) return c.json({ error: 'Card not found.' }, 404);
-    await cleanupOrphanedMedia(db, config, userId, [old.frontImageId, old.backImageId]);
-
-    const scheduler = await schedulerForStack(db, userId, old.stackId);
-    const { cardType, front, back, hint, frontImageId, backImageId } = rows[0];
-    return c.json({
-      card: { id: old.id, cardType, front, back, hint, frontImageId, backImageId },
-      addedIds: added.map((row) => row.id),
-      intervals: previewIntervals({ ...old, ...rows[0] }, now, scheduler),
-    });
-  });
-
   app.post('/batch', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
@@ -341,9 +256,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
 
     const now = Date.now();
     if (action === 'delete') {
-      const candidateMedia = await collectCardMediaIds(db, session.user.id, ownedIds);
-      await db.delete(cards).where(inArray(cards.id, ownedIds));
-      await cleanupOrphanedMedia(db, config, session.user.id, candidateMedia);
+      const trashId = await transaction(() => trashCards(db, session.user.id, { ids: ownedIds }));
+      c.header('X-Trash-Id', trashId);
     } else if (action === 'suspend') {
       await db.update(cards).set({ suspended: true, updatedAt: now }).where(inArray(cards.id, ownedIds));
     } else if (action === 'unsuspend') {
@@ -367,10 +281,8 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const cardId = c.req.param('id');
-    const candidateMedia = await collectCardMediaIds(db, session.user.id, [cardId]);
-    await db.delete(cards).where(and(eq(cards.id, cardId), eq(cards.userId, session.user.id)));
-    await cleanupOrphanedMedia(db, config, session.user.id, candidateMedia);
-    return c.json({ ok: true });
+    const trashId = await transaction(() => trashCards(db, session.user.id, { ids: [cardId] }));
+    return c.json({ ok: true, trashId });
   });
 
   return app;

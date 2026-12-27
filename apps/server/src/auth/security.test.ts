@@ -122,43 +122,6 @@ test('"sign out others" keeps this device signed in', async () => {
   }
 });
 
-test('AI drafts are limited for each user; refused requests do not count', async () => {
-  const handle = openDatabase(':memory:');
-  try {
-    await handle.db.insert(users).values({
-      id: 'u1', displayName: 'U', role: 'admin', preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
-      aiAccessMode: 'shared', aiSharedAllowed: true, monthlyBudgetCents: 0, monthlyTokenCap: 0, createdAt: 1,
-    });
-    const s = await createSession(handle.db, config, 'u1');
-    let calls = 0;
-    const app = createApp(config, handle, {
-      draftLimit: new RateLimiter(2, 60_000),
-      aiKeyTest: async () => ({}), aiGenerator: async () => {
-        calls++;
-        return { cards: [{ cardType: 'basic', front: 'f', back: 'b', hint: '' }], inputTokens: 1, outputTokens: 1, costMicroUsd: 1, estimated: true };
-      },
-    });
-    const headers = { cookie: `${SESSION_COOKIE_NAME}=${s.rawToken}`, 'content-type': 'application/json' };
-    const put = await app.request('/api/admin/ai-key', {
-      method: 'PUT', headers, body: JSON.stringify({ provider: 'openrouter', model: 'm', apiKey: 'sk-test-key-123456' }),
-    });
-    assert.equal(put.status, 200);
-    const draft = async (body: unknown) => {
-      const { status } = await app.request('/api/ai/drafts', { method: 'POST', headers, body: JSON.stringify(body) });
-      // One run at a time: wait until this one is done.
-      while (((await (await app.request('/api/ai/drafts', { headers })).json()) as { task: string | null }).task) await new Promise((r) => setTimeout(r, 5));
-      return status;
-    };
-    // Refused requests (bad body) do not use the hourly limit.
-    assert.deepEqual([await draft({}), await draft({}), await draft({})], [400, 400, 400]);
-    const ok = { notes: 'topic', style: 'basic' };
-    assert.deepEqual([await draft(ok), await draft(ok), await draft(ok)], [202, 202, 429]);
-    assert.equal(calls, 2);
-  } finally {
-    handle.close();
-  }
-});
-
 test('the app page has a CSP that allows only its own inline script', async (t) => {
   const indexPath = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../web/dist/index.html');
   if (!fs.existsSync(indexPath)) return t.skip('web app is not built');

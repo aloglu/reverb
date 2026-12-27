@@ -1,9 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { aiOff, aiOn } from './ai';
 import { makeStack, serverCards } from './helpers';
 import { cuts, instantEntries, instantExits, jumps, startRecording, stopRecording, type Frame } from './motion';
 
-// Add Cards: the card you write on, the stack key, New Stack in place, and AI Assist drafts.
+// Add Cards: the card you write on, the stack key, and New Stack in place.
 // Motion is checked frame by frame, as in motion.spec.ts.
 
 async function record(page: Page, selectors: string[], act: () => Promise<unknown>, ms = 900): Promise<Frame[]> {
@@ -34,7 +33,6 @@ const front = (page: Page) => page.locator('#create-front');
 const back = (page: Page) => page.locator('#create-back');
 const addKey = (page: Page) => page.locator('.ac-main');
 
-test.afterEach(({ page }) => aiOff(page));
 
 /** The element's box once it has stopped moving (the page and the key's words animate in first). */
 async function restingBox(page: Page, sel: string) {
@@ -404,54 +402,6 @@ test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens i
   }
 });
 
-test('Manual: the card waits while AI Assist is open, and comes back with Manual', { tag: '@once' }, async ({ page }) => {
-  await aiOn(page);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await front(page).click();
-  await page.keyboard.type('What holds the DNA?');
-  await expect(addKey(page)).toBeEnabled();
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await expect(page.getByLabel('Notes or topic')).toBeVisible();
-  await page.getByRole('radio', { name: 'Manual' }).click();
-  await expect(front(page)).toHaveText('What holds the DNA?');
-  await expect(addKey(page)).toBeEnabled();
-});
-
-test('Manual: AI Assist opened while a card is being added does not bring the added card back', { tag: '@once' }, async ({ page }) => {
-  await aiOn(page);
-  const stack = await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await stackKey(page).selectOption(stack.id);
-  await front(page).click();
-  await page.keyboard.type('Capital of France');
-  // A slow save: AI Assist opens while the card is still being added.
-  await page.route('**/api/cards', async (route) => {
-    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 800));
-    await route.continue();
-  });
-  await addKey(page).click();
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await expect(page.getByLabel('Notes or topic')).toBeVisible();
-  await expect.poll(async () => (await serverCards(page, stack.id)).length).toBe(2);
-  await page.getByRole('radio', { name: 'Manual' }).click();
-  await expect(front(page)).toHaveText('');
-  await expect(addKey(page)).toBeDisabled();
-});
-
-test('Manual: back to Manual before AI Assist is in, the card and Add Card stay as they were', { tag: '@once' }, async ({ page }) => {
-  await aiOn(page);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await front(page).click();
-  await page.keyboard.type('What holds the DNA?');
-  await expect(addKey(page)).toBeEnabled();
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await page.getByRole('radio', { name: 'Manual' }).click();
-  await expect(front(page)).toHaveText('What holds the DNA?');
-  await expect(addKey(page)).toBeEnabled();
-});
-
 test('Manual: adding a card from the front keeps the flip motion on the next card', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'x' }]);
   await page.goto('/create');
@@ -465,56 +415,6 @@ test('Manual: adding a card from the front keeps the flip motion on the next car
   await page.getByRole('radio', { name: 'Back' }).click();
   const animations = await page.locator('.ac-card').evaluate((el) => el.getAnimations().length);
   expect(animations).toBeGreaterThan(0);
-});
-
-test('Manual: a slow save finishing after Manual -> AI Assist -> Manual does not wipe the new card', { tag: '@once' }, async ({ page }) => {
-  await aiOn(page);
-  const stack = await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  await stackKey(page).selectOption(stack.id);
-  await front(page).click();
-  await page.keyboard.type('First card');
-  await page.route('**/api/cards', async (route) => {
-    if (route.request().method() === 'POST') await new Promise((r) => setTimeout(r, 900));
-    await route.continue();
-  });
-  await addKey(page).click();
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await expect(page.getByLabel('Notes or topic')).toBeVisible();
-  await page.getByRole('radio', { name: 'Manual' }).click();
-  await expect(front(page)).toBeVisible();
-  await front(page).click();
-  await page.keyboard.type('Second card');
-  await expect.poll(async () => (await serverCards(page, stack.id)).length).toBe(2);
-  await expect(front(page)).toHaveText('Second card');
-  await expect(addKey(page)).toBeEnabled();
-});
-
-test('Manual: an image that finishes uploading while AI Assist is open comes back with Manual', { tag: '@once' }, async ({ page }) => {
-  await aiOn(page);
-  await makeStack(page, [{ front: 'x' }]);
-  await page.goto('/create');
-  let releaseUpload!: () => void;
-  const uploadDone = new Promise<void>((r) => {
-    releaseUpload = r;
-  });
-  await page.route('**/api/media', async (route) => {
-    if (route.request().method() === 'POST') await uploadDone;
-    await route.continue();
-  });
-  const imageKey = page.getByRole('button', { name: 'Image', exact: true });
-  await choosePicture(page, () => imageKey.click(), file('a.png', PNG_A));
-  // Switch to AI Assist while the upload is still in flight.
-  await page.getByRole('radio', { name: 'AI Assist' }).click();
-  await expect(page.getByLabel('Notes or topic')).toBeVisible();
-  // Let the upload finish while AI Assist is open.
-  const uploaded = page.waitForResponse((res) => res.url().includes('/api/media') && res.request().method() === 'POST');
-  releaseUpload();
-  await uploaded;
-  // Back to Manual: the uploaded image is attached and Add Card is enabled.
-  await page.getByRole('radio', { name: 'Manual' }).click();
-  await expect(page.locator('.ac-face.front img.ac-pic')).toBeVisible();
-  await expect(addKey(page)).toBeEnabled();
 });
 
 test('Manual: Preview button appears only when Markdown is present and shows clear bold contrast', { tag: '@once' }, async ({ page }) => {

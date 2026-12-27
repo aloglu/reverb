@@ -1,0 +1,76 @@
+import { z } from 'zod';
+
+// Discovery must describe both the normal result and the approval handoff.
+// Fields are optional because a pending request has no completed payload yet.
+const text = z.string(),
+  number = z.number(),
+  flag = z.boolean();
+const identifiers = z.array(text);
+const records = z.array(z.looseObject({}));
+const stack = z.looseObject({ id: text, name: text, tabColor: text });
+const card = z.looseObject({
+  id: text,
+  stackId: text,
+  front: text,
+  back: text,
+  hint: text,
+  cardType: text,
+  suspended: flag,
+  frontImage: flag,
+  backImage: flag,
+});
+const stats = { scope: identifiers, forecast: records };
+const file = { format: text, content: text };
+const fields: Record<string, z.ZodRawShape> = {
+  list_stacks: { stacks: z.array(stack) },
+  get_stack: { ...stack.shape, count: number },
+  search_cards: { cards: z.array(card) },
+  find_difficult_cards: { cards: z.array(card) },
+  get_card: card.shape,
+  get_review_history: { scope: identifiers, reviews: records },
+  get_forecast: stats,
+  get_stats: {
+    ...stats,
+    retentionRate: number.nullable(),
+    todayCount: number,
+    streakDays: number,
+    stackHealth: records,
+  },
+  create_stack: { id: text, name: text },
+  rename_stack: { name: text },
+  trash_stack: { moved: number },
+  create_cards: { ids: identifiers },
+  submit_drafts: { batchId: text, received: number },
+  list_draft_batches: { batches: records },
+  get_draft_batch: { drafts: records },
+  discard_batch: { discarded: flag },
+  start_study: { sessionId: text, available: number, grading: text },
+  next_card: { complete: flag, cardId: text, question: text, hint: text, hasImage: flag, recall: text },
+  reveal_answer: { expected: text, back: text, hasImage: flag },
+  submit_rating: { reviewLogId: text, nextDue: number.nullable() },
+  undo_review: { undone: flag },
+  undo_action: { undone: flag, restored: number },
+  end_study: { ended: flag },
+  list_presets: { presets: records },
+  create_preset: { id: text },
+  set_stack_options: { updated: flag },
+  preview_import: { previewId: text, summary: text, sample: records },
+  import_cards: { imported: number, skipped: number },
+  export_stack: file,
+  attach_image: { attached: flag },
+  get_image: { mimeType: text, data: text },
+  get_request_status: {},
+};
+export function resultSchema(name: string) {
+  return z
+    .looseObject({
+      status: z.union([text, number]),
+      approvalId: text,
+      url: text,
+      expiresAt: number,
+      activityId: text,
+      error: text,
+      ...(fields[name] ?? { updated: number, ok: flag }),
+    })
+    .partial();
+}

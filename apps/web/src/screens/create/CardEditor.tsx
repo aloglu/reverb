@@ -68,6 +68,7 @@ export function CardEditor({
   onError,
   onEdit,
   onImageUploaded,
+  onUploading,
   initial,
 }: {
   ref?: Ref<CardEditorHandle>;
@@ -78,6 +79,7 @@ export function CardEditor({
   /** Called after each change the user makes (words, pictures, hidden words, hint), for a card that saves on its own. */
   onEdit?: () => void;
   /** Called when an image upload finishes (even if the editor unmounted while it was uploading). */
+  onUploading?: (loading: boolean) => void;
   onImageUploaded?: (side: 0 | 1, id: string) => void;
 }) {
   const [side, setSide] = useState<0 | 1>(0);
@@ -182,15 +184,20 @@ export function CardEditor({
   const setImage = (s: 0 | 1, id: string | null) => {
     const next: [string | null, string | null] = [...imagesRef.current] as [string | null, string | null];
     next[s] = id;
+    imagesRef.current = next;
     setImages(next);
     report(next);
     edited();
   };
 
+  const uploads = useRef([0, 0]);
   const upload = async (s: 0 | 1, file: File) => {
+    const n = ++uploads.current[s];
+    onUploading?.(true);
     setLoading((l) => (s === 0 ? [true, l[1]] : [l[0], true]));
     try {
       const id = await uploadImage(file);
+      if (n !== uploads.current[s]) return;
       onImageUploadedRef.current?.(s, id);
       if (!mounted.current) return;
       playClick(460);
@@ -198,7 +205,10 @@ export function CardEditor({
     } catch (err) {
       if (mounted.current) onError(err instanceof Error ? err.message : 'Could not add the image');
     } finally {
-      if (mounted.current) setLoading((l) => (s === 0 ? [false, l[1]] : [l[0], false]));
+      if (n === uploads.current[s]) {
+        if (mounted.current) setLoading((l) => (s === 0 ? [false, l[1]] : [l[0], false]));
+        onUploading?.(false);
+      }
     }
   };
   const choose = async (s: 0 | 1) => {
@@ -283,6 +293,18 @@ export function CardEditor({
     edited();
   };
 
+  // Taps on the paper focus its editor. Let the browser handle taps on text
+  // so caret placement, selection, images and hidden words keep working.
+  function focusPaper(e: React.MouseEvent<HTMLDivElement>) {
+    if (preview || !(e.target as Element).matches('.ac-face, .ac-fc')) return;
+    const field = side === 0 ? front.current : back.current;
+    if (!field) return;
+    // Keep an existing insertion point when the paper itself is pressed.
+    // The usual mouse down would blur the editor before click refocuses it.
+    if (e.type === 'mousedown') e.preventDefault();
+    field.focus({ preventScroll: true });
+  }
+
   const previewCard = {
     cardType: cardTypeOf(snapshot.front),
     front: snapshot.front,
@@ -295,7 +317,7 @@ export function CardEditor({
     <>
       <div className="ac-stage" ref={stageRef}>
         <div ref={cardRef} className={`ac-card ${side === 1 ? 'flipped' : ''}`}>
-          <div className="ac-face front" onPaste={onPaste(0)}>
+          <div className="ac-face front" onPaste={onPaste(0)} onMouseDown={focusPaper} onClick={focusPaper}>
             <div className="ac-fc">
               {preview && (
                 <div className="ac-preview" onClick={() => setPreview(false)}>
@@ -331,7 +353,7 @@ export function CardEditor({
               />
             </div>
           </div>
-          <div className="ac-face back" onPaste={onPaste(1)}>
+          <div className="ac-face back" onPaste={onPaste(1)} onMouseDown={focusPaper} onClick={focusPaper}>
             <div className="ac-fc">
               {preview && (
                 <div className="ac-preview" onClick={() => setPreview(false)}>

@@ -14,7 +14,6 @@ const EDITABLE_SELECTOR =
 let scrollLockCount = 0;
 let lockedScrollY = 0;
 let savedStyles: {
-  htmlOverflow: string;
   bodyOverflow: string;
   bodyPosition: string;
   bodyTop: string;
@@ -22,44 +21,30 @@ let savedStyles: {
   bodyRight: string;
 } | null = null;
 
-let dialogLockCount = 0;
-let savedDialogOverflow: { htmlOverflow: string; bodyOverflow: string } | null = null;
+let rootLockCount = 0;
+let savedRootOverflow = '';
 
-/** Lighter scroll lock for centered non-keyboard dialogs: avoids shifting body to position:fixed on iOS. */
-function lockDialogScroll() {
-  if (dialogLockCount === 0 && scrollLockCount === 0) {
-    savedDialogOverflow = {
-      htmlOverflow: document.documentElement.style.overflow,
-      bodyOverflow: document.body.style.overflow,
-    };
+function lockRootScroll() {
+  if (rootLockCount++ === 0) {
+    savedRootOverflow = document.documentElement.style.overflow;
     document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
   }
-  dialogLockCount += 1;
 }
 
-function unlockDialogScroll() {
-  dialogLockCount = Math.max(0, dialogLockCount - 1);
-  if (dialogLockCount === 0 && scrollLockCount === 0 && savedDialogOverflow) {
-    const s = savedDialogOverflow;
-    savedDialogOverflow = null;
-    document.documentElement.style.overflow = s.htmlOverflow;
-    document.body.style.overflow = s.bodyOverflow;
-  }
+function unlockRootScroll() {
+  if (--rootLockCount === 0) document.documentElement.style.overflow = savedRootOverflow;
 }
 
 function lockBackgroundScroll() {
   if (scrollLockCount === 0) {
     lockedScrollY = window.scrollY;
     savedStyles = {
-      htmlOverflow: document.documentElement.style.overflow,
       bodyOverflow: document.body.style.overflow,
       bodyPosition: document.body.style.position,
       bodyTop: document.body.style.top,
       bodyLeft: document.body.style.left,
       bodyRight: document.body.style.right,
     };
-    document.documentElement.style.overflow = 'hidden';
     document.body.style.overflow = 'hidden';
     document.body.style.position = 'fixed';
     document.body.style.top = `-${lockedScrollY}px`;
@@ -74,7 +59,6 @@ function unlockBackgroundScroll() {
   if (scrollLockCount === 0 && savedStyles) {
     const s = savedStyles;
     savedStyles = null;
-    document.documentElement.style.overflow = s.htmlOverflow;
     document.body.style.overflow = s.bodyOverflow;
     document.body.style.position = s.bodyPosition;
     document.body.style.top = s.bodyTop;
@@ -115,7 +99,7 @@ function hasScrollableAncestor(target: EventTarget | null, stopAt: HTMLElement):
 
 function focusableIn(root: HTMLElement): HTMLElement[] {
   return Array.from(root.querySelectorAll<HTMLElement>(FOCUSABLE)).filter(
-    (el) => !el.closest('[inert]') && el.getClientRects().length > 0,
+    (el) => el.tabIndex >= 0 && !el.closest('[inert]') && el.getClientRects().length > 0,
   );
 }
 
@@ -212,12 +196,15 @@ export function SheetModal({
 
   useEffect(() => {
     if (!mounted) return;
-    if (variant === 'dialog') {
-      lockDialogScroll();
-      return () => unlockDialogScroll();
-    }
-    lockBackgroundScroll();
-    return () => unlockBackgroundScroll();
+    // On wide screens fixing the body resets the sticky Settings navigation.
+    // Lock only the scrolling root. Keep the fixed body on phones for iOS keyboards.
+    lockRootScroll();
+    const fixBody = variant === 'sheet' && window.matchMedia('(max-width: 639px)').matches;
+    if (fixBody) lockBackgroundScroll();
+    return () => {
+      unlockRootScroll();
+      if (fixBody) unlockBackgroundScroll();
+    };
   }, [mounted, variant]);
 
   // Prevent touch scrolling on the backdrop (or a non-scrolling sheet) from dragging the page behind it on iOS.

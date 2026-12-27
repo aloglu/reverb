@@ -1,0 +1,717 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { defaultPolicy, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
+import { openDatabase } from '../db/client.js';
+import { users } from '../db/schema.js';
+import { loadConfig } from '../env.js';
+import { createApp } from '../index.js';
+
+const config = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
+const resource = config.origin + '/mcp';
+const clientInfo = { name: 'Local test', version: '1.0' };
+const protocolVersion = '2026-07-28';
+const accept = 'application/json, text/event-stream';
+const json = { 'content-type': 'application/json' };
+
+async function setup(t: test.TestContext) {
+  const dataDir = mkdtempSync(join(tmpdir(), 'reverb-mcp-'));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let handle = openDatabase(join(dataDir, 'test.db'));
+  t.after(() => handle.close());
+  let app = createApp({ ...config, dataDir }, handle);
+  const restart = () => {
+    handle.close();
+    handle = openDatabase(join(dataDir, 'test.db'));
+    app = createApp({ ...config, dataDir }, handle);
+  };
+  async function account(id: string, role: 'admin' | 'member') {
+    await handle.db.insert(users).values({
+      id,
+      displayName: id,
+      role,
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: 1,
+    });
+    const session = await createSession(handle.db, config, id);
+    const cookie = SESSION_COOKIE_NAME + '=' + session.rawToken;
+    return async (method: string, url: string, body?: object, status = 200, extra: Record<string, string> = {}) => {
+      const r = await app.request(url, {
+        method,
+        headers: { ...json, cookie, ...extra },
+        body: body && JSON.stringify(body),
+      });
+      const value = (await r.json()) as any;
+      assert.equal(r.status, status, method + ' ' + url + ' ' + JSON.stringify(value).slice(0, 200));
+      return value;
+    };
+  }
+  const web = await account('owner', 'admin'),
+    other = await account('other', 'member');
+  assert.equal((await app.request('/mcp')).status, 404);
+  await web('PATCH', '/api/connections/admin', { enabled: true });
+  assert.equal((await app.request('/mcp')).status, 401);
+  assert.equal((await app.request('/mcp', { headers: { origin: 'https://elsewhere.test' } })).status, 403);
+  const stackId = (await web('POST', '/api/stacks', { name: 'Visible' }, 201)).id;
+  const hidden = (await web('POST', '/api/stacks', { name: 'Hidden' }, 201)).id;
+  const redirect_uri = 'http://127.0.0.1:1234/callback';
+  const registration = await app.request('/oauth/register', {
+    method: 'POST',
+    headers: json,
+    body: JSON.stringify({ client_name: 'Local test', redirect_uris: [redirect_uri] }),
+  });
+  assert.equal(registration.status, 201);
+  const { client_id } = (await registration.json()) as any;
+  const code_verifier = randomBytes(32).toString('base64url');
+  const code_challenge = createHash('sha256').update(code_verifier).digest('base64url');
+  const params = {
+    client_id,
+    redirect_uri,
+    resource,
+    state: 'one',
+    code_challenge,
+    code_challenge_method: 'S256',
+    response_type: 'code',
+  };
+  const authorize = (extra = {}) => app.request('/oauth/authorize?' + new URLSearchParams({ ...params, ...extra }));
+  assert.equal((await authorize({ redirect_uri: 'https://invalid.test' })).status, 400);
+  const r = await authorize();
+  assert.equal(r.status, 302);
+  const key = new URL(r.headers.get('location')!, config.origin).searchParams.get('authorize');
+  assert.ok(key);
+  const policy = { ...defaultPolicy, revision: 1 };
+  await web('GET', '/api/connections/consent/' + key);
+  await other('POST', '/api/connections/consent/' + key, { allow: false }, 403);
+  const { redirect } = await web('POST', '/api/connections/consent/' + key, { allow: true, revision: policy.revision });
+  const result = new URL(redirect);
+  assert.equal(result.searchParams.get('state'), 'one');
+  const code = result.searchParams.get('code')!;
+  const token = async (fields: Record<string, string>, status = 200) => {
+    const r = await app.request('/oauth/token', {
+      method: 'POST',
+      headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({ resource, client_id, ...fields }).toString(),
+    });
+    const body = (await r.json()) as any;
+    assert.equal(r.status, status, body.error);
+    return body;
+  };
+  const request = { code, redirect_uri, code_verifier, grant_type: 'authorization_code' };
+  const auth = await token(request);
+  assert.ok(auth.access_token);
+  const headers = { authorization: 'Bearer ' + auth.access_token, accept, ...json };
+  async function rpc(method: string, params: Record<string, unknown> = {}, capabilities: object = {}) {
+    const meta = {
+      'io.modelcontextprotocol/clientInfo': clientInfo,
+      'io.modelcontextprotocol/protocolVersion': protocolVersion,
+      'io.modelcontextprotocol/clientCapabilities': capabilities,
+    };
+    const r = await app.request('/mcp', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'mcp-method': method,
+        'mcp-protocol-version': protocolVersion,
+        ...(params.name ? { 'mcp-name': String(params.name) } : {}),
+      },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params: { ...params, _meta: meta } }),
+    });
+    const data = (await r.json()) as any;
+    assert.equal(r.status, 200, JSON.stringify(data).slice(0, 300));
+    return data;
+  }
+  async function tool(name: string, args: object = {}, error = false) {
+    const data = await rpc('tools/call', { name, arguments: args });
+    assert.ok(data.result, JSON.stringify(data).slice(0, 250));
+    assert.equal(!!data.result.isError, error, JSON.stringify(data).slice(0, 250));
+    return data.result.structuredContent;
+  }
+  const conn = (await web('GET', '/api/connections')).connections[0].id;
+  return {
+    app,
+    web,
+    other,
+    handle,
+    conn,
+    policy,
+    rpc,
+    tool,
+    headers,
+    stackId,
+    hidden,
+    auth,
+    token,
+    request,
+    authorize,
+    restart,
+  };
+}
+
+test('discovery and consent, both MCP transports, refresh rotation and revocation', async (t) => {
+  const { app, rpc, tool, token, auth, request, headers } = await setup(t);
+  const discovery = await app.request('/.well-known/oauth-protected-resource/mcp');
+  assert.equal(((await discovery.json()) as any).resource, resource);
+  assert.ok((await rpc('server/discover')).result);
+  const list = await rpc('tools/list');
+  assert.ok(list.result.tools.length > 25);
+  assert.equal((await tool('list_stacks')).stacks.length, 2);
+  const r = await app.request('/mcp', {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'initialize',
+      params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo },
+    }),
+  });
+  assert.equal(r.status, 200);
+  assert.match(await r.text(), /2025-11-25/);
+  const sid = r.headers.get('mcp-session-id');
+  assert.ok(sid);
+  const legacy = { ...headers, 'mcp-session-id': sid, 'mcp-protocol-version': '2025-11-25' };
+  const legacyList = await app.request('/mcp', {
+    method: 'POST',
+    headers: legacy,
+    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
+  });
+  assert.match(await legacyList.text(), /submit_drafts/);
+  await app.request('/mcp', { method: 'DELETE', headers: legacy });
+  await token(request, 400);
+  const refresh = { grant_type: 'refresh_token', refresh_token: auth.refresh_token };
+  const next = await token(refresh);
+  assert.notEqual(next.refresh_token, auth.refresh_token);
+  await token(refresh, 400);
+  assert.equal((await app.request('/mcp', { headers })).status, 401);
+});
+
+test('scoped drafts, web approval, retry, stale preview and safe undo', async (t) => {
+  const { tool, web, other, hidden, stackId } = await setup(t);
+  await tool('get_stack', { stackId: hidden });
+  const args = { requestId: randomUUID(), stackId, cards: [{ front: 'Question', back: 'Answer' }] };
+  const first = await tool('create_cards', args);
+  assert.equal(first.status, 'pending');
+  assert.deepEqual(await tool('create_cards', args), first);
+  await other('POST', '/api/approvals/' + first.approvalId, { allow: true }, 409);
+  await web('POST', '/api/approvals/' + first.approvalId, { allow: true });
+  await web('POST', '/api/approvals/' + first.approvalId, { allow: true }, 409);
+  const complete = await tool('get_request_status', { approvalId: first.approvalId });
+  assert.deepEqual(await tool('create_cards', args), complete);
+  await tool('create_cards', { ...args, cards: [{ front: 'different' }] }, true);
+  const cardId = complete.ids[0];
+  const edit = await tool('edit_cards', { requestId: randomUUID(), cards: [{ id: cardId, back: 'new' }] });
+  await web('PATCH', '/api/cards/' + cardId, { front: 'Changed' });
+  await web('POST', '/api/approvals/' + edit.approvalId, { allow: true }, 409);
+  await web('POST', '/api/approvals/' + complete.activityId + '/undo', {}, 409);
+  const drafts = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'A', back: 'B' }] });
+  assert.equal(drafts.reviewUrl, config.origin + '/drafts/' + drafts.batchId);
+  assert.equal((await web('GET', '/api/library/drafts')).batches[0].id, drafts.batchId);
+  assert.equal((await other('GET', '/api/library/drafts')).batches.length, 0);
+});
+
+test('interactive approval is bound to the exact request, including the rating choice', async (t) => {
+  const { rpc, tool, stackId, web, conn, policy } = await setup(t);
+  const capabilities = { elicitation: { form: {} } };
+  const form = async (name: string, args: object, reply?: object) => {
+    const fields = { name, arguments: args, ...(reply ? { inputResponses: reply } : {}) };
+    const data = await rpc('tools/call', fields, capabilities);
+    if (reply) return data.result?.structuredContent;
+    assert.ok(data.result?.inputRequests, JSON.stringify(data).slice(0, 600));
+    return Object.keys(data.result.inputRequests)[0];
+  };
+  const create = { requestId: randomUUID(), stackId, cards: [{ front: 'Question', back: 'Answer' }] };
+  const key = await form('create_cards', create);
+  const answer = { [key]: { action: 'accept', content: { approval: 'once' } } };
+  assert.ok((await form('create_cards', { ...create, cards: [{ front: 'Different' }] }, answer)).error);
+  const result = await form('create_cards', create, answer);
+  assert.ok(result?.ids, JSON.stringify(result));
+  const { sessionId } = await tool('start_study', { requestId: randomUUID(), stackId });
+  const next = await tool('next_card', { requestId: randomUUID(), sessionId });
+  assert.equal(next.question, 'Question');
+  assert.equal(next.expected, undefined);
+  assert.equal((await tool('reveal_answer', { requestId: randomUUID(), sessionId })).expected, 'Answer');
+  const rate = { requestId: randomUUID(), sessionId, rating: 3 };
+  const choice = await form('submit_rating', rate);
+  const saved = await form('submit_rating', rate, {
+    [choice]: { action: 'accept', content: { approval: 'once', rating: 'Easy' } },
+  });
+  assert.ok(saved.reviewLogId, JSON.stringify(saved));
+  assert.equal((await tool('get_review_history')).reviews[0].rating, 4);
+  await web('POST', '/api/approvals/' + saved.activityId + '/undo', {});
+  assert.equal((await tool('get_review_history')).reviews.length, 0);
+  const request = await tool('edit_cards', { requestId: randomUUID(), cards: [{ id: next.cardId, front: 'Please' }] });
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, edit: 'off' } });
+  await web('POST', '/api/approvals/' + request.approvalId, { allow: true }, 409);
+});
+
+test('other accounts stay outside counts, edits and media while all owned stacks are accessible', async (t) => {
+  const { web, other, tool, hidden, stackId, policy, conn } = await setup(t);
+  const rights = {
+    ...policy.rights,
+    edit: 'allow',
+    move: 'allow',
+    images: 'allow',
+    presets: 'allow',
+    undo: 'allow',
+  } as const;
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights });
+  const create = (stackId: string, front: string) =>
+    web('POST', '/api/cards', { stackId, front, hint: 'Keep this', back: 'Answer' }, 201);
+  const { id } = await create(stackId, 'Visible');
+  const foreign = (await other('POST', '/api/stacks', { name: 'Private' }, 201)).id;
+  const secret = (await other('POST', '/api/cards', { stackId: foreign, front: 'Private' }, 201)).id;
+  await web('POST', '/api/study/review', { cardId: id, rating: 3 });
+  await other('POST', '/api/study/review', { cardId: secret, rating: 4 });
+  const stats = await tool('get_stats');
+  assert.equal(stats.todayCount, 1);
+  assert.equal(stats.maturity.total, 1);
+  assert.deepEqual(stats.scope.sort(), [stackId, hidden].sort());
+  const requestId = randomUUID();
+  await tool(
+    'edit_cards',
+    {
+      requestId,
+      cards: [
+        { id, front: 'bad' },
+        { id: secret, front: 'worse' },
+      ],
+    },
+    true,
+  );
+  assert.equal((await tool('get_card', { cardId: id })).front, 'Visible');
+  const changed = await tool('edit_cards', { requestId: randomUUID(), cards: [{ id, front: 'New front' }] });
+  const edited = await tool('get_card', { cardId: id });
+  assert.equal(edited.hint, 'Keep this');
+  assert.equal(edited.back, 'Answer');
+  await tool('undo_action', { requestId: randomUUID(), activityId: changed.activityId });
+  assert.equal((await tool('get_card', { cardId: id })).front, 'Visible');
+  await tool('move_cards', { requestId: randomUUID(), cardIds: [id], stackId: foreign }, true);
+  const { presets } = await tool('list_presets');
+  await tool('update_preset', { requestId: randomUUID(), presetId: presets[0].id, options: { newPerDay: 1 } });
+  const own = await tool('create_preset', { requestId: randomUUID(), name: 'Mine' });
+  await tool('set_stack_options', { requestId: randomUUID(), stackId, options: { presetId: own.id } });
+  await tool('update_preset', { requestId: randomUUID(), presetId: own.id, options: { newPerDay: 3 } });
+  const image = {
+    cardId: id,
+    side: 'front',
+    data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL6OwAAAABJRU5ErkJggg==',
+  };
+  await tool('attach_image', { ...image, requestId: randomUUID(), data: 'YWJj' }, true);
+  await tool('attach_image', { ...image, requestId: randomUUID() });
+  assert.equal((await tool('get_image', { cardId: id, side: 'front' })).data, image.data);
+  await web('PATCH', '/api/cards/' + id, { stackId: hidden });
+  await tool('get_image', { cardId: secret, side: 'front' }, true);
+  assert.equal((await tool('get_image', { cardId: id, side: 'front' })).data, image.data);
+  assert.equal((await tool('get_stats')).todayCount, 1);
+  assert.equal((await tool('list_stacks')).stacks.length, 2);
+});
+test('free practice leaves the schedule intact and automatic grading requires a separate grant', async (t) => {
+  const { web, tool, handle, conn, policy, stackId } = await setup(t);
+  await web('POST', '/api/cards', { front: 'A {{word}}', stackId }, 201);
+  const card = () => handle.sqlite.prepare('select * from cards').get()!;
+  const before = card();
+  const options = { requestId: randomUUID(), grading: 'automatic', stackId };
+  await tool('start_study', options, true);
+  const rights = { ...policy.rights, automatic: 'allow', rate: 'allow', undo: 'allow' };
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights });
+  const { sessionId } = await tool('start_study', { ...options, mode: 'free', recall: 'type' });
+  const next = await tool('next_card', { requestId: randomUUID(), sessionId });
+  assert.ok(!next.question.includes('word'));
+  const rating = { sessionId, rating: 3, requestId: randomUUID() };
+  await tool('submit_rating', rating, true);
+  assert.equal((await tool('reveal_answer', { requestId: randomUUID(), sessionId, answer: 'word' })).expected, 'word');
+  const [a, b] = await Promise.all([tool('submit_rating', rating), tool('submit_rating', rating)]);
+  assert.deepEqual(a, b);
+  assert.deepEqual(before, card());
+  assert.equal((await tool('get_review_history')).reviews.length, 1);
+  await tool('undo_review', { sessionId, requestId: randomUUID() });
+  assert.equal((await tool('get_review_history')).reviews.length, 0);
+  await tool('end_study', { sessionId, requestId: randomUUID() });
+  await tool('next_card', { sessionId, requestId: randomUUID() }, true);
+  const daily = await tool('start_study', { ...options, requestId: randomUUID() });
+  await tool('next_card', { sessionId: daily.sessionId, requestId: randomUUID() });
+  await tool('reveal_answer', { sessionId: daily.sessionId, requestId: randomUUID() });
+  await web('POST', '/api/study/review', { cardId: before.id, rating: 4 });
+  await tool('submit_rating', { sessionId: daily.sessionId, requestId: randomUUID(), rating: 3 }, true);
+  assert.equal(card().reps, 1);
+});
+
+test('accept once, decline, one-hour consent, expiry and member controls', async (t) => {
+  const { tool, web, other, handle, headers, app, stackId } = await setup(t);
+  const create = () => ({ requestId: randomUUID(), stackId, cards: [{ front: 'Question' }] });
+  const args = create();
+  const ask = await tool('create_cards', args);
+  await web('POST', '/api/approvals/' + ask.approvalId, { allow: false });
+  assert.equal((await tool('create_cards', args)).status, 'declined');
+  const grant = await tool('create_cards', create());
+  await web('POST', '/api/approvals/' + grant.approvalId, { allow: true, hour: true });
+  assert.equal((await tool('create_cards', create())).ids.length, 1);
+  const otherStack = await tool('create_stack', { name: 'Another', requestId: randomUUID() });
+  assert.equal((await tool('create_cards', { ...create(), stackId: otherStack.id })).status, 'pending');
+  handle.sqlite.exec("UPDATE mcp_records SET expires_at=1 WHERE kind='temporary'");
+  const expired = create();
+  assert.equal((await tool('create_cards', expired)).status, 'pending');
+  handle.sqlite.exec("UPDATE mcp_records SET expires_at=1 WHERE kind='pending'");
+  await tool('create_cards', expired, true);
+  await other('PATCH', '/api/connections/admin', { enabled: false }, 403);
+  await web('PATCH', '/api/connections/admin', { enabled: false, userId: 'other' });
+  assert.equal((await other('GET', '/api/connections')).allowed, false);
+  await web('PATCH', '/api/connections/admin', { enabled: false });
+  assert.equal((await app.request('/mcp', { headers })).status, 404);
+  await web('PATCH', '/api/connections/admin', { enabled: true });
+  assert.equal((await app.request('/mcp', { headers })).status, 401);
+  assert.equal((await web('GET', '/api/connections')).connections.length, 0);
+});
+
+test('round trip CSV and JSON including the import preview, suspension and skipped rows', async (t) => {
+  const { web, tool, stackId, conn, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy,
+    rights: { ...policy.rights, create: 'allow', import: 'allow', export: 'allow' },
+  });
+  for (const format of ['json', 'csv']) {
+    const content =
+      format === 'json'
+        ? '[{"front":"Question","back":"Q","suspended":true},{"front":""}]'
+        : 'front,back,hint,cardType,suspended\nCapital,Paris,,basic,false';
+    const file = { stackId, format, content };
+    const preview = await tool('preview_import', file);
+    await tool(
+      'import_cards',
+      { ...file, content: content + ' ', requestId: randomUUID(), previewId: preview.previewId },
+      true,
+    );
+    const req = { ...file, requestId: randomUUID(), previewId: preview.previewId };
+    const result = await tool('import_cards', req);
+    assert.deepEqual(await tool('import_cards', req), result);
+    assert.equal(result.imported, 1);
+    assert.equal(result.skipped, format === 'json' ? 1 : 0);
+    const exported = await tool('export_stack', { stackId, format });
+    assert.ok(exported.content.includes('Question'));
+  }
+  assert.equal((await tool('search_cards', { suspended: true })).cards.length, 1);
+});
+
+test('concurrent changes, partial publishing and replay', async (t) => {
+  const { web, tool, other, stackId, hidden } = await setup(t);
+  const { batchId } = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    stackId,
+    drafts: [{ front: 'Question' }, { front: 'Later' }],
+  });
+  const base = '/api/library/drafts/' + batchId;
+  const [first, second] = (await web('GET', base)).drafts;
+  const item = { itemId: first.id };
+  await web('PATCH', base + '/items/' + first.id, { revision: 1, front: 'Edited' });
+  await web('PATCH', base + '/items/' + second.id, { revision: 1, later: true });
+  await web('PATCH', base + '/items/' + second.id, { revision: 1, front: 'stale' }, 409);
+  await web('POST', '/api/cards/bulk', { stackId, cards: [{ front: 'stale' }], draftIds: [item.itemId] }, 409);
+  await other('GET', '/api/library/drafts/' + batchId, undefined, 404);
+  const path = '/api/library/drafts/' + batchId + '/add';
+  const { revision } = await web('GET', '/api/library/drafts/' + batchId);
+  const req = {
+    revision,
+    requestId: randomUUID(),
+    stackId,
+    newStackName: null,
+    items: [{ id: item.itemId, revision: 2 }],
+  };
+  await web('POST', path, { ...req, revision: revision + 1 }, 409);
+  const [a, b] = await Promise.all([web('POST', path, req), web('POST', path, req)]);
+  assert.deepEqual(a, b);
+  await web('POST', path, { ...req, stackId: hidden }, 409);
+  const { drafts } = await web('GET', '/api/library/drafts/' + batchId);
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].later, true);
+  assert.equal((await web('GET', '/api/cards?stackId=' + stackId)).cards.length, 1);
+});
+
+test('a duplicate marked Later survives publishing, including batches flagged by an older server', async (t) => {
+  const { web, tool, stackId, handle } = await setup(t);
+  const { batchId } = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    stackId,
+    drafts: [{ front: 'Same', back: 'Keep me' }, { front: 'New' }],
+  });
+  const base = '/api/library/drafts/' + batchId;
+  const { drafts: [later, add], revision } = await web('GET', base);
+  await web('PATCH', base + '/items/' + later.id, { revision: later.revision, later: true });
+  await web('POST', '/api/cards', { stackId, front: 'Same', back: 'Different' }, 201);
+  assert.equal((await web('GET', base)).drafts[0].off, false);
+  handle.sqlite.prepare('UPDATE ai_drafts SET off=1, known_in=? WHERE id=?').run(stackId, later.id);
+  await web('POST', base + '/add', {
+    revision, requestId: randomUUID(), stackId, newStackName: null,
+    items: [{ id: add.id, revision: add.revision }],
+    excluded: [{ id: later.id, revision: later.revision + 1 }],
+  });
+  const { drafts } = await web('GET', base);
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].back, 'Keep me');
+  assert.equal(drafts[0].later, true);
+  assert.equal(drafts[0].off, false);
+});
+
+test('MCP and Stats count the same reviews after moving, deleting and restoring cards', async (t) => {
+  const { web, tool, stackId, hidden } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Q', back: 'A' }, 201);
+  await web('POST', '/api/study/review', { cardId: id, rating: 3 });
+  async function checkTotals(expected: number) {
+    const app = await web('GET', '/api/stats');
+    const stats = await tool('get_stats');
+    assert.equal(stats.todayCount, expected);
+    for (const key of ['todayCount', 'streakDays', 'retentionAnswers', 'heatmap', 'maturity', 'stackHealth'])
+      assert.deepEqual(stats[key], app[key], key);
+    assert.equal((await tool('get_review_history')).reviews.length, expected);
+  }
+  await web('PATCH', '/api/cards/' + id, { stackId: hidden });
+  assert.equal((await tool('get_stats', { stackId: hidden })).todayCount, 1);
+  assert.equal((await tool('get_review_history', { stackId: hidden })).reviews[0].stackId, hidden);
+  assert.equal((await tool('get_stats', { stackId })).todayCount, 0);
+  const { trashId } = await web('DELETE', '/api/cards/' + id);
+  await checkTotals(1);
+  assert.equal((await tool('get_stats', { stackId })).todayCount, 1);
+  assert.equal((await tool('get_review_history', { stackId })).reviews[0].cardId, null);
+  await web('POST', '/api/library/trash/' + trashId + '/restore', {});
+  await checkTotals(1);
+  await web('DELETE', '/api/stacks/' + hidden);
+  await web('DELETE', '/api/stacks/' + stackId);
+  await checkTotals(1);
+  await web('DELETE', '/api/stats/history');
+  await checkTotals(0);
+});
+
+test('Trash restores the original schedule, never restores cleared history, and keeps independent expiries', async (t) => {
+  const { web, other, handle, stackId, hidden } = await setup(t);
+  const ids = (
+    await web('POST', '/api/cards/bulk', { stackId, cards: [{ front: '1' }, { front: '2' }, { front: '3' }] }, 201)
+  ).ids;
+  await web('POST', '/api/study/review', { cardId: ids[0], rating: 4 });
+  const row = () => handle.sqlite.prepare('select * from cards where id=?').get(ids[0])!;
+  const before = row();
+  const first = (await web('DELETE', '/api/cards/' + ids[0])).trashId;
+  await web('POST', '/api/study/review', { cardId: ids[0], rating: 1 }, 404);
+  const second = (await web('DELETE', '/api/stacks/' + stackId)).trashId;
+  assert.equal((await web('GET', '/api/stats')).todayCount, 1);
+  const restore = '/api/library/trash/' + first + '/restore';
+  await other('POST', restore, {}, 404);
+  await web('POST', restore, {}, 409);
+  await web('DELETE', '/api/stats/history');
+  await web('POST', restore, { stackId: hidden });
+  assert.equal(row().due, before.due);
+  assert.equal(row().reps, before.reps);
+  assert.equal((await web('GET', '/api/stats')).todayCount, 0);
+  const path = '/api/library/trash/' + second;
+  await web('DELETE', path, undefined, 400);
+  await web('DELETE', path, { ids: [ids[1]] }, 200, { 'X-Confirm-Delete': second });
+  await web('POST', path + '/restore', { ids: [ids[2]], stackId: hidden });
+  assert.equal((await web('GET', path)).count, 0);
+  await web('POST', path + '/restore', {});
+  assert.equal((await web('GET', '/api/cards?stackId=' + hidden)).cards.length, 2);
+  assert.equal((await web('GET', '/api/cards?stackId=' + stackId)).cards.length, 0);
+});
+
+test('2025 Streamable HTTP clients receive a form over the initialized channel', { timeout: 8000 }, async (t) => {
+  const { app, headers, stackId, web } = await setup(t);
+  const post = (params: object, session?: string) =>
+    app.request('/mcp', {
+      method: 'POST',
+      headers: { ...headers, ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-11-25' } : {}) },
+      body: JSON.stringify({ jsonrpc: '2.0', ...params }),
+    });
+  const init = await post({
+    id: 1,
+    method: 'initialize',
+    params: { protocolVersion: '2025-11-25', clientInfo, capabilities: { elicitation: { form: {} } } },
+  });
+  const session = init.headers.get('mcp-session-id')!;
+  await init.text();
+  await post({ method: 'notifications/initialized' }, session);
+  const change = { requestId: randomUUID(), stackId, cards: [{ front: 'Approved once' }] };
+  const r = await post({ id: 2, method: 'tools/call', params: { name: 'create_cards', arguments: change } }, session);
+  const stream = r.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = '';
+  async function message() {
+    while (!buffer.includes('\n\n')) {
+      const part = await stream.read();
+      assert.equal(part.done, false, buffer);
+      buffer += part.value;
+    }
+    const end = buffer.indexOf('\n\n');
+    const text = buffer.slice(0, end);
+    buffer = buffer.slice(end + 2);
+    return JSON.parse(text.slice(text.indexOf('data:') + 5));
+  }
+  const prompt = await message();
+  assert.equal(prompt.method, 'elicitation/create', JSON.stringify(prompt));
+  assert.equal((await web('GET', '/api/approvals')).pending.length, 0);
+  const reply = await post({ id: prompt.id, result: { action: 'accept', content: { approval: 'once' } } }, session);
+  assert.equal(reply.status, 202);
+  const final = await message();
+  assert.equal(final.result.structuredContent.ids.length, 1);
+  await app.request('/mcp', {
+    method: 'DELETE',
+    headers: { ...headers, 'mcp-session-id': session, 'mcp-protocol-version': '2025-11-25' },
+  });
+});
+
+test('the 5,000-card import limit works and a large batch can be undone', async (t) => {
+  const { web, tool, conn, policy, stackId, handle } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy,
+    rights: { ...policy.rights, create: 'allow', import: 'allow', undo: 'allow' },
+  });
+  const file = {
+    stackId,
+    format: 'json',
+    content: JSON.stringify(Array.from({ length: 5000 }, (_, i) => ({ front: 'Question ' + i, back: 'Answer ' + i }))),
+  };
+  const { previewId } = await tool('preview_import', file);
+  const started = performance.now();
+  const result = await tool('import_cards', { ...file, previewId, requestId: randomUUID() });
+  assert.equal(result.imported, 5000);
+  const imported = performance.now();
+  assert.equal((await tool('get_stats')).maturity.total, 5000);
+  const queried = performance.now();
+  await tool('undo_action', { activityId: result.activityId, requestId: randomUUID() });
+  assert.equal((await tool('get_stack', { stackId })).count, 0);
+  t.diagnostic(
+    'Import ' +
+      Math.round(imported - started) +
+      ' ms, stats ' +
+      Math.round(queried - imported) +
+      ' ms, undo ' +
+      Math.round(performance.now() - queried) +
+      ' ms, pages ' +
+      handle.sqlite.prepare('PRAGMA page_count').get()!.page_count,
+  );
+});
+
+test('approved reads respect later moves', async (t) => {
+  const { web, tool, hidden, stackId } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Before' }, 201);
+  const { approvalId } = await tool('export_stack', { stackId, format: 'csv' });
+  await web('POST', '/api/approvals/' + approvalId, { allow: true });
+  assert.match((await tool('get_request_status', { approvalId })).content, /Before/);
+  await web('PATCH', '/api/cards/' + id, { stackId: hidden });
+  await tool('get_request_status', { approvalId }, true);
+});
+
+test('permission changes apply to existing and future clients without changing another account', async (t) => {
+  const { web, tool, stackId, other, policy, authorize, request, headers, token } = await setup(t);
+  const pending = await tool('create_cards', { requestId: randomUUID(), stackId, cards: [{ front: 'Old request' }] });
+  const url = '/api/connections/permissions';
+  const ask = async () =>
+    new URL((await authorize()).headers.get('location')!, config.origin).searchParams.get('authorize');
+  const consent = '/api/connections/consent/' + (await ask());
+  await web('GET', consent);
+  const next = await web('PATCH', url, { ...policy, rights: { ...policy.rights, create: 'allow' } });
+  await web('POST', consent, { allow: true, revision: 1 }, 409);
+  await web('POST', '/api/approvals/' + pending.approvalId, { allow: true }, 409);
+  await web('PATCH', url, policy, 409);
+  assert.equal((await other('GET', '/api/connections')).policy.rights.create, 'ask');
+  const add = () => tool('create_cards', { stackId, requestId: randomUUID(), cards: [{ front: randomUUID() }] });
+  assert.equal((await add()).ids.length, 1);
+  assert.equal((await web('GET', consent)).policy.revision, next.revision);
+  const { redirect } = await web('POST', consent, { allow: true, revision: next.revision });
+  const second = await token({ ...request, code: new URL(redirect).searchParams.get('code')! });
+  const first = headers.authorization;
+  headers.authorization = 'Bearer ' + second.access_token;
+  assert.equal((await add()).ids.length, 1);
+  await web('PATCH', url, { ...policy, revision: next.revision });
+  assert.equal((await add()).status, 'pending');
+  headers.authorization = first;
+  assert.equal((await add()).status, 'pending');
+});
+
+test('private text stays in reverb until read access is approved', async (t) => {
+  const { rpc, web, conn, policy, stackId, tool } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { front: 'Private front', stackId }, 201);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, library: 'ask' } });
+  const response = await rpc(
+    'tools/call',
+    { name: 'edit_cards', arguments: { requestId: randomUUID(), cards: [{ id, back: 'After' }] } },
+    { elicitation: { form: {} } },
+  );
+  assert.equal(response.result.structuredContent.status, 'pending');
+  assert.doesNotMatch(JSON.stringify(response), /Private front/);
+  const { approvalId } = await tool('search_cards', { stackId });
+  await web('POST', '/api/approvals/' + approvalId, { allow: true });
+  assert.equal((await tool('get_request_status', { approvalId })).cards.length, 1);
+  await web('POST', '/api/cards', { front: 'New card', stackId }, 201);
+  await tool('get_request_status', { approvalId }, true);
+});
+
+test('manual ratings require an explicit choice and a later edit blocks undo', async (t) => {
+  const { tool, web, stackId, policy, conn } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy,
+    rights: { ...policy.rights, rate: 'allow', undo: 'allow' },
+  });
+  const { id } = await web('POST', '/api/cards', { front: 'Q', back: 'A', stackId }, 201);
+  const { sessionId } = await tool('start_study', { requestId: randomUUID(), stackId, grading: 'manual' });
+  const args = () => ({ sessionId, requestId: randomUUID() });
+  await tool('next_card', args());
+  await tool('reveal_answer', args());
+  const { approvalId } = await tool('submit_rating', args());
+  await web('POST', '/api/approvals/' + approvalId, { allow: true }, 400);
+  await web('POST', '/api/approvals/' + approvalId, { allow: true, rating: 2 });
+  const { activityId } = await tool('get_request_status', { approvalId });
+  assert.equal((await tool('get_review_history')).reviews[0].rating, 2);
+  await web('PATCH', '/api/cards/' + id, { front: 'Edited' });
+  await tool('undo_review', args(), true);
+  await web('POST', '/api/approvals/' + activityId + '/undo', {}, 409);
+});
+
+test('two connections to one account stay separate across restarts and simultaneous retries', async (t) => {
+  const { web, tool, stackId, authorize, restart, request, headers, token, policy } = await setup(t);
+  const args = { requestId: randomUUID(), stackId, cards: [{ front: 'Only once' }] };
+  const [{ approvalId }, duplicate] = await Promise.all([tool('create_cards', args), tool('create_cards', args)]);
+  assert.equal(duplicate.approvalId, approvalId);
+  const redirectResponse = await authorize();
+  const consent = new URL(redirectResponse.headers.get('location')!, config.origin).searchParams.get('authorize');
+  await web('GET', '/api/connections/consent/' + consent);
+  const { redirect } = await web('POST', '/api/connections/consent/' + consent, {
+    allow: true,
+    revision: policy.revision,
+  });
+  const code = new URL(redirect).searchParams.get('code')!;
+  const second = await token({ ...request, code });
+  const first = headers.authorization;
+  headers.authorization = 'Bearer ' + second.access_token;
+  assert.equal((await tool('get_request_status', { approvalId })).status, 'unavailable');
+  const unrelated = await tool('create_cards', args);
+  assert.notEqual(unrelated.approvalId, approvalId);
+  headers.authorization = first;
+  restart();
+  assert.equal((await tool('create_cards', args)).approvalId, approvalId);
+  await web('POST', '/api/approvals/' + approvalId, { allow: true });
+  restart();
+  const [a, b] = await Promise.all([tool('create_cards', args), tool('create_cards', args)]);
+  assert.deepEqual(a, b);
+  assert.equal((await tool('get_stack', { stackId })).count, 1);
+  headers.authorization = 'Bearer ' + second.access_token;
+  assert.equal((await tool('get_request_status', { approvalId })).status, 'unavailable');
+});
+
+test('the batch limit serializes submissions, permits appends and leaves drafts after revocation', async (t) => {
+  const { web, rpc, tool, stackId, conn } = await setup(t);
+  await web('PATCH', '/api/library/settings', { retention: 30, maxBatches: 1 });
+  const params = () => ({
+    name: 'submit_drafts',
+    arguments: { requestId: randomUUID(), stackId, drafts: [{ front: 'Proposed' }] },
+  });
+  const attempts = await Promise.all([rpc('tools/call', params()), rpc('tools/call', params())]);
+  assert.equal(attempts.filter((a) => a.result.isError).length, 1);
+  const { batchId } = attempts.find((a) => !a.result.isError).result.structuredContent;
+  await tool('submit_drafts', { requestId: randomUUID(), batchId, drafts: [{ front: 'More' }] });
+  await web('DELETE', '/api/connections/' + conn);
+  const list = await web('GET', '/api/library/drafts');
+  assert.equal(list.batches.length, 1);
+  assert.equal(list.batches[0].count, 2);
+  assert.equal(list.batches[0].label, 'Local test');
+});

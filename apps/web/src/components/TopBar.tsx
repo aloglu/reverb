@@ -1,18 +1,18 @@
-import { AddMenu } from './AddMenu';
 import { useHeld, usePresence } from '../lib/presence';
 
-export type ScreenName = 'box' | 'study' | 'index' | 'stats' | 'create' | 'settings' | 'help';
+export type ScreenName = 'drafts' | 'batch' | 'box' | 'study' | 'index' | 'stats' | 'create' | 'settings' | 'help';
 
 interface TopBarProps {
   activeScreen: ScreenName;
   dueCount: number;
   totalCards: number;
   onNavigate: (screen: ScreenName) => void;
-  onNewStack: () => void;
+  draftCount: number;
 }
 
 /** The screen whose key shows as pressed: the stack page and study belong to Today. */
 export function navTarget(screen: ScreenName): ScreenName | null {
+  if (screen === 'batch' || screen === 'drafts') return 'drafts';
   if (screen === 'box' || screen === 'index' || screen === 'study') return 'box';
   if (screen === 'stats' || screen === 'settings') return screen;
   return null;
@@ -20,6 +20,7 @@ export function navTarget(screen: ScreenName): ScreenName | null {
 
 export const NAV_ITEMS: { screen: ScreenName; label: string }[] = [
   { screen: 'box', label: 'Today' },
+  { screen: 'drafts', label: 'Drafts' },
   { screen: 'stats', label: 'Stats' },
   { screen: 'settings', label: 'Settings' },
 ];
@@ -29,15 +30,9 @@ export const NAV_ITEMS: { screen: ScreenName; label: string }[] = [
  * stays pressed down. The due count shows on Today only away from Today,
  * because the Today screen shows it.
  */
-export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, onNewStack }: TopBarProps) {
+export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, draftCount }: TopBarProps) {
   const current = navTarget(activeScreen);
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
-  // In order, never at once. Away from Today: the key opens room, then the badge pops in it.
-  // Back on Today: the badge shrinks away (0.26s), then the room closes (0.3s) and "Today" slides back.
-  // The badge stays, shrunk, until the room has closed.
-  const badge = usePresence(showDue, 560);
-  const badgeCount = useHeld(dueCount, showDue);
-
   return (
     <header className="w-full max-w-[960px] mx-auto hidden sm:flex items-center justify-between gap-2 px-9 pt-6 pb-3 shrink-0">
       <button
@@ -73,21 +68,44 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, onNewSt
             onClick={() => onNavigate(item.screen)}
           >
             {item.label}
-            {item.screen === 'box' && (
-              <span className="badge-room" data-open={showDue}>
-                <span>
-                  {badge.mounted && (
-                    <span className={`count-badge tabular-nums ${badge.leaving ? 'badge-out' : ''}`} aria-label={`${badgeCount} due`} aria-hidden={badge.leaving || undefined}>
-                      {badgeCount > 999 ? '999+' : badgeCount}
-                    </span>
-                  )}
-                </span>
-              </span>
-            )}
+            {item.screen === 'drafts' && <NavCount count={draftCount} label="pending" />}
+            {item.screen === 'box' && <NavCount count={showDue ? dueCount : 0} label="due" />}
           </button>
         ))}
-        <AddMenu placement="down" current={activeScreen === 'create'} onAddCards={() => onNavigate('create')} onNewStack={onNewStack} />
       </nav>
     </header>
+  );
+}
+
+/** Desktop keys open room before a count appears, and close it after the count leaves.
+ * On the phone the count sits on the icon so the tabs never change width. */
+export function NavCount({
+  count,
+  label,
+  phone = false,
+}: {
+  count: number;
+  label: 'pending' | 'due';
+  phone?: boolean;
+}) {
+  const visible = count > 0;
+  const badge = usePresence(visible, phone ? 300 : 560);
+  const number = useHeld(count, visible);
+  const content = badge.mounted && (
+    <span
+      key={phone ? number : label}
+      className={`${phone ? 'bottom-bar-badge' : 'count-badge'} tabular-nums ${badge.leaving ? 'badge-out' : ''}`}
+      aria-label={`${number} ${label}`}
+      aria-hidden={badge.leaving || undefined}
+    >
+      {number > 999 ? '999+' : number}
+    </span>
+  );
+  return phone ? (
+    content
+  ) : (
+    <span className="badge-room" data-open={visible}>
+      <span>{content}</span>
+    </span>
   );
 }

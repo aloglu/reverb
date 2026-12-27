@@ -1,10 +1,11 @@
+import { LibraryError } from '../services/library.js';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
 import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
-import { aiDrafts, cards, media } from '../db/schema.js';
+import { aiDrafts, cards, media, retainedMedia } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 
@@ -94,7 +95,7 @@ export function detectImageFormat(buf: Buffer): { mimeType: string; ext: string 
 }
 
 /**
- * Delete media rows and files on disk that no card and no AI draft uses.
+ * Delete media rows and files on disk that no card and no draft uses.
  */
 export async function cleanupOrphanedMedia(
   db: ReverbDb,
@@ -118,6 +119,7 @@ export async function cleanupOrphanedMedia(
 
   for (const mediaId of uniqueIds) {
     if (used.has(mediaId)) continue;
+    if ((await db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, mediaId)).limit(1)).length) continue;
 
     const rows = await db
       .select()
@@ -173,25 +175,7 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
     }
 
     const buf = Buffer.from(await file.arrayBuffer());
-    const detected = detectImageFormat(buf);
-    if (!detected) {
-      return c.json({ error: 'Only valid PNG, JPEG, WebP, or GIF images are supported.' }, 400);
-    }
-
-    const id = `med_${crypto.randomUUID()}`;
-    const dir = getMediaDir(config);
-    fs.mkdirSync(dir, { recursive: true });
-    fs.writeFileSync(path.join(dir, `${id}.${detected.ext}`), buf);
-
-    await db.insert(media).values({
-      id,
-      userId: session.user.id,
-      mimeType: detected.mimeType,
-      ext: detected.ext,
-      sizeBytes: buf.byteLength,
-      createdAt: Date.now(),
-    });
-
+    const { id, detected } = await storeImage(db, config, session.user.id, buf);
     return c.json(
       {
         id,
@@ -246,6 +230,8 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
     if (found.length === 0) return c.json({ error: 'Image not found.' }, 404);
 
     const row = found[0];
+    if ((await db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, id)).limit(1)).length)
+      return c.json({ error: 'This image is still needed for recovery.' }, 409);
     // Clear any references to this image, so no card and no draft keeps a dangling ID
     await db
       .update(cards)
@@ -276,4 +262,28 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
   });
 
   return app;
+}
+
+export async function storeImage(db: ReverbDb, config: ServerConfig, userId: string, buf: Buffer) {
+  if (!buf.length || buf.length > MAX_MEDIA_BYTES) throw new LibraryError('Image must be smaller than 5 MB.');
+  const detected = detectImageFormat(buf);
+  if (!detected) {
+    throw new LibraryError('Only valid PNG, JPEG, WebP, or GIF images are supported.');
+  }
+
+  const id = `med_${crypto.randomUUID()}`;
+  const dir = getMediaDir(config);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, `${id}.${detected.ext}`), buf);
+
+  await db.insert(media).values({
+    id,
+    userId: userId,
+    mimeType: detected.mimeType,
+    ext: detected.ext,
+    sizeBytes: buf.byteLength,
+    createdAt: Date.now(),
+  });
+
+  return { id, detected };
 }

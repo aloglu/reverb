@@ -1,15 +1,13 @@
+import {hasDraftEdits} from '../lib/draftBoard';
+import { Connections } from '../components/Connections';
+import { LibrarySettings, TrashSection } from '../components/Library';
 import { useEffect, useRef, useState } from 'react';
 import { useScreenReady } from '../components/ScreenStage';
 import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
-import { formatGrouped, NumberField, parseGrouped, Reveal, UsageMeter } from '../components/Field';
+import { Reveal } from '../components/Field';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import {
-  AI_MAX_DRAFT_CARDS_CHOICES,
-  DEFAULT_MAX_DRAFT_CARDS,
-  type AiAccessMode,
-  type AiMaxDraftCards,
-  type AiProvider,
   type Appearance,
   type RecallMode,
   type ReducedMotion,
@@ -27,7 +25,7 @@ import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
 import { ClearHistoryRow } from '../components/ClearHistoryRow';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
-import { prefetchSettings, rememberAi, settingsData, settingsReady } from '../lib/settingsData';
+import { prefetchSettings, settingsData, settingsReady } from '../lib/settingsData';
 import type { ShowToast } from '../lib/toast';
 import { canAutoFocus } from '../lib/presence';
 
@@ -47,28 +45,8 @@ function passkeyDates(pk: PasskeyItem, now = new Date()): string {
   return `${added} · ${used}`;
 }
 
-interface AiConfigState {
-  aiAccessMode: AiAccessMode;
-  sharedAllowed: boolean;
-  serverKeyConfigured: boolean;
-  serverProvider: AiProvider | null;
-  serverModel: string | null;
-  byokConfigured: boolean;
-  byokProvider: AiProvider;
-  byokModel: string;
-  budgetCents: number;
-  tokenCap: number;
-  usage: {
-    usedMicroUsd: number;
-    usedCents: number;
-    usedTokens: number;
-    requestCount: number;
-    /** True when some of this month's cost is an estimate, not a cost the provider reported. */
-    estimated: boolean;
-  };
-}
-
 interface SettingsScreenProps {
+  onRestore: () => Promise<void>;
   user: PublicUser;
   preferences: UserPreferences;
   stacks: StackSummary[];
@@ -99,24 +77,6 @@ function lastReviewText(at: number | null): string {
 
 /** Settings shows once its data is ready, complete, so no section appears late. */
 
-const AI_PROVIDER_OPTIONS: SelectOption[] = [
-  { value: 'openrouter', label: 'OpenRouter' },
-  { value: 'anthropic', label: 'Anthropic' },
-  { value: 'openai', label: 'OpenAI' },
-  { value: 'google', label: 'Google Gemini' },
-];
-
-/** Save for an AI key. The provider is asked first, so it can take a few seconds. */
-function SaveKey({ testing, onClick }: { testing: boolean; onClick: () => void }) {
-  return (
-    <button type="button" className="t-btn primary" disabled={testing} onClick={onClick}>
-      <Swap as="span" id={testing ? 'testing' : 'save'} motion={() => LABEL} size="width">
-        {testing ? 'Testing…' : 'Save'}
-      </Swap>
-    </button>
-  );
-}
-
 export function SettingsScreen(props: SettingsScreenProps) {
   const admin = props.user.role === 'admin';
   const [ready, setReady] = useState(() => settingsReady(admin));
@@ -134,6 +94,7 @@ export function SettingsScreen(props: SettingsScreenProps) {
 }
 
 function SettingsContent({
+  onRestore,
   user,
   preferences,
   stacks,
@@ -146,38 +107,10 @@ function SettingsContent({
   onToast,
 }: SettingsScreenProps) {
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
-  const [aiCfg, setAiCfg] = useState<AiConfigState>(() => (settingsData().ai as AiConfigState | null) ?? ({
-    aiAccessMode: user.aiAccessMode,
-    sharedAllowed: user.aiSharedAllowed,
-    serverKeyConfigured: false,
-    serverProvider: null,
-    serverModel: null,
-    byokConfigured: false,
-    byokProvider: 'openrouter',
-    byokModel: '',
-    budgetCents: user.monthlyBudgetCents,
-    tokenCap: user.monthlyTokenCap,
-    usage: { usedMicroUsd: 0, usedCents: 0, usedTokens: 0, requestCount: 0, estimated: false },
-  } as AiConfigState));
-  const cachedAi = settingsData().ai as AiConfigState | null;
-  const [byokProvider, setByokProvider] = useState<AiProvider>(cachedAi?.byokProvider ?? 'openrouter');
-  const [byokModel, setByokModel] = useState(cachedAi?.byokModel ?? '');
-  const [byokKey, setByokKey] = useState('');
-  const [srvProvider, setSrvProvider] = useState<AiProvider>(cachedAi?.serverProvider ?? 'openrouter');
-  const [srvModel, setSrvModel] = useState(cachedAi?.serverModel ?? '');
-  const [srvKey, setSrvKey] = useState('');
-
-
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
   const [memberModalOpen, setMemberModalOpen] = useState(false);
-  const [draftCapModalOpen, setDraftCapModalOpen] = useState(false);
-  const [pendingDraftCap, setPendingDraftCap] = useState<AiMaxDraftCards | null>(null);
   const [editName, setEditName] = useState('');
-  const [editSharedAi, setEditSharedAi] = useState(false);
-  const [editBudget, setEditBudget] = useState('2.00');
-  // Token cap in thousands of tokens, for readable numbers.
-  const [editTokenCap, setEditTokenCap] = useState('250,000');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
@@ -197,18 +130,7 @@ function SettingsContent({
     setMembers(adminUsers);
   }, [adminUsers]);
 
-  async function loadAiConfig() {
-    const data = await apiFetch<AiConfigState>('/api/ai/config');
-    rememberAi(data);
-    setAiCfg(data);
-    setByokProvider(data.byokProvider);
-    setByokModel(data.byokModel);
-    if (data.serverProvider) setSrvProvider(data.serverProvider);
-    if (data.serverModel) setSrvModel(data.serverModel);
-  }
-
   useEffect(() => {
-    loadAiConfig().catch(() => {});
     apiFetch<{ currentVersion: string }>('/api/version')
       .then((v) => setVersionInfo(v))
       .catch(() => {});
@@ -235,100 +157,15 @@ function SettingsContent({
     }
   }
 
-  async function handleAiModeChange(mode: AiAccessMode) {
-    if (!aiCfg) return;
-    const previous = aiCfg.aiAccessMode;
-    setAiCfg({ ...aiCfg, aiAccessMode: mode });
-    playClick(380);
-    try {
-      await apiFetch('/api/ai/config', { method: 'PUT', body: JSON.stringify({ aiAccessMode: mode }) });
-      onRefreshAccount().catch(() => {});
-    } catch (err) {
-      setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: previous } : cur));
-      onToast(err instanceof Error ? err.message : 'Could not change AI source');
-    }
-  }
-
-  // A saved key stays when only the model changes. A key for one provider is of no use to another.
-  const byokKeyKept = Boolean(aiCfg?.byokConfigured && aiCfg.byokProvider === byokProvider);
-  const srvKeyKept = Boolean(aiCfg?.serverKeyConfigured && aiCfg.serverProvider === srvProvider);
-
-  async function handleSaveByok() {
-    if (!byokKey.trim() && !byokKeyKept) {
-      onToast('Paste an API key first');
-      return;
-    }
-    if (busyAction) return;
-    setBusyAction('byok');
-    try {
-      const { warning } = await apiFetch<{ warning?: string }>('/api/ai/config', {
-        method: 'PUT',
-        body: JSON.stringify({
-          aiAccessMode: 'byok',
-          provider: byokProvider,
-          model: byokModel.trim() || undefined,
-          apiKey: byokKey.trim() || undefined,
-        }),
-      });
-      setByokKey('');
-      playClick(500);
-      setAiCfg((cur) => (cur ? { ...cur, aiAccessMode: 'byok', byokConfigured: true, byokProvider } : cur));
-      if (warning) onToast(warning, 'error');
-      else onToast(byokKey.trim() ? 'API key works and is saved' : 'Model works and is saved', 'success');
-      onRefreshAccount().catch(() => {});
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to save key', 'error');
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleSaveServerKey() {
-    if (!srvKey.trim() && !srvKeyKept) {
-      onToast('Paste an API key first');
-      return;
-    }
-    if (busyAction) return;
-    setBusyAction('serverKey');
-    try {
-      const { warning } = await apiFetch<{ warning?: string }>('/api/admin/ai-key', {
-        method: 'PUT',
-        body: JSON.stringify({
-          provider: srvProvider,
-          model: srvModel.trim() || undefined,
-          apiKey: srvKey.trim() || undefined,
-        }),
-      });
-      setSrvKey('');
-      playClick(500);
-      setAiCfg((cur) =>
-        cur ? { ...cur, serverKeyConfigured: true, serverProvider: srvProvider, serverModel: srvModel || cur.serverModel } : cur,
-      );
-      if (warning) onToast(warning, 'error');
-      else onToast(srvKey.trim() ? 'API key works and is saved' : 'Model works and is saved', 'success');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to save server key', 'error');
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
   function openMemberModal(member: AdminUserItem) {
     playClick(340, 0.02);
     setEditingMember(member);
     setMemberModalOpen(true);
     setEditName(member.displayName);
-    setEditSharedAi(member.aiSharedAllowed);
-    // A limit of 0 shows as an empty field with "No limit" in it.
-    setEditBudget(member.monthlyBudgetCents > 0 ? (member.monthlyBudgetCents / 100).toFixed(2) : '');
-    setEditTokenCap(member.monthlyTokenCap > 0 ? formatGrouped(member.monthlyTokenCap) : '');
     setConfirmDeleteMember(false);
     setMemberResetLink(null);
     setResetCopied(false);
   }
-
-  // The meter follows the limit in the field, before Save.
-  const editBudgetCents = Number.isFinite(Number(editBudget)) ? Math.max(0, Math.round(Number(editBudget) * 100)) : 0;
 
   async function handleSaveMemberModal(e: React.FormEvent) {
     e.preventDefault();
@@ -339,18 +176,6 @@ function SettingsContent({
       onToast('Enter a member name');
       return;
     }
-    const parsedBudget = Number(editBudget);
-    if (!Number.isFinite(parsedBudget) || parsedBudget < 0 || parsedBudget > 1000) {
-      onToast('Enter a limit between $0 and $1000');
-      return;
-    }
-    const nextCents = Math.round(parsedBudget * 100);
-    const nextTokenCap = editTokenCap.trim() === '' ? 0 : parseGrouped(editTokenCap);
-    if (!Number.isFinite(nextTokenCap) || nextTokenCap > 100_000_000) {
-      onToast('Enter a token limit from 0 to 100,000,000');
-      return;
-    }
-
     setBusyAction('saveMember');
     try {
       if (nextName !== target.displayName) {
@@ -359,45 +184,16 @@ function SettingsContent({
           body: JSON.stringify({ displayName: nextName }),
         });
       }
-      let nextAiMode: AiAccessMode = target.aiAccessMode;
-      let nextAllowed = target.aiSharedAllowed;
-      if (
-        editSharedAi !== target.aiSharedAllowed ||
-        nextCents !== target.monthlyBudgetCents ||
-        nextTokenCap !== target.monthlyTokenCap
-      ) {
-        const res = await apiFetch<{ aiAccessMode: AiAccessMode; sharedAllowed: boolean }>(
-          `/api/admin/users/${encodeURIComponent(target.id)}/ai`,
-          {
-            method: 'PATCH',
-            body: JSON.stringify({
-              sharedAllowed: editSharedAi,
-              monthlyBudgetCents: nextCents,
-              monthlyTokenCap: nextTokenCap,
-            }),
-          },
-        );
-        nextAiMode = res.aiAccessMode;
-        nextAllowed = res.sharedAllowed;
-      }
-
       setMembers((prev) =>
         prev.map((m) =>
           m.id === target.id
             ? {
                 ...m,
                 displayName: nextName,
-                aiAccessMode: nextAiMode,
-                aiSharedAllowed: nextAllowed,
-                monthlyBudgetCents: nextCents,
-                monthlyTokenCap: nextTokenCap,
               }
             : m,
         ),
       );
-      if (target.id === user.id) {
-        setAiCfg((cur) => ({ ...cur, aiAccessMode: nextAiMode, sharedAllowed: nextAllowed, budgetCents: nextCents, tokenCap: nextTokenCap }));
-      }
       playClick(500);
       setMemberModalOpen(false);
       onToast('Member updated');
@@ -536,10 +332,11 @@ function SettingsContent({
   const navSections = [
     { id: 'settings-preferences', label: 'Preferences' },
     { id: 'settings-study', label: 'Study' },
-    ...(aiCfg ? [{ id: 'settings-ai', label: 'AI' }] : []),
-    ...(user.role === 'admin' ? [{ id: 'settings-data', label: 'Data' }] : []),
+    ...(user.role === 'admin' ? [{ id: 'settings-data', label: 'Data' }, { id: 'settings-library', label: 'Drafts and Trash' }] : []),
+    { id: 'settings-connections', label: 'Connections' },
     { id: 'settings-account', label: 'Account' },
     ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
+    { id: 'settings-trash', label: 'Trash' },
     { id: 'settings-about', label: 'About' },
   ];
 
@@ -660,166 +457,6 @@ function SettingsContent({
       {/* Load the presets again when stacks change: their stack counts change. */}
       <StudyPresetsSection onToast={onToast} stacksVersion={stacks} onOpenHelp={() => onOpenHelp('presets')} />
 
-      {/* 2. AI */}
-      {aiCfg && (
-        <div id="settings-ai" className="settings-section">
-          <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
-            AI
-          </div>
-          <div
-            className="rounded-2xl overflow-hidden"
-            style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
-          >
-            <div
-              className={`flex items-center justify-between gap-4 px-4 py-3 ${aiCfg.aiAccessMode !== 'off' ? 'border-b' : ''}`}
-              style={{ borderColor: 'var(--line)' }}
-            >
-              <div className="text-sm font-semibold">Key Source</div>
-              <Select
-                ariaLabel="Key Source"
-                value={aiCfg.aiAccessMode}
-                onChange={(v) => handleAiModeChange(v as AiAccessMode)}
-                options={[
-                  { value: 'off', label: 'Disabled' },
-                  {
-                    value: 'shared',
-                    label: aiCfg.sharedAllowed ? 'Server Shared Key' : 'Server Shared Key (not enabled)',
-                    disabled: !aiCfg.sharedAllowed && aiCfg.aiAccessMode !== 'shared',
-                  },
-                  { value: 'byok', label: 'My Own Key (BYOK)' },
-                ]}
-              />
-            </div>
-
-            <Reveal open={aiCfg.aiAccessMode === 'byok'}>
-              <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <Select
-                    kind="field"
-                    ariaLabel="Provider"
-                    value={byokProvider}
-                    onChange={(v) => setByokProvider(v as AiProvider)}
-                    options={AI_PROVIDER_OPTIONS}
-                  />
-                  <input
-                    className="t-input"
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    data-1p-ignore="true"
-                    data-lpignore="true"
-                    data-bwignore="true"
-                    value={byokModel}
-                    onChange={(e) => setByokModel(e.target.value)}
-                    placeholder="Model ID (optional)"
-                  />
-                </div>
-                <div className="flex items-center gap-2">
-                  <input
-                    className="t-input flex-1 key-mask"
-                    type="text"
-                    autoComplete="off"
-                    spellCheck={false}
-                    data-1p-ignore="true"
-                    data-lpignore="true"
-                    data-bwignore="true"
-                    value={byokKey}
-                    onChange={(e) => setByokKey(e.target.value)}
-                    placeholder={byokKeyKept ? 'Saved — paste new key to replace' : 'Paste API key'}
-                  />
-                  <SaveKey testing={busyAction === 'byok'} onClick={handleSaveByok} />
-                </div>
-              </div>
-            </Reveal>
-
-            <Reveal open={aiCfg.aiAccessMode === 'shared'}>
-              <div className="flex flex-col gap-2.5 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="flex items-baseline justify-between gap-2">
-                  <div className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                    Server Key
-                  </div>
-                  <span
-                    className="text-xs font-semibold"
-                    style={{ color: aiCfg.serverKeyConfigured ? 'var(--c-good)' : 'var(--ink-3)' }}
-                  >
-                    {aiCfg.serverKeyConfigured ? `Configured (${aiCfg.serverProvider})` : 'Not set'}
-                  </span>
-                </div>
-
-                {user.role === 'admin' && (
-                  <>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                      <Select
-                        kind="field"
-                        ariaLabel="Server Provider"
-                        value={srvProvider}
-                        onChange={(v) => setSrvProvider(v as AiProvider)}
-                        options={AI_PROVIDER_OPTIONS}
-                      />
-                      <input
-                        className="t-input"
-                        type="text"
-                        autoComplete="off"
-                        spellCheck={false}
-                        data-1p-ignore="true"
-                        data-lpignore="true"
-                        data-bwignore="true"
-                        value={srvModel}
-                        onChange={(e) => setSrvModel(e.target.value)}
-                        placeholder="Model ID (optional)"
-                      />
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <input
-                        className="t-input flex-1 key-mask"
-                        type="text"
-                        autoComplete="off"
-                        spellCheck={false}
-                        data-1p-ignore="true"
-                        data-lpignore="true"
-                        data-bwignore="true"
-                        value={srvKey}
-                        onChange={(e) => setSrvKey(e.target.value)}
-                        placeholder={srvKeyKept ? 'Saved — paste new key to replace' : 'Paste API key'}
-                      />
-                      <SaveKey testing={busyAction === 'serverKey'} onClick={handleSaveServerKey} />
-                    </div>
-                  </>
-                )}
-              </div>
-            </Reveal>
-
-            <Reveal open={aiCfg.aiAccessMode !== 'off'}>
-              <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <div className="text-sm font-semibold">Cards per Draft</div>
-                <Select
-                  ariaLabel="Cards per Draft"
-                  value={String(preferences.aiMaxDraftCards)}
-                  onChange={(v) => {
-                    const next = Number(v) as AiMaxDraftCards;
-                    if (next === preferences.aiMaxDraftCards) return;
-                    if (next > DEFAULT_MAX_DRAFT_CARDS) {
-                      setPendingDraftCap(next);
-                      setDraftCapModalOpen(true);
-                      return;
-                    }
-                    onUpdatePreferences({ aiMaxDraftCards: next });
-                  }}
-                  options={AI_MAX_DRAFT_CARDS_CHOICES.map((n) => ({ value: String(n), label: `Up to ${n}` }))}
-                />
-              </div>
-              <div className="px-4 py-3.5">
-                <UsageMeter
-                  usedCents={aiCfg.usage.usedCents}
-                  budgetCents={aiCfg.aiAccessMode === 'shared' ? aiCfg.budgetCents : 0}
-                  estimated={aiCfg.usage.estimated}
-                />
-              </div>
-            </Reveal>
-          </div>
-        </div>
-      )}
-
       {/* 3. Data: backups, admin only. Stack files are explained in Help. */}
       {user.role === 'admin' && (
         <div id="settings-data" className="settings-section">
@@ -835,6 +472,8 @@ function SettingsContent({
         </div>
       )}
 
+      {user.role === 'admin' && <LibrarySettings toast={onToast} />}
+      <Connections user={user} members={members} toast={onToast}/>
       {/* 4. Account */}
       <div id="settings-account" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
@@ -867,7 +506,7 @@ function SettingsContent({
           {unsentOnLogout > 0 && (
             <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
               <span className="text-sm min-w-0">
-                {unsentOnLogout === 1 ? '1 answer is' : `${unsentOnLogout} answers are`} not saved yet.
+                {hasDraftEdits() ? (unsentOnLogout === 1 ? '1 draft is' : `${unsentOnLogout} items including drafts are`) : unsentOnLogout === 1 ? '1 answer is' : `${unsentOnLogout} answers are`} not saved yet.
                 <span style={{ color: 'var(--ink-2)' }}>
                   {' '}
                   If you sign out now, {unsentOnLogout === 1 ? 'it is' : 'they are'} lost.
@@ -1066,6 +705,7 @@ function SettingsContent({
         </div>
       )}
 
+      <TrashSection stacks={stacks} toast={onToast} onChange={onRestore} />
       {/* 6. About: the version, Check for Updates and Help. */}
         <div id="settings-about" className="settings-section">
           <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
@@ -1206,64 +846,6 @@ function SettingsContent({
               />
             </div>
 
-            <div className="member-row">
-              <span className="text-sm font-semibold">Server Shared Key</span>
-              <button
-                type="button"
-                role="switch"
-                aria-checked={editSharedAi}
-                className={`switch ${editSharedAi ? 'on' : ''}`}
-                onClick={() => {
-                  playClick(380);
-                  setEditSharedAi((v) => !v);
-                }}
-                aria-label="Server Shared Key"
-              />
-            </div>
-            <Reveal open={editSharedAi}>
-              <div className="member-sub">
-                <UsageMeter usedCents={editingMember.monthlyUsedCents} budgetCents={editBudgetCents} />
-                <div className="grid grid-cols-1 min-[360px]:grid-cols-2 gap-3">
-                  <div className="flex flex-col gap-1.5 min-w-0">
-                    <label htmlFor="member-budget" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                      Monthly Spend Limit
-                    </label>
-                    <NumberField
-                      id="member-budget"
-                      className="w-full"
-                      prefix={editBudget.trim() === '' ? undefined : '$'}
-                      placeholder="No limit"
-                      decimal
-                      min={0}
-                      max={1000}
-                      step="0.50"
-                      value={editBudget}
-                      onChange={setEditBudget}
-                      onBlur={() => {
-                        const n = Number(editBudget);
-                        if (editBudget.trim() === '' || !Number.isFinite(n) || n < 0) return;
-                        setEditBudget(n === 0 ? '' : n.toFixed(2));
-                      }}
-                    />
-                  </div>
-                  <div className="flex flex-col gap-1.5 min-w-0">
-                    <label htmlFor="member-tokens" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                      Monthly Token Limit
-                    </label>
-                    <NumberField
-                      id="member-tokens"
-                      className="w-full"
-                      suffix={editTokenCap.trim() === '' ? undefined : 'tokens'}
-                      placeholder="No limit"
-                      grouped
-                      value={editTokenCap}
-                      onChange={(v) => setEditTokenCap(parseGrouped(v) === 0 ? '' : v)}
-                    />
-                  </div>
-                </div>
-              </div>
-            </Reveal>
-
             {editingMember.id !== user.id && (
               <>
                 <div className="member-row">
@@ -1327,39 +909,6 @@ function SettingsContent({
           </form>
           )}
           </Swap>
-        )}
-      </SheetModal>
-      <SheetModal
-        open={draftCapModalOpen && pendingDraftCap !== null}
-        variant="dialog"
-        ariaLabel="Raise Cards per Draft"
-        onClose={() => setDraftCapModalOpen(false)}
-        maxWidthClass="max-w-sm"
-      >
-        {pendingDraftCap !== null && (
-          <div className="flex flex-col gap-3">
-            <div className="text-base font-bold">Allow up to {pendingDraftCap} cards per draft?</div>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-              Larger batches use more AI tokens and cost more. They also take longer to finish, and very large batches
-              may time out or drop in quality.
-            </p>
-            <div className="flex items-center justify-end gap-2 pt-2 border-t" style={{ borderColor: 'var(--line)' }}>
-              <button type="button" className="t-btn" onClick={() => setDraftCapModalOpen(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="t-btn primary"
-                onClick={() => {
-                  const chosen = pendingDraftCap;
-                  setDraftCapModalOpen(false);
-                  onUpdatePreferences({ aiMaxDraftCards: chosen });
-                }}
-              >
-                Use Up to {pendingDraftCap}
-              </button>
-            </div>
-          </div>
         )}
       </SheetModal>
     </section>

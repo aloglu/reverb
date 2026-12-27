@@ -13,14 +13,12 @@ import {
   type AuthenticationResponseJSON,
   type AuthenticatorTransportFuture,
 } from '@simplewebauthn/server';
-import { aiProviderSchema, DEFAULT_USER_PREFERENCES, deviceName } from '@reverb/shared';
+import { DEFAULT_USER_PREFERENCES, deviceName } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
-import { aiKeys, aiUsageLogs, authTokens, cards, media, passkeys, reviewLogs, sessions, stacks, users } from '../db/schema.js';
+import { authTokens, cards, media, passkeys, reviewLogs, sessions, stacks, users } from '../db/schema.js';
 import { mediaFileName } from '../routes/media.js';
 import type { ServerConfig } from '../env.js';
-import { encryptSecret, setupCodeMatches } from '../services/crypto.js';
-import { DEFAULT_MODELS, testAiKey, type KeyTestFn } from '../services/ai.js';
-import { testSavedKey } from '../routes/ai.js';
+import { setupCodeMatches } from '../services/crypto.js';
 import {
   createSession,
   deleteSessionByCookie,
@@ -550,7 +548,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
   return auth;
 }
 
-export function createAdminRoutes(db: ReverbDb, config: ServerConfig, keyTest: KeyTestFn = testAiKey) {
+export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
   const admin = new Hono();
 
   admin.use('*', async (c, next) => {
@@ -562,29 +560,17 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig, keyTest: K
   });
 
   admin.get('/users', async (c) => {
-    const now = Date.now();
-    const d = new Date(now);
-    const monthStart = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1);
-
-    const [rows, cardRows, usageRows, stackRows, lastRows] = await Promise.all([
+    const [rows, cardRows, stackRows, lastRows] = await Promise.all([
       db
         .select({
           id: users.id,
           displayName: users.displayName,
           role: users.role,
-          aiAccessMode: users.aiAccessMode,
-          aiSharedAllowed: users.aiSharedAllowed,
-          monthlyBudgetCents: users.monthlyBudgetCents,
-          monthlyTokenCap: users.monthlyTokenCap,
           createdAt: users.createdAt,
         })
         .from(users),
       // Counted in SQL: one row for each user, not one for each card.
       db.select({ userId: cards.userId, n: sql<number>`count(*)` }).from(cards).groupBy(cards.userId),
-      db
-        .select({ userId: aiUsageLogs.userId, costMicroUsd: aiUsageLogs.costMicroUsd })
-        .from(aiUsageLogs)
-        .where(and(eq(aiUsageLogs.scope, 'server'), gte(aiUsageLogs.createdAt, monthStart))),
       db.select({ userId: stacks.userId, n: sql<number>`count(*)` }).from(stacks).groupBy(stacks.userId),
       db
         .select({ userId: reviewLogs.userId, last: sql<number>`max(${reviewLogs.reviewedAt})` })
@@ -596,20 +582,13 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig, keyTest: K
     const stackCountByUser = new Map(stackRows.map((r) => [r.userId, Number(r.n)]));
     const lastReviewByUser = new Map(lastRows.map((r) => [r.userId, Number(r.last)]));
 
-    const usedMicroByUser = new Map<string, number>();
-    for (const u of usageRows) {
-      usedMicroByUser.set(u.userId, (usedMicroByUser.get(u.userId) ?? 0) + u.costMicroUsd);
-    }
-
     return c.json({
       users: rows.map((u) => ({
         ...u,
-        aiSharedAllowed: u.role === 'admin' || u.aiSharedAllowed,
         cardCount: cardCountByUser.get(u.id) ?? 0,
         stackCount: stackCountByUser.get(u.id) ?? 0,
         /** The time of the last review answer, or null. */
         lastReviewAt: lastReviewByUser.get(u.id) ?? null,
-        monthlyUsedCents: (usedMicroByUser.get(u.id) ?? 0) / 10_000,
       })),
     });
   });
@@ -690,110 +669,6 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig, keyTest: K
       createdByUserId: session.user.id,
     });
     return c.json({ url: minted.url, expiresAt: minted.expiresAt });
-  });
-
-  const adminAiKeySchema = z.object({
-    provider: aiProviderSchema,
-    model: z.string().trim().min(1).max(120).optional(),
-    /** Left out: keep the saved key and change only the model. */
-    apiKey: z.string().trim().min(8).max(300).optional(),
-  });
-
-  admin.put('/ai-key', async (c) => {
-    const parsed = adminAiKeySchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'Invalid server AI key payload.' }, 400);
-
-    const chosenModel = parsed.data.model || DEFAULT_MODELS[parsed.data.provider];
-    const existing = await db
-      .select()
-      .from(aiKeys)
-      .where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId)))
-      .limit(1);
-
-    if (!parsed.data.apiKey) {
-      // A key works only with its own provider.
-      if (existing[0]?.provider !== parsed.data.provider) return c.json({ error: 'Paste an API key for this provider.' }, 400);
-      const tested = await testSavedKey(existing[0], chosenModel, config, keyTest);
-      if (tested.refused) return c.json({ error: tested.refused }, 400);
-      await db.update(aiKeys).set({ model: chosenModel, updatedAt: Date.now() }).where(eq(aiKeys.id, existing[0].id));
-      return c.json({ ok: true, warning: tested.warning });
-    }
-    const tested = await keyTest(parsed.data.provider, parsed.data.apiKey, chosenModel);
-    if (tested.refused) return c.json({ error: tested.refused }, 400);
-    const enc = encryptSecret(parsed.data.apiKey, config.keys.encryptionKey);
-
-    if (existing.length > 0) {
-      await db
-        .update(aiKeys)
-        .set({
-          provider: parsed.data.provider,
-          model: chosenModel,
-          encryptedKey: enc.ciphertext,
-          iv: enc.iv,
-          authTag: enc.authTag,
-          updatedAt: Date.now(),
-        })
-        .where(eq(aiKeys.id, existing[0].id));
-    } else {
-      await db.insert(aiKeys).values({
-        id: `aik_${crypto.randomUUID()}`,
-        scope: 'server',
-        userId: null,
-        provider: parsed.data.provider,
-        model: chosenModel,
-        encryptedKey: enc.ciphertext,
-        iv: enc.iv,
-        authTag: enc.authTag,
-        updatedAt: Date.now(),
-      });
-    }
-
-    return c.json({ ok: true, warning: tested.warning });
-  });
-
-  admin.delete('/ai-key', async (c) => {
-    await db.delete(aiKeys).where(and(eq(aiKeys.scope, 'server'), isNull(aiKeys.userId)));
-    return c.json({ ok: true });
-  });
-
-  const memberAiSchema = z.object({
-    sharedAllowed: z.boolean().optional(),
-    monthlyBudgetCents: z.number().int().min(0).max(100000).optional(),
-    monthlyTokenCap: z.number().int().min(0).max(100_000_000).optional(),
-  });
-
-  admin.patch('/users/:userId/ai', async (c) => {
-    const parsed = memberAiSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'Invalid member AI update.' }, 400);
-
-    const targetId = c.req.param('userId');
-    const found = await db.select().from(users).where(eq(users.id, targetId)).limit(1);
-    if (found.length === 0) return c.json({ error: 'User not found.' }, 404);
-    const target = found[0];
-
-    // The grant and the member's own source choice are separate fields.
-    // Granting turns AI on for a member who has it off; revoking turns the
-    // shared source off. A member who uses their own key keeps it either way.
-    const nextAllowed = parsed.data.sharedAllowed ?? target.aiSharedAllowed;
-    let nextMode = target.aiAccessMode;
-    if (parsed.data.sharedAllowed === true && !target.aiSharedAllowed && target.aiAccessMode === 'off') {
-      nextMode = 'shared';
-    }
-    if (parsed.data.sharedAllowed === false && target.role !== 'admin' && target.aiAccessMode === 'shared') {
-      nextMode = 'off';
-    }
-
-    await db
-      .update(users)
-      .set({
-        aiSharedAllowed: nextAllowed,
-        aiAccessMode: nextMode,
-        monthlyBudgetCents: parsed.data.monthlyBudgetCents ?? target.monthlyBudgetCents,
-        monthlyTokenCap: parsed.data.monthlyTokenCap ?? target.monthlyTokenCap,
-      })
-      .where(eq(users.id, targetId));
-
-    return c.json({ ok: true, aiAccessMode: nextMode, sharedAllowed: target.role === 'admin' || nextAllowed });
   });
 
   return admin;

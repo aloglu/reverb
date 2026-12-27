@@ -1,12 +1,4 @@
-import {
-  sqliteTable,
-  text,
-  integer,
-  real,
-  index,
-  uniqueIndex,
-  type AnySQLiteColumn,
-} from 'drizzle-orm/sqlite-core';
+import { sqliteTable, primaryKey, text, integer, real, index, uniqueIndex, type AnySQLiteColumn } from 'drizzle-orm/sqlite-core';
 import { sql } from 'drizzle-orm';
 
 export const users = sqliteTable('users', {
@@ -231,14 +223,15 @@ export const aiUsageLogs = sqliteTable(
   (t) => [index('idx_ai_usage_user_date').on(t.userId, t.createdAt)],
 );
 
-/**
- * AI Assist work that is not saved as cards yet: one board for each user. It is here, not in
- * the page, so drafts go on while the phone is locked and wait until the user comes back.
- */
+// Keep the legacy SQL names. Each board is now an independent draft batch.
 export const aiBoards = sqliteTable('ai_boards', {
-  userId: text('user_id')
-    .primaryKey()
-    .references(() => users.id, { onDelete: 'cascade' }),
+  userId: text('user_id').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  batchId: text('batch_id').notNull().default('main'),
+  title: text('title').notNull().default(''),
+  source: text('source', {enum:['manual','ai','mcp']}).notNull().default('ai'),
+  connectionId: text('connection_id'),
+  label: text('label').notNull().default(''),
+  revision: integer('revision').notNull().default(1),
   notes: text('notes').notNull().default(''),
   style: text('style', { enum: ['mixed', 'basic', 'cloze'] }).notNull().default('mixed'),
   /** The stack that the drafts go to. No foreign key: a deleted stack reads as none. */
@@ -253,7 +246,7 @@ export const aiBoards = sqliteTable('ai_boards', {
   note: text('note'),
   noteTone: text('note_tone', { enum: ['info', 'error'] }).notNull().default('info'),
   updatedAt: integer('updated_at').notNull(),
-});
+}, t => [primaryKey({columns:[t.userId,t.batchId]}), index('idx_batch_recent').on(t.userId,t.updatedAt),index('idx_batch_stack').on(t.userId,t.stackId)]);
 
 export const aiDrafts = sqliteTable(
   'ai_drafts',
@@ -262,6 +255,10 @@ export const aiDrafts = sqliteTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    batchId: text('batch_id').notNull().default('main'),
+    revision: integer('revision').notNull().default(1),
+    unfinished: integer('unfinished',{mode:'boolean'}).notNull().default(false),
+    later: integer('later',{mode:'boolean'}).notNull().default(false),
     position: integer('position').notNull(),
     front: text('front').notNull().default(''),
     back: text('back').notNull().default(''),
@@ -278,7 +275,7 @@ export const aiDrafts = sqliteTable(
     before: text('before'),
     createdAt: integer('created_at').notNull(),
   },
-  (t) => [index('idx_ai_drafts_user').on(t.userId, t.position)],
+  (t) => [index('idx_ai_drafts_user').on(t.userId, t.position), index('idx_batch_items').on(t.userId,t.batchId,t.position)],
 );
 
 export const media = sqliteTable(
@@ -294,4 +291,72 @@ export const media = sqliteTable(
     createdAt: integer('created_at').notNull(),
   },
   (t) => [index('idx_media_user_id').on(t.userId)],
+);
+
+export const librarySettings = sqliteTable('library_settings', {
+  id: integer('id').primaryKey(),
+  retention: integer('retention').notNull().default(30),
+  maxBatches: integer('max_batches').notNull().default(100),
+  mcp: integer('mcp', { mode: 'boolean' }).notNull().default(false),
+});
+
+export const trash = sqliteTable(
+  'trash',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['stack', 'cards', 'drafts'] }).notNull(),
+    label: text('label').notNull(),
+    actor: text('actor').notNull(),
+    createdAt: integer('created_at').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    payload: text('payload').notNull(),
+  },
+  (t) => [index('idx_trash_user').on(t.userId, t.createdAt), index('idx_trash_expiry').on(t.expiresAt)],
+);
+
+export const retainedMedia = sqliteTable(
+  'retained_media',
+  {
+    eventId: text('event_id').notNull(),
+    mediaId: text('media_id')
+      .notNull()
+      .references(() => media.id, { onDelete: 'cascade' }),
+  },
+  (t) => [primaryKey({ columns: [t.eventId, t.mediaId] }), index('idx_retained_media').on(t.mediaId)],
+);
+
+export const receipts = sqliteTable(
+  'receipts',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    id: text('id').notNull(),
+    result: text('result').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.id] })],
+);
+
+// Short-lived OAuth state, per-connection grants and requests. The kind and key
+// identify a record. Credentials are indexed by digest, never by bearer value.
+export const mcpRecords = sqliteTable(
+  'mcp_records',
+  {
+    kind: text('kind').notNull(),
+    id: text('id').notNull(),
+    userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
+    connectionId: text('connection_id'),
+    value: text('value').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+  },
+  (t) => [
+    primaryKey({ columns: [t.kind, t.id] }),
+    index('idx_mcp_owner').on(t.userId, t.kind),
+    index('idx_mcp_connection').on(t.connectionId),
+    index('idx_mcp_expiry').on(t.expiresAt),
+  ],
 );

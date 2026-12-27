@@ -1,8 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useRef, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { navTarget, type ScreenName } from './TopBar';
-import { AddMenu } from './AddMenu';
-import { useHeld, usePresence } from '../lib/presence';
+import { NavCount, navTarget, type ScreenName } from './TopBar';
+import { usePresence } from '../lib/presence';
 
 interface BottomBarProps {
   open: boolean;
@@ -12,13 +11,22 @@ interface BottomBarProps {
   dueCount: number;
   totalCards: number;
   onNavigate: (screen: ScreenName) => void;
-  onNewStack: () => void;
+  draftCount: number;
 }
 
 type Tab = { screen: ScreenName; label: string; icon: ReactNode };
 
 const icon = (path: ReactNode) => (
-  <svg className="w-[22px] h-[22px]" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+  <svg
+    className="w-[22px] h-[22px]"
+    viewBox="0 0 24 24"
+    fill="none"
+    stroke="currentColor"
+    strokeWidth="2"
+    strokeLinecap="round"
+    strokeLinejoin="round"
+    aria-hidden="true"
+  >
     {path}
   </svg>
 );
@@ -31,6 +39,16 @@ const TABS: Tab[] = [
       <>
         <rect x="3" y="8" width="18" height="12" rx="3" />
         <path d="M6 5h12" />
+      </>,
+    ),
+  },
+  {
+    screen: 'drafts',
+    label: 'Drafts',
+    icon: icon(
+      <>
+        <path d="M4 13v6a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-6" />
+        <path d="M4 13l3-9h10l3 9h-5l-1 3h-4l-1-3z" />
       </>,
     ),
   },
@@ -55,7 +73,15 @@ const TABS: Tab[] = [
  * Phone navigation, within thumb reach. Hidden from 640px up (the top bar
  * serves there), and during study and on Create (both have their own Back).
  */
-export function BottomBar({ open, instant = false, activeScreen, dueCount, totalCards, onNavigate, onNewStack }: BottomBarProps) {
+export function BottomBar({
+  open,
+  instant = false,
+  activeScreen,
+  dueCount,
+  totalCards,
+  onNavigate,
+  draftCount,
+}: BottomBarProps) {
   const bar = usePresence(open, 240);
   // Slide in only when returning from a screen without the bar (not on initial load or instant back).
   // Decided once, when the bar opens: a class added later would play the entry then.
@@ -66,26 +92,22 @@ export function BottomBar({ open, instant = false, activeScreen, dueCount, total
   const activeSlot = TABS.findIndex((t) => t.screen === tabTarget);
   // The Today screen shows the due count itself: the badge shows only elsewhere.
   const showDue = totalCards > 0 && dueCount > 0 && activeScreen !== 'box';
-  // The badge shrinks away the way it popped in, showing its last count.
-  const badge = usePresence(showDue, 300);
-  const badgeCount = useHeld(dueCount, showDue);
-
-  // The badge pops when the due count changes (not on first render).
-  const [popKey, setPopKey] = useState(0);
-  const lastDue = useRef(dueCount);
-  useEffect(() => {
-    if (lastDue.current !== dueCount) setPopKey((k) => k + 1);
-    lastDue.current = dueCount;
-  }, [dueCount]);
-
   if (!bar.mounted) return null;
   const motionClass = bar.leaving ? 'bottom-bar-out' : entry.current.slides ? 'bottom-bar-in' : '';
 
   return createPortal(
-    <nav aria-label="Main" aria-hidden={bar.leaving || undefined} className={`bottom-bar sm:hidden ${motionClass}`.trim()}>
+    <nav
+      aria-label="Main"
+      aria-hidden={bar.leaving || undefined}
+      className={`bottom-bar sm:hidden ${motionClass}`.trim()}
+    >
       <div className="bottom-bar-row">
         {activeSlot >= 0 && (
-          <div className="bottom-bar-thumb" style={{ transform: `translateX(${activeSlot * 100}%)` }} aria-hidden="true" />
+          <div
+            className="bottom-bar-thumb"
+            style={{ transform: `translateX(${activeSlot * 100}%)` }}
+            aria-hidden="true"
+          />
         )}
         {TABS.map((tab) => (
           <div key={tab.screen} className="bottom-bar-slot">
@@ -97,24 +119,13 @@ export function BottomBar({ open, instant = false, activeScreen, dueCount, total
             >
               <span className="bottom-bar-icon">
                 {tab.icon}
-                {tab.screen === 'box' && badge.mounted && (
-                  <span
-                    key={popKey}
-                    className={`bottom-bar-badge tabular-nums ${badge.leaving ? 'badge-out' : ''}`}
-                    aria-label={`${badgeCount} due`}
-                    aria-hidden={badge.leaving || undefined}
-                  >
-                    {badgeCount > 999 ? '999+' : badgeCount}
-                  </span>
-                )}
+                {tab.screen === 'drafts' && <NavCount phone count={draftCount} label="pending" />}
+                {tab.screen === 'box' && <NavCount phone count={showDue ? dueCount : 0} label="due" />}
               </span>
               <span className="bottom-bar-label">{tab.label}</span>
             </button>
           </div>
         ))}
-        <div className="bottom-bar-slot">
-          <AddMenu placement="up" className="w-full flex justify-center" keyClassName="bottom-bar-add" onAddCards={() => onNavigate('create')} onNewStack={onNewStack} />
-        </div>
       </div>
     </nav>,
     document.body,

@@ -27,7 +27,7 @@ interface Checked {
   fileName: string;
   createdAt: string;
   appVersion: string;
-  counts: { members: number; stacks: number; cards: number; answers: number; images: number };
+  counts: { members: number; stacks: number; cards: number; answers: number; images: number; drafts: number; trashEvents: number };
   missingImages: number;
 }
 
@@ -318,6 +318,8 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
                 <br />
                 {plural(c.members, 'member')} · {plural(c.stacks, 'stack')} · {plural(c.cards, 'card')} ·{' '}
                 {plural(c.answers, 'answer')} · {plural(c.images, 'image')}
+                {c.drafts>0 && <> · {plural(c.drafts, 'draft')}</>}
+                {c.trashEvents>0 && <> · {plural(c.trashEvents, 'group')} in Trash</>}
                 {checked.missingImages > 0 && ` (${n(checked.missingImages)} missing)`}
               </span>
               <span className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>

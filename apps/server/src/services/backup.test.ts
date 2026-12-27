@@ -51,6 +51,8 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     await seed(handle, dataDir);
     const cfg = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', DATA_DIR: dataDir });
     await createSession(handle.db, cfg, 'u1');
+    handle.sqlite.exec(`UPDATE library_settings SET mcp=1;
+      INSERT INTO mcp_records(kind,id,value,expires_at) VALUES ('access','access','SENSITIVE',9999999999999),('pending','one','SENSITIVE',9999999999999),('connection','id','{}',9999999999999);`);
     // The running server holds an open write transaction on its own connection.
     // The backup command uses a second connection, as `reverb backup` does.
     handle.sqlite.exec("BEGIN IMMEDIATE; INSERT INTO stacks (id, user_id, name, created_at, updated_at) VALUES ('s_half', 'u1', 'H', 1, 1);");
@@ -64,7 +66,7 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     }
     assert.equal(r.name, 'reverb-backup-20261204-100000.zip');
     assert.equal(r.missingMedia, 1);
-    assert.deepEqual(r.counts, { members: 2, stacks: 1, cards: 50, answers: 0, images: 2 });
+    assert.deepEqual(r.counts, { members: 2, stacks: 1, cards: 50, answers: 0, images: 2, drafts: 0, trashEvents: 0 });
 
     const files = unzipSync(fs.readFileSync(r.file));
     assert.deepEqual(Object.keys(files).sort(), ['manifest.json', 'media/med_a.png', 'reverb.db']);
@@ -80,6 +82,10 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     assert.equal(n("SELECT count(*) AS n FROM stacks WHERE id = 's_half'"), 0, 'an open transaction is not in the copy');
     assert.equal(n('SELECT count(*) AS n FROM ai_keys'), 0, 'AI keys are not in a backup');
     assert.equal(n('SELECT count(*) AS n FROM sessions'), 0, 'sessions are not in a backup');
+    assert.equal(n('SELECT count(*) AS n FROM mcp_records'), 0);
+    assert.equal(n('SELECT mcp n FROM library_settings'), 0);
+    assert.equal(handle.sqlite.prepare('SELECT mcp FROM library_settings').get()!.mcp, 1);
+    assert.equal(Buffer.from(files['reverb.db']).includes('SENSITIVE'), false);
     copy.close();
     // The live database keeps its keys and sessions.
     assert.equal((await handle.db.select().from(aiKeys)).length, 1);

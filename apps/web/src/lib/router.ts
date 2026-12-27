@@ -3,6 +3,7 @@ import type { ScreenName } from '../components/TopBar';
 export interface ParsedRoute {
   screen: ScreenName;
   stackSlug: string | null;
+  batchId?: string;
 }
 
 function safeDecode(value: string): string {
@@ -34,6 +35,10 @@ export function parseRoute(pathname: string, search: string): ParsedRoute {
     return { screen: 'study', stackSlug: safeDecode(studyMatch[1]) };
   }
 
+  if (clean === '/drafts') return { screen: 'drafts', stackSlug: null };
+  const batch = clean.match(/^\/drafts\/([a-zA-Z0-9_-]{1,100})$/);
+  if (batch) return { screen: 'batch', stackSlug: null, batchId: batch[1] };
+
   if (clean === '/stats') {
     return { screen: 'stats', stackSlug: null };
   }
@@ -63,6 +68,10 @@ export function buildRoutePath(screen: ScreenName, stackSlug?: string | null): s
       return stackSlug ? `/study/${encodeURIComponent(stackSlug)}` : '/study';
     case 'index':
       return stackSlug ? `/stacks/${encodeURIComponent(stackSlug)}/edit` : '/';
+    case 'drafts':
+      return '/drafts';
+    case 'batch':
+      return stackSlug ? '/drafts/' + encodeURIComponent(stackSlug) : '/drafts';
     case 'stats':
       return '/stats';
     case 'create':

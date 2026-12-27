@@ -77,7 +77,8 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   // Never cache API calls so auth and FSRS state stay fresh
-  if (url.pathname.startsWith('/api/')) return;
+  if (['/api/', '/oauth/', '/.well-known/', '/mcp'].some((path) => url.pathname.startsWith(path))) return;
+  if (url.searchParams.has('authorize') || url.searchParams.has('approval')) return;
 
   // The name of an /assets/ file changes with its content, so a kept copy is always right.
   if (url.pathname.startsWith('/assets/')) {

@@ -46,7 +46,7 @@ function PicRoom({ id, loading, side, onTap }: { id: string | null; loading: boo
 }
 
 /**
- * One card in a list, changed where it is: the AI Assist drafts and the cards
+ * One card in a list, changed where it is: the drafts and the cards
  * on a stack page. Tap a line to write in it; the keys (Hide word, Image,
  * Hint, and `keysEnd` at the right) open under the row you are in.
  *
@@ -90,7 +90,7 @@ export function EditRow({
   asking?: ReactNode;
   /** A new value writes `card` into the lines again (for example after a change is undone). */
   fillKey?: number;
-  /** The AI model is writing this card: nothing in it can be changed. */
+  /** Prevent edits while a change is in progress. */
   locked?: boolean;
   rowRef?: RefObject<HTMLDivElement | null>;
   onFocusRow: () => void;
@@ -316,7 +316,16 @@ export function useRowFollow(listRef: RefObject<HTMLElement | null>, tailRef: Re
     const list = listRef.current;
     const t = tailRef.current;
     if (!list || !t) return;
-    const need = () => window.scrollY + window.innerHeight - (document.documentElement.scrollHeight - t.offsetHeight);
+    // A short page is still at least one viewport tall. Its scrollHeight
+    // can't tell us how much of the tail fits in otherwise empty space.
+    // Only reserve space for scroll that the browser could actually undo.
+    const setTail = (height: number) => {
+      t.style.height = `${Math.max(0, Math.min(window.scrollY, height))}px`;
+    };
+    const trimTail = () => {
+      const room = document.documentElement.scrollHeight - window.innerHeight - window.scrollY;
+      setTail(t.offsetHeight - Math.max(0, room));
+    };
     // How low the open row may reach: above what floats over the bottom of the page.
     // The Add Cards dock starts with a soft fade, so a row may reach 4px into it.
     const floor = () => {
@@ -331,7 +340,7 @@ export function useRowFollow(listRef: RefObject<HTMLElement | null>, tailRef: Re
     };
     let settling = 0;
     const settle = (row: HTMLElement) => {
-      t.style.height = `${t.offsetHeight + row.offsetHeight}px`;
+      setTail(t.offsetHeight + row.offsetHeight);
       const until = performance.now() + 560;
       settling++;
       const step = () => {
@@ -342,12 +351,12 @@ export function useRowFollow(listRef: RefObject<HTMLElement | null>, tailRef: Re
           if (over > 0) window.scrollBy(0, Math.min(over, Math.max(0, room)));
         }
         if (performance.now() < until) return void requestAnimationFrame(step);
-        if (--settling === 0) t.style.height = `${Math.max(0, need())}px`;
+        if (--settling === 0) trimTail();
       };
       requestAnimationFrame(step);
     };
     const onScroll = () => {
-      if (t.offsetHeight && !settling) t.style.height = `${Math.max(0, Math.min(t.offsetHeight, need()))}px`;
+      if (t.offsetHeight && !settling) trimTail();
     };
     // Selecting or pausing changes a row's look, not its size. Without this, Select All
     // would make room for every row at once: a long empty end of the page.

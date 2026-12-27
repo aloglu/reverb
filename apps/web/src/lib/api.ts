@@ -5,11 +5,6 @@ export interface PublicUser {
   displayName: string;
   role: 'admin' | 'member';
   preferences: UserPreferences;
-  aiAccessMode: 'shared' | 'byok' | 'off';
-  /** True when the admin lets this user draft with the shared server key. */
-  aiSharedAllowed: boolean;
-  monthlyBudgetCents: number;
-  monthlyTokenCap: number;
   createdAt: number;
 }
 
@@ -29,14 +24,9 @@ export interface AdminUserItem {
   id: string;
   displayName: string;
   role: 'admin' | 'member';
-  aiAccessMode: 'shared' | 'byok' | 'off';
-  aiSharedAllowed: boolean;
-  monthlyBudgetCents: number;
-  monthlyTokenCap: number;
   cardCount: number;
   stackCount: number;
   lastReviewAt: number | null;
-  monthlyUsedCents: number;
   createdAt: number;
 }
 
@@ -64,8 +54,6 @@ export interface StackSummary {
   /** The time of the last answer in this stack, or null. */
   lastReviewAt: number | null;
   createdAt: number;
-  /** What the AI model must always do for this stack. */
-  aiInstructions: string;
   study: StackStudyOptions;
 }
 

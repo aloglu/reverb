@@ -1,14 +1,13 @@
 import { useEffect, useState } from 'react';
-import { type StackSummary } from '../lib/api';
 import { fetchStatsData, statsData, type StatsResponse } from '../lib/statsData';
 import { useScreenReady } from '../components/ScreenStage';
 
 interface StatsScreenProps {
-  stacks: StackSummary[];
+  libraryRevision?: string | null;
   onStudyStack: (stackId: string) => void;
 }
 
-export function StatsScreen({ onStudyStack }: StatsScreenProps) {
+export function StatsScreen({ libraryRevision, onStudyStack }: StatsScreenProps) {
   const [stats, setStats] = useState<StatsResponse | null>(statsData);
   const [loadError, setLoadError] = useState<string | null>(null);
 
@@ -30,7 +29,7 @@ export function StatsScreen({ onStudyStack }: StatsScreenProps) {
 
   useEffect(() => {
     fetchStats();
-  }, []);
+  }, [libraryRevision]);
   // The page comes in with its numbers, not with a loading note first.
   useScreenReady(stats !== null || loadError !== null);
 

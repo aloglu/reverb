@@ -64,6 +64,7 @@ export function StackPicker({
     detail: c.isNew ? undefined : String(c.count),
     tag: c.isNew ? 'New' : undefined,
   }));
+  if (!value) options.unshift({ value: '', label: 'Choose stack', disabled: true });
   const countOf = (id: string) => choices.find((c) => c.id === id);
 
   const startNaming = () => {

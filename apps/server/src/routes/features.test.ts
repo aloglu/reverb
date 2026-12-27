@@ -181,7 +181,7 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     const qBody = (await qRes.json()) as { queue: { frontImageId: string | null }[] };
     assert.equal(qBody.queue[0]?.frontImageId, mediaId);
 
-    // 5. Deleting the card cleans up the orphaned media file and DB row
+    // 5. Retain the image until the card leaves Trash permanently.
     const delCard = await app.request(`/api/cards/${cardId}`, {
       method: 'DELETE',
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
@@ -191,7 +191,11 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     const afterDel = await app.request(`/api/media/${mediaId}`, {
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
     });
-    assert.equal(afterDel.status, 404);
+    assert.equal(afterDel.status, 200);
+    const { trashId } = (await delCard.json()) as { trashId: string };
+    const headers = { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}`, 'X-Confirm-Delete': trashId };
+    assert.equal((await app.request('/api/library/trash/' + trashId, { method: 'DELETE', headers })).status, 200);
+    assert.equal((await app.request('/api/media/' + mediaId, { headers })).status, 404);
   } finally {
     handle.close();
     fs.rmSync(tmpDir, { recursive: true, force: true });
@@ -318,17 +322,17 @@ test('study queue rejects NaN limit safely, Origin CSRF check blocks cross-origi
     const renameBody = (await renameRes.json()) as { ok: boolean; displayName: string };
     assert.equal(renameBody.displayName, 'Abdullah');
 
-    // Admin list returns cardCount and monthlyUsedCents
+    // Admin list includes study totals and omits retired provider fields
     const listRes = await app.request('/api/admin/users', {
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` },
     });
     assert.equal(listRes.status, 200);
     const listBody = (await listRes.json()) as {
-      users: { id: string; cardCount: number; monthlyUsedCents: number }[];
+      users: { id: string; cardCount: number; lastReviewAt: number | null }[];
     };
     assert.equal(listBody.users[0]?.cardCount, 0);
-    assert.equal(listBody.users[0]?.monthlyUsedCents, 0);
-    assert.equal((listBody.users[0] as unknown as { lastReviewAt: number | null }).lastReviewAt, null);
+    assert.equal('monthlyUsedCents' in listBody.users[0], false);
+    assert.equal(listBody.users[0].lastReviewAt, null);
 
     // With a stack, two cards and one review: the counts and the last review time.
     handle.sqlite.exec(`

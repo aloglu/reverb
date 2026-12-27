@@ -43,6 +43,12 @@ interface StageState<S> {
 
 /** True once the page is on screen: it no longer waits behind the old page. */
 const ShownContext = createContext(true);
+const SettledContext = createContext(true);
+
+/** Deep links can scroll to a section after the entry stops clipping the page. */
+export function useScreenSettled(): boolean {
+  return useContext(SettledContext);
+}
 
 const BackContext = createContext<number | null>(null);
 
@@ -231,7 +237,9 @@ export function ScreenStage<S>({
         <div key={p.screen} className={`screen-layer ${className}${p.backMs !== undefined ? ' screen-layer-back' : ''}`} inert={(hidden && className !== 'screen-layer-pending') || undefined} aria-hidden={hidden || undefined}>
           <ShownContext.Provider value={className !== 'screen-layer-pending'}>
             <BackContext.Provider value={p.backMs ?? null}>
-              <ReadyContext.Provider value={reporter(p.screen)}>{render(p.screen, live(p))}</ReadyContext.Provider>
+              <SettledContext.Provider value={st.phase === 'idle'}>
+                <ReadyContext.Provider value={reporter(p.screen)}>{render(p.screen, live(p))}</ReadyContext.Provider>
+              </SettledContext.Provider>
             </BackContext.Provider>
           </ShownContext.Provider>
         </div>

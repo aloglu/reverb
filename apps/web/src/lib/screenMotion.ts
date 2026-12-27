@@ -3,9 +3,9 @@ import type { ScreenName } from '../components/TopBar';
 /**
  * Page changes tell the user where a page lives in the map of the app.
  *
- * - Today, Stats and Settings are side by side (the order of their keys):
+ * - Today, Drafts, Stats and Settings are side by side (the order of their keys):
  *   the pages slide sideways, toward the key that was clicked.
- * - The stack page is one level below Today: it rises from below, and going
+ * - Stacks and draft batches are one level below their lists. They rise from below. Going
  *   back sends it down.
  * - Other changes (Study, Create, Help) keep the app's fade.
  *
@@ -22,7 +22,7 @@ export interface ScreenMotion {
 }
 
 /** The order of the side-by-side sections: the order of their keys. */
-const SECTIONS: ScreenName[] = ['box', 'stats', 'settings'];
+const SECTIONS: ScreenName[] = ['box', 'drafts', 'stats', 'settings'];
 
 const FADE: ScreenMotion = { exit: 'page-out-fade', exitMs: 180, enter: 'page-in-fade', enterMs: 300 };
 
@@ -35,8 +35,10 @@ export function screenMotion(from: ScreenName, to: ScreenName): ScreenMotion {
       ? { exit: 'page-out-left', exitMs: 180, enter: 'page-in-right', enterMs: 300 }
       : { exit: 'page-out-right', exitMs: 180, enter: 'page-in-left', enterMs: 300 };
   }
-  if (from === 'box' && to === 'index') return { exit: 'page-out-up', exitMs: 180, enter: 'page-in-up', enterMs: 300 };
-  if (from === 'index' && to === 'box') return { exit: 'page-out-down', exitMs: 180, enter: 'page-in-down', enterMs: 300 };
+  if ((from === 'box' && to === 'index') || (from === 'drafts' && to === 'batch'))
+    return { exit: 'page-out-up', exitMs: 180, enter: 'page-in-up', enterMs: 300 };
+  if ((from === 'index' && to === 'box') || (from === 'batch' && to === 'drafts'))
+    return { exit: 'page-out-down', exitMs: 180, enter: 'page-in-down', enterMs: 300 };
   return FADE;
 }
 

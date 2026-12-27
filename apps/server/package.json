@@ -1,6 +1,6 @@
 {
   "name": "@reverb/server",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -12,16 +12,14 @@
     "test": "node --test 'dist/**/*.test.js'"
   },
   "dependencies": {
-    "@ai-sdk/anthropic": "^4.0.114",
-    "@ai-sdk/google": "^4.0.132",
-    "@ai-sdk/openai": "^4.0.129",
     "@hono/node-server": "^2.1.11",
-    "@openrouter/ai-sdk-provider": "^3.1.0",
+    "@modelcontextprotocol/server": "2.6.0",
+    "@node-oauth/oauth2-server": "5.3.1",
     "@reverb/shared": "*",
     "@simplewebauthn/server": "^13.1.0",
-    "ai": "^7.1.0",
     "drizzle-orm": "^0.45.4",
     "hono": "^4.7.0",
+    "ipaddr.js": "2.5.0",
     "ts-fsrs": "^5.1.0",
     "yauzl": "^3.4.0",
     "yazl": "^3.3.1",

@@ -1,3 +1,6 @@
+import {retainedMedia,trash,receipts,mcpRecords} from '../db/schema.js';
+import {removeEvent} from './library.js';
+import {isRestoring} from './restoreMode.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { and, eq, lt, notExists, or } from 'drizzle-orm';
@@ -24,13 +27,21 @@ export interface CleanupResult {
  * Remove data that nothing uses any more:
  * - expired sessions;
  * - invite and recovery links that expired or were used more than 30 days ago;
- * - uploaded images that no card and no AI draft uses, after one day;
+ * - uploaded images that no card and no draft uses, after one day;
  * - image files that have no database row (left after a crash), after one day.
  */
 export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, now = Date.now()): Promise<CleanupResult> {
   const { db } = handle;
   const result: CleanupResult = { sessions: 0, tokens: 0, media: 0, files: 0 };
 
+  if (isRestoring()) return result;
+  await handle.transaction(async () => {
+    for (const entry of await db.select({ userId: trash.userId, id: trash.id }).from(trash).where(lt(trash.expiresAt, now)).limit(500))
+      await removeEvent(db, entry.userId, entry.id);
+    const expired = await db.delete(mcpRecords).where(lt(mcpRecords.expiresAt, now)).returning({ id: mcpRecords.id, kind: mcpRecords.kind });
+    for (const entry of expired) if (entry.kind === 'activity') await db.delete(retainedMedia).where(eq(retainedMedia.eventId, entry.id));
+    await db.delete(receipts).where(lt(receipts.expiresAt, now));
+  });
   result.sessions = (
     await db.delete(sessions).where(lt(sessions.expiresAt, now)).returning({ id: sessions.id })
   ).length;
@@ -45,6 +56,7 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
 
   const mediaDir = path.join(config.dataDir, 'media');
   const unused = and(
+    notExists(db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, media.id))),
     notExists(
       db
         .select({ id: cards.id })

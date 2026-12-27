@@ -52,7 +52,7 @@ test('phone: the Today tab shows the due count away from Today; a session has no
   // On Today the folder shows the count, so the tab does not.
   await todayTab.click();
   await expect(page).toHaveURL(/\/$/);
-  await expect(mainNav(page).locator('.bottom-bar-badge')).toHaveCount(0);
+  await expect(todayTab.locator('.bottom-bar-badge')).toHaveCount(0);
 
   await page.getByRole('button', { name: /^Start review: / }).click();
   await expect(page).toHaveURL(/\/study$/);
@@ -64,12 +64,11 @@ test('phone: the Today tab shows the due count away from Today; a session has no
   await expect(mainNav(page)).toBeVisible();
 });
 
-test('phone: Add opens Create, which has no bar; Back returns', async ({ page }, info) => {
+test('phone: Add Card opens the editor without the bar', async ({ page }, info) => {
   phoneOnly(info);
-  await makeStack(page, [{ front: 'Add card', back: 'x' }]);
-  await page.goto('/stats');
-  await mainNav(page).getByRole('button', { name: 'Add', exact: true }).click();
-  await page.getByRole('menuitem', { name: 'Cards' }).click();
+  const stack = await makeStack(page, [{ front: 'Add card', back: 'x' }]);
+  await page.goto('/stacks/' + stack.slug + '/edit');
+  await page.getByRole('button', { name: 'Add Card',exact:true }).click();
   await expect(page).toHaveURL(/\/create/);
   await expect(page.locator('#create-front')).toBeVisible();
   await expect(mainNav(page)).toHaveCount(0);
@@ -156,7 +155,7 @@ test('stack page: Study starts this stack, Add Card opens Create for it', { tag:
   await expect(page.getByLabel('Stack', { exact: true })).toHaveValue(stack.id);
 });
 
-test('stack page: Delete asks first, in place of the row keys', { tag: '@once' }, async ({ page }) => {
+test('stack page: moving a single card to Trash has immediate Undo', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Keep this card', back: 'x' },
     { front: 'Delete this card', back: 'y' },
@@ -165,19 +164,12 @@ test('stack page: Delete asks first, in place of the row keys', { tag: '@once' }
   const row = page.locator('[data-card]', { hasText: 'Delete this card' });
   await row.getByText('Delete this card').click();
   await row.getByRole('button', { name: 'Delete card' }).click();
-  // The first click only asks: the question takes the place of the keys.
-  await expect(row.getByText('Delete this card?')).toBeVisible();
-  await expect(row.getByRole('button', { name: 'Pause card' })).toHaveCount(0);
-  expect((await serverCards(page, stack.id)).length).toBe(2);
-  // Cancel goes back without a change.
-  await row.getByRole('button', { name: 'Cancel', exact: true }).click();
-  await expect(row.getByRole('button', { name: 'Pause card' })).toBeVisible();
-  expect((await serverCards(page, stack.id)).length).toBe(2);
-  await row.getByRole('button', { name: 'Delete card' }).click();
-  await row.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Card deleted')).toBeVisible();
+  await expect(page.getByText('Card moved to Trash')).toBeVisible();
   await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Keep this card']);
   await expect(page.locator('[data-card]', { hasText: 'Delete this card' })).toHaveCount(0);
+  await page.getByRole('button',{name:'Undo'}).click();
+  await expect(row).toBeVisible();
+  expect((await serverCards(page,stack.id)).length).toBe(2);
 });
 
 test('stack page: the ⋯ menu works with the keyboard', { tag: '@once' }, async ({ page }) => {
@@ -419,36 +411,20 @@ test('stack page: batch Move has an Undo; batch Delete asks in the bar', { tag: 
   await bar.getByRole('button', { name: 'Cancel' }).click();
   await bar.getByRole('button', { name: 'Delete' }).click();
   await bar.getByRole('button', { name: 'Delete', exact: true }).click();
-  await expect(page.getByText('Deleted 1 card')).toBeVisible();
+  await expect(page.getByText('Moved 1 card to Trash')).toBeVisible();
   await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Batch one']);
 });
 
-test('the Add key opens a stack of Cards and Stack, and closes it the way it opened', async ({ page }) => {
-  await makeStack(page, [{ front: 'Add menu', back: 'x' }]);
-  await page.goto('/stats');
-  const add = mainNav(page).getByRole('button', { name: 'Add', exact: true });
-  await add.click();
-  await expect(add).toHaveAttribute('aria-expanded', 'true');
-  const menu = page.getByRole('menu');
-  await expect(menu.getByRole('menuitem')).toHaveText(['Cards', 'Stack']);
-  // Escape folds the menu back: it stays for its exit, then leaves.
-  // The exit is short, so a page observer records the classes the menu takes.
-  await page.evaluate(() => {
-    const seen: string[] = [];
-    (window as unknown as { __menuClasses: string[] }).__menuClasses = seen;
-    new MutationObserver(() => {
-      const el = document.querySelector('[role=menu]');
-      if (el) seen.push(el.className);
-    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['class'] });
-  });
-  await page.keyboard.press('Escape');
-  await expect(menu).toHaveCount(0);
-  const classes = await page.evaluate(() => (window as unknown as { __menuClasses: string[] }).__menuClasses);
-  expect(classes.some((c) => c.includes('add-stack-out'))).toBe(true);
-  await expect(add).toBeFocused();
-  // Stack opens the New Stack sheet.
-  await add.click();
-  await page.getByRole('menuitem', { name: 'Stack' }).click();
+test('Drafts has its own destination and New Stack opens from Today', async ({ page }) => {
+  await makeStack(page, [{ front: 'Stack slot', back: 'x' }]);
+  await page.goto('/');
+  const nav = mainNav(page);
+  await expect(nav.getByRole('button')).toHaveText([/Today/,/Drafts/,/Stats/,/Settings/]);
+  await nav.getByRole('button',{name:/Drafts/}).click();
+  await expect(page).toHaveURL(/\/drafts$/);
+  await expect(page.getByRole('heading',{name:'Drafts',exact:true})).toBeVisible();
+  await nav.getByRole('button',{name:/Today/}).click();
+  await page.getByRole('button', { name: 'New Stack', exact: true }).click();
   await expect(page.getByRole('dialog', { name: 'New Stack' })).toBeVisible();
 });
 
@@ -456,14 +432,14 @@ test('confirmations leave with an exit, not at once', { tag: '@once' }, async ({
   const stack = await makeStack(page, [{ front: 'Exit check', back: 'x' }]);
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByText('Exit check').click();
-  await page.getByRole('button', { name: 'Delete card' }).click();
-  await expect(page.getByText('Delete this card?')).toBeVisible();
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  // The question plays its exit first (Swap), then the keys come back.
-  await expect(page.locator('.swap-layer[data-leaving]', { hasText: 'Delete this card?' })).toHaveCount(1);
-  await expect(page.getByRole('button', { name: 'Delete card' })).toBeVisible();
-  await expect(page.getByText('Delete this card?')).toHaveCount(0);
+  await page.getByRole('checkbox',{name:'Select Exit check'}).check();
+  const bar=page.getByRole('toolbar',{name:'Selected cards'});
+  await bar.getByRole('button',{name:'Delete'}).click();
+  await expect(bar.getByText('Delete 1 card?')).toBeVisible();
+  await bar.getByRole('button',{name:'Cancel'}).click();
+  await expect(bar.locator('.swap-layer[data-leaving]',{hasText:'Delete 1 card?'})).toHaveCount(1);
+  await expect(bar.getByRole('button',{name:'Move'})).toBeVisible();
+  await expect(bar.getByText('Delete 1 card?')).toHaveCount(0);
 });
 
 test('toasts stay above an open modal on phone and desktop', async ({ page }) => {
@@ -472,13 +448,11 @@ test('toasts stay above an open modal on phone and desktop', async ({ page }) =>
   const dialog = page.getByRole('dialog', { name: 'Edit Member' });
   await expect(dialog).toBeVisible();
 
-  const shared = dialog.getByRole('switch', { name: 'Server Shared Key' });
-  if ((await shared.getAttribute('aria-checked')) !== 'true') await shared.click();
-  await dialog.locator('#member-tokens').fill('200000000');
+  await dialog.locator('#member-name').fill('   ');
   await dialog.getByRole('button', { name: 'Save Changes' }).click();
 
   const toast = page.locator('.toast-pill');
-  await expect(toast).toContainText('Enter a token limit from 0 to 100,000,000');
+  await expect(toast).toContainText('Enter a member name');
   await expect(toast).toHaveAttribute('data-state', 'open');
 
   const stacking = await page.evaluate(() => {
@@ -514,8 +488,13 @@ test('opening a sheet locks background scroll and restores scroll position on cl
     bodyOverflow: document.body.style.overflow,
     htmlOverflow: document.documentElement.style.overflow,
   }));
-  expect(locked.bodyPosition).toBe('fixed');
-  expect(locked.bodyOverflow).toBe('hidden');
+  if (page.viewportSize()!.width < 640) {
+    expect(locked.bodyPosition).toBe('fixed');
+    expect(locked.bodyOverflow).toBe('hidden');
+  } else {
+    expect(locked.bodyPosition).not.toBe('fixed');
+    await expect(page.getByRole('navigation', { name: 'Settings sections' })).toBeInViewport();
+  }
   expect(locked.htmlOverflow).toBe('hidden');
 
   await dialog.getByRole('button', { name: 'Close' }).click();
@@ -572,6 +551,6 @@ test('desktop Settings sidebar marks Preferences immediately when opening from T
   const nav = page.locator('nav.settings-nav');
   await expect(nav).toBeVisible();
   await expect(nav.getByRole('link', { name: 'Preferences' })).toHaveAttribute('aria-current', 'location');
-  await expect(nav.getByRole('link', { name: 'AI' })).not.toHaveAttribute('aria-current', 'location');
+  await expect(nav.getByRole('link', { name: 'Connections' })).not.toHaveAttribute('aria-current', 'location');
 });
 

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { MAX_AI_INSTRUCTIONS } from '@reverb/shared';
 import { apiFetch, exportStackFile, type CardItem, type StackSummary, type StudyPreset } from '../lib/api';
 import { rememberPresets, settingsData } from '../lib/settingsData';
 import { useScreenReady } from '../components/ScreenStage';
@@ -15,7 +14,6 @@ import { count } from '../lib/words';
 import { SheetModal } from '../components/ModalPortal';
 import { isHexColor, resolveTagInk, TAG_COLOR_PRESETS } from '../lib/tagColors';
 import { Icon } from './create/icons';
-import { RewriteSheet, type RewriteResult } from './RewriteSheet';
 import { rowSavesDone, StackCardList, type CardPatch } from './StackCardList';
 
 /** Rows that leave fade (0.14s), then their room closes (0.3s): see .ix-rw.gone. */
@@ -24,8 +22,8 @@ const wait = (ms: number) => new Promise<void>((r) => window.setTimeout(r, motio
 
 interface IndexScreenProps {
   stack: StackSummary;
+  libraryRevision?: string | null;
   allStacks: StackSummary[];
-  aiEnabled: boolean;
   onBack: () => void;
   onAddCards: () => void;
   onStudy: () => void;
@@ -34,7 +32,7 @@ interface IndexScreenProps {
   onToast: ShowToast;
 }
 
-export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, onStudy, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
+export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCards, onStudy, onSlugChanged, onChanged, onToast }: IndexScreenProps) {
   const [cards, setCards] = useState<CardItem[]>([]);
   const [query, setQuery] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
@@ -46,7 +44,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
   const [limitFields, setLimitFields] = useState({ newLimit: '', reviewLimit: '', newLimitToday: '', reviewLimitToday: '' });
   const [stackName, setStackName] = useState(stack.name);
   const [stackColor, setStackColor] = useState(stack.tabColor);
-  const [aiInstructions, setAiInstructions] = useState(stack.aiInstructions);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [moveAnchor, setMoveAnchor] = useState<HTMLElement | null>(null);
@@ -86,7 +83,7 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
 
   useEffect(() => {
     loadCards();
-  }, [loadCards]);
+  }, [loadCards, libraryRevision]);
 
   /** A row saved a change: the list keeps the new words (the row itself already shows them). */
   function cardSaved(id: string, patch: CardPatch) {
@@ -105,26 +102,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
     }
   }
 
-  // ---------- A card that is forgotten too often ----------
-  const [rewriting, setRewriting] = useState<CardItem | null>(null);
-  const [rewrites, setRewrites] = useState<Record<string, number>>({});
-  const cardsRef = useRef(cards);
-  cardsRef.current = cards;
-  async function openRewrite(id: string) {
-    // The open row saves first: the AI model reads the card that the server has.
-    await rowSavesDone();
-    playClick(420);
-    setRewriting(cardsRef.current.find((c) => c.id === id) ?? null);
-  }
-  async function cardRewritten({ card, addedIds }: RewriteResult) {
-    setRewriting(null);
-    setArriving(new Set(addedIds));
-    await loadCards();
-    setRewrites((prev) => ({ ...prev, [card.id]: (prev[card.id] ?? 0) + 1 }));
-    window.setTimeout(() => setArriving(new Set()), 700);
-    await onChanged();
-  }
-
   /** Rows leave in order: each fades, then its room closes; then the list loads again. */
   async function foldOut(ids: string[]) {
     setLeaving(new Set(ids));
@@ -134,8 +111,9 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
   }
 
   async function deleteCard(id: string): Promise<boolean> {
+    let trashId: string;
     try {
-      await apiFetch(`/api/cards/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      ({ trashId } = await apiFetch<{ trashId: string }>(`/api/cards/${encodeURIComponent(id)}`, { method: 'DELETE' }));
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not delete card');
       return false;
@@ -144,7 +122,21 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
     setSelected((prev) => ({ ...prev, [id]: false }));
     await foldOut([id]);
     await onChanged();
-    onToast('Card deleted');
+    onToast('Card moved to Trash', 'info', {
+      label: 'Undo',
+      run: async () => {
+        try {
+          await apiFetch('/api/library/trash/' + trashId + '/restore', { method: 'POST', body: '{}' });
+          setArriving(new Set([id]));
+          await loadCards();
+          await onChanged();
+          window.setTimeout(() => setArriving(new Set()), 700);
+          playClick(480);
+        } catch (err) {
+          onToast((err as Error).message);
+        }
+      },
+    });
     return true;
   }
 
@@ -187,7 +179,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
   function openRenameModal() {
     setStackName(stack.name);
     setStackColor(stack.tabColor);
-    setAiInstructions(stack.aiInstructions);
     setStackPresetId(stack.study.presetId);
     const text = (v: number | null) => (v === null ? '' : String(v));
     setLimitFields({
@@ -215,7 +206,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
         body: JSON.stringify({
           name: stackName.trim(),
           tabColor: stackColor,
-          ...(aiEnabled ? { aiInstructions: aiInstructions.trim() } : {}),
           ...(presets.length > 0 ? { presetId: stackPresetId } : {}),
           ...limitValues(limitFields),
         }),
@@ -242,7 +232,7 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
       playClick(260);
       setConfirmDelete(false);
       await onChanged();
-      onToast(`Deleted "${stack.name}"`);
+      onToast(`Moved "${stack.name}" to Trash`);
       onBack();
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not delete stack');
@@ -295,7 +285,7 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
       if (action === 'move' && target) {
         onToast(`Moved ${word} to ${target.name}`, 'info', { label: 'Undo', run: () => void undoMove(ids) });
       } else if (action === 'delete') {
-        onToast(`Deleted ${word}`);
+        onToast(`Moved ${word} to Trash`);
       } else {
         onToast(`${action === 'suspend' ? 'Paused' : 'Resumed'} ${word}`);
       }
@@ -442,8 +432,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
               onToggle={(id) => setSelected((prev) => ({ ...prev, [id]: !prev[id] }))}
               onSaved={cardSaved}
               onPause={pauseCard}
-              onRewrite={aiEnabled ? (id) => void openRewrite(id) : undefined}
-              rewrites={rewrites}
               onDelete={deleteCard}
               onToast={onToast}
               tailRef={tailRef}
@@ -453,7 +441,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
       </div>
       </div>
       <div className="ac-tail" ref={tailRef} />
-      <RewriteSheet card={rewriting} onClose={() => setRewriting(null)} onDone={(result) => void cardRewritten(result)} onToast={onToast} />
 
       {/* The batch bar: it rises in when cards are selected. The count shows once, in the list header. */}
       {typeof document !== 'undefined' &&
@@ -606,22 +593,6 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
               onFieldsChange={setLimitFields}
             />
           )}
-          {aiEnabled && (
-            <div className="flex flex-col gap-1">
-              <label htmlFor="index-ai" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                AI Instructions
-              </label>
-              <textarea
-                id="index-ai"
-                className="t-input t-area w-full"
-                rows={3}
-                maxLength={MAX_AI_INSTRUCTIONS}
-                placeholder="For each AI draft, like “answers in Spanish, with one example”"
-                value={aiInstructions}
-                onChange={(e) => setAiInstructions(e.target.value)}
-              />
-            </div>
-          )}
           <div className="flex justify-end gap-2">
             <button type="submit" className="t-btn primary" disabled={busy}>
               {busy ? 'Saving…' : 'Save Changes'}
@@ -635,7 +606,7 @@ export function IndexScreen({ stack, allStacks, aiEnabled, onBack, onAddCards, o
         <div className="flex flex-col gap-4">
           <div className="text-base font-bold">Delete “{stack.name}”?</div>
           <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-            This permanently removes the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it. Your past
+            This moves the stack and all {stack.totalCards} card{stack.totalCards === 1 ? '' : 's'} inside it to Trash. Your past
             answers still count in Stats.
           </p>
           <div className="flex justify-end gap-2">

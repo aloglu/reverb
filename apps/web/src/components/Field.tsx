@@ -118,35 +118,3 @@ export function Reveal({ open, children, className = '' }: { open: boolean; chil
     </div>
   );
 }
-
-const dollars = (cents: number) => `$${(cents / 100).toFixed(2)}`;
-
-/** This month's AI spend, with a bar when there is a limit. The same in Settings → AI and in Edit Member. */
-export function UsageMeter({ usedCents, budgetCents, estimated = false }: { usedCents: number; budgetCents: number; estimated?: boolean }) {
-  const share = budgetCents > 0 ? Math.min(1, usedCents / budgetCents) : 0;
-  return (
-    <div className="flex flex-col gap-2">
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-sm font-semibold">Monthly Usage</span>
-        <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--ink-2)' }}>
-          {dollars(usedCents)}
-          {budgetCents > 0 ? ` of ${dollars(budgetCents)}` : ', no limit'}
-          {estimated ? ' (est.)' : ''}
-        </span>
-      </div>
-      {budgetCents > 0 && (
-        <span
-          className="meter"
-          role="meter"
-          aria-label="Monthly usage"
-          aria-valuemin={0}
-          aria-valuemax={budgetCents}
-          aria-valuenow={Math.min(usedCents, budgetCents)}
-          data-full={share >= 1}
-        >
-          <span style={{ width: `${Math.round(share * 100)}%` }} />
-        </span>
-      )}
-    </div>
-  );
-}

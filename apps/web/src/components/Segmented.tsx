@@ -56,6 +56,19 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={o.value === value}
+          tabIndex={o.value === value ? 0 : -1}
+          onKeyDown={(e) => {
+            const step = ['ArrowLeft', 'ArrowUp'].includes(e.key)
+              ? -1
+              : ['ArrowRight', 'ArrowDown'].includes(e.key)
+                ? 1
+                : 0;
+            if (!step) return;
+            e.preventDefault();
+            const index = (options.indexOf(o) + step + options.length) % options.length;
+            rail.current?.querySelectorAll<HTMLButtonElement>('.seg-tab')[index]?.focus();
+            onChange(options[index].value);
+          }}
           className={`seg-tab ${o.value === value ? 'active' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onClick={() => o.value !== value && onChange(o.value)}

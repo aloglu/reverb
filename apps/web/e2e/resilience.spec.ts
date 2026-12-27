@@ -270,18 +270,4 @@ test.describe('Settings', () => {
     await expect(page.getByText(/up to date/i)).toHaveCount(0);
   });
 
-  test('the AI model changes without the key; another provider asks for its key', { tag: '@once' }, async ({ page }) => {
-    await page.goto('/settings');
-    await page.request.put('/api/ai/config', { data: { aiAccessMode: 'byok', provider: 'openrouter', apiKey: 'sk-test-0123456789' } });
-    await page.reload();
-    const ai = page.locator('#settings-ai');
-    await ai.scrollIntoViewIfNeeded();
-    await expect(ai.getByPlaceholder('Saved — paste new key to replace')).toBeVisible();
-    await ai.getByPlaceholder('Model ID (optional)').first().fill('some/model');
-    await ai.getByRole('button', { name: 'Save' }).first().click();
-    await expect(page.getByText('Model works and is saved')).toBeVisible();
-    const cfg = (await (await page.request.get('/api/ai/config')).json()) as { byokModel: string; byokConfigured: boolean };
-    expect(cfg).toMatchObject({ byokModel: 'some/model', byokConfigured: true });
-    await page.request.put('/api/ai/config', { data: { aiAccessMode: 'off' } });
-  });
 });

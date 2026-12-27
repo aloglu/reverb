@@ -63,7 +63,7 @@ Proxy HTTPS traffic to `http://reverb:3000` and set `APP_URL` to your exact HTTP
 
 ### Client Addresses and Sign-In Limits
 
-reverb allows 30 sign-in, setup and link requests in 5 minutes from one client address. AI drafts are limited to 30 an hour for each user.
+reverb allows 30 sign-in, setup and link requests in 5 minutes from one client address.
 
 To find the client address, reverb uses these rules:
 
@@ -99,7 +99,7 @@ A reverb backup is one zip file, for example `reverb-backup-20261205-031500-auto
 - `media/`: the images that the cards use.
 - `manifest.json`: the reverb version, the date and the counts.
 
-A backup does **not** hold saved AI keys, sign-in sessions or open invite links. These are secrets, and a backup file can travel to other places. After a restore on a new server, enter the AI keys again.
+A backup does **not** hold saved AI keys, sign-in sessions or open invite links. These are secrets, and a backup file can travel to other places.
 
 reverb makes a backup while it runs. It copies the database as it is at one moment, and SQLite checks the copy before reverb keeps it. Before a restore, reverb checks each file in the backup against the size and checksum that the zip file records. Do not copy `reverb.db` by hand while reverb runs: the copy can be incomplete.
 
@@ -165,7 +165,7 @@ reverb does not send backups to other places itself. Use [restic](https://restic
 
 ### Keep REVERB_SECRET Safe
 
-`REVERB_SECRET` is not in a backup. Keep it in a password manager. Without it, your cards and study history are safe, but you must enter saved AI keys again.
+`REVERB_SECRET` is not in a backup. Keep it in a password manager.
 
 ### Restore a Backup
 
@@ -173,12 +173,12 @@ In **Settings → Data**, select **Choose Backup…** and pick a backup zip file
 
 Select **Restore This Backup** to continue. Then reverb:
 
-1. stops AI drafts that are being written, and waits until the requests that run now are complete. Meanwhile, and until the restore ends, members see "reverb is restoring a backup". This usually takes a few seconds.
+1. waits for current requests to finish. Meanwhile, and until the restore ends, members see "reverb is restoring a backup". This usually takes a few seconds.
 2. saves a backup of the current data, named `…-before-restore.zip`. With it you can undo the restore. Keep does not remove it.
 3. replaces all data on the server with the data in the backup.
 4. signs out everyone. Each member signs in again with their passkey.
 
-Saved AI keys on this server stay. reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
+Legacy encrypted provider keys remain on this server. reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
 
 If the restore fails, reverb puts the old data back. If even that fails, or if the server stops in the middle of the restore (for example, a power failure), the old data stays in a folder named `restore-old-…` in the data folder, and `RESTORE-FAILED.txt` is next to it. reverb then does not start until you follow the steps in that file. So it never starts with an empty or half-restored database.
 
@@ -191,4 +191,16 @@ Use these steps if the app does not start, or if the backup is too large to uplo
 3. Unzip the backup as the new data folder: `unzip data-old/backups/reverb-backup-20261205-031500-auto.zip -d data`
 4. Start reverb: `docker compose start reverb`
 
-Use the same `REVERB_SECRET` as before. Enter saved AI keys again. When everything works, you can delete `data-old`.
+Use the same `REVERB_SECRET` as before. When everything works, you can delete `data-old`.
+
+## Upgrading for Drafts, Trash and MCP
+
+Before upgrading, create and check a backup. Stop writes and save a consistent copy of the full data volume. Keep the matching image and secret separately. Start the new image with a disposable copy first. Check sign-in, a draft with an image, a study schedule and the review count. Refresh old tabs after upgrade.
+
+Allow space for backups, the volume copy, recoverable cards, drafts and images. Backup files include Trash, original expiry dates, draft content and recent activity with undo data. Keep these files private. Removing items permanently does not edit existing backups. Exporting an active stack excludes Trash.
+
+Restoring a backup disables MCP. Connections, live tokens, pending approvals and study sessions are excluded. Review member access before enabling MCP again. To stop assistant access alone, disable it in Settings. Web study remains available.
+
+For a rollback, stop the new container. Preserve the failed volume. Start the previous image with its matching pre-upgrade volume and secret. Do not start an old image on a newer database. Changes after the snapshot will be missing. Check sign-in, cards, drafts, media and review counts before reopening access.
+
+The optional [MCP server](mcp.md#client-and-server-details) shares the web port. Route the discovery, authorization and MCP paths through your proxy. A hosted assistant must be able to reach them. No additional inbound port is required.

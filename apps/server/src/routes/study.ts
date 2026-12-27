@@ -1,3 +1,5 @@
+import {LibraryError} from '../services/library.js';
+import type {AuthUser} from '../auth/session.js';
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
@@ -114,14 +116,31 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
     const parsed = reviewInputSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid review payload.' }, 400);
 
-    const { cardId, rating, mode, recallMode, elapsedMs, clientReviewedAt, clientReviewId } = parsed.data;
+    return c.json(await recordReview(db,transaction,session.user,parsed.data));
+  });
+
+  app.post('/undo', async (c) => {
+    const session = await getSessionUser(c, db, config);
+    if (!session) return c.json({ error: 'Unauthorized' }, 401);
+
+    const parsed = undoInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: 'Invalid undo payload.' }, 400);
+
+    return c.json(await undoReview(db,transaction,session.user,parsed.data));
+  });
+
+  return app;
+}
+
+export async function recordReview(db:ReverbDb,transaction:TransactionRunner,user:Pick<AuthUser,'id'|'preferences'>,input:z.infer<typeof reviewInputSchema>) {
+    const { cardId, rating, mode, recallMode, elapsedMs, clientReviewedAt, clientReviewId } = input;
 
     return transaction(async () => {
       if (clientReviewId) {
         const existingLog = await db
           .select({ id: reviewLogs.id, cardId: reviewLogs.cardId })
           .from(reviewLogs)
-          .where(and(eq(reviewLogs.userId, session.user.id), eq(reviewLogs.clientReviewId, clientReviewId)))
+          .where(and(eq(reviewLogs.userId, user.id), eq(reviewLogs.clientReviewId, clientReviewId)))
           .limit(1);
         if (existingLog.length > 0) {
           // The card may be deleted since: its answer stays in the history, without a card.
@@ -129,20 +148,20 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
             ? await db
                 .select({ due: cards.due })
                 .from(cards)
-                .where(and(eq(cards.id, existingLog[0].cardId), eq(cards.userId, session.user.id)))
+                .where(and(eq(cards.id, existingLog[0].cardId), eq(cards.userId, user.id)))
                 .limit(1)
             : [];
-          return c.json({ ok: true, nextDue: existingCard[0]?.due ?? null, reviewLogId: existingLog[0].id });
+          return { ok: true, nextDue: existingCard[0]?.due ?? null, reviewLogId: existingLog[0].id };
         }
       }
 
       const found = await db
         .select()
         .from(cards)
-        .where(and(eq(cards.id, cardId), eq(cards.userId, session.user.id)))
+        .where(and(eq(cards.id, cardId), eq(cards.userId, user.id)))
         .limit(1);
       if (found.length === 0) {
-        return c.json({ error: 'Card not found.' }, 404);
+        throw new LibraryError('Card not found.', 404);
       }
 
       const card = found[0];
@@ -166,7 +185,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
           state: card.state,
           lastReview: card.lastReview ?? null,
         };
-        const scheduler = await schedulerForStack(db, session.user.id, card.stackId);
+        const scheduler = await schedulerForStack(db, user.id, card.stackId);
         const { next, stateBefore, stateAfter } = scheduleReview(card, rating, now, scheduler);
         await db
           .update(cards)
@@ -181,7 +200,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
           id: reviewLogId,
           cardId: card.id,
           stackId: card.stackId,
-          userId: session.user.id,
+          userId: user.id,
           clientReviewId: clientReviewId ?? null,
           rating,
           mode: 'fsrs',
@@ -200,10 +219,10 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
         // The app shows it when it is due (or early, within the learn ahead limit).
         const inLearning = next.state === STATE_LEARNING || next.state === STATE_RELEARNING;
         const requeue =
-          inLearning && next.due < studyDayBounds(now, session.user.preferences.timeZone).end
+          inLearning && next.due < studyDayBounds(now, user.preferences.timeZone).end
             ? { due: next.due, intervals: previewIntervals({ ...next, id: card.id }, next.due, scheduler) }
             : null;
-        return c.json({ ok: true, nextDue: next.due, reviewLogId, leech, lapses: next.lapses, requeue });
+        return { ok: true, nextDue: next.due, reviewLogId, leech, lapses: next.lapses, requeue };
       }
 
       // Free Practice mode: log activity without modifying FSRS state
@@ -212,7 +231,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
         id: reviewLogId,
         cardId: card.id,
         stackId: card.stackId,
-        userId: session.user.id,
+        userId: user.id,
         clientReviewId: clientReviewId ?? null,
         rating,
         mode: 'free',
@@ -224,66 +243,60 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
         reviewedAt: now,
       });
 
-      return c.json({ ok: true, nextDue: card.due, reviewLogId });
+      return { ok: true, nextDue: card.due, reviewLogId };
     });
-  });
+}
 
-  app.post('/undo', async (c) => {
-    const session = await getSessionUser(c, db, config);
-    if (!session) return c.json({ error: 'Unauthorized' }, 401);
-
-    const parsed = undoInputSchema.safeParse(await c.req.json().catch(() => null));
-    if (!parsed.success) return c.json({ error: 'Invalid undo payload.' }, 400);
-
-    const { reviewLogId, clientReviewId } = parsed.data;
+export async function undoReview(db:ReverbDb,transaction:TransactionRunner,user:Pick<AuthUser,'id'|'preferences'>,input:z.infer<typeof undoInputSchema>) {
+    const { reviewLogId, clientReviewId } = input;
 
     return transaction(async () => {
       const targetCondition = reviewLogId
-        ? and(eq(reviewLogs.id, reviewLogId), eq(reviewLogs.userId, session.user.id))
-        : and(eq(reviewLogs.clientReviewId, clientReviewId!), eq(reviewLogs.userId, session.user.id));
+        ? and(eq(reviewLogs.id, reviewLogId), eq(reviewLogs.userId, user.id))
+        : and(eq(reviewLogs.clientReviewId, clientReviewId!), eq(reviewLogs.userId, user.id));
 
       const foundLogs = await db.select().from(reviewLogs).where(targetCondition).limit(1);
       if (foundLogs.length === 0) {
-        return c.json({ error: 'Review not found.' }, 404);
+        throw new LibraryError('Review not found.', 404);
       }
 
       const log = foundLogs[0];
-      if (!log.cardId) return c.json({ error: 'Card not found.' }, 404);
+      if (!log.cardId) throw new LibraryError('Card not found.', 404);
 
       // Only allow undoing the most recent review for this card so FSRS state stays consistent
       const latestForCard = await db
         .select({ id: reviewLogs.id })
         .from(reviewLogs)
-        .where(and(eq(reviewLogs.userId, session.user.id), eq(reviewLogs.cardId, log.cardId)))
+        .where(and(eq(reviewLogs.userId, user.id), eq(reviewLogs.cardId, log.cardId)))
         .orderBy(desc(reviewLogs.reviewedAt), sql`rowid DESC`)
         .limit(1);
 
       if (latestForCard.length > 0 && latestForCard[0].id !== log.id) {
-        return c.json({ error: 'Only the most recent review for this card can be undone.' }, 409);
+        throw new LibraryError('Only the most recent review for this card can be undone.', 409);
       }
 
       const cardRows = await db
         .select()
         .from(cards)
-        .where(and(eq(cards.id, log.cardId), eq(cards.userId, session.user.id)))
+        .where(and(eq(cards.id, log.cardId), eq(cards.userId, user.id)))
         .limit(1);
 
       if (cardRows.length === 0) {
-        return c.json({ error: 'Card not found.' }, 404);
+        throw new LibraryError('Card not found.', 404);
       }
 
       let restoredCard = cardRows[0];
       if (log.mode === 'fsrs') {
         if (!log.previousStateJson) {
-          return c.json({ error: 'This review cannot be undone.' }, 409);
+          throw new LibraryError('This review cannot be undone.', 409);
         }
         // A rewritten card starts from the beginning. The old answer was to other words.
         if (restoredCard.state === STATE_NEW && log.stateAfter !== STATE_NEW) {
-          return c.json({ error: 'This card was rewritten since, so the answer cannot be undone.' }, 409);
+          throw new LibraryError('This card was rewritten since, so the answer cannot be undone.', 409);
         }
         const prevParsed = previousCardStateSchema.safeParse(JSON.parse(log.previousStateJson));
         if (!prevParsed.success) {
-          return c.json({ error: 'Saved review state is invalid.' }, 409);
+          throw new LibraryError('Saved review state is invalid.', 409);
         }
         const now = Date.now();
         await db
@@ -298,17 +311,10 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
 
       await db.delete(reviewLogs).where(eq(reviewLogs.id, log.id));
 
-      return c.json({
+      return {
         ok: true,
         cardId: restoredCard.id,
-        intervals: previewIntervals(
-          restoredCard,
-          Date.now(),
-          await schedulerForStack(db, session.user.id, restoredCard.stackId),
-        ),
-      });
+        intervals: previewIntervals(restoredCard, Date.now(), await schedulerForStack(db, user.id, restoredCard.stackId)),
+      };
     });
-  });
-
-  return app;
 }

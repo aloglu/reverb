@@ -227,3 +227,45 @@ test('migration 9 renames the old "Passkey Device" passkeys to "Passkey" and kee
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('version 12 draft upgrade preserves work and repairs an orphan batch, with rollback on failure', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-upgrade-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'v12.db');
+  const db = new DatabaseSync(file);
+  db.exec(`
+    PRAGMA user_version=12;
+    CREATE TABLE users(id TEXT PRIMARY KEY);
+    INSERT INTO users VALUES ('a'),('b');
+    CREATE TABLE ai_boards(user_id TEXT PRIMARY KEY,notes TEXT,style TEXT,stack_id TEXT,new_stack_name TEXT,task TEXT,task_draft_id TEXT,note TEXT,note_tone TEXT,updated_at INTEGER);
+    INSERT INTO ai_boards VALUES('a','notes','mixed',NULL,'My stack','draft',NULL,NULL,'info',1);
+    CREATE TABLE ai_drafts(id TEXT PRIMARY KEY,user_id TEXT,position INTEGER,front TEXT,back TEXT,hint TEXT,hint_on INTEGER,front_image_id TEXT,back_image_id TEXT,off INTEGER,known_in TEXT,before TEXT,created_at INTEGER);
+    INSERT INTO ai_drafts VALUES('first','a',5,'Q','A','hint',1,'med_1',NULL,1,NULL,'new',2),('second','b',3,'B','','',0,NULL,NULL,0,NULL,NULL,3);
+    CREATE INDEX idx_batch_items ON ai_drafts(user_id);
+  `);
+  db.close();
+  assert.throws(() => openDatabase(file), /idx_batch_items/);
+  const retry = new DatabaseSync(file);
+  assert.equal(retry.prepare('PRAGMA user_version').get()!.user_version, 12);
+  assert.equal(retry.prepare('SELECT notes FROM ai_boards').get()!.notes, 'notes');
+  retry.exec('DROP INDEX idx_batch_items');
+  retry.close();
+  const upgraded = openDatabase(file);
+  try {
+    const rows = upgraded.sqlite.prepare('SELECT * FROM ai_boards ORDER BY user_id').all();
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].new_stack_name, 'My stack');
+    assert.equal(rows[0].notes, 'notes');
+    assert.equal(rows[1].user_id, 'b');
+    assert.ok(rows.every((r) => r.batch_id === 'main'));
+    const drafts = upgraded.sqlite.prepare('SELECT * FROM ai_drafts ORDER BY id').all();
+    assert.equal(drafts.length, 2);
+    assert.deepEqual(
+      ['id', 'position', 'hint', 'off', 'front_image_id', 'before', 'revision'].map((k) => drafts[0][k]),
+      ['first', 5, 'hint', 1, 'med_1', 'new', 1],
+    );
+    assert.deepEqual(upgraded.sqlite.prepare('PRAGMA foreign_key_check').all(), []);
+  } finally {
+    upgraded.close();
+  }
+});

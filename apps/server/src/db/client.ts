@@ -543,6 +543,87 @@ const MIGRATIONS: Migration[] = [
       }
     },
   },
+  {
+    version: 13,
+    up(db) {
+      // INIT_SQL creates the original layout on a fresh install.
+      if (!db.prepare("SELECT 1 FROM pragma_table_info('ai_boards') WHERE name='batch_id'").get()) {
+        const oldCount=db.prepare('SELECT count(*) n FROM ai_drafts').get()!.n;
+        db.exec(`
+          ALTER TABLE ai_boards RENAME TO single_board;
+          CREATE TABLE IF NOT EXISTS ai_boards (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  notes TEXT NOT NULL DEFAULT '',
+  style TEXT NOT NULL DEFAULT 'mixed',
+  stack_id TEXT,
+  new_stack_name TEXT,
+  task TEXT,
+  task_draft_id TEXT,
+  note TEXT,
+  note_tone TEXT NOT NULL DEFAULT 'info',
+  updated_at INTEGER NOT NULL,
+  batch_id TEXT NOT NULL DEFAULT 'main',
+  source TEXT NOT NULL DEFAULT 'ai',
+  label TEXT NOT NULL DEFAULT '',
+  title TEXT NOT NULL DEFAULT '',
+  connection_id TEXT,
+  revision INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY(user_id,batch_id)
+);
+
+
+          INSERT INTO ai_boards(user_id,notes,style,stack_id,new_stack_name,task,task_draft_id,note,note_tone,updated_at)
+            SELECT user_id,notes,style,stack_id,new_stack_name,task,task_draft_id,note,note_tone,updated_at FROM single_board;
+          UPDATE ai_boards SET task=NULL,task_draft_id=NULL,note='reverb restarted while it was drafting. The cards that were ready are here.',note_tone='info' WHERE task IS NOT NULL;
+          ALTER TABLE ai_drafts ADD COLUMN batch_id TEXT NOT NULL DEFAULT 'main';
+          ALTER TABLE ai_drafts ADD COLUMN revision INTEGER NOT NULL DEFAULT 1;
+          ALTER TABLE ai_drafts ADD COLUMN unfinished INTEGER NOT NULL DEFAULT 0;
+          ALTER TABLE ai_drafts ADD COLUMN later INTEGER NOT NULL DEFAULT 0;
+          INSERT OR IGNORE INTO ai_boards(user_id,updated_at) SELECT user_id,max(created_at) FROM ai_drafts GROUP BY user_id;
+          CREATE INDEX idx_batch_items ON ai_drafts(user_id,batch_id,position);
+          CREATE INDEX idx_batch_recent ON ai_boards(user_id,updated_at);
+          CREATE INDEX idx_batch_stack ON ai_boards(user_id,stack_id);
+        `);
+        const linked=db.prepare("SELECT count(*) n FROM ai_drafts JOIN ai_boards USING (user_id,batch_id)").get()!.n;
+        if(linked!==oldCount || db.prepare("SELECT user_id FROM single_board EXCEPT SELECT user_id FROM ai_boards").get()){
+          throw new Error('Failed to migrate the draft boards. No changes were saved.');
+        }
+        db.exec('DROP TABLE single_board;');
+      }
+    },
+  },
+  {
+    version: 14,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS library_settings(
+          id INTEGER PRIMARY KEY, retention INTEGER NOT NULL DEFAULT 30, max_batches INTEGER NOT NULL DEFAULT 100, mcp INTEGER NOT NULL DEFAULT 0);
+        INSERT OR IGNORE INTO library_settings(id) VALUES(1);
+        CREATE TABLE IF NOT EXISTS trash(
+          id TEXT PRIMARY KEY NOT NULL, user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL, label TEXT NOT NULL, actor TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL, payload TEXT NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_trash_user ON trash(user_id,created_at);
+        CREATE INDEX IF NOT EXISTS idx_trash_expiry ON trash(expires_at);
+        CREATE TABLE IF NOT EXISTS retained_media(
+          event_id TEXT NOT NULL, media_id TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE, PRIMARY KEY(event_id,media_id));
+        CREATE INDEX IF NOT EXISTS idx_retained_media ON retained_media(media_id);
+        CREATE TABLE IF NOT EXISTS receipts(
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE, id TEXT NOT NULL, result TEXT NOT NULL, expires_at INTEGER NOT NULL,
+          PRIMARY KEY(user_id,id));
+      `);
+    },
+  },
+  {
+    version:15,
+    up(db){
+      db.exec(`CREATE TABLE IF NOT EXISTS mcp_records(
+        kind TEXT NOT NULL, id TEXT NOT NULL, user_id TEXT REFERENCES users(id) ON DELETE CASCADE,
+        connection_id TEXT, value TEXT NOT NULL, expires_at INTEGER NOT NULL, PRIMARY KEY(kind,id));
+        CREATE INDEX IF NOT EXISTS idx_mcp_owner ON mcp_records(user_id,kind);
+        CREATE INDEX IF NOT EXISTS idx_mcp_connection ON mcp_records(connection_id);
+        CREATE INDEX IF NOT EXISTS idx_mcp_expiry ON mcp_records(expires_at);`);
+    }
+  },
 ];
 
 /** The schema version a database has after all migrations run. */
@@ -574,6 +655,8 @@ function runMigrations(sqlite: DatabaseSync): void {
 function connect(dbPath: string): DatabaseSync {
   const sqlite = new DatabaseSync(dbPath);
   try {
+    if ((sqlite.prepare('PRAGMA user_version').get() as { user_version: number }).user_version > SCHEMA_VERSION)
+      throw new Error('This database needs a newer version of reverb.');
     sqlite.exec('PRAGMA journal_mode = WAL;');
     sqlite.exec('PRAGMA foreign_keys = ON;');
     sqlite.exec('PRAGMA busy_timeout = 5000;');

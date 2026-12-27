@@ -6,6 +6,7 @@ const IV_LENGTH_BYTES = 12;
 
 export interface DerivedKeys {
   sessionKey: Buffer;
+  mcpKey: Buffer;
   encryptionKey: Buffer;
 }
 
@@ -25,7 +26,8 @@ export function deriveSubkeys(masterSecret: string): DerivedKeys {
     crypto.hkdfSync('sha256', ikm, HKDF_SALT, Buffer.from('reverb:api-key-encryption:v1', 'utf8'), KEY_LENGTH_BYTES),
   );
 
-  return { sessionKey, encryptionKey };
+  const mcpKey = Buffer.from(crypto.hkdfSync('sha256', Buffer.from(masterSecret, 'utf8'), HKDF_SALT, Buffer.from('reverb:mcp:v1'), 32));
+  return { sessionKey, encryptionKey, mcpKey };
 }
 
 /** Letters and digits that nobody mixes up when copying them: no I, L, O or U. */

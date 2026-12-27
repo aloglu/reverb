@@ -57,7 +57,8 @@ test('motion: every sheet and menu animates on its first open and when it closes
   await wideScreen(page, info);
   const st = await makeStack(page, [{ front: 'First open card', back: 'x' }]);
   const cases: { url: string; sel: string; open: () => Promise<unknown> }[] = [
-    { url: '/', sel: '.add-stack', open: () => nav(page).getByRole('button', { name: 'Add', exact: true }).click() },
+    { url: '/', sel: '.sheet-panel', open: () => page.getByRole('button', { name: 'New Stack', exact: true }).click() },
+    { url: '/settings', sel: '.sheet-panel', open: () => page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click() },
     { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => studyMenu(page, 'Edit Card') },
     { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => studyMenu(page, 'Study Options') },
     { url: `/stacks/${st.slug}/edit`, sel: '.menu-pop', open: () => page.getByRole('button', { name: 'More stack actions' }).click() },
@@ -138,12 +139,13 @@ test('motion: Settings opens complete, with no blank page and no late section', 
   await page.waitForTimeout(1000);
   // The page on screen: not the one that waits for its data, and not the one that leaves.
   const layer = '.screen-layer:not(.screen-layer-pending):not([inert])';
-  const f = await record(page, [`${layer} #settings-study`, `${layer} #settings-ai`, `${layer} h1`], () => nav(page).getByRole('button', { name: /Settings/ }).click(), 1000);
+  const f = await record(page, [`${layer} #settings-study`, `${layer} #settings-library`, `${layer} #settings-connections`, `${layer} h1`], () => nav(page).getByRole('button', { name: /Settings/ }).click(), 1000);
   const first = (sel: string, text?: string) => f.find((x) => x.s[sel] && (!text || x.s[sel]!.text === text))?.t;
   const heading = first(`${layer} h1`, 'Settings');
   expect(heading).toBeDefined();
   expect(first(`${layer} #settings-study`)).toBe(heading);
-  expect(first(`${layer} #settings-ai`)).toBe(heading);
+  expect(first(`${layer} #settings-library`)).toBe(heading);
+  expect(first(`${layer} #settings-connections`)).toBe(heading);
 });
 
 test('motion: on a slow connection Settings waits for the saved backups, so they do not push the page down', { tag: '@once' }, async ({ page }) => {
@@ -219,7 +221,7 @@ test('motion: back on Today after a review, the cards fan out and the number rol
   expect(Math.max(...dueY) - Math.min(...dueY), '"due" does not roll').toBeLessThan(0.5);
 });
 
-test('motion: pages change in sequence, sideways between Today, Stats and Settings, and up and down to a stack page', async ({ page }, info) => {
+test('motion: pages change in sequence, sideways between Today, Drafts, Stats and Settings, and up and down to a stack page', async ({ page }, info) => {
   test.skip(info.project.name !== 'desktop', 'the top keys show on wide screens');
   await wideScreen(page, info);
   const name = `Motion page ${Date.now() % 1e6}`;
@@ -240,10 +242,14 @@ test('motion: pages change in sequence, sideways between Today, Stats and Settin
   const go = (key: RegExp | (() => Promise<unknown>)) =>
     record(page, [IN, OUT], typeof key === 'function' ? key : () => nav(page).getByRole('button', { name: key }).click(), 1100);
 
-  let f = await go(/Stats/);
+  let f = await go(/Drafts/);
+  expect(both(f)).toEqual([]);
+  expect(travel(f).dx, 'Drafts comes in from the right').toBeGreaterThan(3);
+
+  f = await go(/Stats/);
   expect(both(f), 'two pages show at once').toEqual([]);
   let t = travel(f);
-  expect(t.outFrames, 'Today plays an exit').toBeGreaterThanOrEqual(3);
+  expect(t.outFrames, 'Drafts plays an exit').toBeGreaterThanOrEqual(3);
   expect(t.dx, 'Stats is to the right: it comes in from the right').toBeGreaterThan(3);
   expect(t.dy).toBe(0);
 
@@ -453,9 +459,7 @@ test('motion: a stack row opens and closes with no cut; a deleted row fades, the
 
   await page.getByText('Motion row one').click();
   await page.waitForTimeout(500);
-  await page.locator(oneRow).getByRole('button', { name: 'Delete card' }).click();
-  await page.waitForTimeout(400);
-  f = await record(page, [one, two], () => page.locator(oneRow).getByRole('button', { name: 'Delete', exact: true }).click(), 1200);
+  f = await record(page, [one, two], () => page.locator(oneRow).getByRole('button', { name: 'Delete card' }).click(), 1200);
   const y0 = f[0].s[two]!.y;
   const rises = f.findIndex((x) => x.s[two] && x.s[two]!.y < y0 - 1);
   const faded = f.findIndex((x) => !x.s[one] || x.s[one]!.op < 0.1 || !x.s[one]!.text.includes('Motion row one'));
@@ -516,8 +520,7 @@ test('Back: the entries that Back skips do not play later, when the page leaves'
 
   // Create has no bottom bar. Back shows the bar at once, and it must not slide in at the next tab.
   await page.goto('/');
-  await page.getByRole('button', { name: 'Add', exact: true }).filter({ visible: true }).click();
-  await page.getByRole('menuitem', { name: 'Cards' }).click();
+  await page.goto('/create?stack=' + s.slug);
   await expect(page).toHaveURL(/\/create/);
   await page.waitForTimeout(700);
   await page.goBack();
@@ -543,13 +546,13 @@ test('dialogs and toasts always open with their motion, also on a busy device', 
     await clearStarted(page);
     await page.getByRole('button', { name: 'Edit Stack' }).click();
     await expect(page.locator('.sheet-panel')).toHaveAttribute('data-state', 'open');
-    await expect.poll(async () => (await started(page)).filter((x) => /^transform .*sheet-panel/.test(x)).length, 'the dialog slides in').toBe(1);
+    await expect.poll(async () => (await started(page)).filter((x) => /^top .*sheet-panel/.test(x)).length, 'the dialog slides in').toBe(1);
     await page.keyboard.press('Escape');
     await expect(page.locator('.sheet-panel')).toHaveCount(0);
   }
   // The toast of a new stack.
-  await page.getByRole('button', { name: 'Add', exact: true }).filter({ visible: true }).click();
-  await page.getByRole('menuitem', { name: 'Stack' }).click();
+  await page.goto('/');
+  await page.getByRole('button', { name: 'New Stack', exact: true }).click();
   await page.getByLabel('Name', { exact: true }).fill(`Toast ${Date.now().toString(36)}`);
   await clearStarted(page);
   await page.getByRole('button', { name: 'Create Stack' }).click();

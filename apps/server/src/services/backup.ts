@@ -41,6 +41,8 @@ export interface BackupCounts {
   cards: number;
   answers: number;
   images: number;
+  drafts: number;
+  trashEvents: number;
 }
 
 export interface BackupManifest {
@@ -92,7 +94,17 @@ function stamp(date: Date): string {
 /** The counts that a restore shows before it asks to go on. */
 export function countData(db: DatabaseSync): BackupCounts {
   const n = (table: string) => (db.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
-  return { members: n('users'), stacks: n('stacks'), cards: n('cards'), answers: n('review_logs'), images: n('media') };
+  // Inspect also accepts older archives. They predate Drafts or Trash.
+  const optional = (table: string) => (db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?").get(table) ? n(table) : 0);
+  return {
+    members: n('users'),
+    stacks: n('stacks'),
+    cards: n('cards'),
+    answers: n('review_logs'),
+    images: n('media'),
+    drafts: optional('ai_drafts'),
+    trashEvents: optional('trash'),
+  };
 }
 
 /** SQLite's own check of a database file: 'ok' when the file is sound. */
@@ -221,7 +233,9 @@ export async function createBackup(
     let counts: BackupCounts;
     let names: string[];
     try {
-      copy.exec('DELETE FROM ai_keys; DELETE FROM sessions; DELETE FROM auth_tokens;');
+      copy.exec(
+        "DELETE FROM ai_keys; DELETE FROM sessions; DELETE FROM receipts; DELETE FROM mcp_records WHERE kind NOT IN ('activity','blocked'); UPDATE library_settings SET mcp=0; DELETE FROM auth_tokens;",
+      );
       copy.exec('VACUUM;');
       const check = integrityCheck(copy);
       if (check !== 'ok') throw new Error(`The database copy failed its check: ${check}`);

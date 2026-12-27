@@ -763,6 +763,7 @@ body {
    stack, so every row and column lines up. Phones: one column; from 560px:
    two; from 900px: three. The folders in one row share one height. */
 .home { display: flex; flex-direction: column; gap: 14px; }
+.home-actions { display: flex; justify-content: space-between; align-items: center; position: relative; z-index: 3; }
 .home-title,
 .page-title { font-size: 28px; font-weight: 700; letter-spacing: -0.03em; line-height: 1.1; padding-top: 4px; }
 .stack-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; }
@@ -1410,7 +1411,6 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   opacity: 0;
   overscroll-behavior: contain;
   transition: opacity 0.22s ease;
-  will-change: opacity;
 }
 
 .sheet-backdrop[data-state="open"] {
@@ -1421,59 +1421,72 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   pointer-events: none;
 }
 
+/* Keep text on the same pixel grid through the last frame. A transform
+   can change how glyphs are rasterized when the compositor releases it. */
+.dialog-panel, .sheet-panel { position: relative; }
+
+@media (width < 640px) {
+  /* Size the grid row to the sheet so 100% moves it by its own height. */
+  .sheet-backdrop:has(> .sheet-panel) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: max-content;
+    align-content: end;
+    justify-items: center;
+  }
+  .sheet-panel { max-height: calc(var(--sheet-vp-h, 100dvh) * 0.9); }
+}
+
 .dialog-panel {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
   opacity: 0;
-  transform: translate3d(0, 10px, 0) scale(0.96);
-  transition: transform 0.24s var(--spring), opacity 0.18s ease;
-  will-change: transform, opacity;
+  top: 10px;
+  transition: top 0.24s var(--spring), opacity 0.18s ease;
 }
 
 .dialog-panel[data-state="open"] {
   opacity: 1;
-  transform: translate3d(0, 0, 0) scale(1);
+  top: 0;
 }
 
 .dialog-panel[data-state="closed"] {
   opacity: 0;
-  transform: translate3d(0, 8px, 0) scale(0.97);
-  transition: transform 0.18s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.15s ease;
+  top: 8px;
+  transition: top 0.18s cubic-bezier(0.4, 0, 0.2, 1), opacity 0.15s ease;
 }
 
 .sheet-panel {
   overscroll-behavior: contain;
   -webkit-overflow-scrolling: touch;
-  transform: translate3d(0, 100%, 0);
-  transition: transform 0.34s var(--spring);
-  will-change: transform;
+  top: 100%;
+  transition: top 0.34s var(--spring);
 }
 
 .sheet-panel[data-state="open"] {
-  transform: translate3d(0, 0, 0);
+  top: 0;
 }
 
 .sheet-panel[data-state="closed"] {
-  transition: transform 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+  transition: top 0.26s cubic-bezier(0.32, 0.72, 0, 1);
 }
 
 @media (min-width: 640px) {
   .sheet-panel {
     opacity: 0;
-    transform: translate3d(0, 10px, 0) scale(0.96);
-    transition: transform 0.24s var(--spring), opacity 0.18s ease;
-    will-change: transform, opacity;
+    top: 10px;
+    transition: top 0.24s var(--spring), opacity 0.18s ease;
   }
 
   .sheet-panel[data-state="open"] {
     opacity: 1;
-    transform: translate3d(0, 0, 0) scale(1);
+    top: 0;
   }
 
   .sheet-panel[data-state="closed"] {
     opacity: 0;
-    transform: translate3d(0, 8px, 0) scale(0.97);
-    transition: transform 0.18s ease, opacity 0.16s ease;
+    top: 8px;
+    transition: top 0.18s ease, opacity 0.16s ease;
   }
 }
 
@@ -1502,7 +1515,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 /* A toast with a key (Undo) takes taps while it shows. */
 .toast-pill[data-state="open"]:has(.toast-act) { pointer-events: auto; }
 
-/* ---------- Persistent AI Draft Shuffle Stack Toast (components/StackSaveToast.tsx) ---------- */
+/* ---------- Draft batch toast (components/StackSaveToast.tsx) ---------- */
 .stack-toast {
   position: fixed;
   left: 50%;
@@ -1925,28 +1938,8 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   transition: color 0.2s ease;
 }
 .settings-nav-link:hover { color: var(--ink); }
-button.settings-nav-link { border: 0; background: none; font-family: inherit; cursor: pointer; justify-content: space-between; text-align: left; }
-.settings-nav-out > span { color: var(--ink-3); font-size: 15px; }
 .settings-nav-link.active { color: var(--ink); }
 .settings-nav-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-/* Stack card: the share of mature cards (green = mature, see the colour rules). */
-.meter {
-  display: block;
-  width: 100%;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--well);
-  overflow: hidden;
-}
-.meter > span {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: var(--accent);
-  transition: width 0.5s var(--spring);
-}
-.meter[data-full="true"] > span { background: var(--c-again); }
 
 /* A hidden word in a one-line card text (stack list). */
 .cloze-mark {
@@ -2838,14 +2831,9 @@ button.dd-custom.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0
   :root:not([data-motion="full"]) select.dd::picker-icon { transition-duration: 0.01ms !important; }
 }
 
-/* ---------- Add Cards (screens/CreateScreen.tsx) ----------
-   One column, 600px at most: the stack key at the top, the card or the notes
-   in the middle, the main key at the bottom (sticky on phones). */
+/* ---------- Add Cards and draft review (screens/CreateScreen.tsx) ----------
+   Manual cards use a 600px column. Draft review uses the full page width. */
 .ac-screen {
-  width: 100%;
-  max-width: 632px;
-  margin: 0 auto;
-  padding: 8px 16px 0;
   display: flex;
   flex-direction: column;
   /* The window less the page's top gap (main: 12px on phones), so the main key rests exactly where
@@ -2859,7 +2847,8 @@ button.dd-custom.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0
 /* Wide screens: the main key sits right under the content (the screen is only as tall as it). */
 @media (min-width: 640px) { .ac-screen { min-height: 0; } }
 .ac-top { display: flex; align-items: center; gap: 10px; }
-.ac-top h1 { flex: 1; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.ac-top .ac-title { flex: 1; margin: 0; font-size: 19px; font-weight: 700; letter-spacing: -0.01em; }
+.ac-top .page-title { align-self: flex-start; }
 .ac-stackrow { display: flex; justify-content: center; margin: 18px 0 10px; position: relative; z-index: 9; }
 .ac-body { flex: 1; display: flex; flex-direction: column; }
 .ac-body-layer { display: flex; flex-direction: column; }
@@ -2885,8 +2874,7 @@ button.dd-custom.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0
   height: 44px;
   width: min(240px, 100%);
   border-radius: 12px;
-  border: 1px solid var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  border: 1px solid var(--key-edge);
   background: var(--surface);
   padding: 0 13px;
   font: inherit;
@@ -2915,7 +2903,13 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
   padding: 28px;
 }
 .ac-face.back { transform: rotateY(180deg); }
-.ac-fc { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 14px; }
+.ac-face:has(.ac-ed:not([hidden])) { cursor: text; }
+/* Keep the placeholder out of the text line. The native caret now shares
+   the same centre as the first typed character on both faces. */
+.ac-ed:empty { position: relative; min-height: 1.35em; }
+.ac-ed:empty::before { position: absolute; inset: 0; pointer-events: none; }
+.ac-ed:empty:focus::before { content: none; }
+.ac-fc { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .ac-preview {
   width: 100%;
   max-height: 100%;
@@ -2928,6 +2922,7 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
   animation: studyActionIn 0.2s var(--spring) both;
 }
 .ac-slot { flex-shrink: 0; }
+.ac-slot > .swap-layer:not(:empty) { padding-bottom: 14px; }
 .ac-pic { display: block; height: var(--pic-h); width: auto; max-width: 100%; border-radius: 12px; border: 1px solid var(--line); object-fit: cover; cursor: pointer; }
 .ac-shim { background: linear-gradient(100deg, var(--well) 30%, var(--surface-2) 50%, var(--well) 70%); background-size: 300% 100%; animation: acShim 1.3s linear infinite; border: 1px solid var(--line); }
 .ac-slot .ac-shim { width: calc(var(--pic-h) * 1.5); max-width: 100%; height: var(--pic-h); border-radius: 12px; }
@@ -2990,25 +2985,8 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 .t-btn.ac-main:active { box-shadow: 0 0 0 var(--btn-lip); transform: translateY(3px); }
 .t-btn.ac-main:disabled { opacity: 0.45; cursor: default; transform: none; }
 
-/* AI Assist */
-.ac-notes { height: var(--stage-h); background: var(--surface); border-radius: 22px; box-shadow: var(--card-shadow); display: flex; flex-direction: column; overflow: hidden; }
-.ac-notes textarea { flex: 1; display: block; width: 100%; resize: none; border: 0; outline: none; background: none; padding: 24px; font: inherit; font-size: 16px; line-height: 1.6; color: var(--ink); }
-.ac-notes textarea::placeholder { color: var(--ink-3); opacity: 0.8; }
-.ac-drafts { margin-top: 26px; }
-/* What the last run has to say (nothing new, broke off, why it failed). */
-.ac-note { margin: 0; padding: 14px 4px 0; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
-.ac-note[data-tone="error"] { color: var(--c-again); }
-.ac-dhead { margin: 0 4px 10px; }
-.ac-dhead-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.ac-dhead b { font-size: 14px; font-variant-numeric: tabular-nums; }
-.ac-acts { display: flex; gap: 18px; font-size: 13px; }
-.ac-acts .text-link::after { inset: -14px -8px; }
+/* Batch review */
 .text-link.danger { color: var(--c-again); }
-/* Ask for a change of all drafts. */
-.ac-ask { display: flex; gap: 8px; margin-bottom: 14px; }
-.ac-ask .t-input { flex: 1; min-width: 0; height: 42px; border-radius: 11px; }
-.ac-ask .t-btn { height: 42px; border-radius: 11px; padding-inline: 16px; }
-.ac-ask .t-btn:disabled { color: var(--ink-3); }
 .ac-dl { display: flex; flex-direction: column; gap: 10px; }
 .ac-tail { flex-shrink: 0; }
 /* A draft in the list: you edit it where it is. */
@@ -3075,8 +3053,6 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 .ac-d.off .ac-txt { opacity: 0.42; }
 .ac-d.off .blank { background: none; }
 .ac-d.off .ac-x { color: var(--ink-2); }
-/* The AI model is writing: the words that it may change are faint. */
-.ac-dl[aria-busy="true"] .ac-d:not(.off) .ac-txt, .ac-d[aria-busy="true"] .ac-txt { opacity: 0.4; }
 .ac-d.ac-still .reveal-box, .ac-d.ac-still .reveal-box * { transition: none !important; }
 
 /* iOS Safari zooms in on a field under 16px (see the block above): the new
@@ -3090,3 +3066,60 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
   .ac-face .ac-ed { font-size: 22px; }
   .ac-face.back .ac-ed { font-size: 18px; }
 }
+
+/* Drafts, Trash and Connections share the Settings row styles. */
+.lib-settings { border: 1px solid var(--line); background: var(--surface); border-radius: 16px; box-shadow: var(--card-shadow); }
+.lib-content { min-width: 0; overflow-wrap: anywhere; }
+.lib-line, .lib-actions { display: flex; align-items: center; gap: 10px; padding: 10px 0; min-height: 46px; font-size: 14px; }
+.lib-line { border-bottom: 1px solid var(--line); }
+.lib-actions { flex-wrap: wrap; justify-content: flex-end; }
+.lib-actions > b { margin-right: auto; }
+.lib-row { display: grid; min-width: 0; min-height: 44px; width: 100%; gap: 3px; text-align: left; padding: 8px 0; font-size: 14px; cursor: pointer; }
+.lib-row > * { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.lib-row span, .lib-note, .draft-status { font-size: 13px; color: var(--ink-2); }
+.lib-note { padding: 16px 0; }
+label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
+.lib-line input, .lib-content input { font-size: 16px; }
+.ac-top { min-height: 44px; }
+.connections { padding-inline: 16px; }
+.connections .lib-content { overflow: clip; }
+.connections .lib-line { padding-block: 12px; }
+.connections .lib-line:last-child { border-bottom: 0; }
+.connection-main > .lib-row { border-top: 1px solid var(--line); }
+.connection-main .lib-note { padding-block: 12px; }
+.connection-main > .lib-note + .lib-line { border-top: 1px solid var(--line); }
+.connection-list { max-height: 28dvh; overflow-y: auto; }
+.connection-details { margin-top: 12px; padding: 12px; background: var(--well); border-radius: 12px; max-height: 35dvh; overflow: auto; white-space: pre-wrap; font-size: 13px; }
+
+.stack-namefield:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.new-stack-slot {margin-top:28px;display:flex;align-items:center;justify-content:center;gap:7px;min-height:84px;border:1.5px dashed var(--line-strong);border-radius:16px;color:var(--ink-2);font-weight:600;font-size:14px;cursor:pointer;transition:background .16s ease,transform .16s var(--spring)}
+.new-stack-slot:hover {background:var(--surface-2)}
+.new-stack-slot:active {transform:translateY(2px)}
+@media(max-width:559px){.new-stack-slot{margin-top:0;min-height:58px}}
+
+.draft-inbox .ix-rw>div {padding:0 16px}
+.draft-inbox .ix-rw + .ix-rw .item-row {border-top:1px solid var(--line)}
+.draft-inbox .item-body {min-height:70px}
+.draft-inbox .item-title {font-size:15px}
+.draft-inbox .item-detail {margin-top:2px}
+.draft-inbox .stack-pile {width:17px;height:13px;margin:2px 3px 0 0}
+.batch-title {display:flex;align-items:center;width:100%;text-align:left;min-height:46px;cursor:pointer}
+.sheet-heading {
+  position: sticky;
+  top: -16px;
+  padding-block: 8px;
+  margin-block: -8px;
+  background: var(--surface);
+}
+@media (min-width: 640px) { .sheet-heading { top: -20px; } }
+.permission-sheet { scroll-padding-top: 68px; }
+.permission-sheet .lib-line:last-child { border-bottom: 0; }
+.permission-sheet .seg-rail { flex: none; width: 168px; }
+.permission-sheet .seg-tab { flex: 1; justify-content: center; padding-inline: 0; }
+@media (max-width: 400px) {
+  .permission-sheet .lib-line { flex-direction: column; align-items: stretch; gap: 8px; }
+  .permission-sheet .seg-rail { width: 100%; }
+}
+.trash-rows .lib-row { flex: 1; }
+.trash-rows .lib-row span { white-space: normal; }
+@media (max-width:400px) {.draft-inbox .item-tile {display:none}.draft-inbox .ix-rw>div{padding-inline:12px}.draft-inbox .item-body{gap:8px}}

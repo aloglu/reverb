@@ -2,12 +2,10 @@ import { useSyncExternalStore } from 'react';
 import type { DraftStyle } from '@reverb/shared';
 import { apiFetch, ApiError } from './api';
 
-/**
- * The AI Assist board: the notes, the drafts, and what the AI model does now. The server
- * keeps it and does the work, so it is all there after the page was left or closed. This is
- * the copy that the screens show. It is shared by them, and it outlives them.
- */
 export interface Draft {
+  revision?: number;
+  later?: boolean;
+  unfinished?: boolean;
   id: string;
   front: string;
   back: string;
@@ -18,11 +16,9 @@ export interface Draft {
   backImageId: string | null;
   /** Left out: stays in the list, is not added. */
   off: boolean;
-  /** Goes up when the AI model (or Undo) wrote new words in this draft: its row shows them again. */
+  /** Refresh the row when words change outside the editor. */
   rev: number;
 }
-
-export type DraftTask = 'draft' | 'change' | 'redo';
 
 export interface BoardChoices {
   notes: string;
@@ -33,10 +29,15 @@ export interface BoardChoices {
 }
 
 export interface Board extends BoardChoices {
-  /** What the AI model does now, or null. */
-  task: DraftTask | null;
-  /** The draft that is being redone. */
-  taskDraftId: string | null;
+  conflict?: boolean;
+  offline?: boolean;
+  batchId?: string;
+  source?: string;
+  revision?: number;
+  title?: string;
+  missingStack?: boolean;
+  elsewhere?: number;
+  repeats?: number;
   note: { text: string; tone: 'info' | 'error' } | null;
   canUndo: boolean;
   drafts: Draft[];
@@ -48,18 +49,51 @@ type ServerBoard = Omit<Board, 'loaded' | 'drafts'> & { drafts: Omit<Draft, 'rev
 type DraftPatch = Partial<Omit<Draft, 'id' | 'rev'>>;
 
 const EMPTY: Board = {
-  notes: '', style: 'mixed', stackId: null, newStackName: null, task: null, taskDraftId: null, note: null, canUndo: false, drafts: [], loaded: false,
+  notes: '',
+  style: 'mixed',
+  stackId: null,
+  newStackName: null,
+  note: null,
+  canUndo: false,
+  drafts: [],
+  loaded: false,
 };
-const POLL_MS = 1000;
 /** Typing is saved after a short rest. */
 const SAVE_MS = 500;
 
 let board: Board = EMPTY;
+let batchId = 'main';
+export function hasDraftEdits() {
+  return edits.size > 0 || Object.keys(choices).length > 0;
+}
+function endpoint(part = '') {
+  return '/api/library/drafts/' + encodeURIComponent(batchId) + (part ? '/items' + part : '/target');
+}
+export function draftsChanged() {
+  window.dispatchEvent(new Event('drafts-changed'));
+}
+export async function selectBatch(id: string, signal?: AbortSignal) {
+  await saveBoard();
+  if (batchId === id && board.loaded && (board.conflict || hasDraftEdits())) return;
+  if (edits.size || Object.keys(choices).length) throw new Error('Save your current changes before switching.');
+  const gen = generation;
+  const server = await apiFetch<ServerBoard>('/api/library/drafts/' + encodeURIComponent(id));
+  if (signal?.aborted) return;
+  if (gen !== generation || edits.size || Object.keys(choices).length) throw new Error('Try opening the batch again.');
+  generation++;
+  reset(false);
+  batchId = id;
+  apply(server);
+}
+export function resetBatch() {
+  generation++;
+  batchId = 'main';
+  reset(false);
+}
+
 /** A new user, or signed out: answers for the old one are dropped. */
 let generation = 0;
 const listeners = new Set<() => void>();
-const endListeners = new Set<(board: Board) => void>();
-
 function set(next: Board) {
   if (next === board) return;
   board = next;
@@ -74,12 +108,6 @@ const read = () => board;
 /** The board now: a screen's own copy can be from before its last request. */
 export const currentBoard = read;
 export const useDraftBoard = (): Board => useSyncExternalStore(subscribe, read);
-
-/** Called each time the AI model is done. */
-export function onDraftsDone(listener: (board: Board) => void): () => void {
-  endListeners.add(listener);
-  return () => void endListeners.delete(listener);
-}
 
 // ---------- What the user changed and the server does not have yet ----------
 let choices: Partial<BoardChoices> = {};
@@ -97,63 +125,34 @@ function inOrder<T>(work: () => Promise<T>): Promise<T> {
   return next;
 }
 
-let starting: DraftTask | null = null;
-
-/** Take the server's board, under what is not saved yet. */
 function apply(server: ServerBoard) {
+  if (board.conflict) return;
   const before = new Map(board.drafts.map((d) => [d.id, d]));
   const drafts = server.drafts.map((d) => {
-    const next = { ...d, ...edits.get(d.id) };
     const old = before.get(d.id);
+    // A background response must not advance the version under a local edit.
+    const next = edits.has(d.id) && old ? old : d;
     if (!old) return { ...next, rev: 0 };
     const same = old.front === next.front && old.back === next.back && old.hint === next.hint;
     return { ...next, rev: same ? old.rev : old.rev + 1 };
   });
-  const ended = board.task !== null && server.task === null && !starting;
-  set({ ...server, ...choices, ...(starting ? { task: starting, taskDraftId: board.taskDraftId, note: null, canUndo: false } : {}), drafts, loaded: true });
-  if (ended) endListeners.forEach((l) => l(board));
-  pollSoon();
-}
-
-// ---------- Watching a run ----------
-let watchers = 0;
-/** The board is on screen: nobody has to be told that the drafts are ready. */
-export function watchBoard(): () => void {
-  watchers += 1;
-  return () => void (watchers -= 1);
-}
-export const boardOnScreen = () => watchers > 0;
-
-let pollTimer: ReturnType<typeof setTimeout> | null = null;
-function pollSoon() {
-  if (pollTimer) clearTimeout(pollTimer);
-  pollTimer = null;
-  // Not on a hidden page: it looks again when it is back on screen.
-  if (board.task && !starting && document.visibilityState !== 'hidden') pollTimer = setTimeout(() => void loadBoard(), POLL_MS);
-}
-
-/** Ask the server for the board. Without a connection, the copy here stays. */
-export function loadBoard(): Promise<void> {
-  const gen = generation;
-  return inOrder(async () => {
-    const server = await apiFetch<ServerBoard>('/api/ai/drafts');
-    if (gen === generation) apply(server);
-  }).catch(() => {
-    if (gen === generation) pollSoon();
+  for (const d of board.drafts) if (edits.has(d.id) && !drafts.some((r) => r.id === d.id)) drafts.push(d);
+  const revision = Object.keys(choices).length && board.loaded ? board.revision : server.revision;
+  set({
+    ...server,
+    revision,
+    ...choices,
+    drafts,
+    loaded: true,
   });
 }
-
-if (typeof document !== 'undefined') {
+if (typeof window !== 'undefined') {
+  window.addEventListener('online', () => void saveBoard());
+  window.addEventListener('pagehide', () => void saveBoard(true));
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState === 'hidden') void saveBoard(true);
-    else if (board.task) void loadBoard();
-  });
-  window.addEventListener('online', () => {
-    void saveBoard();
-    if (board.task) void loadBoard();
+    if (document.hidden) void saveBoard(true);
   });
 }
-
 // ---------- Changes by the user ----------
 function saveSoon() {
   if (saveTimer) clearTimeout(saveTimer);
@@ -164,42 +163,66 @@ function saveSoon() {
 export function saveBoard(leaving = false): Promise<void> {
   if (saveTimer) clearTimeout(saveTimer);
   saveTimer = null;
+  if (board.conflict) return Promise.resolve();
   if (Object.keys(choices).length === 0 && edits.size === 0) return Promise.resolve();
   const gen = generation;
   return inOrder(async () => {
+    if (gen !== generation) return;
     const send = async (url: string, patch: object, done: (board?: ServerBoard) => void) => {
       const body = JSON.stringify(patch);
       let answer: { board?: ServerBoard } = {};
       try {
         // The browser takes at most 64 KB for a request that outlives its page.
-        answer = await apiFetch<{ board?: ServerBoard }>(url, { method: 'PATCH', body, keepalive: leaving && body.length < 20_000 });
+        answer = await apiFetch<{ board?: ServerBoard }>(url, {
+          method: 'PATCH',
+          body,
+          keepalive: leaving && body.length < 20_000,
+        });
       } catch (err) {
         // No connection: it stays here and goes with the next save. Refused: it would be refused again.
-        if (err instanceof ApiError && err.status === 0) return;
+        if (err instanceof ApiError && err.status === 0) {
+          if (gen === generation) set({ ...board, offline: true });
+          return;
+        }
+        if (gen === generation) {
+          const conflict = err instanceof ApiError && (err.status === 409 || err.status === 404);
+          set({ ...board, conflict, note: problem(err) });
+        }
+        return;
       }
       if (gen === generation) done(answer.board);
     };
     // The drafts first: a new stack is compared with their newest words.
     for (const [id, patch] of [...edits]) {
-      await send(`/api/ai/drafts/${encodeURIComponent(id)}`, patch, () => {
+      if (gen !== generation || board.conflict) return;
+      const revision = board.drafts.find((d) => d.id === id)?.revision;
+      await send(endpoint('/' + encodeURIComponent(id)), { ...patch, revision }, () => {
+        if (revision)
+          set({ ...board, drafts: board.drafts.map((d) => (d.id === id ? { ...d, revision: revision + 1 } : d)) });
         const left = Object.entries(edits.get(id) ?? {}).filter(([k, v]) => patch[k as keyof DraftPatch] !== v);
         if (left.length > 0) edits.set(id, Object.fromEntries(left));
         else edits.delete(id);
       });
     }
+    if (gen !== generation || board.conflict) return;
     const sent = choices;
     if (Object.keys(sent).length > 0) {
-      await send('/api/ai/drafts', sent, (server) => {
+      await send(endpoint(), { ...sent, revision: board.revision }, (server) => {
         // Typed meanwhile: that is still unsaved.
         choices = Object.fromEntries(Object.entries(choices).filter(([k, v]) => sent[k as keyof BoardChoices] !== v));
         // Another stack: drafts that it has already are left out now.
-        if (server) apply(server);
+        if (server) {
+          set({ ...board, revision: server.revision });
+          apply(server);
+          draftsChanged();
+        }
       });
     }
+    if (gen === generation && board.offline && !hasDraftEdits()) set({ ...board, offline: false });
   });
 }
 
-/** The notes, the card type and the stack. */
+/** The destination stack. */
 export function editBoard(patch: Partial<BoardChoices>) {
   const changed = Object.fromEntries(Object.entries(patch).filter(([k, v]) => board[k as keyof BoardChoices] !== v));
   if (Object.keys(changed).length === 0) return;
@@ -209,102 +232,86 @@ export function editBoard(patch: Partial<BoardChoices>) {
 }
 
 export function editDraft(id: string, patch: DraftPatch) {
-  if (!board.drafts.some((d) => d.id === id)) return;
+  const draft = board.drafts.find((d) => d.id === id);
+  if (!draft) return;
+  // Recheck the destination for duplicates when a deferred draft returns.
+  if (draft.later && patch.later === false && !patch.off && board.stackId)
+    choices = { ...choices, stackId: board.stackId };
   edits.set(id, { ...edits.get(id), ...patch });
   set({ ...board, drafts: board.drafts.map((d) => (d.id === id ? { ...d, ...patch } : d)) });
   saveSoon();
 }
 
 // ---------- Actions ----------
-const problem = (err: unknown) => ({ text: err instanceof Error ? err.message : 'That did not work. Try again.', tone: 'error' as const });
-
-/** Start the AI model. The board says how it goes, also if it cannot start. */
-export async function startDrafts(kind: DraftTask, now: BoardChoices, more: { request?: string; draftId?: string } = {}): Promise<boolean> {
-  if (board.task) return false;
+let recovery: { data: string; requestId: string } | undefined;
+export async function recoverBoard() {
   const gen = generation;
-  starting = kind;
-  set({ ...board, ...now, task: kind, taskDraftId: more.draftId ?? null, note: null, canUndo: false });
-  // The request has the newest notes and choices in it.
-  choices = {};
-  await saveBoard();
-  try {
-    await inOrder(async () => {
-      const server = await apiFetch<ServerBoard>('/api/ai/drafts', { method: 'POST', body: JSON.stringify({ kind, ...now, ...more }) });
-      if (gen !== generation) return;
-      starting = null;
-      apply(server);
-      // A run can be over before the first look.
-      if (!server.task) endListeners.forEach((l) => l(board));
-    });
-    return true;
-  } catch (err) {
-    if (gen !== generation) return false;
-    starting = null;
-    choices = { ...now, ...choices };
-    set({ ...board, task: null, taskDraftId: null, note: problem(err) });
-    saveSoon();
-    // Another device started a run.
-    if (err instanceof ApiError && err.status === 409) void loadBoard();
-    return false;
-  }
-}
-
-/** Stop the AI model. The cards that are ready stay. */
-export async function stopDrafts(): Promise<void> {
-  await inOrder(() => apiFetch('/api/ai/drafts/stop', { method: 'POST' })).catch(() => undefined);
-  await loadBoard();
-}
-
-/** Put back the words from before the last change. `leave` lets the drafts that go play their exit. */
-export async function undoDrafts(leave: (ids: string[]) => Promise<void>): Promise<void> {
-  const gen = generation;
-  await saveBoard();
-  try {
-    await inOrder(async () => {
-      const server = await apiFetch<ServerBoard>('/api/ai/drafts/undo', { method: 'POST' });
-      const stay = new Set(server.drafts.map((d) => d.id));
-      await leave(board.drafts.filter((d) => !stay.has(d.id)).map((d) => d.id));
-      if (gen === generation) apply(server);
-    });
-  } catch (err) {
-    if (gen === generation) set({ ...board, note: problem(err) });
-  }
-}
-
-/** Remove the notes and all drafts. Resolves to false if the server could not be reached. */
-export async function clearDrafts(leave: () => Promise<void>): Promise<boolean> {
-  const gen = generation;
-  try {
-    await inOrder(async () => {
-      await apiFetch('/api/ai/drafts', { method: 'DELETE' });
-      await leave();
-      if (gen === generation) reset(true);
-    });
-    return true;
-  } catch (err) {
-    if (gen === generation) set({ ...board, note: problem(err) });
-    return false;
-  }
-}
-
-/** Save drafts as cards. They leave the board in the same request. */
-export async function addDraftCards(body: object, ids: string[]): Promise<void> {
-  const gen = generation;
-  // The server must know which drafts were left out: only then can it tell when all is done.
-  await saveBoard();
-  await inOrder(() => apiFetch('/api/cards/bulk', { method: 'POST', body: JSON.stringify({ ...body, draftIds: ids }) }));
+  if (!board.conflict) return;
+  const { notes, style, stackId, newStackName, drafts } = board;
+  const fields = { notes, style, stackId, newStackName, drafts };
+  const data = JSON.stringify(fields);
+  if (recovery?.data !== data) recovery = { data, requestId: crypto.randomUUID() };
+  const { id } = await apiFetch<{ id: string }>('/api/library/drafts/copy', {
+    method: 'POST',
+    body: JSON.stringify({ ...fields, requestId: recovery.requestId }),
+  });
+  const server = await apiFetch<ServerBoard>('/api/library/drafts/' + id);
   if (gen !== generation) return;
-  const added = new Set(ids);
-  ids.forEach((id) => edits.delete(id));
-  const drafts = board.drafts.filter((d) => !added.has(d.id));
-  if (drafts.every((d) => d.off)) return reset(true);
-  set({ ...board, drafts, note: null });
+  draftsChanged();
+  if (
+    drafts !== board.drafts ||
+    notes !== board.notes ||
+    style !== board.style ||
+    stackId !== board.stackId ||
+    newStackName !== board.newStackName
+  )
+    throw new Error('The copy is in Drafts. Save your newer edits too.');
+  generation++;
+  reset(false);
+  batchId = id;
+  apply(server);
+}
+
+const problem = (err: unknown) => ({
+  text: err instanceof Error ? err.message : 'That did not work. Try again.',
+  tone: 'error' as const,
+});
+
+const publishKeys = new Map<string, string>();
+export async function addDraftCards(
+  target: { stackId: string | null; newStackName: string | null },
+  ids: string[],
+): Promise<string> {
+  const gen = generation;
+  await saveBoard();
+  if (gen !== generation || board.conflict || edits.size || Object.keys(choices).length)
+    throw new Error('Wait for your edits to save.');
+  const items = ids.map((id) => ({ id, revision: board.drafts.find((d) => d.id === id)?.revision }));
+  const excluded = board.drafts.filter((d) => d.off).map(({ id, revision }) => ({ id, revision }));
+  const payload = { ...target, items, excluded, revision: board.revision };
+  const key = JSON.stringify({ batchId, payload });
+  const requestId = publishKeys.get(key) ?? crypto.randomUUID();
+  publishKeys.set(key, requestId);
+  const path = '/api/library/drafts/' + encodeURIComponent(batchId) + '/add';
+  const result = await inOrder(() =>
+    apiFetch<{ stackId: string; revision: number }>(path, {
+      method: 'POST',
+      body: JSON.stringify({ ...payload, requestId }),
+    }),
+  );
+  publishKeys.delete(key);
+  if (gen === generation) {
+    const drafts = board.drafts.filter((d) => !ids.includes(d.id));
+    if (drafts.every((d) => d.off)) resetBatch();
+    else set({ ...board, revision: result.revision, stackId: result.stackId, newStackName: null, drafts, note: null });
+    draftsChanged();
+  }
+  return result.stackId;
 }
 
 function reset(loaded: boolean) {
+  recovery = undefined;
   if (saveTimer) clearTimeout(saveTimer);
-  if (pollTimer) clearTimeout(pollTimer);
-  saveTimer = pollTimer = null;
   choices = {};
   edits.clear();
   set({ ...EMPTY, loaded });
@@ -313,6 +320,7 @@ function reset(loaded: boolean) {
 /** After sign-out, another user may sign in: forget this user's board. */
 export function forgetBoard(): void {
   generation += 1;
-  starting = null;
+  batchId = 'main';
+  publishKeys.clear();
   reset(false);
 }

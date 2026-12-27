@@ -174,11 +174,21 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
   const failures: string[] = [];
   const screens: [string, string, ((p: Page) => Promise<void>)?][] = [
     ['home', '/'],
+    ['drafts', '/drafts'],
+    ['trash', '/settings', async () => {
+      await page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click();
+      await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
+    }],
     ['stack page', `/stacks/${stack.slug}/edit`, async (p) => {
       await p.getByText('Second card').click();
     }],
     ['stats', '/stats'],
     ['settings', '/settings'],
+    ['permissions', '/settings', async () => {
+      const server = page.getByRole('switch', { name: 'MCP server' });
+      if (!(await server.isChecked())) await server.click();
+      await page.locator('#settings-connections').getByRole('button', { name: 'Edit', exact: true }).click();
+    }],
     ['help', '/help'],
     ['create', '/create'],
     ['study front', `/study/${stack.slug}`, async (p) => {
@@ -190,6 +200,7 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
       await expect(p.locator('.card-flipper.flipped')).toBeVisible();
     }],
   ];
+  const { enabled } = await (await page.request.get('/api/connections')).json();
   for (const [name, path, prepare] of screens) {
     await page.goto(path);
     await page.locator('main').waitFor();
@@ -197,6 +208,13 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
     if (prepare) await prepare(page);
     await page.waitForTimeout(700); // entrance animations end
     failures.push(...(await auditAllThemes(page, name)));
+    if (name === 'permissions' && !enabled) {
+      await page.keyboard.press('Escape');
+      await expect(page.getByRole('dialog')).toHaveCount(0);
+      await page.getByRole('switch', { name: 'MCP server' }).click();
+      await page.getByRole('button', { name: 'Disable and revoke' }).click();
+      await expect(page.getByRole('switch', { name: 'MCP server' })).not.toBeChecked();
+    }
   }
   expect(failures).toEqual([]);
 });
