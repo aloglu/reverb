@@ -2,13 +2,35 @@
 
 reverb runs as a single Docker container (`ghcr.io/aloglu/reverb:latest`). It stores its SQLite database in `/data/reverb.db` and serves both the PWA and API on port `3000`.
 
+## Quick Start
+
+1. Save [docker-compose.yml](../docker-compose.yml) in a folder on your Docker host. Run the following commands from that folder.
+2. Generate a 64-character secret and keep a copy in a password manager.
+
+   ```bash
+   openssl rand -hex 32
+   ```
+
+3. In `docker-compose.yml`, set `REVERB_SECRET` to the generated value and `APP_URL` to the HTTPS address you will use for reverb. For local testing on the same machine, use `http://localhost:3000`.
+4. Start the container and find the setup code in the server log.
+
+   ```bash
+   docker compose up -d
+   docker logs reverb
+   ```
+
+5. For HTTPS access, point a [Cloudflare Tunnel](#hosting-behind-cloudflare-tunnel-no-open-ports) or [reverse proxy](#other-reverse-proxies-caddy-nginx-traefik-tailscale-serve) at reverb. Open `APP_URL` in your browser, enter the setup code and register the first admin passkey.
+6. In **Settings → Data**, check that automatic backups are on. Keep a [copy on another machine](#copies-on-another-machine-off-site).
+7. [Connect your AI agent](mcp.md#connect-an-assistant) to create your first batch of drafts. A hosted agent must be able to reach your server.
+
 ## Image Versions
 
 | Tag | What it is |
 | --- | --- |
 | `latest` | The newest release. |
 | `0.2.0`, `0.2` | One release, or the newest release of that series. |
-| `edge` | The newest state of `main`. It can have unfinished changes. |
+
+Pushing to `main` runs the tests. Only a version tag publishes a Docker image.
 
 ## Environment Variables
 
@@ -61,6 +83,8 @@ If you set `user:` in your compose file, reverb runs as that user and does not c
 
 Proxy HTTPS traffic to `http://reverb:3000` and set `APP_URL` to your exact HTTPS origin. reverb automatically sets `Secure` session cookies when `APP_URL` uses `https://` or when `X-Forwarded-Proto: https` is present.
 
+The optional [MCP server](mcp.md#client-and-server-details) shares the web port. Route the discovery, authorization and MCP paths through your proxy. A hosted assistant must be able to reach them. No additional inbound port is required.
+
 ### Client Addresses and Sign-In Limits
 
 reverb allows 30 sign-in, setup and link requests in 5 minutes from one client address.
@@ -99,7 +123,7 @@ A reverb backup is one zip file, for example `reverb-backup-20261205-031500-auto
 - `media/`: the images that the cards use.
 - `manifest.json`: the reverb version, the date and the counts.
 
-A backup does **not** hold saved AI keys, sign-in sessions or open invite links. These are secrets, and a backup file can travel to other places.
+Backups exclude sign-in sessions, open invite links, MCP connections, access tokens, pending approvals and active study sessions.
 
 reverb makes a backup while it runs. It copies the database as it is at one moment, and SQLite checks the copy before reverb keeps it. Before a restore, reverb checks each file in the backup against the size and checksum that the zip file records. Do not copy `reverb.db` by hand while reverb runs: the copy can be incomplete.
 
@@ -178,7 +202,9 @@ Select **Restore This Backup** to continue. Then reverb:
 3. replaces all data on the server with the data in the backup.
 4. signs out everyone. Each member signs in again with their passkey.
 
-Legacy encrypted provider keys remain on this server. reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
+Restoring a backup disables MCP. Review member access before enabling it again.
+
+reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
 
 If the restore fails, reverb puts the old data back. If even that fails, or if the server stops in the middle of the restore (for example, a power failure), the old data stays in a folder named `restore-old-…` in the data folder, and `RESTORE-FAILED.txt` is next to it. reverb then does not start until you follow the steps in that file. So it never starts with an empty or half-restored database.
 
@@ -193,14 +219,10 @@ Use these steps if the app does not start, or if the backup is too large to uplo
 
 Use the same `REVERB_SECRET` as before. When everything works, you can delete `data-old`.
 
-## Upgrading for Drafts, Trash and MCP
+## Upgrades and rollback
 
 Before upgrading, create and check a backup. Stop writes and save a consistent copy of the full data volume. Keep the matching image and secret separately. Start the new image with a disposable copy first. Check sign-in, a draft with an image, a study schedule and the review count. Refresh old tabs after upgrade.
 
 Allow space for backups, the volume copy, recoverable cards, drafts and images. Backup files include Trash, original expiry dates, draft content and recent activity with undo data. Keep these files private. Removing items permanently does not edit existing backups. Exporting an active stack excludes Trash.
 
-Restoring a backup disables MCP. Connections, live tokens, pending approvals and study sessions are excluded. Review member access before enabling MCP again. To stop assistant access alone, disable it in Settings. Web study remains available.
-
 For a rollback, stop the new container. Preserve the failed volume. Start the previous image with its matching pre-upgrade volume and secret. Do not start an old image on a newer database. Changes after the snapshot will be missing. Check sign-in, cards, drafts, media and review counts before reopening access.
-
-The optional [MCP server](mcp.md#client-and-server-details) shares the web port. Route the discovery, authorization and MCP paths through your proxy. A hosted assistant must be able to reach them. No additional inbound port is required.

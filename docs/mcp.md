@@ -1,6 +1,6 @@
 # Drafts, Trash and connected assistants
 
-Drafts and Trash work with no AI key. A connected assistant uses the optional Model Context Protocol (MCP) server. It runs on the same address and port as reverb. You can leave MCP off and use every other part of the app.
+For a batch of flashcards, [connect an AI agent](#connect-an-assistant) through the Model Context Protocol (MCP). Ask it to send the cards to Drafts for review. You can also add individual cards by hand and study without an agent.
 
 ## Create and review cards
 
