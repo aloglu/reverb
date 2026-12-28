@@ -7,7 +7,11 @@ const text = z.string(),
   flag = z.boolean();
 const identifiers = z.array(text);
 const records = z.array(z.looseObject({}));
-const stack = z.looseObject({ id: text, name: text, tabColor: text });
+const stack = z.looseObject({ id: text, name: text, tabColor: text, count: number });
+const pagination = {
+  total: number.describe('Number of matches across all pages.'),
+  nextOffset: number.nullable().describe('Use as offset with the same filters. Null on the last page.'),
+};
 const card = z.looseObject({
   id: text,
   stackId: text,
@@ -22,10 +26,10 @@ const card = z.looseObject({
 const stats = { scope: identifiers, forecast: records };
 const file = { format: text, content: text };
 const fields: Record<string, z.ZodRawShape> = {
-  list_stacks: { stacks: z.array(stack) },
-  get_stack: { ...stack.shape, count: number },
-  search_cards: { cards: z.array(card) },
-  find_difficult_cards: { cards: z.array(card) },
+  list_stacks: { stacks: z.array(stack), ...pagination },
+  get_stack: stack.shape,
+  search_cards: { cards: z.array(card), ...pagination },
+  find_difficult_cards: { cards: z.array(card), ...pagination },
   get_card: card.shape,
   get_review_history: { scope: identifiers, reviews: records },
   get_forecast: stats,
@@ -40,7 +44,7 @@ const fields: Record<string, z.ZodRawShape> = {
   rename_stack: { name: text },
   trash_stack: { moved: number },
   create_cards: { ids: identifiers },
-  submit_drafts: { batchId: text, received: number },
+  submit_drafts: { batchId: text, received: number, reviewUrl: text },
   list_draft_batches: { batches: records },
   get_draft_batch: { drafts: records },
   discard_batch: { discarded: flag },

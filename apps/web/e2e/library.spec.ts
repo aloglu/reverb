@@ -11,25 +11,26 @@ async function checkSheet(page: Page) {
   await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 }
 
-test('connect a client, approve a change in reverb, undo and revoke', async ({ page, baseURL }) => {
-  test.setTimeout(60_000);
-  const stack = await makeStack(page, []);
+async function prepareSignIn(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: {
+      protocol: 'ctap2',
+      transport: 'internal',
+      hasResidentKey: true,
+      hasUserVerification: true,
+      isUserVerified: true,
+      automaticPresenceSimulation: true,
+    },
+  });
   await page.goto('/settings');
-  const server = page.getByRole('switch', { name: 'MCP server' });
-  if (!(await server.isChecked())) await server.click();
-  await expect(page.getByRole('dialog')).toHaveCount(0);
-  const permissions = async () => (await (await page.request.get('/api/connections')).json()).policy.rights;
-  await button(page, 'Edit').click();
-  const permissionsSheet = page.getByRole('dialog', { name: 'MCP permissions' });
-  await checkSheet(page);
-  await expect(
-    permissionsSheet.getByRole('radiogroup', { name: 'Submit drafts' }).getByRole('radio', { name: 'Allow' }),
-  ).toBeChecked();
-  const move = permissionsSheet.getByRole('radiogroup', { name: 'Move cards', exact: true });
-  await move.getByRole('radio', { name: 'Off' }).click();
-  await expect.poll(permissions).toMatchObject({ move: 'off' });
-  await permissionsSheet.getByRole('button', { name: 'Close' }).click();
-  await expect(button(page, 'Copy')).toBeVisible();
+  await button(page, '+ Add Passkey').click();
+  await expect(page.getByText('Passkey added', { exact: true })).toBeVisible();
+  await page.context().clearCookies();
+}
+
+async function registerAssistant(page: Page, baseURL: string) {
   const resource = baseURL + '/mcp';
   const redirect_uri = 'http://127.0.0.1:51345/return';
   const reg = await page.request.post('/oauth/register', {
@@ -49,12 +50,94 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
       code_challenge_method: 'S256',
     });
   await page.route(redirect_uri + '*', (route) => route.fulfill({ body: 'Connected' }));
+  return { url, resource, redirect_uri, code_verifier, client_id };
+}
+
+test('standalone consent survives passkey sign-in and declines only once', { tag: '@once' }, async ({ page, baseURL }) => {
+  await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+  const { url, redirect_uri } = await registerAssistant(page, baseURL!);
+  await prepareSignIn(page);
+  await page.goto(url);
+  await expect(button(page, 'Connect')).toHaveCount(0);
+  await button(page, 'Sign in with Passkey').click();
+  await expect(button(page, 'Connect')).toBeVisible();
+  const consent = page.url();
+  await expect(page.getByText('Signed in as Tester')).toBeVisible();
+  await expect(page.getByText('127.0.0.1:51345')).toBeVisible();
+  await expect(page.locator('dl')).toContainText('Read all stacks, cards and study history.');
+  // A Settings change in another tab must require a fresh review.
+  const { policy } = await (await page.request.get('/api/connections')).json();
+  const changed = await page.request.patch('/api/connections/permissions', {
+    data: { revision: policy.revision, rights: { ...policy.rights, progress: 'off' } },
+  });
+  expect(changed.ok()).toBe(true);
+  await button(page, 'Connect').click();
+  await expect(page.getByRole('alert')).toContainText('Permissions changed');
+  await page.reload();
+  await expect(page.locator('dl')).not.toContainText('Read all stacks, cards and study history.');
+  await expect(page.locator('dl > div').filter({ hasText: 'Off' })).toContainText('Read progress and review history');
+  const restore = await page.request.patch('/api/connections/permissions', {
+    data: { revision: (await changed.json()).revision, rights: policy.rights },
+  });
+  expect(restore.ok()).toBe(true);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(page.locator('html')).toHaveAttribute('data-motion', 'reduced');
+  await page.setViewportSize({ width: 320, height: 640 });
+  await button(page, 'Show all 20').click();
+  await expect(page.getByRole('listitem')).toHaveCount(20);
+  expect(await page.locator('dd').evaluateAll((rows) => rows.every((row) => row.getAnimations().length === 0))).toBe(true);
+  expect(await page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await button(page, 'Decline').click();
+  await page.waitForURL(redirect_uri + '*');
+  const callback = new URL(page.url());
+  expect(callback.searchParams.get('error')).toBe('access_denied');
+  expect(callback.searchParams.has('code')).toBe(false);
+  await page.goto(consent);
+  await expect(page.getByRole('alert')).toContainText('expired');
+  await expect(button(page, 'Connect')).toHaveCount(0);
+  await page.request.patch('/api/connections/admin', { data: { enabled: false } });
+});
+
+test('connect a client, approve a change in reverb, undo and revoke', async ({ page, baseURL }) => {
+  test.setTimeout(60_000);
+  const stack = await makeStack(page, []);
+  await page.goto('/settings');
+  const server = page.getByRole('switch', { name: 'MCP server' });
+  if (!(await server.isChecked())) await server.click();
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const permissions = async () => (await (await page.request.get('/api/connections')).json()).policy.rights;
+  await button(page, 'Edit').click();
+  const permissionsSheet = page.getByRole('dialog', { name: 'MCP permissions' });
+  await checkSheet(page);
+  await expect(
+    permissionsSheet.getByRole('radiogroup', { name: 'Submit drafts' }).getByRole('radio', { name: 'Allow' }),
+  ).toBeChecked();
+  const move = permissionsSheet.getByRole('radiogroup', { name: 'Move cards', exact: true });
+  await move.getByRole('radio', { name: 'Off' }).click();
+  await expect.poll(permissions).toMatchObject({ move: 'off' });
+  await permissionsSheet.getByRole('button', { name: 'Close' }).click();
+  await expect(button(page, 'Copy')).toBeVisible();
+  const { url, resource, redirect_uri, code_verifier, client_id } = await registerAssistant(page, baseURL!);
   await page.goto(url);
   await expect(button(page, 'Connect')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Connect assistant' })).toBeInViewport();
+  await expect(page).toHaveURL(/\/connect\?authorize=/);
+  await expect(page.getByRole('heading', { name: 'Connect Test assistant?' })).toBeInViewport();
+  await expect(page.getByRole('navigation')).toHaveCount(0);
+  await expect(page.getByRole('radio')).toHaveCount(0);
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('checkbox')).toHaveCount(0);
-  await expect(page.getByText('Move cards', { exact: true }).locator('..')).toContainText('Off');
+  const off = page.locator('dl > div').filter({ hasText: 'Off' });
+  await expect(off).toContainText('Move cards');
+  const details = page.locator('#permissions');
+  const collapsedHeight = await details.evaluate((el) => el.clientHeight);
+  await button(page, 'Show all 20').click();
+  await expect(page.getByRole('listitem')).toHaveCount(20);
+  await expect.poll(() => details.evaluate((el) => el.clientHeight)).toBeGreaterThan(collapsedHeight);
+  await expect(off.getByText('Move cards', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => document.body.scrollWidth <= innerWidth)).toBe(true);
+  await button(page, 'Show summary').click();
+  await expect(page.getByRole('listitem')).toHaveCount(0);
+  await expect.poll(() => details.evaluate((el) => el.clientHeight)).toBe(collapsedHeight);
   await button(page, 'Connect').click();
   await page.waitForURL(redirect_uri + '*');
   const code = new URL(page.url()).searchParams.get('code')!;
@@ -127,7 +210,10 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(folder).toContainText('1 card');
   await nav.getByRole('button', { name: 'Settings' }).click();
   await activity.click();
-  await Promise.all([refresh(), button(page, 'Undo').click()]);
+  const undo = page.locator('#settings-connections .lib-line')
+    .filter({ hasText: stack.name })
+    .getByRole('button', { name: 'Undo' });
+  await Promise.all([refresh(), undo.click()]);
   await expect.poll(() => serverCards(page, stack.id)).toEqual([]);
   await nav.getByRole('button', { name: /Today/ }).click();
   await expect(folder).toContainText('0 cards');
@@ -430,22 +516,7 @@ test('a deleted stack and its cards return from Settings', async ({ page }) => {
 
 test('signing in from a review link returns to that batch', { tag: '@once' }, async ({ page }) => {
   const id = await reviewFixture(page, ['Behind the passkey']);
-  const cdp = await page.context().newCDPSession(page);
-  await cdp.send('WebAuthn.enable');
-  await cdp.send('WebAuthn.addVirtualAuthenticator', {
-    options: {
-      protocol: 'ctap2',
-      transport: 'internal',
-      hasResidentKey: true,
-      hasUserVerification: true,
-      isUserVerified: true,
-      automaticPresenceSimulation: true,
-    },
-  });
-  await page.goto('/settings');
-  await button(page, '+ Add Passkey').click();
-  await expect(page.getByText('Passkey added', { exact: true })).toBeVisible();
-  await page.context().clearCookies();
+  await prepareSignIn(page);
   await page.goto('/drafts/' + id);
   await expect(page.getByText('Behind the passkey')).toHaveCount(0);
   await button(page, 'Sign in with Passkey').click();

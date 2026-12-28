@@ -28,8 +28,8 @@ The default recovery period is 30 days. An administrator can choose 1 to 365 day
 1. As an administrator, open **Settings → Connections** and turn on **MCP server**. Use **Member access** to restrict individual members.
 2. As the account you want to share, go to **Settings → Connections** and copy the server URL. Select **Edit** beside **Permissions** to set access before connecting. For example, use `https://reverb.example.com/mcp`.
 3. Add that URL as a remote MCP server in your assistant. Choose Streamable HTTP and OAuth if asked. The assistant must be able to reach reverb. A hosted service cannot use your computer's localhost address.
-4. Sign in to reverb with your passkey if prompted. Check the return address. The app supplies its own name. Only proceed if you recognize the app and address.
-5. Check the actions and select **Connect**. Your settings apply to all your stacks and all current and future assistants. You can change them at any time in **Settings → Connections → Edit**. Each change saves immediately and clears pending requests, temporary access and active assistant study sessions.
+4. Sign in to reverb with your passkey if prompted. On the connection page, check the signed-in account and the return address. The app supplies its own name. Only proceed if you recognize the app and address.
+5. Review the permission groups. Select **Show all 20** to see each action. Choose **Connect** or **Decline**. Your settings apply to all your stacks and all current and future assistants. You can change them at any time in **Settings → Connections → Edit**. Each change saves immediately and clears pending requests, temporary access and active assistant study sessions.
 
 Try asking the assistant to “Make three draft cards about photosynthesis and leave them in reverb for me to review.” Check the batch in Drafts before adding it. For a read-only trial, turn off every action except reading stacks, cards and progress.
 
@@ -81,9 +81,12 @@ For example, the following arguments for `submit_drafts` create an unassigned ba
 }
 ```
 
-- Find stack IDs with `list_stacks`. Use `search_cards`, `get_stats`, `get_forecast` or `get_review_history` for your account. Pages default to 30 entries and allow up to 100.
+- Use `list_stacks` for stack IDs and card counts. Each stack’s `count` includes paused cards. Use `get_stats`, `get_forecast` or `get_review_history` for study progress.
+- For `list_stacks`, `search_cards` and `find_difficult_cards`, `total` counts all matches. Pass `nextOffset` as `offset` with the same filters until it is `null`. Pages default to 30 entries and allow up to 100.
+- For `create_stack`, set `tabColor` to `accent` (default), `easy`, `good`, `hard`, `plum`, `teal`, `rose`, `slate` or a six-digit hex color such as `#57e389`.
+- Use `trash_cards` with `cardIds` to move saved cards to Trash. To pause or resume them, use `set_suspension` with `suspended` set to `true` or `false`.
 - Return the `reviewUrl` from `submit_drafts` to the user. It opens that batch in reverb. The user must sign in to the account that owns it.
-- Supply a batch ID to append drafts from the same connection. Use draft revisions when updating. Direct creation uses `create_cards` and a separate permission.
+- Supply a batch ID to append drafts from the same connection. Read a batch with `get_draft_batch`. Send its draft IDs and revisions with `changes` to `update_drafts`. Direct creation uses `create_cards` and a separate permission.
 - Call `start_study`, then `next_card`, `reveal_answer` and `submit_rating` with the session ID. Send a new request ID for each step. Use `undo_review` for the latest eligible rating or `end_study` to finish. Sessions expire after an hour of inactivity.
 - Call `preview_import` before `import_cards`. Reuse the same destination, format and content with the preview ID within 30 minutes. Imports allow 5,000 cards. JSON and CSV transfers exclude images. Use reverb for exports over 5,000,000 bytes. Images use separate tools and support PNG, JPEG, GIF and WebP up to 5 MiB.
 - MCP requests are limited to 8 MiB, 240 requests per minute per user and per connection, and 900 per minute per IP. Authorization and discovery share 60 requests per five minutes per IP. Configure trusted proxy hops correctly.

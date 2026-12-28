@@ -6,6 +6,8 @@ import {
   cardTypeOf,
   createCardSchema,
   createStackSchema,
+  stackColorKeys,
+  stackHexColor,
   type Connection,
   type Permission,
 } from '@reverb/shared';
@@ -134,37 +136,74 @@ const showCard = ({ id, stackId, front, back, hint, cardType, suspended, frontIm
   backImage: !!backImageId,
 });
 
-define('list_stacks', 'List accessible stacks in library order.', 'library', false, page, async (ctx, p) => ({
-  summary: 'List stacks',
-  run: async () => ({
-    stacks: (await allowed(ctx))
-      .slice(p.offset, p.offset + p.limit)
-      .map(({ id, name, tabColor }) => ({ id, name, tabColor })),
-  }),
-}));
-define('get_stack', 'Read a stack and its card count.', 'library', false, { stackId: id }, async (ctx, p) => {
-  const s = await stack(ctx, p.stackId);
-  return {
-    summary: 'Read ' + s.name,
-    state: s,
-    stacks: [s.id],
+function pagination(offset: number, returned: number, total: number) {
+  const end = offset + returned;
+  return { total, nextOffset: end < total ? end : null };
+}
+
+define(
+  'list_stacks',
+  'Find stack IDs, colors and card counts in library order. Pass nextOffset as offset until it is null.',
+  'library',
+  false,
+  page,
+  async (ctx, p) => ({
+    summary: 'List stacks',
     run: async () => {
-      const [row] = await ctx.db
-        .select({ count: sql<number>`count(*)` })
-        .from(cards)
-        .where(eq(cards.stackId, s.id));
-      return { id: s.id, name: s.name, tabColor: s.tabColor, count: row.count };
+      const owner = eq(stacks.userId, ctx.userId);
+      const rows = await ctx.db
+        .select({
+          id: stacks.id,
+          name: stacks.name,
+          tabColor: stacks.tabColor,
+          count: ctx.db.$count(cards, and(eq(cards.stackId, stacks.id), eq(cards.userId, ctx.userId))),
+        })
+        .from(stacks)
+        .where(owner)
+        .orderBy(asc(stacks.sortOrder), asc(stacks.id))
+        .limit(p.limit)
+        .offset(p.offset);
+      return { stacks: rows, ...pagination(p.offset, rows.length, await ctx.db.$count(stacks, owner)) };
     },
-  };
-});
-define('get_card', 'Read one Basic or Cloze card.', 'library', false, { cardId: id }, async (ctx, p) => {
-  const [row] = await readCards(ctx, [p.cardId]);
-  return { summary: 'Read a card', state: row, stacks: [row.stackId], run: async () => showCard(row) };
-});
+  }),
+);
+define(
+  'get_stack',
+  'Read the name, color and card count for one known stack ID. Use search_cards for its contents.',
+  'library',
+  false,
+  { stackId: id },
+  async (ctx, p) => {
+    const s = await stack(ctx, p.stackId);
+    return {
+      summary: 'Read ' + s.name,
+      state: s,
+      stacks: [s.id],
+      run: async () => {
+        const count = await ctx.db.$count(cards, and(eq(cards.stackId, s.id), eq(cards.userId, ctx.userId)));
+        return { id: s.id, name: s.name, tabColor: s.tabColor, count };
+      },
+    };
+  },
+);
+define(
+  'get_card',
+  'Read both sides, hint and image flags for a known card ID. Use get_image for the image itself.',
+  'library',
+  false,
+  { cardId: id },
+  async (ctx, p) => {
+    const [row] = await readCards(ctx, [p.cardId]);
+    return { summary: 'Read a card', state: row, stacks: [row.stackId], run: async () => showCard(row) };
+  },
+);
 for (const difficult of [false, true])
   define(
     difficult ? 'find_difficult_cards' : 'search_cards',
-    difficult ? 'Find cards forgotten eight or more times.' : 'Search fronts and backs in accessible stacks.',
+    (difficult
+      ? 'Find cards forgotten at least ' + LEECH_THRESHOLD + ' times.'
+      : 'Search fronts and backs across stacks or list cards by omitting query.') +
+      ' Results include the filtered total. Repeat with the same filters and nextOffset as offset until it is null.',
     'library',
     false,
     {
@@ -181,31 +220,31 @@ for (const difficult of [false, true])
         stacks: scope,
         needs: difficult || p.state ? ['progress'] : [],
         run: async () => {
+          const filter = and(
+            eq(cards.userId, ctx.userId),
+            inArray(cards.stackId, scope),
+            p.suspended === undefined ? undefined : eq(cards.suspended, p.suspended),
+            difficult ? gte(cards.lapses, LEECH_THRESHOLD) : undefined,
+            p.state === 'new'
+              ? eq(cards.state, 0)
+              : p.state === 'learning'
+                ? inArray(cards.state, [1, 3])
+                : p.state === 'review'
+                  ? eq(cards.state, 2)
+                  : p.state === 'due'
+                    ? and(eq(cards.suspended, false), sql`${cards.due}<=${Date.now()}`)
+                    : undefined,
+            p.query ? or(like(cards.front, '%' + p.query + '%'), like(cards.back, '%' + p.query + '%')) : undefined,
+          );
           const rows = await ctx.db
             .select()
             .from(cards)
-            .where(
-              and(
-                eq(cards.userId, ctx.userId),
-                inArray(cards.stackId, scope),
-                p.suspended === undefined ? undefined : eq(cards.suspended, p.suspended),
-                difficult ? gte(cards.lapses, LEECH_THRESHOLD) : undefined,
-                p.state === 'new'
-                  ? eq(cards.state, 0)
-                  : p.state === 'learning'
-                    ? inArray(cards.state, [1, 3])
-                    : p.state === 'review'
-                      ? eq(cards.state, 2)
-                      : p.state === 'due'
-                        ? and(eq(cards.suspended, false), sql`${cards.due}<=${Date.now()}`)
-                        : undefined,
-                p.query ? or(like(cards.front, '%' + p.query + '%'), like(cards.back, '%' + p.query + '%')) : undefined,
-              ),
-            )
+            .where(filter)
             .orderBy(desc(cards.createdAt), asc(cards.id))
             .limit(p.limit)
             .offset(p.offset);
           return {
+            ...pagination(p.offset, rows.length, await ctx.db.$count(cards, filter)),
             cards: rows.map((r) => ({
               ...showCard(r),
               ...(difficult || p.state ? { lapses: r.lapses, due: r.due, state: r.state } : {}),
@@ -218,7 +257,11 @@ for (const difficult of [false, true])
 for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
   define(
     name,
-    'Read learning progress for the account or one stack. History includes reviews of deleted cards.',
+    name === 'get_review_history'
+      ? 'List individual reviews newest first, including reviews of deleted cards. Optionally filter by stack.'
+      : name === 'get_forecast'
+        ? 'See scheduled reviews for the next seven days across the account or for one stack.'
+        : 'Summarize learning progress, retention, activity and stack health for the account or one stack.',
     'progress',
     false,
     { ...page, stackId: id.optional() },
@@ -258,12 +301,20 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
     },
   );
 
+const colorGuide =
+  'Use ' + stackColorKeys.join(', ') + ' or a six-digit hex color such as #57e389. Defaults to accent.';
 define(
   'create_stack',
-  'Create a stack and include it in this connection.',
+  'Create an empty stack and return its ID. ' + colorGuide,
   'newStack',
   true,
-  createStackSchema.shape,
+  {
+    name: createStackSchema.shape.name,
+    tabColor: z
+      .union([z.enum(stackColorKeys), z.string().regex(stackHexColor)])
+      .optional()
+      .describe(colorGuide),
+  },
   async (ctx, p) => ({
     summary: 'Create stack “' + p.name + '”',
     run: async () => {
@@ -274,7 +325,7 @@ define(
 );
 define(
   'rename_stack',
-  'Rename one stack.',
+  'Change a stack’s name while keeping its ID, cards and study schedule.',
   'organize',
   true,
   { stackId: id, name: createStackSchema.shape.name },
@@ -304,7 +355,7 @@ define(
 );
 define(
   'reorder_stacks',
-  'Put all accessible stacks in the supplied order.',
+  'Set the library order. Supply every stack ID from list_stacks exactly once.',
   'organize',
   true,
   { stackIds: ids },
@@ -351,7 +402,7 @@ define(
 );
 define(
   'edit_cards',
-  'Change card text while keeping the schedule.',
+  'Update only the supplied text fields on saved cards and keep their schedules. Use update_drafts for unsaved drafts.',
   'edit',
   true,
   { cards: z.array(patch.extend({ id })).min(1).max(300) },
@@ -394,67 +445,86 @@ define(
     };
   },
 );
-for (const [name, permission] of [
-  ['move_cards', 'move'],
-  ['set_suspension', 'pause'],
-  ['trash_cards', 'trash'],
-] as const)
-  define(
-    name,
-    'Change a set of cards together. Items moved to Trash can be restored. ',
-    permission,
-    true,
-    { cardIds: ids, stackId: id.optional(), suspended: z.boolean().optional() },
-    async (ctx, p) => {
-      const rows = await readCards(ctx, p.cardIds);
-      check(name !== 'move_cards' || p.stackId, 'Choose a destination.');
-      check(name !== 'set_suspension' || p.suspended !== undefined, 'Specify whether to pause cards.');
-      const dest = name === 'move_cards' ? await stack(ctx, p.stackId!) : null;
-      const count = cardCount(rows.length);
-      const summary = dest
-        ? 'Move ' + count + ' to ' + dest.name
-        : name === 'trash_cards'
-          ? 'Move ' + count + ' to Trash'
-          : (p.suspended ? 'Pause ' : 'Resume ') + count;
-      const details = rows.map((r) => r.front || 'Picture card').join('\n');
-      return {
-        summary,
-        details,
-        needs: ['library'],
-        state: { rows, dest },
-        stacks: [...rows.map((r) => r.stackId), ...(dest ? [dest.id] : [])],
-        run: async () => {
-          if (name === 'trash_cards') {
-            const eventId = await trashCards(ctx.db, ctx.userId, { ids: p.cardIds }, ctx.grant.name);
-            ctx.undo = { type: 'restore', eventId };
-          } else {
-            await ctx.db
-              .update(cards)
-              .set({ ...(dest ? { stackId: dest.id } : { suspended: p.suspended }), updatedAt: Date.now() })
-              .where(inArray(cards.id, p.cardIds));
-            await rememberCards(ctx, p.cardIds, rows);
-          }
-          return { updated: rows.length };
-        },
-      };
-    },
-  );
-define('trash_stack', 'Move a whole stack to recoverable Trash.', 'trash', true, { stackId: id }, async (ctx, p) => {
-  const s = await stack(ctx, p.stackId);
-  const rows = await ctx.db.select().from(cards).where(eq(cards.stackId, s.id));
+type CardChange = { stackId: string } | { suspended: boolean } | { trash: true };
+async function changeCards(ctx: Context, cardIds: string[], change: CardChange): Promise<Operation> {
+  const rows = await readCards(ctx, cardIds);
+  const dest = 'stackId' in change ? await stack(ctx, change.stackId) : null;
+  const count = cardCount(rows.length);
+  const summary =
+    dest
+      ? 'Move ' + count + ' to ' + dest.name
+      : 'suspended' in change
+        ? (change.suspended ? 'Pause ' : 'Resume ') + count
+        : 'Move ' + count + ' to Trash';
   return {
-    summary: 'Move ' + s.name + ' and ' + cardCount(rows.length) + ' to Trash',
+    summary,
     details: rows.map((r) => r.front || 'Picture card').join('\n'),
-    state: { s, rows },
     needs: ['library'],
-    stacks: [s.id],
+    state: { rows, dest },
+    stacks: [...rows.map((r) => r.stackId), ...(dest ? [dest.id] : [])],
     run: async () => {
-      const eventId = await trashCards(ctx.db, ctx.userId, { stackId: s.id }, ctx.grant.name);
-      ctx.undo = { type: 'restore', eventId };
-      return { moved: rows.length };
+      if ('trash' in change) {
+        const eventId = await trashCards(ctx.db, ctx.userId, { ids: cardIds }, ctx.grant.name);
+        ctx.undo = { type: 'restore', eventId };
+      } else {
+        await ctx.db
+          .update(cards)
+          .set({ ...change, updatedAt: Date.now() })
+          .where(inArray(cards.id, cardIds));
+        await rememberCards(ctx, cardIds, rows);
+      }
+      return { updated: rows.length };
     },
   };
-});
+}
+
+define(
+  'move_cards',
+  'Move saved cards to the specified destination stack without changing their schedules.',
+  'move',
+  true,
+  { cardIds: ids, stackId: id },
+  (ctx, p) => changeCards(ctx, p.cardIds, { stackId: p.stackId }),
+);
+define(
+  'set_suspension',
+  'Set suspended to true to pause cards or false to resume them. Cards stay in their stack.',
+  'pause',
+  true,
+  { cardIds: ids, suspended: z.boolean() },
+  (ctx, p) => changeCards(ctx, p.cardIds, { suspended: p.suspended }),
+);
+define(
+  'trash_cards',
+  'Move only the selected saved cards to recoverable Trash. Use set_suspension to pause them instead.',
+  'trash',
+  true,
+  { cardIds: ids },
+  (ctx, p) => changeCards(ctx, p.cardIds, { trash: true }),
+);
+define(
+  'trash_stack',
+  'Move a stack and all its cards to recoverable Trash. Use trash_cards to keep the stack.',
+  'trash',
+  true,
+  { stackId: id },
+  async (ctx, p) => {
+    const s = await stack(ctx, p.stackId);
+    const rows = await ctx.db.select().from(cards).where(eq(cards.stackId, s.id));
+    return {
+      summary: 'Move ' + s.name + ' and ' + cardCount(rows.length) + ' to Trash',
+      details: rows.map((r) => r.front || 'Picture card').join('\n'),
+      state: { s, rows },
+      needs: ['library'],
+      stacks: [s.id],
+      run: async () => {
+        const eventId = await trashCards(ctx.db, ctx.userId, { stackId: s.id }, ctx.grant.name);
+        ctx.undo = { type: 'restore', eventId };
+        return { moved: rows.length };
+      },
+    };
+  },
+);
 
 export async function accessibleBatch(ctx: Context, batchId: string) {
   const [board] = await ctx.db.select().from(aiBoards).where(batchWhere(ctx.userId, batchId));
@@ -477,7 +547,7 @@ export async function accessibleBatch(ctx: Context, batchId: string) {
 }
 define(
   'submit_drafts',
-  'Send proposed cards to Drafts for the owner to review. Supply a batch ID only to append.',
+  'Propose cards for review and return a review link. Use batchId only to append to your own batch. Use create_cards only for explicit direct saves.',
   'submit',
   true,
   { stackId: id.optional(), title: z.string().trim().max(80).optional(), batchId: id.optional(), drafts: batch },
@@ -550,7 +620,7 @@ define(
 );
 define(
   'list_draft_batches',
-  'List submitted batches. Set includeOthers to include permitted drafts from other sources.',
+  'Find this connection’s draft batch IDs. Set includeOthers to include permitted batches from other sources. Use get_draft_batch for contents.',
   'manageDrafts',
   false,
   { ...page, includeOthers: z.boolean().default(false) },
@@ -576,70 +646,86 @@ define(
     }),
   }),
 );
-for (const name of ['get_draft_batch', 'update_drafts', 'discard_batch'])
-  define(
-    name,
-    'Read or change one draft batch. Changes never publish cards.',
-    'manageDrafts',
-    name !== 'get_draft_batch',
-    {
-      batchId: id,
-      changes: z
-        .array(patch.extend({ id, revision: z.number().int(), off: z.boolean().optional() }))
-        .max(300)
-        .optional(),
+async function draftOperation(ctx: Context, batchId: string, action: string) {
+  const data = await accessibleBatch(ctx, batchId);
+  check(!data.board.task, 'Wait for drafting to finish.');
+  return { summary: action + ' · ' + data.board.title, needs: data.needs, stacks: data.stacks, state: data };
+}
+
+define(
+  'get_draft_batch',
+  'Read drafts and their current IDs and revisions without changing them. Use update_drafts to edit.',
+  'manageDrafts',
+  false,
+  { batchId: id },
+  async (ctx, p) => {
+    const op = await draftOperation(ctx, p.batchId, 'get draft batch');
+    return {
+      ...op,
+      run: async () => ({
+        drafts: op.state.rows.map(({ id, front, back, hint, revision, off }) => ({
+          id,
+          front,
+          back,
+          hint,
+          revision,
+          off: ctx.grant.rights.library === 'allow' ? off : undefined,
+        })),
+      }),
+    };
+  },
+);
+
+define(
+  'discard_batch',
+  'Move an entire draft batch to Trash. To exclude individual drafts, use update_drafts with off set to true.',
+  'manageDrafts',
+  true,
+  { batchId: id },
+  async (ctx, p) => ({
+    ...(await draftOperation(ctx, p.batchId, 'discard batch')),
+    run: async () => {
+      const eventId = await trashBatch(ctx.db, ctx.userId, p.batchId, ctx.grant.name);
+      if (eventId) ctx.undo = { type: 'restore', eventId };
+      return { discarded: true };
     },
-    async (ctx, p) => {
-      const data = await accessibleBatch(ctx, p.batchId);
-      const { board, rows, needs, stacks } = data;
-      if (name === 'discard_batch')
-        check(
-          board.connectionId === ctx.grant.id || ctx.grant.rights.otherDrafts !== 'off',
-          'Draft batch unavailable.',
-          403,
-        );
-      check(!board.task, 'Wait for drafting to finish.');
-      return {
-        summary: name.replaceAll('_', ' ') + ' · ' + board.title,
-        needs,
-        stacks,
-        state: data,
-        run: async () => {
-          if (name === 'get_draft_batch')
-            return {
-              drafts: rows.map(({ id, front, back, hint, revision, off }) => ({
-                id,
-                front,
-                back,
-                hint,
-                revision,
-                off: ctx.grant.rights.library === 'allow' ? off : undefined,
-              })),
-            };
-          if (name === 'discard_batch') {
-            const eventId = await trashBatch(ctx.db, ctx.userId, p.batchId, ctx.grant.name);
-            if (eventId) ctx.undo = { type: 'restore', eventId };
-            return { discarded: true };
-          }
-          check(
-            p.changes?.length && new Set(p.changes.map((d) => d.id)).size === p.changes.length,
-            'Supply distinct draft changes.',
-          );
-          for (const { id, revision, ...d } of p.changes) {
-            const draft = rows.find((r) => r.id === id && r.revision === revision);
-            check(draft, 'Draft changed.', 409);
-            check(!d.off || !draft.later, 'This draft is kept for later.', 409);
-            await ctx.db
-              .update(aiDrafts)
-              .set({ ...d, revision: revision + 1, before: null, hintOn: d.hint === undefined ? undefined : !!d.hint })
-              .where(eq(aiDrafts.id, id));
-          }
+  }),
+);
+
+define(
+  'update_drafts',
+  'Edit drafts without publishing them. Use IDs and revisions from get_draft_batch. Set off to true to exclude a draft or false to include it.',
+  'manageDrafts',
+  true,
+  {
+    batchId: id,
+    changes: z
+      .array(patch.extend({ id, revision: z.number().int(), off: z.boolean().optional() }))
+      .min(1)
+      .max(300),
+  },
+  async (ctx, p) => {
+    const op = await draftOperation(ctx, p.batchId, 'update drafts');
+    const { board, rows } = op.state;
+    check(new Set(p.changes.map((d) => d.id)).size === p.changes.length, 'Supply distinct draft changes.');
+    return {
+      ...op,
+      run: async () => {
+        for (const { id, revision, ...d } of p.changes) {
+          const draft = rows.find((r) => r.id === id && r.revision === revision);
+          check(draft, 'Draft changed.', 409);
+          check(!d.off || !draft.later, 'This draft is kept for later.', 409);
           await ctx.db
-            .update(aiBoards)
-            .set({ updatedAt: Date.now(), revision: board.revision + 1 })
-            .where(batchWhere(ctx.userId, p.batchId));
-          return { updated: p.changes.length };
-        },
-      };
-    },
-  );
+            .update(aiDrafts)
+            .set({ ...d, revision: revision + 1, before: null, hintOn: d.hint === undefined ? undefined : !!d.hint })
+            .where(eq(aiDrafts.id, id));
+        }
+        await ctx.db
+          .update(aiBoards)
+          .set({ updatedAt: Date.now(), revision: board.revision + 1 })
+          .where(batchWhere(ctx.userId, p.batchId));
+        return { updated: p.changes.length };
+      },
+    };
+  },
+);

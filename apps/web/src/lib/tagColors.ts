@@ -1,24 +1,28 @@
+import { stackColorKeys, stackHexColor } from '@reverb/shared';
+
 export interface TagColorPreset {
   key: string;
   label: string;
   css: string;
 }
 
-export const TAG_COLOR_PRESETS: TagColorPreset[] = [
-  { key: 'accent', label: 'Terracotta', css: 'var(--accent)' },
-  { key: 'easy', label: 'Cobalt', css: 'var(--c-easy)' },
-  { key: 'good', label: 'Sage', css: 'var(--c-good)' },
-  { key: 'hard', label: 'Amber', css: 'var(--c-hard)' },
-  { key: 'plum', label: 'Plum', css: '#7B4B94' },
-  { key: 'teal', label: 'Teal', css: '#257D7B' },
-  { key: 'rose', label: 'Rose', css: '#B84A62' },
-  { key: 'slate', label: 'Slate', css: '#52606D' },
-];
+const colors = {
+  accent: { label: 'Terracotta', css: 'var(--accent)' },
+  easy: { label: 'Cobalt', css: 'var(--c-easy)' },
+  good: { label: 'Sage', css: 'var(--c-good)' },
+  hard: { label: 'Amber', css: 'var(--c-hard)' },
+  plum: { label: 'Plum', css: '#7B4B94' },
+  teal: { label: 'Teal', css: '#257D7B' },
+  rose: { label: 'Rose', css: '#B84A62' },
+  slate: { label: 'Slate', css: '#52606D' },
+};
+
+export const TAG_COLOR_PRESETS: TagColorPreset[] = stackColorKeys.map((key) => ({ key, ...colors[key] }));
 
 const PRESET_MAP = new Map(TAG_COLOR_PRESETS.map((p) => [p.key, p.css]));
 
 export function isHexColor(val: string): boolean {
-  return /^#[0-9a-fA-F]{6}$/.test(val);
+  return stackHexColor.test(val);
 }
 
 export function resolveTagBackground(tabColor: string, dueCount: number): string {

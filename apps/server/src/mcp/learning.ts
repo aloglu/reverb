@@ -86,7 +86,7 @@ async function current(ctx: Context, s: Study) {
 }
 define(
   'start_study',
-  'Start daily review or Free Practice. Assisted ratings let the learner correct suggestions.',
+  'Open a study session and use its sessionId with next_card. Daily review updates schedules. Free Practice leaves them unchanged.',
   'library',
   true,
   study,
@@ -109,7 +109,7 @@ define(
 );
 define(
   'next_card',
-  'Get the next question. The answer stays hidden until reveal_answer.',
+  'Show the current question or fetch the next one after rating. Stop when complete is true.',
   'library',
   true,
   { sessionId: id },
@@ -143,7 +143,7 @@ define(
 );
 define(
   'reveal_answer',
-  'Reveal the current answer. For typed recall, include the learner’s answer.',
+  'Reveal the answer after next_card. Include the learner’s typed answer to compare it with the expected text.',
   'library',
   true,
   { sessionId: id, answer: z.string().max(4000).optional() },
@@ -177,7 +177,7 @@ define(
 );
 define(
   'submit_rating',
-  'Submit 1 Again, 2 Hard, 3 Good or 4 Easy. Manual and assisted ratings require the learner’s choice.',
+  'After reveal_answer, submit 1 Again, 2 Hard, 3 Good or 4 Easy. Omit rating for manual grading. Assisted grading asks the learner to confirm or correct your suggestion.',
   'library',
   true,
   { sessionId: id, rating: ratingSchema.optional() },
@@ -220,7 +220,7 @@ define(
 );
 define(
   'undo_review',
-  'Undo the latest eligible rating in this session.',
+  'Reverse the latest eligible rating in an open study session. Use undo_action for other changes.',
   'undo',
   true,
   { sessionId: id },
@@ -258,7 +258,7 @@ define(
 );
 define(
   'end_study',
-  'Close a session without changing any ratings.',
+  'End a study session and keep its recorded ratings. Use undo_review before closing to reverse the last rating.',
   'library',
   true,
   { sessionId: id },
@@ -282,15 +282,22 @@ async function presets(ctx: Context) {
     return { row, uses };
   });
 }
-define('list_presets', 'Read study presets within this connection.', 'library', false, {}, async (ctx) => ({
-  summary: 'List study options',
-  run: async () => ({
-    presets: (await presets(ctx)).map(({ row: { userId, ...r } }) => r),
+define(
+  'list_presets',
+  'List saved study settings and their preset IDs for use with set_stack_options.',
+  'library',
+  false,
+  {},
+  async (ctx) => ({
+    summary: 'List study options',
+    run: async () => ({
+      presets: (await presets(ctx)).map(({ row: { userId, ...r } }) => r),
+    }),
   }),
-}));
+);
 define(
   'create_preset',
-  'Create a study preset from the default options.',
+  'Create a named study preset with default options. Use set_stack_options to apply it to a stack.',
   'presets',
   true,
   { name: createPresetSchema.shape.name },
@@ -309,7 +316,9 @@ define(
 for (const name of ['update_preset', 'delete_preset'])
   define(
     name,
-    'Change a preset only if all affected stacks are permitted.',
+    name === 'delete_preset'
+      ? 'Delete a non-default study preset. Stacks using it fall back to the default preset.'
+      : 'Change a shared study preset for every stack using it. Use set_stack_options for one stack.',
     'presets',
     true,
     { presetId: id, options: updatePresetSchema.optional() },
@@ -337,7 +346,7 @@ for (const name of ['update_preset', 'delete_preset'])
   );
 define(
   'set_stack_options',
-  'Choose a preset or daily study limits.',
+  'Select a preset or override daily limits for one stack without editing a shared preset.',
   'presets',
   true,
   { stackId: id, options: stackStudyOptionsSchema },
@@ -383,7 +392,9 @@ const file = { stackId: id, format, content: z.string().max(5000000) };
 for (const name of ['preview_import', 'import_cards'])
   define(
     name,
-    'Preview an import first. To import, send the same data and returned preview ID.',
+    name === 'preview_import'
+      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards.'
+      : 'Save cards from preview_import. Supply the same stackId, format and content with the returned previewId within 30 minutes.',
     'import',
     name === 'import_cards',
     { ...file, previewId: id.optional() },
@@ -435,7 +446,7 @@ for (const name of ['preview_import', 'import_cards'])
   );
 define(
   'export_stack',
-  'Export one stack as JSON or CSV without images.',
+  'Download one stack as JSON or CSV text. Images are excluded. Use get_image for individual images.',
   'export',
   false,
   { stackId: id, format },
@@ -461,7 +472,10 @@ define(
 for (const name of ['attach_image', 'get_image'])
   define(
     name,
-    'Use a card ID or a batch ID and draft ID. Attach base64 PNG, JPEG, GIF or WebP up to 5 MiB. ',
+    (name === 'get_image'
+      ? 'Read an existing front or back image.'
+      : 'Attach or replace a front or back image with base64 PNG, JPEG, GIF or WebP data up to 5 MiB.') +
+      ' Supply cardId for a saved card or batchId and draftId for a draft.',
     name === 'get_image' ? 'library' : 'images',
     name === 'attach_image',
     {

@@ -126,6 +126,9 @@ export type UserPreferences = z.infer<typeof userPreferencesObjectSchema>;
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = userPreferencesSchema.parse({});
 
+export const stackColorKeys = ['accent', 'easy', 'good', 'hard', 'plum', 'teal', 'rose', 'slate'] as const;
+export const stackHexColor = /^#[0-9a-fA-F]{6}$/;
+
 export const createStackSchema = z.object({
   name: z.string().trim().min(1).max(80),
   tabColor: z.string().trim().min(1).max(32).optional(),

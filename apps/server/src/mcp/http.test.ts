@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultPolicy, DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { defaultPolicy, DEFAULT_USER_PREFERENCES, stackColorKeys } from '@reverb/shared';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import { openDatabase } from '../db/client.js';
 import { users } from '../db/schema.js';
@@ -82,7 +82,9 @@ async function setup(t: test.TestContext) {
   assert.equal((await authorize({ redirect_uri: 'https://invalid.test' })).status, 400);
   const r = await authorize();
   assert.equal(r.status, 302);
-  const key = new URL(r.headers.get('location')!, config.origin).searchParams.get('authorize');
+  const consent = new URL(r.headers.get('location')!, config.origin);
+  assert.equal(consent.pathname, '/connect');
+  const key = consent.searchParams.get('authorize');
   assert.ok(key);
   const policy = { ...defaultPolicy, revision: 1 };
   await web('GET', '/api/connections/consent/' + key);
@@ -714,4 +716,101 @@ test('the batch limit serializes submissions, permits appends and leaves drafts 
   assert.equal(list.batches.length, 1);
   assert.equal(list.batches[0].count, 2);
   assert.equal(list.batches[0].label, 'Local test');
+});
+
+test('tool discovery separates read, edit and Trash inputs and documents colors and pagination', async (t) => {
+  const { rpc, tool } = await setup(t);
+  const { tools } = (await rpc('tools/list')).result;
+  const byName = Object.fromEntries(tools.map((entry: any) => [entry.name, entry]));
+  assert.equal(new Set(tools.map((entry: any) => entry.description)).size, tools.length);
+  for (const [name, keys] of Object.entries({
+    get_draft_batch: ['batchId'],
+    update_drafts: ['batchId', 'changes', 'requestId'],
+    discard_batch: ['batchId', 'requestId'],
+    move_cards: ['cardIds', 'stackId', 'requestId'],
+    set_suspension: ['cardIds', 'suspended', 'requestId'],
+    trash_cards: ['cardIds', 'requestId'],
+  })) {
+    const { inputSchema, annotations } = byName[name];
+    assert.deepEqual(Object.keys(inputSchema.properties).sort(), keys.sort(), name);
+    assert.deepEqual(inputSchema.required.sort(), keys, name);
+    assert.equal(inputSchema.additionalProperties, false);
+    assert.equal(annotations.readOnlyHint, name === 'get_draft_batch');
+  }
+  for (const name of ['search_cards', 'find_difficult_cards', 'list_stacks']) {
+    const output = byName[name].outputSchema.properties;
+    assert.ok(output.total && output.nextOffset);
+  }
+  assert.ok(byName.list_stacks.outputSchema.properties.stacks.items.properties.count);
+  const color = byName.create_stack.inputSchema.properties.tabColor;
+  for (const key of stackColorKeys) assert.ok(color.description.includes(key));
+  for (const tabColor of ['slate', 'hard', '#57e389', '#Ab12cD']) {
+    const { id } = await tool('create_stack', { requestId: randomUUID(), name: 'Color ' + tabColor, tabColor });
+    assert.equal((await tool('get_stack', { stackId: id })).tabColor, tabColor);
+  }
+  for (const tabColor of ['unknown', '#abc', '#GG1122']) {
+    await tool('create_stack', { requestId: randomUUID(), name: 'Invalid', tabColor }, true);
+  }
+});
+
+test('read-only draft calls and Trash reject unrelated fields before approval', async (t) => {
+  const { tool, web, stackId, hidden, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy,
+    rights: { ...policy.rights, manageDrafts: 'allow', move: 'allow', pause: 'allow' },
+  });
+  const { batchId } = await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Original' }] });
+  const read = async () => (await tool('get_draft_batch', { batchId })).drafts[0];
+  const { id, revision } = await read();
+  const changes = [{ id, revision, front: 'Changed' }];
+  await tool('get_draft_batch', { batchId, changes }, true);
+  await tool('discard_batch', { requestId: randomUUID(), batchId, changes }, true);
+  assert.equal((await read()).front, 'Original');
+  await tool('update_drafts', { requestId: randomUUID(), batchId, changes });
+  assert.equal((await read()).front, 'Changed');
+  await tool('update_drafts', { requestId: randomUUID(), batchId, changes }, true);
+  const { id: cardId } = await web('POST', '/api/cards', { stackId, front: 'Keep' }, 201);
+  const cardIds = [cardId];
+  await tool('trash_cards', { requestId: randomUUID(), cardIds, suspended: true }, true);
+  await tool('trash_cards', { requestId: randomUUID(), cardIds, stackId: hidden }, true);
+  assert.equal((await web('GET', '/api/approvals')).pending.length, 0);
+  await tool('set_suspension', { requestId: randomUUID(), cardIds, suspended: true });
+  await tool('move_cards', { requestId: randomUUID(), cardIds, stackId: hidden });
+  const moved = await tool('get_card', { cardId });
+  assert.equal(moved.stackId, hidden);
+  assert.equal(moved.suspended, true);
+  const { approvalId } = await tool('trash_cards', { requestId: randomUUID(), cardIds });
+  assert.equal((await web('GET', '/api/approvals/' + approvalId)).canRemember, false);
+  await web('POST', '/api/approvals/' + approvalId, { allow: true });
+  assert.equal((await tool('get_stack', { stackId: hidden })).count, 0);
+});
+
+test('stack counts and filtered totals agree across full, partial and empty pages', async (t) => {
+  const { tool, web, other, stackId, hidden } = await setup(t);
+  const cards = Array.from({ length: 31 }, (_, i) => ({ front: 'Match ' + i }));
+  await web('POST', '/api/cards/bulk', { stackId, cards: [...cards, { front: 'Other' }] }, 201);
+  const foreign = (await other('POST', '/api/stacks', { name: 'Private' }, 201)).id;
+  await other('POST', '/api/cards', { stackId: foreign, front: 'Match' }, 201);
+  const stacks = await tool('list_stacks', { limit: 1 });
+  assert.equal(stacks.total, 2);
+  assert.equal(stacks.nextOffset, 1);
+  assert.deepEqual(stacks.stacks, [await tool('get_stack', { stackId })]);
+  assert.equal(stacks.stacks[0].count, 32);
+  const last = await tool('list_stacks', { limit: 1, offset: stacks.nextOffset });
+  assert.equal(last.stacks[0].id, hidden);
+  assert.equal(last.stacks[0].count, 0);
+  assert.equal(last.nextOffset, null);
+  const first = await tool('search_cards', { query: 'Match' });
+  assert.equal(first.cards.length, 30);
+  assert.equal(first.total, 31);
+  assert.equal(first.nextOffset, 30);
+  const second = await tool('search_cards', { query: 'Match', offset: first.nextOffset });
+  assert.equal(second.total, 31);
+  assert.equal(second.nextOffset, null);
+  assert.equal(new Set([...first.cards, ...second.cards].map((c) => c.id)).size, 31);
+  const beyond = await tool('search_cards', { query: 'Match', offset: 100 });
+  assert.deepEqual(beyond, { cards: [], total: 31, nextOffset: null });
+  const empty = { cards: [], total: 0, nextOffset: null };
+  assert.deepEqual(await tool('search_cards', { suspended: true }), empty);
+  assert.deepEqual(await tool('find_difficult_cards', { stackId }), empty);
 });

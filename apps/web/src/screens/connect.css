@@ -1,0 +1,93 @@
+.connect-page {
+  padding: clamp(24px, 6.6vw, 52px) 16px;
+  font-size: 14px;
+  line-height: 1.5;
+}
+.connect-card {
+  margin: 0 auto;
+  max-width: 472px;
+  padding: 24px 26px 26px;
+  border-radius: 16px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--card-shadow);
+  overflow-wrap: anywhere;
+}
+.connect-card header, .connect-heading, .connect-card footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.connect-card header > :first-child { flex-shrink: 0; line-height: 1.5; }
+.connect-account { color: var(--ink-3); font-size: 13px; text-align: right; }
+.connect-account bdi, .connect-note b { font-weight: 600; color: var(--ink-2); }
+.connect-card h1 {
+  font-size: 27px;
+  font-weight: 700;
+  letter-spacing: -.03em;
+  line-height: 1.13;
+  margin: 23px 0 8px;
+  text-wrap: pretty;
+}
+.connect-card p, .connect-card dd { color: var(--ink-2); text-wrap: pretty; }
+.connect-card strong { color: var(--ink); font-weight: 700; }
+.connect-card [role="alert"] { color: var(--c-again); }
+.connect-heading { margin: 21px 0 2px; }
+.connect-heading h2 {
+  font-size: 12px;
+  letter-spacing: .05em;
+  text-transform: uppercase;
+  color: var(--ink-3);
+  font-weight: 700;
+}
+.connect-heading button {
+  color: var(--ink-2);
+  font-weight: 600;
+  font-size: 13px;
+  position: relative;
+  display: flex;
+  gap: 5px;
+  align-items: center;
+  min-height: 28px;
+  cursor: pointer;
+}
+.connect-heading button::after { content: ""; position: absolute; inset: -8px 0; }
+.connect-heading svg { transition: transform .28s var(--spring); }
+.connect-heading [aria-expanded="true"] svg { transform: rotate(180deg); }
+.connect-card dl > div {
+  display: grid;
+  align-items: start;
+  grid-template-columns: 58px 1fr;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  padding: 13px 0;
+}
+.connect-card dt { font-weight: 700; }
+.connect-card dd { overflow: hidden; }
+.connect-card dd > span { display: block; }
+.connect-card li + li { margin-top: 5px; }
+.connect-card .connect-note {
+  font-size: 13px;
+  line-height: 1.46;
+  color: var(--ink-3);
+  border-top: 1px solid var(--line);
+  padding-top: 14px;
+}
+.connect-note b { white-space: nowrap; }
+.connect-card footer { margin-top: 20px; }
+.connect-card .t-btn { flex: 1; height: 42px; font-size: 14px; }
+@media (max-width: 460px) {
+  .connect-page { font-size: 13.5px; }
+  .connect-card { padding: 18px 18px 22px; }
+  .connect-account { font-size: 12px; }
+  .connect-card h1 { font-size: 25px; margin-top: 19px; }
+  .connect-card dl > div { grid-template-columns: 46px 1fr; padding: 12px 0; }
+  .connect-heading { margin-top: 16px; }
+  .connect-card .connect-note { font-size: 12.5px; }
+}
+@media (max-width: 330px) {
+  .connect-card { padding: 16px 14px 20px; }
+  .connect-account { max-width: 95px; }
+  .connect-card dl > div { grid-template-columns: 1fr; gap: 4px; }
+}

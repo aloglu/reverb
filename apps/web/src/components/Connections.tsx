@@ -29,7 +29,6 @@ type State = {
   policy: AccountPolicy | null;
   blocked: string[];
 };
-type Client = Pick<Assistant, 'name' | 'domain' | 'clientId'> & { policy: AccountPolicy };
 type Props = { user: PublicUser; members: AdminUserItem[]; toast: (message: string) => void };
 const base = '/api/connections';
 const approvals = '/api/approvals';
@@ -39,9 +38,9 @@ const choices: SegmentedOption<Policy['rights'][Permission]>[] = [
   { value: 'allow', label: 'Allow' },
 ];
 const send = (url: string, method: string, body?: object) =>
-  apiFetch<{ redirect?: string }>(url, { method, body: body && JSON.stringify(body) });
+  apiFetch<unknown>(url, { method, body: body && JSON.stringify(body) });
 
-function Access({ policy, update }: { policy: AccountPolicy; update?: (rights: Policy['rights']) => void }) {
+function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Policy['rights']) => void }) {
   return (
     <>
       <p className="lib-note">
@@ -51,16 +50,12 @@ function Access({ policy, update }: { policy: AccountPolicy; update?: (rights: P
       {permissionKeys.map((k) => (
         <div key={k} className="lib-line justify-between">
           <span>{permissions[k]}</span>
-          {update ? (
-            <Segmented
-              ariaLabel={permissions[k]}
-              options={choices}
-              value={policy.rights[k]}
-              onChange={(v) => update({ ...policy.rights, [k]: v })}
-            />
-          ) : (
-            <b>{choices.find((c) => c.value === policy.rights[k])?.label}</b>
-          )}
+          <Segmented
+            ariaLabel={permissions[k]}
+            options={choices}
+            value={policy.rights[k]}
+            onChange={(v) => update({ ...policy.rights, [k]: v })}
+          />
         </div>
       ))}
     </>
@@ -70,8 +65,6 @@ export function Connections({ user, members, toast }: Props) {
   const settled = useScreenSettled();
   const [state, set] = useState<State | null>(() => settingsData().connections as State | null);
   const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
-  const [client, identify] = useState<Client>();
-  const [consent, authorize] = useState('');
   const [permissionsOpen, showPermissions] = useState(false);
   const [approval, review] = useState<Approval>();
 
@@ -88,11 +81,9 @@ export function Connections({ user, members, toast }: Props) {
   const top = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useHeightChange(body, state?.enabled);
-  const page = client ? 'access' : approval ? 'review' : activity ? 'history' : state ? 'main' : 'loading';
+  const page = approval ? 'review' : activity ? 'history' : state ? 'main' : 'loading';
   function reset() {
-    identify(undefined);
     showPermissions(false);
-    authorize('');
     review(undefined);
     rate('');
     remember(false);
@@ -102,7 +93,7 @@ export function Connections({ user, members, toast }: Props) {
     historyOpen(false);
     expand(false);
     manage(false);
-    if (location.pathname === '/settings' && /[?&](authorize|approval)=/.test(location.search)) {
+    if (location.pathname === '/settings' && /[?&]approval=/.test(location.search)) {
       history.replaceState(history.state, '', '/settings');
     }
   }
@@ -136,23 +127,17 @@ export function Connections({ user, members, toast }: Props) {
     load(items);
     return items;
   }
-  async function start(auth?: string | null, request?: string | null) {
+  async function start(request: string) {
     await run(async () => {
       const items = await refresh();
-      if (auth) {
-        const data = await apiFetch<Client>(base + '/consent/' + encodeURIComponent(auth));
-        identify(data);
-        authorize(auth);
-      } else if (request) {
-        const item = items.pending.find((a) => a.id === request);
-        if (!item) throw new Error('This approval expired or was already handled.');
-        review(await apiFetch<Approval>(approvals + '/' + item.id));
-      }
+      const item = items.pending.find((a) => a.id === request);
+      if (!item) throw new Error('This approval expired or was already handled.');
+      review(await apiFetch<Approval>(approvals + '/' + item.id));
     });
   }
   useEffect(() => {
-    const q = new URLSearchParams(location.search);
-    if (q.has('authorize') || q.has('approval')) void start(q.get('authorize'), q.get('approval'));
+    const request = new URLSearchParams(location.search).get('approval');
+    if (request) void start(request);
     else void refresh().catch((e) => warn(e.message));
   }, []);
   useEffect(() => {
@@ -210,16 +195,6 @@ export function Connections({ user, members, toast }: Props) {
       lock.current = false;
     }
   }
-  function save(allow: boolean) {
-    if (!client) return;
-    void run(async () => {
-      const { redirect } = await send(base + '/consent/' + encodeURIComponent(consent), 'POST', {
-        allow,
-        revision: client.policy.revision,
-      });
-      if (redirect) location.replace(redirect);
-    });
-  }
   function decide(allow: boolean) {
     if (!approval) return;
     void run(async () => {
@@ -272,42 +247,12 @@ export function Connections({ user, members, toast }: Props) {
         ref={top}
         tabIndex={-1}
       >
-        {consent
-          ? 'Connect assistant'
-          : client
-            ? 'Permissions'
-            : approval
-              ? 'Review request'
-              : activity
-                ? 'Recent activity'
-                : 'Connections'}
+        {approval ? 'Review request' : activity ? 'Recent activity' : 'Connections'}
       </h2>
       <div className="lib-settings connections">
         <div className="lib-content" ref={body}>
           <Swap id={page} motion={() => SIDE(page === 'main' ? -1 : 1)}>
-            {client ? (
-              <div>
-                <div className="lib-note">
-                  <b>{client.name}</b> · {client.domain}
-                  {consent && (
-                    <>
-                      <br />
-                      The app supplies its name. Check the return address before you connect. This app can receive data
-                      from {user.displayName}’s account.
-                    </>
-                  )}
-                </div>
-                <Access policy={client.policy} />
-                <div className="lib-actions">
-                  <button className="t-btn" disabled={busy} onClick={() => save(false)}>
-                    Decline
-                  </button>
-                  <button className="t-btn primary" disabled={busy} onClick={() => save(true)}>
-                    Connect
-                  </button>
-                </div>
-              </div>
-            ) : approval ? (
+            {approval ? (
               <div>
                 <p className="lib-note">
                   Requested by {approval.name} ·{' '}

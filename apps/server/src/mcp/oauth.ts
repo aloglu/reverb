@@ -286,7 +286,7 @@ export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig) {
     await put(db, 'client', a.client_id, client, undefined, undefined, Date.now() + 90 * DAY);
     const id = secret();
     await put(db, 'consent', id, { ...a, name: client.client_name }, undefined, undefined, Date.now() + 600000);
-    return c.redirect('/settings?authorize=' + id);
+    return c.redirect('/connect?authorize=' + id);
   });
   app.post('/oauth/token', async (c) => {
     const raw = await c.req.text();
@@ -404,6 +404,7 @@ export function controls(handle: DatabaseHandle, cfg: ServerConfig) {
           .where(and(eq(mcpRecords.kind, 'consent'), eq(mcpRecords.id, id)));
       return c.json({
         policy: await accountPolicy(db, userId),
+        userId,
         name: a.name,
         domain: new URL(a.redirect_uri).host,
         clientId: a.client_id,

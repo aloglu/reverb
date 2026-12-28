@@ -113,7 +113,7 @@ async function undoOperation(ctx: Context, eventId: string, owner = false) {
 }
 define(
   'undo_action',
-  'Undo a recent change made by this connection if the affected items are unchanged.',
+  'Use the activityId from this connection to undo an eligible change while the affected items are unchanged. Use undo_review for the latest session rating.',
   'undo',
   true,
   { activityId: id },

@@ -32,6 +32,7 @@ import { BottomBar } from './components/BottomBar';
 import { NewStackSheet } from './components/NewStackSheet';
 import { ScreenStage } from './components/ScreenStage';
 import { StackSaveToast, type StackSaveToastState } from './components/StackSaveToast';
+import { ConnectScreen } from './screens/ConnectScreen';
 import { AuthScreen } from './screens/AuthScreen';
 import { UnreachableScreen } from './screens/UnreachableScreen';
 import { BoxScreen } from './screens/BoxScreen';
@@ -181,6 +182,8 @@ export function App() {
     }
   }, []);
 
+  // OAuth opens its own document. It needs sign-in and the account theme, but no library data.
+  const connecting = window.location.pathname === '/connect';
   const activeScreen = route.screen;
   const activeScreenRef = useRef(activeScreen);
   activeScreenRef.current = activeScreen;
@@ -214,7 +217,7 @@ export function App() {
     if (activeScreenRef.current !== 'study') prefetchStatsSoon();
   }, []);
 
-  const inbox = useBatches(status?.user?.id, async (revision) => {
+  const inbox = useBatches(connecting ? undefined : status?.user?.id, async (revision) => {
     if (activeScreen === 'study' || stackRevision === undefined) return;
     if (stackRevision !== revision) await loadStacks();
   });
@@ -416,6 +419,7 @@ export function App() {
         setRoute({ screen: 'box', stackSlug: null });
       }
       setPreferences(data.user.preferences);
+      if (connecting) return;
       // The study day starts at 4 AM local time, so the server needs this device's time zone.
       const deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
       if (deviceZone && deviceZone !== data.user.preferences.timeZone) {
@@ -437,7 +441,7 @@ export function App() {
         setAdminUsers(adm.users);
       }
     }
-  }, [loadStacks, sendKeptAnswers]);
+  }, [connecting, loadStacks, sendKeptAnswers]);
 
   /** Load everything. Without an answer from the server, say so: that is not the same as signed out. */
   const openApp = useCallback(() => loadAccount().catch(() => setUnreachable(true)), [loadAccount]);
@@ -451,7 +455,7 @@ export function App() {
     const onBack = () => {
       if (document.visibilityState === 'hidden') return;
       if (waitingForServer) return void openApp();
-      if (getPendingReviewCount() === 0) return;
+      if (connecting || getPendingReviewCount() === 0) return;
       void sendKeptAnswers().then((sent) => {
         if (sent > 0) loadStacks().catch(() => {});
       });
@@ -462,7 +466,7 @@ export function App() {
       window.removeEventListener('online', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [loadStacks, openApp, sendKeptAnswers, waitingForServer]);
+  }, [connecting, loadStacks, openApp, sendKeptAnswers, waitingForServer]);
 
   /** The server says that the session has ended: go to sign-in. Answers on this device wait there. */
   const handleSignedOut = useCallback(() => {
@@ -478,11 +482,11 @@ export function App() {
   }, []);
 
   // Phones: the bottom tab bar, except where the screen has its own Back (study and Create).
-  const showBottomBar = Boolean(status?.user) && !tokenPath && activeScreen !== 'study' && activeScreen !== 'create' && activeScreen !== 'batch';
+  const showBottomBar = Boolean(status?.user) && !tokenPath && !connecting && activeScreen !== 'study' && activeScreen !== 'create' && activeScreen !== 'batch';
   // Keep bottom padding on `main` tied to the currently displayed screen so a scrolled page
   // (like Today) does not shrink by ~96px and jump upward while playing its exit animation.
   const spaceScreen = displayedScreen ?? activeScreen;
-  const hasBottomBarSpace = Boolean(status?.user) && !tokenPath && spaceScreen !== 'study' && spaceScreen !== 'create' && spaceScreen !== 'batch';
+  const hasBottomBarSpace = Boolean(status?.user) && !tokenPath && !connecting && spaceScreen !== 'study' && spaceScreen !== 'create' && spaceScreen !== 'batch';
   useLayoutEffect(() => {
     document.body.classList.toggle('has-bottom-bar', hasBottomBarSpace);
     return () => document.body.classList.remove('has-bottom-bar');
@@ -727,6 +731,11 @@ export function App() {
 
   if (!status.user || tokenPath) {
     return <AuthScreen initialized={status.initialized} tokenPath={tokenPath} onAuthenticated={openApp} />;
+  }
+
+  if (connecting) {
+    const request = new URLSearchParams(window.location.search).get('authorize') ?? '';
+    return <ConnectScreen key={request} request={request} user={status.user} />;
   }
 
   return (

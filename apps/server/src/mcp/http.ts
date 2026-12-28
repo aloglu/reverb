@@ -76,7 +76,7 @@ function serverFor(services: Services, grant: Connection) {
   );
   const status = {
     name: 'get_request_status',
-    description: 'Check a previous request after the learner responds in reverb.',
+    description: 'Use the approvalId from a pending request to check for a decision or retrieve the result without repeating the action.',
     schema: z.strictObject({ approvalId: id }),
     write: false,
   };
