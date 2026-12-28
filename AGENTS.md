@@ -1,7 +1,7 @@
 # reverb — Project Guidelines & Settled Decisions
 
 ## Overview
-**reverb** is a self-hosted, open-source, general-purpose flashcard and spaced repetition (SRS) web app (PWA) with optional AI-assisted card generation.
+**reverb** is a self-hosted, open-source, general-purpose flashcard and spaced repetition (SRS) web app (PWA) that works with the user's own AI agent through an optional MCP server.
 - **Primary UX:** Mobile-priority PWA (designed for quick daily micro-breaks) without treating desktop as an afterthought.
 - **Audience:** Shaped by the author's taste and priorities, while staying intuitive and clean for anyone self-hosting from GitHub.
 - **Current Phase:** v1 production app is implemented and packaged in Docker, with ongoing polish and feature iterations.
@@ -13,12 +13,12 @@
 - **Hosting & Security:**
   - Tunnel- and reverse-proxy-friendly (Cloudflare Tunnel, Caddy, Nginx, Traefik, Tailscale Serve). Must not require users to open ports.
   - Require an explicit `APP_URL` env var (defaulting to `http://localhost:3000` in dev) as the single source of truth for WebAuthn `rpID` and `origin`, while still respecting `X-Forwarded-*` headers for client IPs and secure cookies.
-  - Require a `REVERB_SECRET` env var (never written to `/data`), deriving separate subkeys via HKDF for session signing and AES-256-GCM encryption of stored AI API keys.
+  - Require a `REVERB_SECRET` env var (never written to `/data`), deriving separate subkeys via HKDF for session signing and AES-256-GCM encryption of stored secrets (the text to speech key and push subscriptions).
 - **Stack:** Unified TypeScript
   - **Frontend:** React, Vite, Tailwind CSS, PWA manifest/service worker (online-first with local retry queue for failed review submissions on flaky mobile connections).
   - **Backend:** Hono (Node.js) serving API + static frontend bundle.
   - **Database:** SQLite (WAL mode) with Drizzle ORM and versioned schema migrations, persisted with uploaded card media in a single mounted Docker volume (`/data`).
-  - **Core Libraries:** `ts-fsrs` (FSRS scheduling), `@simplewebauthn` (Passkeys), Vercel AI SDK (`ai` + provider adapters + Zod structured output).
+  - **Core Libraries:** `ts-fsrs` (FSRS scheduling), `@simplewebauthn` (Passkeys), `@modelcontextprotocol/server` (MCP), `web-push` (notifications), Zod (validation).
 
 ---
 
@@ -31,7 +31,7 @@
   - FSRS-scheduled daily review (default) + Free Practice mode (does not alter SRS state).
   - Flip-and-rate recall (default) + optional **Typed recall** mode (normalized case/punctuation with visual character diff; user always picks final FSRS rating).
   - Optional **Show Next Interval** toggle in Settings (`in 1m`, `in 12h`, `in 3d`, `in 8d`).
-- **Editing:** Full-screen **Create** view (`Manual` | `AI Assist`), a slide-up edit sheet during review with the Manual card editor, cards changed in place in their rows in Stack Index (as the AI Assist drafts), both saving on their own, and clean batch editing in Stack Index (multi-select, move with undo, suspend, delete).
+- **Editing:** Full-screen **Create** view for one card at a time, a slide-up edit sheet during review with the Manual card editor, cards changed in place in their rows in Stack Index (as in Drafts), both saving on their own, and clean batch editing in Stack Index (multi-select, move with undo, suspend, delete).
 - **Stats:** Learning stats view backed by an append-only `review_logs` table (retention rate, daily reviews/streak, 7-day forecast, card maturity breakdown, 4-week activity heatmap, and per-stack health). Users can clear their own history in Settings under Account; cards keep their schedule, and today's limits stay used.
 - **Text to speech:** Opt-in per-user preference (off by default) adding a movable speaker key to the study header (tap for normal speed, hold 350 ms for 1/4 speed, drag to either edge). Reads only the visible plain text (Cloze front hides blanks; Markdown stripped). Works with each device's built-in voice by default, or with an admin-configured OpenRouter key, speech model, and voice (encrypted at rest, never returned to browsers, no server-side audio storage; browser caches GET responses per card/side/text/model/voice, falling back to the device voice for one tap if AI fails or times out).
 - **Data portability:** JSON and CSV import/export per stack behind a clean adapter boundary. reverb has its own data formats and design; it does not import or export Anki packages, and its design does not follow Anki.
@@ -41,15 +41,14 @@
 - **Instance Admin:** First-run setup creates the admin. It asks for a setup code that is printed in the server log, so only the person who runs the server can claim it. Admin onboards members via one-time invite links and can generate one-time recovery links for locked-out users.
 - **Admin recovery:** Container CLI command to mint a one-time admin recovery link if locked out.
 
-### Optional AI Generation
-- **100% optional:** Manual flashcards and SRS must work completely without any AI key. When disabled, AI UI toggles hide cleanly.
-- **Supported providers:** OpenAI, Anthropic, Google Gemini, and OpenRouter via one unified structured-output pipeline.
-- **Key management & security:**
-  - Admin can add server keys, toggle shared-key access per user, and enforce per-user monthly spend limits (exact USD cost where supported like OpenRouter; token-based estimated USD spend + monthly token/request fallback cap otherwise).
-  - Users can also plug in their own API key (BYOK) or disable AI.
-  - All stored API keys are encrypted at rest with AES-256-GCM using a subkey derived from `REVERB_SECRET`.
-- **Staging workflow:** Generated cards always land in a staging review queue (keep, edit, or drop) inside the full-screen Create view before being saved to an existing or new stack. The notes and drafts are kept on the server and the model runs there, so leaving the page never loses them. More drafts, a change in words, and a redo of one card add to the queue or change it; they never replace it.
-- **Rewriting a leech:** A card forgotten 8 or more times can be rewritten by AI from the study message or its row in Stack Index. The suggestions are reviewed in a sheet (keep, edit, or drop), and the card changes only when the user accepts them.
+### AI Agents (MCP)
+- **100% optional:** Manual flashcards and SRS must work completely without an agent. The admin turns the MCP server on.
+- **No AI model inside reverb:** An agent that the user connects makes the cards. There is no AI chat or card generation in the app. (The earlier in-app AI drafting was removed in 0.4.0.)
+- **Permissions:** Each user chooses `Off`, `Ask` or `Allow` for each kind of action. `Ask` waits for the user's approval in reverb or in the agent's own form.
+- **Drafts first:** Cards from an agent go to **Drafts** (keep, edit, or leave out) before they join a stack. **Add cards directly** is off by default.
+- **Stack names:** A new batch needs an existing stack or a name for a new one. The agent uses the name the user gave, asks if an existing stack fits, and otherwise picks a short, relevant name. The stack is made only when its cards are added.
+- **Trash:** Deleted cards, stacks and batches can be restored for a set number of days.
+- **Notifications:** Opt-in for each device: study reminder, new drafts, approvals, and the app icon badge. A notification never contains card text.
 
 ---
 
@@ -59,5 +58,5 @@
 - **Zero AI-UI clichés:** Avoid hover-floating cards, subtle blurry elevation shadows on buttons, colored one-sided borders, redundant filler subtitles/descriptions, badge clutter, and sparkle-branded "AI Studio" screens.
 - **Card clarity:** Keep study cards serene and spacious—spread stack metadata, edit controls, and hints cleanly onto the surrounding page rather than cramming them onto the card face.
 - **Purposeful motion:** Smooth, responsive spring choreography and tactile micro-interactions (stack right-side fan, sliding toggles, 3D lift-and-flip arc, swipe physics) that spark joy without slowing reviews down.
-- **Clean separation:** Dedicated **Settings** page for preferences, passkeys, AI keys/spend, and server admin controls—never mixed into the card creation/drafting view.
+- **Clean separation:** Dedicated **Settings** page for preferences, passkeys, connections, the text to speech key, and server admin controls—never mixed into the card creation/drafting view.
 - **Intuitiveness everywhere:** Prioritize clarity across UI, installation, and documentation.

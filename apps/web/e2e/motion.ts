@@ -45,11 +45,12 @@ function install(sels: string[]) {
       }
       return best;
     };
-    const tick = () => {
+    // The browser's own time for this frame: motions follow it, also when a frame is late.
+    const tick = (now: number) => {
       if (!rec.on) return;
       const s: Record<string, unknown> = {};
       for (const sel of sels) s[sel] = sample(sel);
-      rec.frames.push({ t: Math.round(performance.now() - t0), s });
+      rec.frames.push({ t: Math.max(0, Math.round(now - t0)), s });
       requestAnimationFrame(tick);
     };
     requestAnimationFrame(tick);
@@ -104,7 +105,7 @@ export async function stopRecording(page: Page): Promise<Frame[]> {
 
 const near = (a: number, b: number, d: number) => Math.abs(a - b) <= d;
 
-/** Frames where the element moves or resizes more than `maxPx` in one frame. */
+/** Frames where the element moves or resizes more than `maxPx` in one frame. A skipped frame counts as two (see cuts). */
 export function jumps(frames: Frame[], sel: string, maxPx = 24): string[] {
   const out: string[] = [];
   for (let i = 1; i < frames.length; i++) {
@@ -112,7 +113,8 @@ export function jumps(frames: Frame[], sel: string, maxPx = 24): string[] {
     const b = frames[i].s[sel];
     if (!a || !b || a.op < 0.05 || b.op < 0.05) continue;
     const d = Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y), Math.abs(a.w - b.w), Math.abs(a.h - b.h));
-    if (d > maxPx) out.push(`${sel} jumps ${Math.round(d)}px at ${frames[i].t}ms`);
+    const ms = frames[i].t - frames[i - 1].t;
+    if (d > maxPx * Math.max(1, ms / 17)) out.push(`${sel} jumps ${Math.round(d)}px in ${ms}ms at ${frames[i].t}ms`);
   }
   return out;
 }

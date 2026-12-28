@@ -14,6 +14,8 @@ import { isRestoring } from './restoreMode.js';
 import { loadStudyPlanInput, planFor, studyDayKey } from './studyPlan.js';
 
 const minute = 60_000;
+/** A reminder that was missed (reverb restarted, or was busy) still goes out this many minutes late. */
+const LATE_MINUTES = 60;
 type Job = typeof pushQueue.$inferSelect;
 type Device = typeof pushDevices.$inferSelect;
 
@@ -102,12 +104,18 @@ export function notificationRoutes(handle: DatabaseHandle, config: ServerConfig)
         subscription: JSON.stringify(encryptSecret(JSON.stringify(subscription), config.keys.encryptionKey)),
         settings: JSON.stringify(settings),
       };
+      const previous: NotificationSettings | null = old?.sessionId === sessionId ? JSON.parse(old.settings) : null;
+      const set: typeof values & { lastDay?: string | null } = { ...values };
+      if (settings.study && (!previous?.study || previous.time !== settings.time)) {
+        // A new time starts again. One that passed a moment ago is for tomorrow: it is not a missed reminder.
+        const { late, day } = reminderAt(settings, Date.now());
+        set.lastDay = late > 0 && late < LATE_MINUTES ? day : null;
+      }
       await db
         .insert(pushDevices)
-        .values({ id, sessionId, ...values })
-        .onConflictDoUpdate({ target: pushDevices.id, set: values });
-      if (old) {
-        const previous: NotificationSettings = JSON.parse(old.settings);
+        .values({ id, sessionId, ...set })
+        .onConflictDoUpdate({ target: pushDevices.id, set });
+      if (previous) {
         for (const kind of ['drafts', 'approvals', 'study'] as const) {
           if (!settings[kind] || (kind === 'study' && previous.time !== settings.time))
             await db.delete(pushQueue).where(and(eq(pushQueue.deviceId, id), eq(pushQueue.kind, kind)));
@@ -122,6 +130,19 @@ export function notificationRoutes(handle: DatabaseHandle, config: ServerConfig)
     return c.json({ ok: true });
   });
   return app;
+}
+
+/** Minutes since the reminder time, on the device's clock, and the study day that the reminder is for. */
+function reminderAt({ time, timeZone }: NotificationSettings, now: number) {
+  const local = new Intl.DateTimeFormat('en-GB', {
+    timeZone,
+    hourCycle: 'h23',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(now);
+  const minutes = (value: string) => Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
+  const late = (minutes(local) - minutes(time) + 1440) % 1440;
+  return { late, day: studyDayKey(now - late * minute, timeZone) };
 }
 
 // Enqueue in the same transaction as the change. Never contact a push service until commit.
@@ -154,16 +175,10 @@ export async function scheduleReminders(handle: DatabaseHandle, now: number) {
     .innerJoin(sessions, eq(sessions.id, pushDevices.sessionId))
     .where(gt(sessions.expiresAt, now));
   for (const { device } of devices) {
-    const { study, time, timeZone }: NotificationSettings = JSON.parse(device.settings);
-    if (!study) continue;
-    const local = new Intl.DateTimeFormat('en-GB', {
-      timeZone,
-      hourCycle: 'h23',
-      hour: '2-digit',
-      minute: '2-digit',
-    }).format(now);
-    const day = studyDayKey(now, timeZone);
-    if (time !== local || day === device.lastDay) continue;
+    const settings: NotificationSettings = JSON.parse(device.settings);
+    if (!settings.study) continue;
+    const { late, day } = reminderAt(settings, now);
+    if (late >= LATE_MINUTES || day === device.lastDay) continue;
     await handle.transaction(async () => {
       const [claimed] = await db
         .update(pushDevices)

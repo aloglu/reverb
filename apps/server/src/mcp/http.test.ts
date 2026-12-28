@@ -1174,6 +1174,37 @@ test('local reminders check the live study plan once a day and stop at remote si
   assert.equal(handle.sqlite.prepare('select count(*) n from push_queue').get()!.n, 0);
 });
 
+test('a missed reminder is sent late, but a time that has just passed waits for tomorrow', async (t) => {
+  const { web, handle, stackId } = await setup(t);
+  await web('POST', '/api/cards', { stackId, front: 'Private' }, 201);
+  const subscription = pushDevice();
+  const minute = 60_000;
+  const day = 1440 * minute;
+  const now = Math.floor(Date.now() / minute) * minute;
+  const at = (ms: number) => new Date(ms).toISOString().slice(11, 16);
+  const save = (time: string) =>
+    web('PUT', '/api/notifications', { subscription, settings: { ...alerts, timeZone: 'UTC', time } });
+  const queued = async (when: number) => {
+    await scheduleReminders(handle, when);
+    const { n } = handle.sqlite.prepare("select count(*) n from push_queue where kind='study'").get()!;
+    handle.sqlite.exec('delete from push_queue');
+    return n;
+  };
+  await save(at(now - 10 * minute));
+  assert.equal(await queued(now), 0);
+  // A later time chosen on the same day still counts for today.
+  await save(at(now + 10 * minute));
+  assert.equal(await queued(now), 0);
+  assert.equal(await queued(now + 10 * minute), 1);
+  await save(at(now - 10 * minute));
+  // The server was off at the exact minute on the next day.
+  assert.equal(await queued(now + day), 1);
+  assert.equal(await queued(now + day + minute), 0);
+  // It was off for too long on the day after.
+  assert.equal(await queued(now + 2 * day + 51 * minute), 0);
+  assert.equal(await queued(now + 3 * day - 10 * minute), 1);
+});
+
 test('temporary delivery failures retry and disabling the alert cancels queued deliveries', async (t) => {
   const { handle, web, tool } = await setup(t);
   const subscription = pushDevice();
