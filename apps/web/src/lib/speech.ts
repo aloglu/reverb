@@ -32,7 +32,9 @@ const MAX_CACHED_CLIPS = 60;
 type PitchAudio = HTMLAudioElement & { webkitPreservesPitch?: boolean };
 
 let sharedAudio: PitchAudio | null = null;
-let unlocked = false;
+let audioUnlocked = false;
+let synthUnlocked = false;
+let currentUtterance: SpeechSynthesisUtterance | null = null;
 let activeToken = 0;
 let activeStateCb: ((state: SpeechState) => void) | null = null;
 let activeTimer: number | null = null;
@@ -90,13 +92,9 @@ export function cardSpeechUrl(cardId: string, side: 'front' | 'back', tag: strin
   return `/api/speech/card/${encodeURIComponent(cardId)}/${side}?v=${encodeURIComponent(v)}`;
 }
 
-/**
- * Unlock the shared Audio element during a normal tap so a subsequent hold
- * gesture can start playback on iOS Safari without being blocked.
- */
-export function unlockSpeechAudio(): void {
-  if (unlocked || typeof window === 'undefined') return;
-  unlocked = true;
+function unlockAudioElement(): void {
+  if (audioUnlocked || typeof window === 'undefined') return;
+  audioUnlocked = true;
   try {
     const audio = getAudio();
     if (!audio.paused && audio.src) return;
@@ -108,12 +106,38 @@ export function unlockSpeechAudio(): void {
   }
 }
 
+function unlockDeviceSynth(): void {
+  if (synthUnlocked || typeof window === 'undefined') return;
+  const synth = window.speechSynthesis;
+  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return;
+  synthUnlocked = true;
+  try {
+    if (synth.speaking || synth.pending) return;
+    const u = new SpeechSynthesisUtterance(' ');
+    u.volume = 0;
+    u.lang = 'en-US';
+    synth.speak(u);
+  } catch {
+    // Ignore environments where speechSynthesis throws
+  }
+}
+
+/**
+ * Unlock both the shared Audio element and device speechSynthesis during a normal tap
+ * so a later hold gesture, async fetch, or device-voice fallback can start sound on iOS Safari.
+ */
+export function unlockSpeechAudio(): void {
+  unlockAudioElement();
+  unlockDeviceSynth();
+}
+
 /** Stop any active AI or device speech immediately and cancel pending playback. */
 export function stopSpeech(): void {
   activeToken++;
   clearActiveTimer();
   const cb = activeStateCb;
   activeStateCb = null;
+  currentUtterance = null;
   if (sharedAudio) {
     sharedAudio.onended = null;
     sharedAudio.onerror = null;
@@ -125,7 +149,8 @@ export function stopSpeech(): void {
   }
   if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis) {
     try {
-      window.speechSynthesis.cancel();
+      const synth = window.speechSynthesis;
+      if (synth.speaking || synth.pending) synth.cancel();
     } catch {
       // Ignore
     }
@@ -151,23 +176,27 @@ function speakWithDevice(
     return;
   }
   try {
-    synth.cancel();
+    if (synth.speaking || synth.pending) synth.cancel();
   } catch {
     // Ignore
   }
   const utterance = new SpeechSynthesisUtterance(text);
   utterance.lang = 'en-US';
   utterance.rate = rate;
+  currentUtterance = utterance;
+  synthUnlocked = true;
   onState('playing');
 
   clearActiveTimer();
   activeTimer = window.setTimeout(() => {
     if (token !== activeToken) return;
+    if (synth.speaking) return;
     try {
-      synth.cancel();
+      if (synth.speaking || synth.pending) synth.cancel();
     } catch {
       // Ignore
     }
+    if (currentUtterance === utterance) currentUtterance = null;
     activeStateCb = null;
     onState('idle');
     onNoVoice();
@@ -179,12 +208,14 @@ function speakWithDevice(
   utterance.onend = () => {
     if (token !== activeToken) return;
     clearActiveTimer();
+    if (currentUtterance === utterance) currentUtterance = null;
     activeStateCb = null;
     onState('idle');
   };
   utterance.onerror = (e) => {
     if (token !== activeToken) return;
     clearActiveTimer();
+    if (currentUtterance === utterance) currentUtterance = null;
     activeStateCb = null;
     onState('idle');
     if (e.error !== 'canceled' && e.error !== 'interrupted') {
@@ -195,6 +226,7 @@ function speakWithDevice(
     synth.speak(utterance);
   } catch {
     clearActiveTimer();
+    if (currentUtterance === utterance) currentUtterance = null;
     activeStateCb = null;
     onState('idle');
     onNoVoice();
@@ -237,6 +269,7 @@ function playObjectUrl(
   onError: () => void,
 ): void {
   if (token !== activeToken) return;
+  audioUnlocked = true;
   const audio = getAudio();
   audio.onended = () => {
     if (token !== activeToken) return;
@@ -287,6 +320,8 @@ export function speakCard(opts: {
   activeStateCb = opts.onState;
 
   if (!opts.configured) {
+    // Unlock Audio in this tap too; device speech itself unlocks speechSynthesis directly.
+    unlockAudioElement();
     speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice);
     return;
   }
@@ -294,11 +329,15 @@ export function speakCard(opts: {
   const url = cardSpeechUrl(opts.cardId, opts.side, opts.tag, text);
   const cached = blobCache.get(url);
   if (cached) {
+    unlockDeviceSynth();
     playObjectUrl(cached, opts.rate, token, opts.onState, () =>
       speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice),
     );
     return;
   }
+
+  // Unlock both engines inside the tap before the async fetch starts.
+  unlockSpeechAudio();
 
   opts.onState('loading');
   let fellBack = false;

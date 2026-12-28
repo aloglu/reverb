@@ -1340,3 +1340,57 @@ test('submit_drafts requires a stack or newStackName, defers stack creation, and
     409,
   );
 });
+
+test('appending to a newStackName batch resolves to the real stack if created meanwhile (with or without name)', async (t) => {
+  const { web, tool } = await setup(t);
+
+  // Agent starts a batch for a new stack that does not exist yet.
+  const { batchId } = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    newStackName: 'Korean',
+    drafts: [{ front: '물', back: 'water' }],
+  });
+
+  // User creates the "Korean" stack another way and adds a card to it.
+  const created = await web('POST', '/api/stacks', { name: 'Korean' }, 201);
+  await web('POST', '/api/cards', { stackId: created.id, front: '불', back: 'fire' }, 201);
+
+  // Append WITHOUT newStackName/stackId: resolves to the real stack and flags duplicate "불".
+  await tool('submit_drafts', {
+    requestId: randomUUID(),
+    batchId,
+    drafts: [
+      { front: '불', back: 'fire' },
+      { front: '산', back: 'mountain' },
+    ],
+  });
+  const afterFirstAppend = await web('GET', '/api/library/drafts/' + batchId);
+  assert.equal(afterFirstAppend.stackId, created.id);
+  assert.equal(afterFirstAppend.newStackName, null);
+  assert.equal(afterFirstAppend.drafts.find((d: { front: string }) => d.front === '불').off, true);
+  assert.equal(afterFirstAppend.drafts.find((d: { front: string }) => d.front === '산').off, false);
+
+  // Start another named batch, then create the stack and append WITH the same newStackName: must succeed (no "Destination changed").
+  const { batchId: batch2 } = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    newStackName: 'Spanish',
+    drafts: [{ front: 'agua', back: 'water' }],
+  });
+  const spanish = await web('POST', '/api/stacks', { name: 'Spanish' }, 201);
+  await web('POST', '/api/cards', { stackId: spanish.id, front: 'fuego', back: 'fire' }, 201);
+
+  await tool('submit_drafts', {
+    requestId: randomUUID(),
+    batchId: batch2,
+    newStackName: '  spanish  ',
+    drafts: [
+      { front: 'fuego', back: 'fire' },
+      { front: 'sol', back: 'sun' },
+    ],
+  });
+  const afterSecondAppend = await web('GET', '/api/library/drafts/' + batch2);
+  assert.equal(afterSecondAppend.stackId, spanish.id);
+  assert.equal(afterSecondAppend.newStackName, null);
+  assert.equal(afterSecondAppend.drafts.find((d: { front: string }) => d.front === 'fuego').off, true);
+  assert.equal(afterSecondAppend.drafts.find((d: { front: string }) => d.front === 'sol').off, false);
+});

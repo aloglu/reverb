@@ -622,8 +622,17 @@ define(
         'Provide stackId for an existing stack or newStackName for a new stack. Use the name the user gave, ask if an existing stack fits, or pick a short, relevant name if none fits.',
       );
     }
-    let target: string | null = p.stackId ?? prior?.board.stackId ?? null;
-    let newStackName: string | null = prior?.board.newStackName ?? null;
+    let priorStackId: string | null = prior?.board.stackId ?? null;
+    let priorNewStackName: string | null = prior?.board.newStackName ?? null;
+    if (prior && !priorStackId && priorNewStackName) {
+      const matched = await findStackByName(ctx.db, ctx.userId, priorNewStackName);
+      if (matched) {
+        priorStackId = matched.id;
+        priorNewStackName = null;
+      }
+    }
+    let target: string | null = p.stackId ?? priorStackId;
+    let newStackName: string | null = p.stackId ? null : priorNewStackName;
     if (p.newStackName) {
       const matched = await findStackByName(ctx.db, ctx.userId, p.newStackName);
       if (matched) {
@@ -636,11 +645,11 @@ define(
     }
     if (target) await stack(ctx, target);
     if (prior) {
-      const sameStack = prior.board.stackId === target;
+      const sameStack = priorStackId === target;
       const sameNewName =
-        (prior.board.newStackName?.trim().toLocaleLowerCase() ?? null) ===
+        (priorNewStackName?.trim().toLocaleLowerCase() ?? null) ===
         (newStackName?.trim().toLocaleLowerCase() ?? null);
-      check(sameStack && (!p.newStackName || sameNewName), 'Destination changed.');
+      check(sameStack && sameNewName, 'Destination changed.');
     }
     const size = prior?.rows.length ?? 0;
     check(
@@ -671,7 +680,7 @@ define(
         } else
           await db
             .update(aiBoards)
-            .set({ updatedAt: now, revision: prior.board.revision + 1 })
+            .set({ stackId: target, newStackName, updatedAt: now, revision: prior.board.revision + 1 })
             .where(batchWhere(userId, batchId));
         const known = target
           ? await db.select({ front: cards.front, back: cards.back }).from(cards).where(eq(cards.stackId, target))

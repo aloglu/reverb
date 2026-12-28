@@ -282,6 +282,10 @@ export function SpeakerButton({
         aria-pressed={isPlaying}
         title="Read aloud (R). Hold to read slowly, drag to move."
         onContextMenu={(e) => e.preventDefault()}
+        onMouseDown={(e) => e.preventDefault()}
+        onBlur={() => {
+          if (pressRef.current?.id === -1) clearPress();
+        }}
         onPointerDown={(e) => {
           if (e.button !== 0 || pressRef.current) return;
           heldAtRef.current = 0;

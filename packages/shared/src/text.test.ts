@@ -162,4 +162,22 @@ test('spokenCardText reads visible side, strips Markdown, and hides cloze blanks
     spokenCardText({ cardType: 'cloze', front: '{{secret}}', back: '' }, 'back'),
     'secret',
   );
+  // Preserves one line break between lines, list items, and paragraphs without altering typed recall.
+  assert.equal(
+    spokenCardText({ cardType: 'basic', front: 'hello\nhow are you', back: '' }, 'front'),
+    'hello\nhow are you',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'basic', front: 'First paragraph\n\nSecond paragraph', back: '' }, 'front'),
+    'First paragraph\nSecond paragraph',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'basic', front: '- Apples\n- Bananas\n- Pears', back: '' }, 'front'),
+    'Apples\nBananas\nPears',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'cloze', front: 'Line one\nI love {{tea}} daily.', back: '' }, 'front'),
+    'Line one\nI love, daily.',
+  );
+  assert.equal(diffTypedRecall('apples bananas', '- Apples\n- Bananas').exactMatch, true);
 });

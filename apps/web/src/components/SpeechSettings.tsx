@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch } from '../lib/api';
-import { playVoiceSample, stopSpeech, type SpeechAdminSettings, type SpeechStatus } from '../lib/speech';
+import { playVoiceSample, stopSpeech, unlockSpeechAudio, type SpeechAdminSettings, type SpeechStatus } from '../lib/speech';
 import { rememberSpeechAdmin, rememberSpeechStatus, settingsData } from '../lib/settingsData';
 import { Reveal } from './Field';
 import { Select } from './Select';
@@ -140,6 +140,7 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
 
   async function handleVoiceChange(nextVoice: string) {
     if (!state.hasKey || state.voices.length === 0) return;
+    unlockSpeechAudio();
     setState((prev) => ({ ...prev, voice: nextVoice }));
     try {
       const next = await apiFetch<SpeechAdminSettings>('/api/speech/settings', {

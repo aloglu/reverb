@@ -122,11 +122,30 @@ async function readCappedBuffer(res: Response, maxBytes: number): Promise<Buffer
   return Buffer.concat(chunks.map((c) => Buffer.from(c.buffer, c.byteOffset, c.byteLength)), total);
 }
 
+function isLimitOrBudgetError(detail: string): boolean {
+  if (/limit|budget/i.test(detail)) return true;
+  try {
+    const parsed = JSON.parse(detail) as {
+      error?: { message?: unknown; metadata?: { limit_source?: unknown; [k: string]: unknown } };
+    };
+    const msg = typeof parsed?.error?.message === 'string' ? parsed.error.message : '';
+    const meta = parsed?.error?.metadata;
+    if (/limit|budget/i.test(msg)) return true;
+    if (meta && (meta.limit_source !== undefined || /limit|budget/i.test(JSON.stringify(meta)))) return true;
+  } catch {
+    // Non-JSON error body already checked by regex above.
+  }
+  return false;
+}
+
 function describeFailure(status: number | null, detail: string): string {
   if (status === null || status >= 500) return 'OpenRouter: could not be reached. Using device voices.';
-  if (status === 401 || status === 403) return 'OpenRouter: key is no longer accepted. Using device voices.';
-  if (status === 402) return 'OpenRouter: out of credit. Using device voices.';
-  if (status === 429) return 'OpenRouter: spend or rate limit reached. Using device voices.';
+  if (status === 401) return 'OpenRouter: key is no longer accepted. Using device voices.';
+  if (status === 402 || (status === 403 && isLimitOrBudgetError(detail))) {
+    return "OpenRouter: out of credit or over the key's limit. Using device voices.";
+  }
+  if (status === 403) return 'OpenRouter: request refused. Using device voices.';
+  if (status === 429) return 'OpenRouter: too many requests. Using device voices.';
   if (status === 404 || (status === 400 && /model|not found|unavailable|does not exist/i.test(detail))) {
     return 'OpenRouter: model is no longer available. Using device voices.';
   }
@@ -184,16 +203,12 @@ export class SpeechService {
     }
   }
 
-  async hasConfiguredKey(db: ReverbDb): Promise<{ configured: boolean; tag: string }> {
-    const rows = await db
-      .select({ model: aiKeys.model, voice: aiKeys.voice })
-      .from(aiKeys)
-      .where(and(eq(aiKeys.scope, 'server'), eq(aiKeys.provider, 'openrouter')))
-      .limit(1);
-    if (rows.length === 0) return { configured: false, tag: '' };
+  async hasConfiguredKey(db: ReverbDb, config: ServerConfig): Promise<{ configured: boolean; tag: string }> {
+    const stored = await this.loadConfig(db, config);
+    if (!stored) return { configured: false, tag: '' };
     return {
       configured: true,
-      tag: speechConfigTag(rows[0].model || DEFAULT_SPEECH_MODEL, rows[0].voice ?? ''),
+      tag: speechConfigTag(stored.model, stored.voice),
     };
   }
 
@@ -266,14 +281,16 @@ export class SpeechService {
     }
   }
 
-  async getModels(forceRefresh = false): Promise<Map<string, SpeechModelInfo> | null> {
+  async getModels(opts?: { forceRefresh?: boolean; timeoutMs?: number }): Promise<Map<string, SpeechModelInfo> | null> {
+    const forceRefresh = opts?.forceRefresh ?? false;
+    const timeoutMs = opts?.timeoutMs ?? META_TIMEOUT_MS;
     if (!forceRefresh && this.modelsCache && Date.now() - this.modelsCache.at < MODELS_CACHE_MS) {
       return this.modelsCache.models;
     }
     try {
       const res = await fetch(`${this.baseUrl}/audio/speech/models`, {
         method: 'GET',
-        signal: AbortSignal.timeout(META_TIMEOUT_MS),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       if (!res.ok) return this.modelsCache?.models ?? null;
       const raw = (await res.json()) as unknown;
@@ -306,6 +323,8 @@ export class SpeechService {
           : [];
         map.set(m.id, { id: m.id, voices, formats });
       }
+      // Never cache an empty or broken list as a valid one.
+      if (map.size === 0) return this.modelsCache?.models ?? null;
       this.modelsCache = { at: Date.now(), models: map };
       return map;
     } catch {

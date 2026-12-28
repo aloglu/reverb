@@ -20,6 +20,7 @@ async function stubSpeechAPIs(page: Page) {
       text: string;
       lang = '';
       rate = 1;
+      volume = 1;
       onstart: (() => void) | null = null;
       onend: (() => void) | null = null;
       onerror: ((e: { error: string }) => void) | null = null;
@@ -30,8 +31,12 @@ async function stubSpeechAPIs(page: Page) {
     (window as unknown as Record<string, unknown>).SpeechSynthesisUtterance = MockUtterance;
 
     const mockSynth = {
+      speaking: false,
+      pending: false,
       speak(u: SpeechSynthesisUtterance) {
+        if (u.volume === 0 && u.text.trim() === '') return;
         currentUtterance = u;
+        this.speaking = true;
         spoken.push({ text: u.text, lang: u.lang, rate: u.rate });
         setTimeout(() => {
           if (currentUtterance === u) u.onstart?.(new Event('start') as SpeechSynthesisEvent);
@@ -39,6 +44,8 @@ async function stubSpeechAPIs(page: Page) {
       },
       cancel() {
         synthCanceled++;
+        this.speaking = false;
+        this.pending = false;
         currentUtterance = null;
       },
       getVoices() {
@@ -296,6 +303,96 @@ test('360px phone: More fits with Undo, Hint and speaker all visible', { tag: '@
     expect(moreBox.x + moreBox.width).toBeLessThanOrEqual(360);
     // No horizontal page overflow.
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+  } finally {
+    await setTtsPref(page, false);
+  }
+});
+
+test('moving the speaker to an edge leaves Hint and Undo clickable without force', { tag: '@once' }, async ({ page }) => {
+  await stubSpeechAPIs(page);
+  await setTtsPref(page, true);
+  await clearServerKey(page);
+  try {
+    await page.setViewportSize({ width: 360, height: 640 });
+    const stack = await makeStack(page, [
+      { front: 'Card one', back: 'Back one', hint: 'Hint one' },
+      { front: 'Card two', back: 'Back two', hint: 'Hint two' },
+    ]);
+    await page.goto(`/study/${stack.slug}`);
+    await page.evaluate(() => localStorage.removeItem('reverb.speakerSpot'));
+    await page.reload();
+    await expect(cardFront(page)).toBeVisible();
+
+    // Rate the first card with Easy so Undo and Hint are both visible on the second card.
+    const firstFront = (await cardFront(page).innerText()).trim();
+    const expectedHint = firstFront === 'Card one' ? 'Hint two' : 'Hint one';
+    const expectedUndoBack = firstFront === 'Card one' ? 'Back one' : 'Back two';
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    await page.locator('.r-key', { hasText: 'Easy' }).click();
+    await expect(cardFront(page)).toContainText(firstFront === 'Card one' ? 'Card two' : 'Card one');
+
+    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const hint = page.getByRole('button', { name: 'Hint' });
+    const undo = page.getByRole('button', { name: 'Undo last rating' });
+    await expect(hint).toBeVisible();
+    await expect(undo).toBeVisible();
+
+    // Drag the speaker down to the left edge so Hint slides over .speaker-home.
+    const homeBox = (await speaker.boundingBox())!;
+    const stageBox = (await page.locator('.card-stage').boundingBox())!;
+    await page.mouse.move(homeBox.x + homeBox.width / 2, homeBox.y + homeBox.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(stageBox.x + 12, stageBox.y + stageBox.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await expect(page.locator('.study-keys')).toHaveClass(/\bspeaker-free\b/);
+    await page.waitForTimeout(380);
+
+    // Real click on Hint (no force) opens the hint box.
+    await hint.click();
+    await expect(page.getByText(expectedHint)).toBeVisible();
+
+    // Real click on Undo (no force) brings back the first card.
+    await undo.click();
+    await expect(page.locator('.card-back')).toContainText(expectedUndoBack);
+  } finally {
+    await page.evaluate(() => localStorage.removeItem('reverb.speakerSpot'));
+    await setTtsPref(page, false);
+  }
+});
+
+test('clicking the speaker with a mouse does not trap Space; keyboard focus still triggers Space', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Mouse + keyboard interaction');
+  await stubSpeechAPIs(page);
+  await setTtsPref(page, true);
+  await clearServerKey(page);
+  try {
+    const stack = await makeStack(page, [{ front: 'Mouse focus card', back: 'Flipped answer' }]);
+    await page.goto(`/study/${stack.slug}`);
+    await expect(cardFront(page)).toContainText('Mouse focus card');
+
+    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    await speaker.click();
+    await expect.poll(() =>
+      page.evaluate(() => (window as unknown as { __ttsLog: { spoken: unknown[] } }).__ttsLog.spoken.length),
+    ).toBe(1);
+    await expect(speaker).not.toBeFocused();
+
+    // Pressing Space after clicking the speaker flips the card rather than replaying speech.
+    await page.keyboard.press('Space');
+    await expect(page.locator('.card-flipper.flipped')).toBeVisible();
+    await page.waitForTimeout(100);
+    expect(
+      await page.evaluate(() => (window as unknown as { __ttsLog: { spoken: unknown[] } }).__ttsLog.spoken.length),
+    ).toBe(1);
+
+    // Explicitly focusing the speaker with the keyboard lets Space read aloud without flipping.
+    await speaker.focus();
+    await expect(speaker).toBeFocused();
+    await page.keyboard.press('Space');
+    await expect.poll(() =>
+      page.evaluate(() => (window as unknown as { __ttsLog: { spoken: { text: string }[] } }).__ttsLog.spoken.length),
+    ).toBe(2);
+    await expect(page.locator('.card-flipper.flipped')).toBeVisible();
   } finally {
     await setTtsPref(page, false);
   }

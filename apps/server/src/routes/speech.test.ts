@@ -59,6 +59,9 @@ async function startFakeOpenRouter() {
     ],
   };
 
+  let modelsDelayMs = 0;
+  let modelsStatus = 200;
+
   const server = http.createServer((req, res) => {
     const url = req.url ?? '/';
     if (req.method === 'GET' && url === '/api/v1/key') {
@@ -73,8 +76,12 @@ async function startFakeOpenRouter() {
     }
 
     if (req.method === 'GET' && url === '/api/v1/audio/speech/models') {
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(modelsPayload));
+      const send = () => {
+        res.writeHead(modelsStatus, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(modelsPayload));
+      };
+      if (modelsDelayMs > 0) setTimeout(send, modelsDelayMs).unref();
+      else send();
       return;
     }
 
@@ -131,6 +138,11 @@ async function startFakeOpenRouter() {
     },
     setModels(m: unknown) {
       modelsPayload = m;
+    },
+    setModelsResponse(opts: { status?: number; delayMs?: number; payload?: unknown }) {
+      if (opts.status !== undefined) modelsStatus = opts.status;
+      if (opts.delayMs !== undefined) modelsDelayMs = opts.delayMs;
+      if (opts.payload !== undefined) modelsPayload = opts.payload;
     },
     close: () => new Promise<void>((resolve) => server.close(() => resolve())),
   };
@@ -477,4 +489,133 @@ test('speech card endpoint enforces per-user rate limit without caching', async 
   const limited = await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('cache-control'), 'no-store');
+});
+
+test('speech error messages distinguish 401, 402/403 key limit, other 403, and 429', async (t) => {
+  const fake = await startFakeOpenRouter();
+  t.after(() => fake.close());
+  const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl);
+  t.after(() => handle.close());
+
+  await app.request('/api/speech/key', {
+    method: 'PUT',
+    headers: { ...adminCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ apiKey: 'sk-or-test-secret-9f2a' }),
+  });
+
+  const problemAfter = async (resp: { status: number; body: string }) => {
+    fake.setNextSpeech(resp);
+    const res = await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
+    assert.equal(res.status, 502);
+    const settings = (await (await app.request('/api/speech/settings', { headers: adminCookie })).json()) as {
+      problem: string | null;
+    };
+    return settings.problem;
+  };
+
+  assert.equal(
+    await problemAfter({ status: 401, body: JSON.stringify({ error: { message: 'Invalid auth' } }) }),
+    'OpenRouter: key is no longer accepted. Using device voices.',
+  );
+  assert.equal(
+    await problemAfter({ status: 402, body: JSON.stringify({ error: { message: 'Insufficient credits' } }) }),
+    "OpenRouter: out of credit or over the key's limit. Using device voices.",
+  );
+  assert.equal(
+    await problemAfter({
+      status: 403,
+      body: JSON.stringify({
+        error: { message: 'Key limit exceeded', metadata: { limit_source: 'openrouter_key_limit' } },
+      }),
+    }),
+    "OpenRouter: out of credit or over the key's limit. Using device voices.",
+  );
+  assert.equal(
+    await problemAfter({
+      status: 403,
+      body: JSON.stringify({ error: { message: 'Access denied', metadata: { limit_source: 'budget' } } }),
+    }),
+    "OpenRouter: out of credit or over the key's limit. Using device voices.",
+  );
+  assert.equal(
+    await problemAfter({ status: 403, body: JSON.stringify({ error: { message: 'Region blocked' } }) }),
+    'OpenRouter: request refused. Using device voices.',
+  );
+  assert.equal(
+    await problemAfter({ status: 429, body: JSON.stringify({ error: { message: 'Rate limited' } }) }),
+    'OpenRouter: too many requests. Using device voices.',
+  );
+});
+
+test('GET /api/speech/settings times out quickly, keeps saved voice on load failure, and never caches empty lists', async (t) => {
+  const fake = await startFakeOpenRouter();
+  t.after(() => fake.close());
+  const { handle, app, adminCookie } = await createTestFixture(fake.baseUrl);
+  t.after(() => handle.close());
+
+  // Save a key while models list returns empty (broken) -> must not be cached.
+  const goodModels = {
+    data: [
+      {
+        id: 'google/gemini-3.8-flash-lite-tts',
+        output_modalities: [
+          {
+            supported_parameters: {
+              voice: { values: ['Aoede', 'Kore', 'Puck'] },
+              response_format: { values: ['mp3', 'pcm'] },
+            },
+          },
+        ],
+      },
+    ],
+  };
+  fake.setModelsResponse({ status: 200, payload: { data: [] } });
+  const saved = await (
+    await app.request('/api/speech/key', {
+      method: 'PUT',
+      headers: { ...adminCookie, 'content-type': 'application/json' },
+      body: JSON.stringify({ apiKey: 'sk-or-test-secret-9f2a' }),
+    })
+  ).json();
+  assert.equal(saved.voice, 'Kore');
+  assert.deepEqual(saved.voices, ['Kore']);
+
+  // Slow OpenRouter (> 2s) times out on GET /settings within ~2s and still shows the saved voice.
+  fake.setModelsResponse({ status: 200, delayMs: 4000, payload: goodModels });
+  const t0 = Date.now();
+  const slowRes = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
+  const elapsed = Date.now() - t0;
+  assert.ok(elapsed < 3200, `expected quick timeout (~2s), took ${elapsed}ms`);
+  assert.equal(slowRes.voice, 'Kore');
+  assert.deepEqual(slowRes.voices, ['Kore']);
+
+  // Once OpenRouter recovers, the real voice list loads (empty list was never cached).
+  fake.setModelsResponse({ status: 200, delayMs: 0, payload: goodModels });
+  const recovered = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
+  assert.deepEqual(recovered.voices, ['Aoede', 'Kore', 'Puck']);
+});
+
+test('an undecryptable key makes /status and /settings agree there is no usable key', async (t) => {
+  const fake = await startFakeOpenRouter();
+  t.after(() => fake.close());
+  const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl);
+  t.after(() => handle.close());
+
+  await handle.db.insert(aiKeys).values({
+    id: 'tts_openrouter',
+    scope: 'server',
+    userId: null,
+    provider: 'openrouter',
+    model: 'google/gemini-3.8-flash-lite-tts',
+    voice: 'Kore',
+    encryptedKey: 'corrupted-ciphertext',
+    iv: 'AAAAAAAAAAAAAAAA',
+    authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
+    updatedAt: Date.now(),
+  });
+
+  const status = await (await app.request('/api/speech/status', { headers: memberCookie })).json();
+  const settings = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
+  assert.deepEqual(status, { configured: false, tag: '' });
+  assert.equal(settings.hasKey, false);
 });

@@ -594,11 +594,18 @@ export function StudyScreen({
       if (entry.timer !== null) window.clearTimeout(entry.timer);
       if (!entry.slow) handleSpeak(1);
     };
+    const onWindowBlur = () => {
+      if (!keySpeakRef.current) return;
+      if (keySpeakRef.current.timer !== null) window.clearTimeout(keySpeakRef.current.timer);
+      keySpeakRef.current = null;
+    };
     window.addEventListener('keydown', onKey);
     window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
     return () => {
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
     };
   }, [commitRating, current, editing, flipCard, flipped, handleSpeak, handleUndo, optionsOpen, reducedMotion, spokenText, textToSpeech, undoStack.length, undoing]);
 

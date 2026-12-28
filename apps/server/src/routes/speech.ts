@@ -39,7 +39,7 @@ export function createSpeechRoutes(
   app.get('/status', async (c) => {
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
-    const status = await service.hasConfiguredKey(db);
+    const status = await service.hasConfiguredKey(db, config);
     c.header('Cache-Control', 'no-store');
     return c.json(status);
   });
@@ -119,7 +119,7 @@ export function createSpeechRoutes(
     return { session };
   }
 
-  async function buildAdminPayload() {
+  async function buildAdminPayload(modelsTimeoutMs?: number) {
     const stored = await service.loadConfig(db, config);
     if (!stored) {
       return {
@@ -132,9 +132,21 @@ export function createSpeechRoutes(
         tag: '',
       };
     }
-    const models = await service.getModels();
-    const info = models?.get(stored.model);
-    const voices = info?.voices ?? [];
+    const models = await service.getModels({ timeoutMs: modelsTimeoutMs });
+    if (!models) {
+      // Models list couldn't be loaded in time: show the saved voice instead of a disabled "Default".
+      return {
+        hasKey: true,
+        keyTail: stored.keyTail,
+        model: stored.model,
+        voice: stored.voice,
+        voices: stored.voice ? [stored.voice] : [],
+        problem: service.getProblem(),
+        tag: speechConfigTag(stored.model, stored.voice),
+      };
+    }
+    const info = models.get(stored.model);
+    const voices = info ? info.voices : stored.voice ? [stored.voice] : [];
     return {
       hasKey: true,
       keyTail: stored.keyTail,
@@ -150,7 +162,7 @@ export function createSpeechRoutes(
     const auth = await requireAdmin(c);
     if ('error' in auth) return auth.error;
     c.header('Cache-Control', 'no-store');
-    return c.json(await buildAdminPayload());
+    return c.json(await buildAdminPayload(2000));
   });
 
   app.put('/key', async (c) => {
@@ -207,7 +219,7 @@ export function createSpeechRoutes(
       let models = await service.getModels();
       let info = models?.get(parsed.data.model);
       if (!info) {
-        models = await service.getModels(true);
+        models = await service.getModels({ forceRefresh: true });
         info = models?.get(parsed.data.model);
       }
       if (!models) {
@@ -221,7 +233,10 @@ export function createSpeechRoutes(
       clearProblem = true;
     } else if (parsed.data.voice !== undefined) {
       const models = await service.getModels();
-      const info = models?.get(stored.model);
+      if (!models) {
+        return c.json({ error: 'Could not reach OpenRouter to check voices.' }, 502);
+      }
+      const info = models.get(stored.model);
       const voices = info?.voices ?? [];
       if (voices.length === 0) {
         nextVoice = '';
@@ -254,16 +269,18 @@ export function createSpeechRoutes(
 
     const requestedVoice = c.req.query('voice')?.trim();
     const models = await service.getModels();
-    const info = models?.get(stored.model);
-    const voices = info?.voices ?? [];
     let voice = stored.voice;
-    if (voices.length === 0) {
-      voice = '';
-    } else if (requestedVoice !== undefined) {
-      if (!voices.includes(requestedVoice)) {
-        return c.json({ error: 'That voice is not available for this model.' }, 400);
+    if (models) {
+      const info = models.get(stored.model);
+      const voices = info?.voices ?? [];
+      if (voices.length === 0) {
+        voice = '';
+      } else if (requestedVoice !== undefined) {
+        if (!voices.includes(requestedVoice)) {
+          return c.json({ error: 'That voice is not available for this model.' }, 400);
+        }
+        voice = requestedVoice;
       }
-      voice = requestedVoice;
     }
 
     try {

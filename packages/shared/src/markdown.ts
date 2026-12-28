@@ -299,6 +299,27 @@ export function stripMarkdownSyntax(input: string): string {
     .join(' ');
 }
 
+/** Converts Markdown to plain text while keeping one line break between lines, items and paragraphs. */
+export function markdownToSpeechText(input: string): string {
+  const blocks = parseMarkdownBlocks(input);
+  const inlineToText = (nodes: MarkdownInline[]): string =>
+    nodes
+      .map((n) => {
+        if (n.type === 'text' || n.type === 'code') return n.value;
+        if (n.type === 'link') return n.label;
+        return inlineToText(n.children);
+      })
+      .join('');
+
+  return blocks
+    .map((b) => {
+      if (b.type === 'paragraph') return inlineToText(b.children);
+      if (b.type === 'list') return b.items.map(inlineToText).join('\n');
+      return b.value;
+    })
+    .join('\n');
+}
+
 const CODE_KEYWORDS = new Set([
   'async', 'await', 'break', 'case', 'catch', 'class', 'const', 'continue', 'def', 'default',
   'defer', 'delete', 'do', 'elif', 'else', 'enum', 'export', 'extends', 'false', 'finally',

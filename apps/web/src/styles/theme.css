@@ -3202,6 +3202,7 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
   width: 30px;
   height: 30px;
   flex-shrink: 0;
+  pointer-events: none;
 }
 .speaker-home .speech-key {
   position: absolute;
@@ -3210,6 +3211,7 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
   width: 30px;
   min-width: 30px;
   height: 30px;
+  pointer-events: auto;
   animation: none;
   touch-action: none;
   -webkit-touch-callout: none;
