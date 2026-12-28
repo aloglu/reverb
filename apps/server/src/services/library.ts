@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, sql } from 'drizzle-orm';
+import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { cardTypeOf, createCardSchema, createStackSchema } from '@reverb/shared';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import {
@@ -67,6 +67,18 @@ export async function ownedStack(db: ReverbDb, userId: string, id: string) {
     .where(and(eq(stacks.userId, userId), eq(stacks.id, id)));
   check(s, 'Choose an available stack.', 404);
   return s;
+}
+
+/** Find an existing stack owned by the user matching `name` (ignoring case and surrounding spaces). */
+export async function findStackByName(db: ReverbDb, userId: string, name: string) {
+  const needle = name.trim().toLocaleLowerCase();
+  if (!needle) return undefined;
+  const rows = await db
+    .select()
+    .from(stacks)
+    .where(eq(stacks.userId, userId))
+    .orderBy(asc(stacks.sortOrder), asc(stacks.id));
+  return rows.find((s) => s.name.trim().toLocaleLowerCase() === needle);
 }
 export async function makeStack(db: ReverbDb, userId: string, input: unknown) {
   const data = createStackSchema.parse(input);

@@ -899,3 +899,78 @@ test('standalone approval shows a card and reveals all cards in a stack before t
   await button(page, 'Revoke').click();
   await expect(page.getByRole('button', { name: /Test assistant/ })).toHaveCount(0);
 });
+
+test('assistant newStackName shows in Drafts and review, can be changed, and merges matching batches into one stack', { tag: '@once' }, async ({ page, baseURL }) => {
+  await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+  const registration = await registerAssistant(page, baseURL!);
+  await page.goto(registration.url);
+  const { sendTool } = await finishConnection(page, registration);
+
+  const stackName = 'Japanese ' + randomUUID().slice(0, 6);
+  await sendTool('submit_drafts', {
+    newStackName: stackName,
+    title: 'Batch one ' + stackName,
+    drafts: [{ front: 'Neko', back: 'Cat' }],
+  });
+  await sendTool('submit_drafts', {
+    newStackName: '  ' + stackName.toLowerCase() + '  ',
+    title: 'Batch two ' + stackName,
+    drafts: [{ front: 'Inu', back: 'Dog' }],
+  });
+
+  // Neither batch has created the stack yet.
+  const beforeStacks = ((await (await page.request.get('/api/stacks')).json()) as { stacks: { name: string }[] }).stacks;
+  expect(beforeStacks.some((s) => s.name === stackName)).toBe(false);
+
+  await page.goto('/drafts');
+  const row1 = page.locator('.draft-inbox .batch-title', { hasText: 'Batch one ' + stackName });
+  await expect(row1).toContainText(stackName);
+  await row1.click();
+
+  // Review pre-fills the proposed new stack name (textbox when no stacks exist yet, or Stack combobox with "New").
+  const stackPicker = page.getByRole('combobox', { name: 'Stack' });
+  if (beforeStacks.length === 0) {
+    await expect(page.getByRole('textbox', { name: 'New stack name' })).toHaveValue(stackName);
+  } else {
+    await expect(stackPicker.locator('.dd-key')).toContainText(stackName);
+    await expect(stackPicker.locator('.dd-key .dd-tag')).toHaveText('New');
+  }
+
+  await page.locator('.ac-main').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+
+  // Opening the second batch resolves to the newly created stack (no "New" tag) and adds to the same stack.
+  const row2 = page.locator('.draft-inbox .batch-title', { hasText: 'Batch two ' + stackName });
+  await row2.click();
+  await expect(stackPicker.locator('.dd-key')).toContainText(stackName);
+  await expect(stackPicker.locator('.dd-key .dd-tag')).toHaveCount(0);
+  await page.locator('.ac-main').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+
+  const afterStacks = ((await (await page.request.get('/api/stacks')).json()) as { stacks: { id: string; name: string; totalCards: number }[] }).stacks;
+  const matching = afterStacks.filter((s) => s.name.toLowerCase() === stackName.toLowerCase());
+  expect(matching).toHaveLength(1);
+  expect(matching[0].totalCards).toBe(2);
+
+  // A proposed new stack name can also be changed to another stack in review.
+  const customName = 'Renameable ' + randomUUID().slice(0, 6);
+  await sendTool('submit_drafts', {
+    newStackName: customName,
+    title: 'Batch three ' + customName,
+    drafts: [{ front: 'Tori', back: 'Bird' }],
+  });
+  await page.goto('/drafts');
+  await page.locator('.draft-inbox .batch-title', { hasText: 'Batch three ' + customName }).click();
+  await expect(stackPicker).toContainText(customName);
+  await stackPicker.selectOption(matching[0].id);
+  await expect(stackPicker).toContainText(stackName);
+  await page.locator('.ac-main').click();
+  await expect(page).toHaveURL(/\/drafts$/);
+  const finalStacks = ((await (await page.request.get('/api/stacks')).json()) as { stacks: { id: string; name: string; totalCards: number }[] }).stacks;
+  expect(finalStacks.some((s) => s.name === customName)).toBe(false);
+  expect(finalStacks.find((s) => s.id === matching[0].id)?.totalCards).toBe(3);
+
+  await page.goto('/settings');
+  await button(page, 'Disconnect Test assistant').click();
+  await button(page, 'Revoke').click();
+});

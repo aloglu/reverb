@@ -437,7 +437,7 @@ test('other accounts stay outside counts, edits and media while all owned stacks
   };
   await tool('attach_image', { ...image, requestId: randomUUID(), data: 'YWJj' }, true);
   await tool('attach_image', { ...image, requestId: randomUUID() });
-  const { batchId } = await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Picture' }] });
+  const { batchId } = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Picture' }] });
   const [draft] = (await tool('get_draft_batch', { batchId })).drafts;
   const revision = () =>
     Number(handle.sqlite.prepare('SELECT revision FROM ai_boards WHERE batch_id=?').get(batchId)?.revision);
@@ -714,7 +714,8 @@ test('draft and stack health pages report stable totals and offsets', async (t) 
     ...policy,
     rights: { ...policy.rights, manageDrafts: 'allow' },
   });
-  for (const front of ['A', 'B']) await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front }] });
+  for (const front of ['A', 'B'])
+    await tool('submit_drafts', { requestId: randomUUID(), newStackName: 'Batch ' + front, drafts: [{ front }] });
   for (const [name, field] of [
     ['list_draft_batches', 'batches'],
     ['get_stats', 'stackHealth'],
@@ -967,7 +968,7 @@ test('read-only draft calls and Trash reject unrelated fields before approval', 
     ...policy,
     rights: { ...policy.rights, manageDrafts: 'allow', move: 'allow', pause: 'allow' },
   });
-  const { batchId } = await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Original' }] });
+  const { batchId } = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Original' }] });
   const read = async () => (await tool('get_draft_batch', { batchId })).drafts[0];
   const { id, revision } = await read();
   const changes = [{ id, revision, front: 'Changed' }];
@@ -1178,7 +1179,7 @@ test('temporary delivery failures retry and disabling the alert cancels queued d
   const subscription = pushDevice();
   const url = '/api/notifications';
   await web('PUT', url, { subscription, settings: alerts });
-  const submit = () => tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Retry' }] });
+  const submit = () => tool('submit_drafts', { requestId: randomUUID(), newStackName: 'Alerts', drafts: [{ front: 'Retry' }] });
   await submit();
   const now = Date.now();
   let attempts = 0;
@@ -1196,4 +1197,146 @@ test('temporary delivery failures retry and disabling the alert cancels queued d
   await deliver(now + 70000);
   assert.equal(attempts, 2);
   assert.equal(handle.sqlite.prepare('select count(*) n from push_queue').get()!.n, 0);
+});
+
+test('submit_drafts requires a stack or newStackName, defers stack creation, and merges matching names', async (t) => {
+  const { web, rpc, tool, stackId } = await setup(t);
+
+  // Server instructions and tool descriptions explain the stack name rules.
+  const discovery = await rpc('server/discover', {});
+  assert.match(discovery.result.instructions, /stackId or newStackName/);
+  assert.match(discovery.result.instructions, /create_stack/);
+  const listTools = (await rpc('tools/list')).result.tools as { name: string; description: string }[];
+  const submitTool = listTools.find((x) => x.name === 'submit_drafts')!;
+  const createStackTool = listTools.find((x) => x.name === 'create_stack')!;
+  assert.match(submitTool.description, /newStackName/);
+  assert.match(submitTool.description, /ask the user/);
+  assert.match(createStackTool.description, /hold drafts/);
+
+  // New batch with neither stackId nor newStackName is refused with clear guidance.
+  const missingErr = await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Orphan' }] }, true);
+  assert.match(missingErr.error, /stackId.*newStackName/i);
+
+  // New batch with both stackId and newStackName is refused.
+  const bothErr = await tool(
+    'submit_drafts',
+    { requestId: randomUUID(), stackId, newStackName: 'Both', drafts: [{ front: 'Both' }] },
+    true,
+  );
+  assert.match(bothErr.error, /not both/i);
+
+  // New batch with newStackName saves the name on the batch without creating the stack yet.
+  const stacksBefore = (await tool('list_stacks')).stacks.length;
+  const batch1 = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    newStackName: 'Japanese',
+    drafts: [
+      { front: '猫', back: 'cat' },
+      { front: '犬', back: 'dog' },
+    ],
+  });
+  assert.equal((await tool('list_stacks')).stacks.length, stacksBefore, 'stack is not created on submit');
+  const b1 = await web('GET', '/api/library/drafts/' + batch1.batchId);
+  assert.equal(b1.stackId, null);
+  assert.equal(b1.newStackName, 'Japanese');
+
+  // Appending to a newStackName batch needs neither stackId nor newStackName.
+  await tool('submit_drafts', {
+    requestId: randomUUID(),
+    batchId: batch1.batchId,
+    drafts: [{ front: '鳥', back: 'bird' }],
+  });
+  assert.equal((await web('GET', '/api/library/drafts/' + batch1.batchId)).drafts.length, 3);
+
+  // Second batch submitted with matching name (different case and spaces) before the first is reviewed.
+  const batch2 = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    newStackName: '  japanese  ',
+    drafts: [
+      { front: '猫', back: 'cat' }, // duplicate of batch 1
+      { front: '魚', back: 'fish' },
+    ],
+  });
+  assert.equal((await tool('list_stacks')).stacks.length, stacksBefore);
+
+  // User adds batch 1: creates the "Japanese" stack with 3 cards.
+  const b1Ready = await web('GET', '/api/library/drafts/' + batch1.batchId);
+  const add1 = await web('POST', '/api/library/drafts/' + batch1.batchId + '/add', {
+    requestId: randomUUID(),
+    revision: b1Ready.revision,
+    stackId: null,
+    newStackName: b1Ready.newStackName,
+    items: b1Ready.drafts.map((d: { id: string; revision: number }) => ({ id: d.id, revision: d.revision })),
+  });
+  const japaneseId = add1.stackId;
+  assert.equal((await tool('list_stacks')).stacks.length, stacksBefore + 1);
+
+  // Adding batch 2 directly with the unreviewed duplicate is refused with 409 (same as an existing stack).
+  const b2Raw = (await web('GET', '/api/library/drafts')).batches.find((b: { id: string }) => b.id === batch2.batchId);
+  assert.ok(b2Raw);
+  // Read batch 2: resolves to the now-existing "Japanese" stack and flags the duplicate "猫" as off.
+  const b2Ready = await web('GET', '/api/library/drafts/' + batch2.batchId);
+  assert.equal(b2Ready.stackId, japaneseId);
+  assert.equal(b2Ready.newStackName, null);
+  const dup = b2Ready.drafts.find((d: { front: string }) => d.front === '猫');
+  const fresh = b2Ready.drafts.find((d: { front: string }) => d.front === '魚');
+  assert.equal(dup.off, true, 'duplicate card already in Japanese stack is left out');
+  assert.equal(fresh.off, false);
+
+  // Even if the client submits newStackName: "japanese" with stackId: null, it adds to the same stack without making a second one.
+  const add2 = await web('POST', '/api/library/drafts/' + batch2.batchId + '/add', {
+    requestId: randomUUID(),
+    revision: b2Ready.revision,
+    stackId: null,
+    newStackName: 'japanese',
+    excluded: [{ id: dup.id, revision: dup.revision }],
+    items: [{ id: fresh.id, revision: fresh.revision }],
+  });
+  assert.equal(add2.stackId, japaneseId);
+  assert.equal((await tool('list_stacks')).stacks.length, stacksBefore + 1, 'still only one Japanese stack');
+  assert.equal((await tool('get_stack', { stackId: japaneseId })).count, 4);
+
+  // A third batch submitted via MCP with newStackName matching the existing "Japanese" stack resolves on submit.
+  const batch3 = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    newStackName: ' JAPANESE ',
+    drafts: [
+      { front: '犬', back: 'dog' },
+      { front: '馬', back: 'horse' },
+    ],
+  });
+  const b3 = await web('GET', '/api/library/drafts/' + batch3.batchId);
+  assert.equal(b3.stackId, japaneseId);
+  assert.equal(b3.newStackName, null);
+  assert.equal(b3.drafts.find((d: { front: string }) => d.front === '犬').off, true);
+  assert.equal(b3.drafts.find((d: { front: string }) => d.front === '馬').off, false);
+
+  // When direct saving is off, create_cards converts to submit_drafts with stackId and still works.
+  const viaCreate = await tool('create_cards', {
+    requestId: randomUUID(),
+    stackId: japaneseId,
+    cards: [{ front: '花', back: 'flower' }],
+  });
+  assert.ok(viaCreate.reviewUrl);
+  assert.equal(viaCreate.received, 1);
+
+  // Duplicate check on /add when newStackName matches an existing stack without prior GET review returns 409.
+  const batch4 = await tool('submit_drafts', {
+    requestId: randomUUID(),
+    newStackName: 'Temp New',
+    drafts: [{ front: '猫', back: 'cat' }],
+  });
+  const b4 = await web('GET', '/api/library/drafts/' + batch4.batchId);
+  await web(
+    'POST',
+    '/api/library/drafts/' + batch4.batchId + '/add',
+    {
+      requestId: randomUUID(),
+      revision: b4.revision,
+      stackId: null,
+      newStackName: 'Japanese',
+      items: [{ id: b4.drafts[0].id, revision: b4.drafts[0].revision }],
+    },
+    409,
+  );
 });

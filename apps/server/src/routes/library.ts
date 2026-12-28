@@ -25,6 +25,7 @@ import {
   itemsWhere,
   check,
   checkImages,
+  findStackByName,
   makeCards,
   makeStack,
   once,
@@ -248,7 +249,8 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
           check(rows.length === req.items.length, 'The drafts changed. Reopen the batch.', 409);
           const stack = req.stackId
             ? await ownedStack(db, userId, req.stackId)
-            : await makeStack(db, userId, { name: req.newStackName });
+            : (req.newStackName ? await findStackByName(db, userId, req.newStackName) : undefined) ??
+              (await makeStack(db, userId, { name: req.newStackName }));
           const existing = await db
             .select({ front: cards.front, back: cards.back })
             .from(cards)

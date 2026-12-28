@@ -1,4 +1,4 @@
-import { batchWhere, itemsWhere, trashBatch, check } from './library.js';
+import { batchWhere, itemsWhere, trashBatch, check, findStackByName } from './library.js';
 import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { aiBoards, aiDrafts, cards, stacks } from '../db/schema.js';
@@ -43,7 +43,7 @@ export class DraftBoards {
       board = { ...board, ...lost };
     }
     const drafts = await this.rows(userId);
-    const stackId = board?.stackId
+    let stackId = board?.stackId
       ? ((
           await this.db
             .select({ id: stacks.id })
@@ -52,6 +52,14 @@ export class DraftBoards {
             .limit(1)
         )[0]?.id ?? null)
       : null;
+    let newStackName = board?.newStackName ?? null;
+    if (!stackId && newStackName) {
+      const matched = await findStackByName(this.db, userId, newStackName);
+      if (matched) {
+        stackId = matched.id;
+        newStackName = null;
+      }
+    }
     const others =
       stackId && drafts.length && !board?.task
         ? await this.db
@@ -82,7 +90,7 @@ export class DraftBoards {
       notes: board?.notes ?? '',
       style: board?.style ?? ('mixed' as const),
       stackId,
-      newStackName: board?.newStackName ?? null,
+      newStackName,
       task: board?.task ?? null,
       taskDraftId: board?.taskDraftId ?? null,
       note: board?.note ? { text: board.note, tone: board.noteTone } : null,
@@ -120,8 +128,13 @@ export class DraftBoards {
 
   /** Keep what the user chose. Another stack can have some of the drafts already. */
   async choose(userId: string, patch: Partial<typeof aiBoards.$inferInsert>, expected?: number): Promise<void> {
-    await this.save(userId, patch, expected);
-    if (patch.stackId === undefined && patch.newStackName === undefined) return;
+    let resolved = patch;
+    if (!patch.stackId && patch.newStackName) {
+      const matched = await findStackByName(this.db, userId, patch.newStackName);
+      if (matched) resolved = { ...patch, stackId: matched.id, newStackName: null };
+    }
+    await this.save(userId, resolved, expected);
+    if (resolved.stackId === undefined && resolved.newStackName === undefined) return;
     await this.transaction(async () => {
       const known = await this.checkDuplicates(userId);
       await this.save(userId, { note: known > 0 ? leftOut(known) : null, noteTone: 'info' });
@@ -135,11 +148,14 @@ export class DraftBoards {
    */
   async checkDuplicates(userId: string): Promise<number> {
     const [board] = await this.db
-      .select({ stackId: aiBoards.stackId })
+      .select({ stackId: aiBoards.stackId, newStackName: aiBoards.newStackName })
       .from(aiBoards)
       .where(batchWhere(userId, this.batchId))
       .limit(1);
-    const stackId = board?.stackId ?? null;
+    let stackId = board?.stackId ?? null;
+    if (!stackId && board?.newStackName) {
+      stackId = (await findStackByName(this.db, userId, board.newStackName))?.id ?? null;
+    }
     const isNew = createDuplicateFilter(stackId ? await this.cardsOf(userId, stackId) : [], { remembers: false });
     let count = 0;
     for (const d of await this.rows(userId)) {

@@ -22,6 +22,7 @@ import {
   itemsWhere,
   check,
   digest,
+  findStackByName,
   makeCards,
   makeStack,
   ownedStack,
@@ -323,7 +324,7 @@ const colorGuide =
   'Use ' + stackColorKeys.join(', ') + ' or a six-digit hex color such as #57e389. Defaults to accent.';
 define(
   'create_stack',
-  'Create an empty stack and return its ID. ' + colorGuide,
+  'Create an empty stack and return its ID. Do not use this just to hold drafts; pass newStackName to submit_drafts instead. ' + colorGuide,
   'newStack',
   true,
   {
@@ -598,19 +599,49 @@ export async function accessibleBatch(ctx: Context, batchId: string) {
 }
 define(
   'submit_drafts',
-  'Propose cards for review and return a review link. Use batchId only to append to your own batch. Use create_cards when asked to add cards to a stack without a review request.',
+  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request.',
   'submit',
   true,
-  { stackId: id.optional(), title: z.string().trim().max(80).optional(), batchId: id.optional(), drafts: batch },
+  {
+    stackId: id.optional(),
+    newStackName: createStackSchema.shape.name.optional(),
+    title: z.string().trim().max(80).optional(),
+    batchId: id.optional(),
+    drafts: batch,
+  },
   async (ctx, p) => {
     const prior = p.batchId ? await accessibleBatch(ctx, p.batchId) : null;
     check(
       !prior || (prior.board.connectionId === ctx.grant.id && !prior.board.task),
       'Choose an idle batch from this connection.',
     );
-    const target = p.stackId ?? prior?.board.stackId;
+    check(!(p.stackId && p.newStackName), 'Provide either stackId or newStackName, not both.');
+    if (!prior) {
+      check(
+        p.stackId || p.newStackName,
+        'Provide stackId for an existing stack or newStackName for a new stack. Use the name the user gave, ask if an existing stack fits, or pick a short, relevant name if none fits.',
+      );
+    }
+    let target: string | null = p.stackId ?? prior?.board.stackId ?? null;
+    let newStackName: string | null = prior?.board.newStackName ?? null;
+    if (p.newStackName) {
+      const matched = await findStackByName(ctx.db, ctx.userId, p.newStackName);
+      if (matched) {
+        target = matched.id;
+        newStackName = null;
+      } else {
+        target = null;
+        newStackName = p.newStackName;
+      }
+    }
     if (target) await stack(ctx, target);
-    check(!prior || prior.board.stackId === (target ?? null), 'Destination changed.');
+    if (prior) {
+      const sameStack = prior.board.stackId === target;
+      const sameNewName =
+        (prior.board.newStackName?.trim().toLocaleLowerCase() ?? null) ===
+        (newStackName?.trim().toLocaleLowerCase() ?? null);
+      check(sameStack && (!p.newStackName || sameNewName), 'Destination changed.');
+    }
     const size = prior?.rows.length ?? 0;
     check(
       size + p.drafts.length <= 300 && p.drafts.every((d) => d.front),
@@ -630,6 +661,7 @@ define(
             batchId,
             userId,
             stackId: target,
+            newStackName,
             source: 'mcp',
             connectionId: grant.id,
             label: grant.name,
@@ -685,6 +717,7 @@ define(
             batchId: aiBoards.batchId,
             title: aiBoards.title,
             stackId: aiBoards.stackId,
+            newStackName: aiBoards.newStackName,
             connectionId: aiBoards.connectionId,
           })
           .from(aiBoards)
@@ -693,7 +726,7 @@ define(
       ).filter((b) => b.connectionId === ctx.grant.id || p.includeOthers);
       const batches = rows
         .slice(p.offset, p.offset + p.limit)
-        .map(({ batchId, title, stackId }) => ({ batchId, title, stackId }));
+        .map(({ batchId, title, stackId, newStackName }) => ({ batchId, title, stackId, newStackName }));
       return { batches, ...pagination(p.offset, batches.length, rows.length) };
     },
   }),
