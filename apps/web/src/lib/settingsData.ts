@@ -1,5 +1,6 @@
 import type { Activity, Approval } from '@reverb/shared';
 import { apiFetch, type StudyPreset } from './api';
+import type { SpeechAdminSettings, SpeechStatus } from './speech';
 
 /**
  * The data that Settings shows, loaded before Settings opens and kept for the
@@ -16,10 +17,21 @@ export interface SettingsData {
   version: { currentVersion: string } | null;
   /** The saved backups. Only the admin can see them. */
   backups: unknown | null;
+  /** Whether AI speech is configured (for all signed-in users). */
+  speechStatus: SpeechStatus | null;
+  /** Full speech settings (admin only). */
+  speechAdmin: SpeechAdminSettings | null;
 }
 
 const empty = (): SettingsData => ({
-  library: null, connections: null, requests: null, presets: null, version: null, backups: null,
+  library: null,
+  connections: null,
+  requests: null,
+  presets: null,
+  version: null,
+  backups: null,
+  speechStatus: null,
+  speechAdmin: null,
 });
 let data = empty();
 let pending: Promise<void> | null = null;
@@ -34,7 +46,8 @@ export function settingsReady(admin: boolean): boolean {
     data.version !== null &&
     data.connections !== null &&
     data.requests !== null &&
-    (!admin || (data.backups !== null && data.library !== null))
+    data.speechStatus !== null &&
+    (!admin || (data.backups !== null && data.library !== null && data.speechAdmin !== null))
   );
 }
 
@@ -50,6 +63,8 @@ export function prefetchSettings(admin: boolean): Promise<void> {
     apiFetch<unknown>('/api/connections').then((r) => (cache.connections = r)),
     apiFetch<ConnectionRequests>('/api/approvals').then((r) => (cache.requests = r)),
     admin ? apiFetch<unknown>('/api/backups').then((r) => (cache.backups = r)) : null,
+    apiFetch<SpeechStatus>('/api/speech/status').then((r) => (cache.speechStatus = r)),
+    admin ? apiFetch<SpeechAdminSettings>('/api/speech/settings').then((r) => (cache.speechAdmin = r)) : null,
   ]).then(() => {
     if (cache === data) pending = null;
   });
@@ -70,6 +85,14 @@ export function rememberConnections(value: unknown, requests?: ConnectionRequest
 
 export function rememberBackups(backups: unknown) {
   data.backups = backups;
+}
+
+export function rememberSpeechStatus(status: SpeechStatus) {
+  data.speechStatus = status;
+}
+
+export function rememberSpeechAdmin(settings: SpeechAdminSettings) {
+  data.speechAdmin = settings;
 }
 
 /** After sign-out, another user may sign in: forget this user's data. */

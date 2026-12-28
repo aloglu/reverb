@@ -5,6 +5,7 @@ import {
   hasClozeBlanks,
   extractClozeAnswers,
   stripClozeSyntax,
+  spokenCardText,
   diffTypedRecall,
 } from './text.js';
 
@@ -130,4 +131,35 @@ test('typed recall accepts Turkish capitals, and keeps ı and i apart', () => {
   assert.equal(diffTypedRecall('IRON', 'iron').exactMatch, true);
   assert.equal(diffTypedRecall('kir', 'kır').exactMatch, false);
   assert.deepEqual(diffTypedRecall('izmit', 'İzmir').parts[0], { kind: 'match', text: 'izmi' });
+});
+
+test('spokenCardText reads visible side, strips Markdown, and hides cloze blanks on front', () => {
+  assert.equal(
+    spokenCardText({ cardType: 'basic', front: '**Hello** *world*', back: 'See [docs](https://example.com)' }, 'front'),
+    'Hello world',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'basic', front: 'Front only', back: 'See [docs](https://example.com)' }, 'back'),
+    'See docs',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'basic', front: '', back: '' }, 'front'),
+    '',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'cloze', front: "I've been {{looking forward to}} this all week.", back: 'note' }, 'front'),
+    "I've been, this all week.",
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'cloze', front: "I've been {{looking forward to}} this all week.", back: 'note' }, 'back'),
+    "I've been looking forward to this all week.",
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'cloze', front: '{{secret}}', back: '' }, 'front'),
+    '',
+  );
+  assert.equal(
+    spokenCardText({ cardType: 'cloze', front: '{{secret}}', back: '' }, 'back'),
+    'secret',
+  );
 });

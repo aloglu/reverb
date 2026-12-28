@@ -20,6 +20,7 @@ import {
 } from './lib/api';
 import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
+import { unlockSpeechAudio } from './lib/speech';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
@@ -606,9 +607,13 @@ export function App() {
             loaded={stacksLoaded}
             totalDue={totalDue}
             today={today}
-            onReviewAll={() => handleNavigate('study')}
+            onReviewAll={() => {
+              if (preferences.textToSpeech) unlockSpeechAudio();
+              handleNavigate('study');
+            }}
             onPractice={() => {
               if (totalCards === 0) return;
+              if (preferences.textToSpeech) unlockSpeechAudio();
               playClick(320, 0.024);
               setPracticeStart(true);
               navigateTo('study');
@@ -622,6 +627,7 @@ export function App() {
                 openCreateForStack(target.slug);
                 return;
               }
+              if (preferences.textToSpeech) unlockSpeechAudio();
               navigateTo('study', target.slug);
             }}
             onOpenIndex={(stk) => {
@@ -642,6 +648,7 @@ export function App() {
             stackName={stk?.name ?? null}
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
+            textToSpeech={preferences.textToSpeech}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
             startInPractice={practiceStart}

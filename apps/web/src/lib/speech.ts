@@ -1,0 +1,353 @@
+/**
+ * Text to speech playback for study cards and admin voice samples.
+ *
+ * Uses one shared Audio element unlocked on the first user tap so that
+ * iOS Safari allows audio to start during a press-and-hold gesture.
+ * Audio bytes are loaded with fetch() and played from an in-memory object URL
+ * (avoiding Safari range-request double billing and enabling instant replays).
+ */
+
+export type SpeechState = 'idle' | 'loading' | 'playing';
+
+export interface SpeechStatus {
+  configured: boolean;
+  tag: string;
+}
+
+export interface SpeechAdminSettings {
+  hasKey: boolean;
+  keyTail: string | null;
+  model: string;
+  voice: string;
+  voices: string[];
+  problem: string | null;
+  tag: string;
+}
+
+const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA';
+const AI_FALLBACK_MS = 4000;
+const DEVICE_START_TIMEOUT_MS = 4000;
+const MAX_CACHED_CLIPS = 60;
+
+type PitchAudio = HTMLAudioElement & { webkitPreservesPitch?: boolean };
+
+let sharedAudio: PitchAudio | null = null;
+let unlocked = false;
+let activeToken = 0;
+let activeStateCb: ((state: SpeechState) => void) | null = null;
+let activeTimer: number | null = null;
+
+// In-memory cache of fetched object URLs so replays (and slow replays) are instant.
+const blobCache = new Map<string, string>();
+// Deduplicate concurrent fetches for the same URL.
+const inflightFetches = new Map<string, Promise<string | null>>();
+
+function getAudio(): PitchAudio {
+  if (!sharedAudio) {
+    sharedAudio = new Audio() as PitchAudio;
+    sharedAudio.preload = 'auto';
+  }
+  return sharedAudio;
+}
+
+function cacheClip(url: string, objectUrl: string) {
+  if (blobCache.has(url)) {
+    const old = blobCache.get(url)!;
+    blobCache.delete(url);
+    if (old !== objectUrl) URL.revokeObjectURL(old);
+  }
+  blobCache.set(url, objectUrl);
+  while (blobCache.size > MAX_CACHED_CLIPS) {
+    const oldestKey = blobCache.keys().next().value;
+    if (!oldestKey) break;
+    const oldUrl = blobCache.get(oldestKey)!;
+    blobCache.delete(oldestKey);
+    URL.revokeObjectURL(oldUrl);
+  }
+}
+
+function clearActiveTimer() {
+  if (activeTimer !== null) {
+    window.clearTimeout(activeTimer);
+    activeTimer = null;
+  }
+}
+
+/** Fast deterministic text fingerprint so the audio URL changes whenever the card text changes. */
+function hashText(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 12);
+}
+
+export function cardSpeechUrl(cardId: string, side: 'front' | 'back', tag: string, text: string): string {
+  const v = `${tag}-${hashText(text)}`;
+  return `/api/speech/card/${encodeURIComponent(cardId)}/${side}?v=${encodeURIComponent(v)}`;
+}
+
+/**
+ * Unlock the shared Audio element during a normal tap so a subsequent hold
+ * gesture can start playback on iOS Safari without being blocked.
+ */
+export function unlockSpeechAudio(): void {
+  if (unlocked || typeof window === 'undefined') return;
+  unlocked = true;
+  try {
+    const audio = getAudio();
+    if (!audio.paused && audio.src) return;
+    audio.src = SILENT_WAV;
+    const p = audio.play();
+    if (p && typeof p.catch === 'function') p.catch(() => {});
+  } catch {
+    // Ignore environments without media playback
+  }
+}
+
+/** Stop any active AI or device speech immediately and cancel pending playback. */
+export function stopSpeech(): void {
+  activeToken++;
+  clearActiveTimer();
+  const cb = activeStateCb;
+  activeStateCb = null;
+  if (sharedAudio) {
+    sharedAudio.onended = null;
+    sharedAudio.onerror = null;
+    try {
+      sharedAudio.pause();
+    } catch {
+      // Ignore
+    }
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window && window.speechSynthesis) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Ignore
+    }
+  }
+  cb?.('idle');
+}
+
+function speakWithDevice(
+  text: string,
+  rate: number,
+  token: number,
+  onState: (state: SpeechState) => void,
+  onNoVoice: () => void,
+): void {
+  if (token !== activeToken) return;
+  const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
+  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
+    if (token === activeToken) {
+      activeStateCb = null;
+      onState('idle');
+      onNoVoice();
+    }
+    return;
+  }
+  try {
+    synth.cancel();
+  } catch {
+    // Ignore
+  }
+  const utterance = new SpeechSynthesisUtterance(text);
+  utterance.lang = 'en-US';
+  utterance.rate = rate;
+  onState('playing');
+
+  clearActiveTimer();
+  activeTimer = window.setTimeout(() => {
+    if (token !== activeToken) return;
+    try {
+      synth.cancel();
+    } catch {
+      // Ignore
+    }
+    activeStateCb = null;
+    onState('idle');
+    onNoVoice();
+  }, DEVICE_START_TIMEOUT_MS);
+
+  utterance.onstart = () => {
+    if (token === activeToken) clearActiveTimer();
+  };
+  utterance.onend = () => {
+    if (token !== activeToken) return;
+    clearActiveTimer();
+    activeStateCb = null;
+    onState('idle');
+  };
+  utterance.onerror = (e) => {
+    if (token !== activeToken) return;
+    clearActiveTimer();
+    activeStateCb = null;
+    onState('idle');
+    if (e.error !== 'canceled' && e.error !== 'interrupted') {
+      onNoVoice();
+    }
+  };
+  try {
+    synth.speak(utterance);
+  } catch {
+    clearActiveTimer();
+    activeStateCb = null;
+    onState('idle');
+    onNoVoice();
+  }
+}
+
+async function fetchAudioClip(url: string): Promise<string | null> {
+  const cached = blobCache.get(url);
+  if (cached) return cached;
+  const inflight = inflightFetches.get(url);
+  if (inflight) return inflight;
+
+  const task = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) return null;
+      const ct = res.headers.get('content-type') ?? '';
+      if (!ct.toLowerCase().startsWith('audio/')) return null;
+      const blob = await res.blob();
+      if (blob.size === 0) return null;
+      const objectUrl = URL.createObjectURL(blob);
+      cacheClip(url, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      inflightFetches.delete(url);
+    }
+  })();
+
+  inflightFetches.set(url, task);
+  return task;
+}
+
+function playObjectUrl(
+  objectUrl: string,
+  rate: number,
+  token: number,
+  onState: (state: SpeechState) => void,
+  onError: () => void,
+): void {
+  if (token !== activeToken) return;
+  const audio = getAudio();
+  audio.onended = () => {
+    if (token !== activeToken) return;
+    activeStateCb = null;
+    onState('idle');
+  };
+  audio.onerror = () => {
+    if (token !== activeToken) return;
+    onError();
+  };
+  audio.src = objectUrl;
+  audio.preservesPitch = true;
+  audio.webkitPreservesPitch = true;
+  audio.defaultPlaybackRate = rate;
+  audio.playbackRate = rate;
+  onState('playing');
+  const p = audio.play();
+  if (p && typeof p.then === 'function') {
+    p.then(() => {
+      if (token === activeToken) {
+        audio.preservesPitch = true;
+        audio.webkitPreservesPitch = true;
+        audio.playbackRate = rate;
+      }
+    }).catch((err: unknown) => {
+      if (token !== activeToken) return;
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      onError();
+    });
+  }
+}
+
+export function speakCard(opts: {
+  cardId: string;
+  side: 'front' | 'back';
+  text: string;
+  rate: number;
+  configured: boolean;
+  tag: string;
+  onState: (state: SpeechState) => void;
+  onNoVoice: () => void;
+}): void {
+  stopSpeech();
+  const text = opts.text.trim();
+  if (!text) return;
+
+  const token = ++activeToken;
+  activeStateCb = opts.onState;
+
+  if (!opts.configured) {
+    speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice);
+    return;
+  }
+
+  const url = cardSpeechUrl(opts.cardId, opts.side, opts.tag, text);
+  const cached = blobCache.get(url);
+  if (cached) {
+    playObjectUrl(cached, opts.rate, token, opts.onState, () =>
+      speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice),
+    );
+    return;
+  }
+
+  opts.onState('loading');
+  let fellBack = false;
+  activeTimer = window.setTimeout(() => {
+    if (token !== activeToken) return;
+    fellBack = true;
+    speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice);
+  }, AI_FALLBACK_MS);
+
+  void fetchAudioClip(url).then((objectUrl) => {
+    // Late arrival stays cached in blobCache for the next tap, but never plays now.
+    if (fellBack || token !== activeToken) return;
+    clearActiveTimer();
+    if (!objectUrl) {
+      speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice);
+      return;
+    }
+    playObjectUrl(objectUrl, opts.rate, token, opts.onState, () =>
+      speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice),
+    );
+  });
+}
+
+/** Play an admin voice sample for the chosen model/voice. Returns any error message. */
+export async function playVoiceSample(voice: string, tag: string): Promise<string | null> {
+  stopSpeech();
+  const token = ++activeToken;
+  const url = `/api/speech/sample?voice=${encodeURIComponent(voice)}&v=${encodeURIComponent(tag)}`;
+
+  const cached = blobCache.get(url);
+  if (cached) {
+    playObjectUrl(cached, 1, token, () => {}, () => {});
+    return null;
+  }
+
+  try {
+    const res = await fetch(url, { credentials: 'same-origin' });
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      return typeof data?.error === 'string' ? data.error : 'Could not play sample.';
+    }
+    const blob = await res.blob();
+    if (blob.size === 0) return 'Could not play sample.';
+    const objectUrl = URL.createObjectURL(blob);
+    cacheClip(url, objectUrl);
+    if (token !== activeToken) return null;
+    playObjectUrl(objectUrl, 1, token, () => {}, () => {});
+    return null;
+  } catch {
+    return 'Could not reach the server.';
+  }
+}

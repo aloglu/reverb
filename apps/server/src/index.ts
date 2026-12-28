@@ -32,6 +32,7 @@ import { createTransferRoutes } from './routes/transfer.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
 import { createBackupRoutes } from './routes/backups.js';
+import { createSpeechRoutes } from './routes/speech.js';
 import { scheduleBackups } from './services/backupSchedule.js';
 import { isRestoring, restoreGate } from './services/restoreMode.js';
 import { DraftBoards } from './services/draftBoard.js';
@@ -51,7 +52,7 @@ function inlineScriptHashes(html: string): string[] {
 export function createApp(
   config: ServerConfig,
   dbHandle: DatabaseHandle,
-  opts?: { signInLimit?: RateLimiter; loadMetadata?: MetadataLoader },
+  opts?: { signInLimit?: RateLimiter; speechLimit?: RateLimiter; loadMetadata?: MetadataLoader; openRouterUrl?: string },
 ) {
   const app = new Hono();
   const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
@@ -77,6 +78,7 @@ export function createApp(
     "style-src 'self'",
     "font-src 'self'",
     "img-src 'self' data: blob:",
+    "media-src 'self' blob: data:",
     "connect-src 'self'",
     "worker-src 'self'",
     "manifest-src 'self'",
@@ -183,6 +185,7 @@ export function createApp(
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
   app.route('/api/backups', createBackupRoutes(dbHandle, config, async () => true));
+  app.route('/api/speech', createSpeechRoutes(dbHandle.db, config, { openRouterUrl: opts?.openRouterUrl, speechLimit: opts?.speechLimit }));
 
   // Unmatched API paths return JSON 404 rather than SPA HTML
   app.all('/api/*', (c) => c.json({ error: 'Not found' }, 404));
@@ -221,10 +224,10 @@ export const IDLE_LIMIT_MS = 2 * 60 * 1000;
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) startServer();
-export function startServer(loadMetadata?: MetadataLoader) {
+export function startServer(loadMetadata?: MetadataLoader, opts?: { openRouterUrl?: string }) {
   const config = loadConfig();
   const dbHandle = openDatabase(config.dbPath);
-  const app = createApp(config, dbHandle, { loadMetadata });
+  const app = createApp(config, dbHandle, { loadMetadata, openRouterUrl: opts?.openRouterUrl });
   const stopNotifications = startNotifications(dbHandle, config);
   const stopCleanup = scheduleCleanup(dbHandle, config);
   const stopBackups = scheduleBackups(dbHandle, config);

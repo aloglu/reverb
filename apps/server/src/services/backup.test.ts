@@ -37,9 +37,14 @@ async function seed(handle: DatabaseHandle, dataDir: string) {
       ...createInitialFsrsFields(1), createdAt: 1, updatedAt: 1,
     });
   }
-  await handle.db.insert(aiKeys).values({
-    id: 'k1', scope: 'user', userId: 'u1', provider: 'openai', model: 'm', encryptedKey: 'SECRET', iv: 'iv', authTag: 'tag', updatedAt: 1,
-  });
+  await handle.db.insert(aiKeys).values([
+    {
+      id: 'k1', scope: 'user', userId: 'u1', provider: 'openai', model: 'm', encryptedKey: 'SECRET', iv: 'iv', authTag: 'tag', updatedAt: 1,
+    },
+    {
+      id: 'tts_openrouter', scope: 'server', userId: null, provider: 'openrouter', model: 'google/gemini-3.8-flash-lite-tts', voice: 'Kore', encryptedKey: 'TTS_SECRET', iv: 'iv2', authTag: 'tag2', updatedAt: 2,
+    },
+  ]);
 }
 
 function tempDir() {
@@ -98,7 +103,7 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     assert.equal(Buffer.from(files['reverb.db']).includes('SENSITIVE'), false);
     copy.close();
     // The live database keeps its keys and sessions.
-    assert.equal((await handle.db.select().from(aiKeys)).length, 1);
+    assert.equal((await handle.db.select().from(aiKeys)).length, 2);
     assert.equal((await handle.db.select().from(sessions)).length, 1);
 
     // Two more backups with keep 2: the oldest goes.
@@ -161,9 +166,13 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
     assert.equal((await handle.db.select().from(cards)).length, 50);
     assert.equal(fs.existsSync(path.join(dataDir, 'media', 'med_a.png')), true);
     assert.equal(fs.existsSync(path.join(dataDir, 'media', 'med_new.png')), false);
-    // Everyone signs in again; this server's AI key is still there.
+    // Everyone signs in again; this server's AI keys (including speech model & voice) are still there.
     assert.equal((await app.request('/api/stacks', as(admin))).status, 401);
-    assert.equal((await handle.db.select().from(aiKeys)).length, 1);
+    const keptKeys = await handle.db.select().from(aiKeys);
+    assert.equal(keptKeys.length, 2);
+    const ttsKey = keptKeys.find((k) => k.id === 'tts_openrouter');
+    assert.equal(ttsKey?.model, 'google/gemini-3.8-flash-lite-tts');
+    assert.equal(ttsKey?.voice, 'Kore');
     // The data from before the restore is in the safety backup.
     const safety = unzipSync(fs.readFileSync(path.join(cfg.backupDir, safetyBackup)));
     fs.writeFileSync(path.join(dataDir, 'safety.db'), safety['reverb.db']);

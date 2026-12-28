@@ -266,11 +266,11 @@ export async function applyRestore(
     try {
       const hasUser = db.prepare('SELECT 1 FROM users WHERE id = ?');
       const insert = db.prepare(
-        'INSERT INTO ai_keys (id, scope, user_id, provider, model, encrypted_key, iv, auth_tag, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        'INSERT INTO ai_keys (id, scope, user_id, provider, model, voice, encrypted_key, iv, auth_tag, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
       );
       for (const k of keys) {
         if (k.scope === 'user' && !hasUser.get(k.user_id)) continue;
-        insert.run(k.id, k.scope, k.user_id, k.provider, k.model, k.encrypted_key, k.iv, k.auth_tag, k.updated_at);
+        insert.run(k.id, k.scope, k.user_id, k.provider, k.model, k.voice ?? '', k.encrypted_key, k.iv, k.auth_tag, k.updated_at);
       }
       db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     } finally {

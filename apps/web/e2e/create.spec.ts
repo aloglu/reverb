@@ -384,8 +384,8 @@ test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens i
   const select = page.getByRole('combobox', { name: 'Recall Mode' });
   const before = await select.inputValue();
   try {
-    // From the dropdown before it, one Tab reaches this one: the key inside is not a stop of its own.
-    await page.getByRole('combobox', { name: 'Sound Pack' }).focus();
+    // From the control directly before it, one Tab reaches this dropdown: the key inside is not a stop of its own.
+    await page.getByRole('switch', { name: 'Text to Speech' }).focus();
     await page.keyboard.press('Tab');
     await expect(select).toBeFocused();
     await page.keyboard.press('Enter');

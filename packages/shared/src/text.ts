@@ -61,6 +61,44 @@ export function stripClozeSyntax(input: string): string {
     .join('');
 }
 
+/**
+ * Plain spoken text for one side of a card.
+ * - Basic front/back: that side's text, with Markdown symbols removed.
+ * - Cloze front: the visible sentence with each hidden word silent (never returned).
+ * - Cloze back: the full sentence with hidden words filled in.
+ * Returns an empty string when the visible side has no speakable text.
+ */
+export function spokenCardText(
+  card: { cardType: 'basic' | 'cloze'; front: string; back: string },
+  side: 'front' | 'back',
+): string {
+  const isCloze = card.cardType === 'cloze' || hasClozeBlanks(card.front);
+  if (isCloze) {
+    const segs = parseCloze(card.front);
+    if (side === 'front') {
+      const visible = segs.map((seg) => (seg.type === 'text' ? stripMarkdownSyntax(seg.value) : null));
+      if (!visible.some((part) => part !== null && part.trim().length > 0)) return '';
+      return visible
+        .map((part) => (part === null ? ', ' : part))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .replace(/\s+,/g, ',')
+        .replace(/(,\s*){2,}/g, ', ')
+        .replace(/,\s*([.,!?;:])/g, '$1')
+        .replace(/^,\s*/, '')
+        .replace(/,\s*$/, '')
+        .trim();
+    }
+    return segs
+      .map((seg) => (seg.type === 'text' ? stripMarkdownSyntax(seg.value) : seg.value))
+      .join('')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  const raw = side === 'front' ? card.front : card.back;
+  return stripMarkdownSyntax(raw).replace(/\s+/g, ' ').trim();
+}
+
 export interface DiffPart {
   kind: 'match' | 'extra' | 'missing';
   text: string;

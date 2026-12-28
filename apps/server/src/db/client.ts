@@ -652,6 +652,15 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 18,
+    up(sqlite) {
+      const cols = sqlite.prepare('PRAGMA table_info(ai_keys)').all() as { name: string }[];
+      if (!cols.some((c) => c.name === 'voice')) {
+        sqlite.exec("ALTER TABLE ai_keys ADD COLUMN voice TEXT NOT NULL DEFAULT '';");
+      }
+    },
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

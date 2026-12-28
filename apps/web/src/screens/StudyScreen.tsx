@@ -7,6 +7,7 @@ import {
   type StudyMode,
   type TypedRecallResult,
   hasClozeBlanks,
+  spokenCardText,
 } from '@reverb/shared';
 import { ApiError, apiFetch, type StudyCardItem } from '../lib/api';
 import {
@@ -28,8 +29,11 @@ import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
 import { canAutoFocus, usePresence } from '../lib/presence';
 import { MenuButton } from '../components/MenuButton';
+import { SpeakerButton } from '../components/SpeakerButton';
 import { Icon } from './create/icons';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
+import { speakCard, stopSpeech, unlockSpeechAudio, type SpeechState, type SpeechStatus } from '../lib/speech';
+import { rememberSpeechStatus, settingsData } from '../lib/settingsData';
 
 interface StudyScreenProps {
   userId: string;
@@ -37,6 +41,7 @@ interface StudyScreenProps {
   stackName: string | null;
   defaultRecall: RecallMode;
   showIntervals: boolean;
+  textToSpeech: boolean;
   reducedMotion: boolean;
   /** The learn ahead limit, in minutes. */
   learnAheadMinutes: number;
@@ -86,6 +91,7 @@ export function StudyScreen({
   stackName,
   defaultRecall,
   showIntervals,
+  textToSpeech,
   reducedMotion,
   learnAheadMinutes,
   startInPractice = false,
@@ -115,8 +121,12 @@ export function StudyScreen({
   const [dealEpoch, setDealEpoch] = useState(0);
   /** The card on screen, for loadQueue: the same card stays when a new deal starts with it. */
   const currentKeyRef = useRef<string | null>(null);
+  const [speechStatus, setSpeechStatus] = useState<SpeechStatus>(
+    () => settingsData().speechStatus ?? { configured: false, tag: '' },
+  );
+  const [speechReady, setSpeechReady] = useState(() => !textToSpeech || settingsData().speechStatus !== null);
   // The page comes in with its first card, not with a loading note.
-  useScreenReady(!initialLoading);
+  useScreenReady(!initialLoading && speechReady);
   // Phones: lock the outer Study screen to the viewport height only once Study is on screen,
   // so a scrolled previous page (like Today) does not jump to the top while playing its exit.
   const screenShown = useScreenShown();
@@ -143,6 +153,12 @@ export function StudyScreen({
   const [editing, setEditing] = useState(false);
   const editRef = useRef<StudyCardEditHandle>(null);
   const [optionsOpen, setOptionsOpen] = useState(false);
+  const [speechState, setSpeechState] = useState<SpeechState>('idle');
+  const [speechRate, setSpeechRate] = useState(1);
+  const [speakerFree, setSpeakerFree] = useState(false);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const dockRef = useRef<HTMLDivElement>(null);
+  const keySpeakRef = useRef<{ slow: boolean; timer: number | null } | null>(null);
 
 
   const cardShownAtRef = useRef<number>(Date.now());
@@ -210,7 +226,84 @@ export function StudyScreen({
     loadQueue();
   }, [loadQueue]);
 
+  useEffect(() => {
+    if (!textToSpeech) {
+      setSpeechReady(true);
+      return;
+    }
+    let live = true;
+    apiFetch<SpeechStatus>('/api/speech/status')
+      .then((s) => {
+        if (!live) return;
+        rememberSpeechStatus(s);
+        setSpeechStatus(s);
+        setSpeechReady(true);
+      })
+      .catch(() => {
+        if (live) setSpeechReady(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [textToSpeech]);
+
+  // Unlock the shared Audio element on the first tap in Study so a later hold can start sound on iOS.
+  useEffect(() => {
+    if (!textToSpeech) return;
+    const onFirstTap = (e: MouseEvent) => {
+      if ((e.target as HTMLElement | null)?.closest('.speech-key')) return;
+      unlockSpeechAudio();
+      window.removeEventListener('click', onFirstTap, true);
+    };
+    window.addEventListener('click', onFirstTap, true);
+    return () => window.removeEventListener('click', onFirstTap, true);
+  }, [textToSpeech]);
+
+  // Stop speech when leaving the screen or hiding the tab.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.hidden) stopSpeech();
+    };
+    const onPageHide = () => stopSpeech();
+    document.addEventListener('visibilitychange', onHide);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onHide);
+      window.removeEventListener('pagehide', onPageHide);
+      stopSpeech();
+    };
+  }, []);
+
   const current = queue[idx];
+  const visibleSide: 'front' | 'back' = flipped ? 'back' : 'front';
+  const spokenText = current ? spokenCardText(current, visibleSide) : '';
+
+  const currentKey = current ? (current.entryKey ?? current.id) : null;
+  useEffect(() => {
+    stopSpeech();
+    if (keySpeakRef.current?.timer !== null && keySpeakRef.current?.timer !== undefined) {
+      window.clearTimeout(keySpeakRef.current.timer);
+    }
+    keySpeakRef.current = null;
+  }, [currentKey, flipped, editing, optionsOpen]);
+
+  const handleSpeak = useCallback(
+    (rate: number) => {
+      if (!textToSpeech || !current || !spokenText) return;
+      setSpeechRate(rate);
+      speakCard({
+        cardId: current.id,
+        side: visibleSide,
+        text: spokenText,
+        rate,
+        configured: speechStatus.configured,
+        tag: speechStatus.tag,
+        onState: setSpeechState,
+        onNoVoice: () => onToast('No voice is available on this device.', 'info'),
+      });
+    },
+    [current, onToast, speechStatus.configured, speechStatus.tag, spokenText, textToSpeech, visibleSide],
+  );
   // A card is back (undo, a waiting card, a new session): the mark of the last card goes.
   if (current && exitingDir === null) lastOutRef.current = false;
   currentKeyRef.current = current ? (current.entryKey ?? current.id) : null;
@@ -264,6 +357,7 @@ export function StudyScreen({
 
   const flipCard = useCallback(() => {
     if (!current || exitingDir !== null) return;
+    stopSpeech();
     // A typed answer counts, also when the card turns by a tap or by Show Answer instead of Enter.
     if (!flipped) setDiffResult(checkTyped());
     playPaperFlip();
@@ -273,6 +367,7 @@ export function StudyScreen({
   const commitRating = useCallback(
     async (rating: RatingValue) => {
       if (!current || exitingDir !== null || undoing) return;
+      stopSpeech();
       const meta = RATINGS.find((r) => r.value === rating);
       playClick(meta?.pitch ?? 400, 0.042);
 
@@ -391,6 +486,7 @@ export function StudyScreen({
 
   const handleUndo = useCallback(async () => {
     if (undoing || undoStack.length === 0) return;
+    stopSpeech();
     const entry = undoStack[undoStack.length - 1];
     setUndoing(true);
     clearTimers();
@@ -463,7 +559,23 @@ export function StudyScreen({
       }
       if (!current) return;
       if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if ((e.key === 'r' || e.key === 'R') && !e.shiftKey && textToSpeech && spokenText) {
+        e.preventDefault();
+        if (!e.repeat && !keySpeakRef.current) {
+          const entry = {
+            slow: false,
+            timer: window.setTimeout(() => {
+              entry.timer = null;
+              entry.slow = true;
+              handleSpeak(0.25);
+            }, 350) as number | null,
+          };
+          keySpeakRef.current = entry;
+        }
+        return;
+      }
       if (e.code === 'Space') {
+        if (active?.closest('.speech-key')) return;
         e.preventDefault();
         flipCard();
       } else if (flipped && ['1', '2', '3', '4'].includes(e.key)) {
@@ -475,9 +587,20 @@ export function StudyScreen({
         commitRating(val);
       }
     };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if ((e.key !== 'r' && e.key !== 'R') || !keySpeakRef.current) return;
+      const entry = keySpeakRef.current;
+      keySpeakRef.current = null;
+      if (entry.timer !== null) window.clearTimeout(entry.timer);
+      if (!entry.slow) handleSpeak(1);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [commitRating, current, editing, flipCard, flipped, handleUndo, optionsOpen, reducedMotion, undoStack.length, undoing]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [commitRating, current, editing, flipCard, flipped, handleSpeak, handleUndo, optionsOpen, reducedMotion, spokenText, textToSpeech, undoStack.length, undoing]);
 
   function handleCheckTyped(e: React.FormEvent) {
     e.preventDefault();
@@ -544,7 +667,7 @@ export function StudyScreen({
     ) : (
     <section className="w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study Header (meta lives cleanly OFF the card) */}
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex items-center justify-between gap-2 relative z-[5]">
         {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
         <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Today" aria-label="Back to Today">
           <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
@@ -564,9 +687,9 @@ export function StudyScreen({
             )}
           </div>
           {queue.length > 0 && (
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 min-w-0">
               <div
-                className="w-28 sm:w-36 h-1.5 rounded-full overflow-hidden"
+                className="flex-1 max-w-28 min-w-[20px] sm:flex-none sm:w-36 h-1.5 rounded-full overflow-hidden"
                 style={{ background: 'var(--well)', boxShadow: 'var(--well-shadow)' }}
               >
                 {(() => {
@@ -585,7 +708,7 @@ export function StudyScreen({
                   );
                 })()}
               </div>
-              <span className="study-count text-[11px] font-semibold tabular-nums whitespace-pre" style={{ color: 'var(--ink-3)' }}>
+              <span className="study-count text-[11px] font-semibold tabular-nums whitespace-pre shrink-0" style={{ color: 'var(--ink-3)' }}>
                 {/* Each number has room for two digits, so nothing moves while it rolls. */}
                 <RollNumber value={results.filter((r) => r !== null).length} align="end" /> / <RollNumber value={queue.length + waitingCount} />
               </span>
@@ -593,39 +716,52 @@ export function StudyScreen({
           )}
         </div>
 
-        {/* gap-2: the 44px tap areas of these small buttons must not overlap. */}
-        <div className="flex items-center gap-2 shrink-0">
-          {undoBtn.mounted && (
-            <button
-              className={`t-btn icon-only study-action ${undoBtn.leaving ? 'study-action-out' : ''}`}
-              style={{ height: 30, width: 30, minWidth: 30 }}
-              onClick={handleUndo}
-              disabled={undoing || undoBtn.leaving}
-              aria-hidden={undoBtn.leaving || undefined}
-              title="Undo last rating (Z)"
-              aria-label="Undo last rating"
-            >
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M9 14 4 9l5-5" />
-                <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
-              </svg>
-            </button>
-          )}
-          {hintBtn.mounted && (
-            <button
-              className={`t-btn study-action ${hintShown ? 'active' : ''} ${hintBtn.leaving ? 'study-action-out' : ''}`}
-              style={{ height: 30, fontSize: 12, padding: '0 9px', gap: 5 }}
-              onClick={() => {
-                playClick(420);
-                setHintShown((h) => !h);
-              }}
-              disabled={hintBtn.leaving}
-              aria-hidden={hintBtn.leaving || undefined}
-              title="Toggle hint"
-            >
-              <Icon name="hint" className="w-3.5 h-3.5" />
-              Hint
-            </button>
+        {/* Header actions: Undo, Hint, speaker (when enabled), More. */}
+        <div className={`study-keys${textToSpeech && current && speakerFree ? ' speaker-free' : ''}`}>
+          <span className="study-beside">
+            {undoBtn.mounted && (
+              <button
+                className={`t-btn icon-only study-action ${undoBtn.leaving ? 'study-action-out' : ''}`}
+                style={{ height: 30, width: 30, minWidth: 30 }}
+                onClick={handleUndo}
+                disabled={undoing || undoBtn.leaving}
+                aria-hidden={undoBtn.leaving || undefined}
+                title="Undo last rating (Z)"
+                aria-label="Undo last rating"
+              >
+                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 14 4 9l5-5" />
+                  <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+                </svg>
+              </button>
+            )}
+            {hintBtn.mounted && (
+              <button
+                className={`t-btn study-action study-hint-btn ${hintShown ? 'active' : ''} ${hintBtn.leaving ? 'study-action-out' : ''}`}
+                onClick={() => {
+                  playClick(420);
+                  setHintShown((h) => !h);
+                }}
+                disabled={hintBtn.leaving}
+                aria-hidden={hintBtn.leaving || undefined}
+                title="Toggle hint"
+              >
+                <Icon name="hint" className="w-3.5 h-3.5" />
+                Hint
+              </button>
+            )}
+          </span>
+          {textToSpeech && current && (
+            <SpeakerButton
+              disabled={!spokenText}
+              speechState={speechState}
+              rate={speechRate}
+              stageRef={stageRef}
+              dockRef={dockRef}
+              onSpeak={handleSpeak}
+              onStop={stopSpeech}
+              onFreeChange={setSpeakerFree}
+            />
           )}
           <MenuButton
             label="More"
@@ -721,7 +857,7 @@ export function StudyScreen({
       ) : (
         <>
           <div className="flex flex-col">
-            <div className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none">
+            <div ref={stageRef} className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none">
             {/* A new deal with a different first card: the old card goes back into the stack, then the new one is dealt (.card-deal-wrap). */}
             <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full" motion={() => ({ exit: UNDEAL, enter: PLAIN })}>
             <div key={`${dealEpoch}:${current.entryKey ?? current.id}`} className="card-deal-wrap">
@@ -831,7 +967,7 @@ export function StudyScreen({
 
           {/* Rating Keys (equal 56px height, symmetrical dock transition) */}
           <div className="flex flex-col items-center gap-2">
-            <div className="study-dock" data-flipped={flipped ? 'true' : 'false'} data-away={exitingDir !== null && lastOutRef.current ? 'true' : undefined}>
+            <div ref={dockRef} className="study-dock" data-flipped={flipped ? 'true' : 'false'} data-away={exitingDir !== null && lastOutRef.current ? 'true' : undefined}>
               <div className="study-dock-flip" aria-hidden={flipped}>
                 <button className="flip-key" tabIndex={flipped ? -1 : 0} onClick={flipCard}>
                   Show Answer
@@ -861,7 +997,7 @@ export function StudyScreen({
               </div>
             </div>
             <div className="hidden sm:block text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
-              Space to flip · 1–4 to rate · Z to undo
+              Space to flip · 1–4 to rate · Z to undo{textToSpeech ? ' · R to read' : ''}
             </div>
           </div>
         </>

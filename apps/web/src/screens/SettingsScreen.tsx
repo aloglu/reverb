@@ -25,8 +25,9 @@ import { LABEL, Swap } from '../components/Swap';
 import { Select, type SelectOption } from '../components/Select';
 import { BackupsSection } from '../components/BackupsSection';
 import { ClearHistoryRow } from '../components/ClearHistoryRow';
+import { SpeechSettings } from '../components/SpeechSettings';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
-import { prefetchSettings, settingsData, settingsReady } from '../lib/settingsData';
+import { prefetchSettings, rememberSpeechStatus, settingsData, settingsReady } from '../lib/settingsData';
 import type { ShowToast } from '../lib/toast';
 import { canAutoFocus } from '../lib/presence';
 
@@ -129,6 +130,21 @@ function SettingsContent({
   }>(() => settingsData().version ?? { currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [speechConfigured, setSpeechConfigured] = useState(() => Boolean(settingsData().speechStatus?.configured));
+
+  useEffect(() => {
+    let live = true;
+    apiFetch<{ configured: boolean; tag: string }>('/api/speech/status')
+      .then((s) => {
+        if (!live) return;
+        rememberSpeechStatus(s);
+        setSpeechConfigured(s.configured);
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
 
   useEffect(() => {
     setMembers(adminUsers);
@@ -337,7 +353,13 @@ function SettingsContent({
     { id: 'settings-preferences', label: 'Preferences' },
     { id: 'settings-notifications', label: 'Notifications' },
     { id: 'settings-study', label: 'Study' },
-    ...(user.role === 'admin' ? [{ id: 'settings-data', label: 'Data' }, { id: 'settings-library', label: 'Drafts and Trash' }] : []),
+    ...(user.role === 'admin'
+      ? [
+          { id: 'settings-data', label: 'Data' },
+          { id: 'settings-library', label: 'Drafts and Trash' },
+          { id: 'settings-speech', label: 'Text to Speech' },
+        ]
+      : []),
     { id: 'settings-connections', label: 'Connections' },
     { id: 'settings-account', label: 'Account' },
     ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
@@ -411,6 +433,28 @@ function SettingsContent({
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div>
+              <label htmlFor="pref-tts" className="text-sm font-semibold cursor-pointer">
+                Text to Speech
+              </label>
+              {speechConfigured && (
+                <p className="draft-status mt-0.5 font-normal" id="pref-tts-detail">
+                  Card text is sent to OpenRouter.
+                </p>
+              )}
+            </div>
+            <button
+              id="pref-tts"
+              type="button"
+              role="switch"
+              aria-checked={preferences.textToSpeech}
+              aria-describedby={speechConfigured ? 'pref-tts-detail' : undefined}
+              className={`switch ${preferences.textToSpeech ? 'on' : ''}`}
+              onClick={() => onUpdatePreferences({ textToSpeech: !preferences.textToSpeech })}
+            />
+          </div>
+
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Recall Mode</div>
             <Select
               ariaLabel="Recall Mode"
@@ -480,6 +524,7 @@ function SettingsContent({
       )}
 
       {user.role === 'admin' && <LibrarySettings toast={onToast} />}
+      {user.role === 'admin' && <SpeechSettings onStatusChange={(s) => setSpeechConfigured(s.configured)} />}
       <Connections user={user} members={members} toast={onToast}/>
       {/* 4. Account */}
       <div id="settings-account" className="settings-section">

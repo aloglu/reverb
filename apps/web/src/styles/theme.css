@@ -3139,3 +3139,103 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .notification-row p { line-height: 18px; }
 .notification-row input { min-width: 0; cursor: pointer; font-weight: 600; }
 .notification-row input::-webkit-date-and-time-value { text-align: left; }
+
+/* ---------- Text to Speech settings (components/SpeechSettings.tsx) ---------- */
+.speech-key-row { min-height: 58px; padding-top: 0; padding-bottom: 0; }
+.speech-key-row input { cursor: text; }
+@media (max-width: 639px), (hover: none) and (pointer: coarse) {
+  .speech-key-row { min-height: 68px; }
+}
+.speech-key-saved { display: flex; align-items: center; gap: 12px; }
+.speech-key-saved b {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--ink-2);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.speech-model-row {
+  border-top: 1px solid var(--line);
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.speech-model-row .t-input { width: 100%; min-width: 0; font-weight: 600; }
+.speech-model-error { padding-top: 8px; font-weight: 400; line-height: 18px; }
+.speech-problem {
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+  line-height: 18px;
+}
+
+/* ---------- Study header & movable speaker (components/SpeakerButton.tsx) ---------- */
+.study-keys {
+  --key-gap: 8px;
+  display: flex;
+  align-items: center;
+  gap: var(--key-gap);
+  flex-shrink: 0;
+}
+@media (pointer: coarse) {
+  .study-keys { --key-gap: 14px; }
+}
+.study-beside {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--key-gap);
+  transition: transform 0.32s var(--spring);
+}
+.study-beside:empty { display: none; }
+.study-keys.speaker-free .study-beside {
+  transform: translateX(calc(30px + var(--key-gap)));
+}
+.t-btn.study-hint-btn { height: 30px; font-size: 12px; padding: 0 9px; gap: 5px; }
+@media (max-width: 380px) {
+  .t-btn.study-hint-btn { padding: 0 7px; gap: 4px; }
+}
+.speaker-home {
+  position: relative;
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+}
+.speaker-home .speech-key {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 30px;
+  min-width: 30px;
+  height: 30px;
+  animation: none;
+  touch-action: none;
+  -webkit-touch-callout: none;
+  user-select: none;
+  -webkit-user-select: none;
+  transition: color 0.14s ease, box-shadow 0.08s ease, translate 0.08s ease, width 0.2s var(--spring), height 0.2s var(--spring), border-radius 0.2s var(--spring);
+}
+.speech-key:active { transform: none; }
+.speech-key.down { translate: 0 2px; box-shadow: 0 0 0 var(--btn-lip); }
+.speech-key:disabled { opacity: 0.4; cursor: default; translate: none; box-shadow: 0 2px 0 var(--btn-lip); }
+.speech-key.out { width: 44px; min-width: 44px; height: 44px; border-radius: 12px; }
+.speech-key svg { width: 14px; height: 14px; overflow: visible; }
+.speech-key.out svg { width: 18px; height: 18px; }
+.speech-key.lift {
+  box-shadow: 0 10px 22px -6px rgba(29, 26, 22, 0.35), 0 2px 0 var(--btn-lip);
+  cursor: grabbing;
+  z-index: 20;
+}
+[data-theme="dark"] .speech-key.lift {
+  box-shadow: 0 10px 22px -6px rgba(0, 0, 0, 0.8), 0 2px 0 var(--btn-lip);
+}
+.speech-key.on { color: var(--accent); }
+.speech-key.on .speech-w { animation: speechWave var(--beat, 0.6s) ease-in-out infinite; }
+.speech-key.on .speech-w2 { animation-delay: calc(var(--beat, 0.6s) * 0.22); }
+@keyframes speechWave { 0%, 100% { opacity: 1; } 50% { opacity: 0.15; } }
+:root[data-motion="reduced"] .speech-key.on .speech-w { animation: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-motion="full"]) .speech-key.on .speech-w { animation: none !important; }
+}

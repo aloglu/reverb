@@ -125,6 +125,16 @@ Open **Settings → Notifications** on each device where you want alerts. On iPh
 
 Use HTTPS for `APP_URL`. The server uses `REVERB_SECRET` to sign push requests and encrypt stored subscriptions. No extra service or key setup is needed. If you restrict outbound traffic, allow HTTPS to the push services your devices use. These include `web.push.apple.com` for Apple devices and `fcm.googleapis.com` for Chrome. Push messages omit card text and stack names. Backups exclude subscriptions.
 
+## Text to Speech
+
+Members can turn on **Text to Speech** in **Settings → Preferences**. Without a server key, each device reads cards aloud with its own built-in English voice.
+
+An administrator can add an OpenRouter API key in **Settings → Text to Speech** to provide AI voices for everyone on the server:
+
+- **What is sent:** When a member plays a card, reverb sends only the visible plain text of that side (with Markdown removed and Cloze blanks omitted on the front) to `openrouter.ai`. Audio is cached in the member's browser and is not stored on the server.
+- **Spending limits:** Set a monthly or total spending limit on the key in OpenRouter before saving it in reverb.
+- **Security:** The key is encrypted at rest with a subkey derived from `REVERB_SECRET`, is never returned to browsers, and is excluded from backups (and kept on the server across restores). If you restrict outbound traffic, allow HTTPS to `openrouter.ai`.
+
 ## Backups
 
 A reverb backup is one zip file, for example `reverb-backup-20261205-031500-auto.zip`. The end of the name shows the kind: `-auto` (automatic), nothing (made by hand) or `-before-restore`. It holds:

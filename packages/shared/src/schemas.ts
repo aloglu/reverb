@@ -34,6 +34,7 @@ const userPreferencesObjectSchema = z.object({
   appearance: appearanceSchema.default('light'),
   sound: z.boolean().default(true),
   soundPack: soundPackSchema.default('paper'),
+  textToSpeech: z.boolean().default(false),
   defaultRecall: recallModeSchema.default('flip'),
   showIntervals: z.boolean().default(true),
   /**

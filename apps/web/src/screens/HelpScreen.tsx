@@ -44,6 +44,10 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     body: 'Flip mode lets you recall the answer in your head and tap to flip. Typed mode lets you type the answer first and shows a character diff on the back—you still choose your final rating.',
   },
   {
+    title: 'Listening to cards (Text to Speech)',
+    body: 'Turn on Text to Speech in Settings to show a speaker button while studying. Tap it to hear the visible side at normal speed, or hold it to listen slowly. Drag the button to the left or right edge to keep it within thumb reach, or drop it back above the card to return it to the header.',
+  },
+  {
     id: 'formatting',
     title: 'Formatting cards',
     body: [
@@ -92,6 +96,7 @@ const SHORTCUTS: { group: string; rows: { keys: string[][]; action: string }[] }
       { keys: [['3']], action: 'Good' },
       { keys: [['4']], action: 'Easy' },
       { keys: [['Z'], ['Ctrl/⌘', 'Z']], action: 'Undo the last answer' },
+      { keys: [['R']], action: 'Read card aloud (hold for slow)' },
     ],
   },
   {
