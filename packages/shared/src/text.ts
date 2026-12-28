@@ -1,4 +1,4 @@
-import { markdownToSpeechText, stripMarkdownSyntax } from './markdown.js';
+import { inlineToSpeechText, markdownToSpeechText, stripMarkdownSyntax } from './markdown.js';
 
 export interface ClozeSegment {
   type: 'text' | 'blank';
@@ -66,6 +66,7 @@ function normalizeSpeechLines(text: string): string {
     .split('\n')
     .map((line) =>
       line
+        .replace(/^\s*[-*•]\s+/, '')
         .replace(/[ \t]+/g, ' ')
         .replace(/ +,/g, ',')
         .replace(/(,\s*){2,}/g, ', ')
@@ -93,12 +94,12 @@ export function spokenCardText(
   if (isCloze) {
     const segs = parseCloze(card.front);
     if (side === 'front') {
-      const visible = segs.map((seg) => (seg.type === 'text' ? markdownToSpeechText(seg.value) : null));
+      const visible = segs.map((seg) => (seg.type === 'text' ? inlineToSpeechText(seg.value) : null));
       if (!visible.some((part) => part !== null && part.trim().length > 0)) return '';
       return normalizeSpeechLines(visible.map((part) => (part === null ? ', ' : part)).join(''));
     }
     return normalizeSpeechLines(
-      segs.map((seg) => (seg.type === 'text' ? markdownToSpeechText(seg.value) : seg.value)).join(''),
+      segs.map((seg) => (seg.type === 'text' ? inlineToSpeechText(seg.value) : seg.value)).join(''),
     );
   }
   const raw = side === 'front' ? card.front : card.back;

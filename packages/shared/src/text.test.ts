@@ -179,5 +179,14 @@ test('spokenCardText reads visible side, strips Markdown, and hides cloze blanks
     spokenCardText({ cardType: 'cloze', front: 'Line one\nI love {{tea}} daily.', back: '' }, 'front'),
     'Line one\nI love, daily.',
   );
+  // Words beside a hidden word keep their spaces and line breaks.
+  const clozeBack = (front: string) => spokenCardText({ cardType: 'cloze', front, back: '' }, 'back');
+  assert.equal(clozeBack('I live in {{New}} {{York}}'), 'I live in New York');
+  assert.equal(clozeBack('Line one\n{{tea}} is good'), 'Line one\ntea is good');
+  assert.equal(clozeBack('- a {{b}}\n- c {{d}}'), 'a b\nc d');
+  assert.equal(
+    spokenCardText({ cardType: 'cloze', front: 'He {{is}}\nhappy', back: '' }, 'front'),
+    'He\nhappy',
+  );
   assert.equal(diffTypedRecall('apples bananas', '- Apples\n- Bananas').exactMatch, true);
 });

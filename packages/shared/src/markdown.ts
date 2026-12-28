@@ -299,25 +299,30 @@ export function stripMarkdownSyntax(input: string): string {
     .join(' ');
 }
 
+function inlineToSpeech(nodes: MarkdownInline[]): string {
+  return nodes
+    .map((n) => {
+      if (n.type === 'text' || n.type === 'code') return n.value;
+      if (n.type === 'link') return n.label;
+      return inlineToSpeech(n.children);
+    })
+    .join('');
+}
+
 /** Converts Markdown to plain text while keeping one line break between lines, items and paragraphs. */
 export function markdownToSpeechText(input: string): string {
-  const blocks = parseMarkdownBlocks(input);
-  const inlineToText = (nodes: MarkdownInline[]): string =>
-    nodes
-      .map((n) => {
-        if (n.type === 'text' || n.type === 'code') return n.value;
-        if (n.type === 'link') return n.label;
-        return inlineToText(n.children);
-      })
-      .join('');
-
-  return blocks
+  return parseMarkdownBlocks(input)
     .map((b) => {
-      if (b.type === 'paragraph') return inlineToText(b.children);
-      if (b.type === 'list') return b.items.map(inlineToText).join('\n');
+      if (b.type === 'paragraph') return inlineToSpeech(b.children);
+      if (b.type === 'list') return b.items.map(inlineToSpeech).join('\n');
       return b.value;
     })
     .join('\n');
+}
+
+/** Converts a part of a line to plain text. The spaces and line breaks at its ends stay, because a hidden word comes next. */
+export function inlineToSpeechText(input: string): string {
+  return inlineToSpeech(parseMarkdownInline(input));
 }
 
 const CODE_KEYWORDS = new Set([
