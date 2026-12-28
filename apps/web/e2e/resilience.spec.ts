@@ -42,6 +42,27 @@ test.describe('the server does not answer', () => {
     await expect(page.getByRole('button', { name: /settings/i }).first()).toBeVisible();
   });
 
+  test('a failed sign-out keeps the session and unsent answers', { tag: '@once' }, async ({ page }) => {
+    const stack = await makeStack(page, [{ front: 'Still here', back: 'Yes' }]);
+    await page.route('**/api/study/review', (route) => route.fulfill({ status: 503, json: {} }));
+    await page.route('**/api/auth/logout', (route) => route.fulfill({ status: 503, json: {} }));
+    await page.goto('/study/' + stack.slug);
+    await expect(cardFront(page)).toContainText('Still here');
+    await page.keyboard.press('Space');
+    await page.keyboard.press('3');
+    await expect(page.getByText(/Server problem: answer kept/)).toBeVisible();
+    await page.goto('/settings');
+    const signOut = page.getByRole('button', { name: 'Sign Out', exact: true });
+    await signOut.first().click();
+    await expect(page.getByText(/1 answer is not saved yet/)).toBeVisible();
+    await signOut.nth(1).click();
+    await expect(page.getByText(/Could not sign out/)).toBeVisible();
+    await expect(page).toHaveURL(/settings$/);
+    const pending = await page.evaluate(() => JSON.parse(localStorage.getItem('reverb:pending-reviews:v1')!));
+    expect(pending).toHaveLength(1);
+    expect(pending[0].userId).toBe((await (await page.request.get('/api/auth/status')).json()).user.id);
+  });
+
   test('an answer that meets a server error is kept, and the next good answer sends it', { tag: '@once' }, async ({ page }) => {
     const stack = await makeStack(page, [{ front: 'First', back: '1' }, { front: 'Second', back: '2' }]);
     let broken = true;

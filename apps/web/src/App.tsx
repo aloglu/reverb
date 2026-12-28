@@ -32,6 +32,7 @@ import { BottomBar } from './components/BottomBar';
 import { NewStackSheet } from './components/NewStackSheet';
 import { ScreenStage } from './components/ScreenStage';
 import { StackSaveToast, type StackSaveToastState } from './components/StackSaveToast';
+import { ApprovalScreen } from './screens/ApprovalScreen';
 import { ConnectScreen } from './screens/ConnectScreen';
 import { AuthScreen } from './screens/AuthScreen';
 import { UnreachableScreen } from './screens/UnreachableScreen';
@@ -182,8 +183,9 @@ export function App() {
     }
   }, []);
 
-  // OAuth opens its own document. It needs sign-in and the account theme, but no library data.
-  const connecting = window.location.pathname === '/connect';
+  // Both assistant handoffs need sign-in and the account theme without loading the library.
+  const approving = window.location.pathname === '/approve';
+  const connecting = approving || window.location.pathname === '/connect';
   const activeScreen = route.screen;
   const activeScreenRef = useRef(activeScreen);
   activeScreenRef.current = activeScreen;
@@ -398,8 +400,8 @@ export function App() {
   }, [activeScreen, loadStacks]);
 
   /** Send the answers that wait on this device, and say what happened to them. */
-  const sendKeptAnswers = useCallback(async () => {
-    const { sent, refused } = await flushPendingReviews();
+  const sendKeptAnswers = useCallback(async (userId: string) => {
+    const { sent, refused } = await flushPendingReviews(userId);
     if (refused > 0) {
       showToast(`${count(refused, 'kept answer')} could not be saved: the card was deleted`, 'error');
     } else if (sent > 0) {
@@ -430,7 +432,7 @@ export function App() {
           .then((res) => setPreferences(res.preferences))
           .catch(() => {});
       }
-      await sendKeptAnswers();
+      await sendKeptAnswers(data.user.id);
       // Settings data loads now, so Settings later opens complete.
       void prefetchSettings(data.user.role === 'admin');
       await loadStacks();
@@ -455,8 +457,8 @@ export function App() {
     const onBack = () => {
       if (document.visibilityState === 'hidden') return;
       if (waitingForServer) return void openApp();
-      if (connecting || getPendingReviewCount() === 0) return;
-      void sendKeptAnswers().then((sent) => {
+      if (connecting || !status?.user || getPendingReviewCount(status.user.id) === 0) return;
+      void sendKeptAnswers(status.user.id).then((sent) => {
         if (sent > 0) loadStacks().catch(() => {});
       });
     };
@@ -466,7 +468,7 @@ export function App() {
       window.removeEventListener('online', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [connecting, loadStacks, openApp, sendKeptAnswers, waitingForServer]);
+  }, [connecting, loadStacks, openApp, sendKeptAnswers, status?.user, waitingForServer]);
 
   /** The server says that the session has ended: go to sign-in. Answers on this device wait there. */
   const handleSignedOut = useCallback(() => {
@@ -544,23 +546,23 @@ export function App() {
    * be reached: only the server can end the session, so the user stays signed in.
    */
   async function handleLogout(force = false): Promise<number> {
-    await flushPendingReviews();
+    if (!status?.user) return 0;
+    const userId = status.user.id;
+    await flushPendingReviews(userId);
     await saveBoard();
-    const pending = getPendingReviewCount() + Number(hasDraftEdits());
+    const pending = getPendingReviewCount(userId) + Number(hasDraftEdits());
     if (pending > 0 && !force) return pending;
-    forgetSettings();
-    forgetStats();
     try {
       await apiFetch('/api/auth/logout', { method: 'POST' });
     } catch (err) {
-      // Status 0: no connection. An HTTP error (for example an expired
-      // session) still means that we can sign out here.
-      if (err instanceof ApiError && err.status === 0) {
+      if (!(err instanceof ApiError && err.status === 401)) {
         showToast('Could not sign out. Connect to the internet and try again.', 'error');
         return -1;
       }
     }
-    clearPendingReviews();
+    forgetSettings();
+    forgetStats();
+    clearPendingReviews(userId);
     forgetBoard();
     stackRequest.current++;
     setStackRevision(undefined);
@@ -626,6 +628,7 @@ export function App() {
 
         {screen === 'study' && (!route.stackSlug || (stacksLoaded && stk)) && (
           <StudyScreen
+            userId={status.user.id}
             stackId={stk?.id ?? null}
             stackName={stk?.name ?? null}
             defaultRecall={preferences.defaultRecall}
@@ -734,7 +737,8 @@ export function App() {
   }
 
   if (connecting) {
-    const request = new URLSearchParams(window.location.search).get('authorize') ?? '';
+    const request = new URLSearchParams(window.location.search).get(approving ? 'approval' : 'authorize') ?? '';
+    if (approving) return <ApprovalScreen key={request} request={request} user={status.user} />;
     return <ConnectScreen key={request} request={request} user={status.user} />;
   }
 

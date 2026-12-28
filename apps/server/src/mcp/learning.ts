@@ -17,14 +17,14 @@ import {
   type Permission,
 } from '@reverb/shared';
 import { parseUserPreferences } from '../auth/session.js';
-import { cards, media, stacks, studyPresets, aiDrafts, mcpRecords } from '../db/schema.js';
+import { cards, media, stacks, studyPresets, aiBoards, aiDrafts, mcpRecords } from '../db/schema.js';
 import { mediaFileName, getMediaDir, storeImage } from '../routes/media.js';
 import { recordReview, undoReview } from '../routes/study.js';
 import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
 import { ensureDefaultPreset, schedulerForStack } from '../services/presets.js';
 import { previewIntervals } from '../services/fsrs.js';
 import { getTransferAdapter, MAX_IMPORT_CARDS } from '../services/transfer/index.js';
-import { LibraryError, check, digest, makeCards } from '../services/library.js';
+import { LibraryError, batchWhere, check, digest, makeCards } from '../services/library.js';
 import {
   allowed,
   define,
@@ -523,12 +523,16 @@ for (const name of ['attach_image', 'get_image'])
           }
           check(p.data && z.base64().safeParse(p.data).success, 'Supply valid base64 image data.');
           const { id } = await storeImage(ctx.db, ctx.config, ctx.userId, Buffer.from(p.data, 'base64'));
-          if (data)
+          if (data) {
             await ctx.db
               .update(aiDrafts)
               .set({ [side]: id, revision: sql`revision+1` })
               .where(eq(aiDrafts.id, row.id));
-          else {
+            await ctx.db
+              .update(aiBoards)
+              .set({ revision: data.board.revision + 1, updatedAt: Date.now() })
+              .where(batchWhere(ctx.userId, data.board.batchId));
+          } else {
             await ctx.db
               .update(cards)
               .set({ [side]: id, updatedAt: Date.now() })

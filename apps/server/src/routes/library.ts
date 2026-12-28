@@ -147,7 +147,8 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
       .parse(await c.req.json());
     const changed = await db
       .update(aiBoards)
-      .set({ title, updatedAt: Date.now(), revision: revision + 1 })
+      // Preserve the content timestamp so a rename does not move a row out of view.
+      .set({ title, revision: revision + 1 })
       .where(and(batchWhere(userId, c.req.param('id')), eq(aiBoards.revision, revision)))
       .returning();
     check(changed.length, 'This batch changed. Reopen it before renaming.', 409);

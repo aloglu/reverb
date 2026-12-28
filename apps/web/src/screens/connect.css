@@ -41,7 +41,7 @@
   color: var(--ink-3);
   font-weight: 700;
 }
-.connect-heading button {
+.connect-card .connect-reveal {
   color: var(--ink-2);
   font-weight: 600;
   font-size: 13px;
@@ -52,9 +52,9 @@
   min-height: 28px;
   cursor: pointer;
 }
-.connect-heading button::after { content: ""; position: absolute; inset: -8px 0; }
-.connect-heading svg { transition: transform .28s var(--spring); }
-.connect-heading [aria-expanded="true"] svg { transform: rotate(180deg); }
+.connect-card .connect-reveal::after { content: ""; position: absolute; inset: -8px 0; }
+.connect-card .connect-reveal svg { transition: transform .28s var(--spring); }
+.connect-card .connect-reveal[aria-expanded="true"] svg { transform: rotate(180deg); }
 .connect-card dl > div {
   display: grid;
   align-items: start;
@@ -90,4 +90,38 @@
   .connect-card { padding: 16px 14px 20px; }
   .connect-account { max-width: 95px; }
   .connect-card dl > div { grid-template-columns: 1fr; gap: 4px; }
+}
+
+.approval-body { display: flow-root; overflow: clip; overflow-clip-margin: 5px; }
+.approval-body h1:focus { outline: none; }
+.approval-heading { min-height: 28px; flex-wrap: wrap; gap: 2px 6px; }
+.approval-heading time { color: var(--ink-3); font-size: 12px; font-weight: 500; }
+.approval-summary { border-top: 1px solid var(--line); padding: 13px 0; }
+.approval-details dd { white-space: pre-wrap; }
+.approval-body .approval-count { display: flex; align-items: center; justify-content: space-between; overflow: visible; }
+.approval-count .connect-reveal { min-width: 76px; min-height: 0; justify-content: flex-end; }
+.approval-hour { display: flex; align-items: center; gap: 12px; cursor: pointer; margin-top: 12px; }
+.approval-body .connection-details { margin-top: 0; }
+#card-reveal { overflow: clip; }
+#card-reveal[aria-hidden="true"] { height: 0; }
+#card-reveal ol {
+  margin: 0;
+  padding: 4px 10px 6px 28px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  max-height: 204px;
+  color: var(--ink-2);
+  scrollbar-width: thin;
+  list-style: decimal;
+  scrollbar-color: var(--key-edge) transparent;
+}
+#card-reveal li { padding: 7px 0 7px 4px; margin: 0; white-space: pre-wrap; }
+#card-reveal li::marker { font-variant-numeric: tabular-nums; color: var(--ink-3); }
+#card-reveal ol:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+@media (max-width: 380px) {
+  .approval-body h1 { font-size: clamp(21px, 6.45vw, 25px); }
+  .approval-body footer { gap: 9px; }
+  .approval-body .t-btn { padding: 0 6px; font-size: 13px; }
 }

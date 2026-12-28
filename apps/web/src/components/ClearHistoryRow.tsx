@@ -6,7 +6,7 @@ import type { ShowToast } from '../lib/toast';
 import { SheetModal } from './ModalPortal';
 
 /** Settings → Account: delete all of the user's own answers. Every member can do this, for their own history only. */
-export function ClearHistoryRow({ onCleared, onToast }: { onCleared: () => void; onToast: ShowToast }) {
+export function ClearHistoryRow({ userId, onCleared, onToast }: { userId: string; onCleared: () => void; onToast: ShowToast }) {
   const [confirm, setConfirm] = useState(false);
   const [clearing, setClearing] = useState(false);
 
@@ -14,8 +14,8 @@ export function ClearHistoryRow({ onCleared, onToast }: { onCleared: () => void;
     setClearing(true);
     try {
       // Answers that wait on this device would come into the new history later.
-      await flushPendingReviews();
-      if (getPendingReviewCount() > 0) throw new Error('Some answers on this device are not sent yet. Try again when you are online.');
+      await flushPendingReviews(userId);
+      if (getPendingReviewCount(userId) > 0) throw new Error('Some answers on this device are not sent yet. Try again when you are online.');
       await apiFetch('/api/stats/history', { method: 'DELETE' });
       // A load that started before the clear still has the old numbers.
       forgetStats();

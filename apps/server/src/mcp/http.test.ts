@@ -282,6 +282,66 @@ test('scoped drafts, web approval, retry, stale preview and safe undo', async (t
   assert.equal((await other('GET', '/api/library/drafts')).batches.length, 0);
 });
 
+test('empty elicitation supports forms and an exact retry cannot repeat a change', async (t) => {
+  const { rpc, web, stackId } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Once' }, 201);
+  const params = { name: 'trash_cards', arguments: { cardIds: [id], requestId: randomUUID() } };
+  const submit = async (inputResponses?: object) =>
+    (await rpc('tools/call', { ...params, inputResponses }, { elicitation: {} })).result;
+  const [key] = Object.keys((await submit()).inputRequests);
+  await web('GET', '/api/approvals/' + key, undefined, 404);
+  const accept = { [key]: { action: 'accept', content: { approval: 'once' } } };
+  const first = await submit(accept);
+  assert.equal(first.structuredContent.updated, 1);
+  assert.deepEqual(await submit(accept), first);
+  assert.equal((await submit({ [key]: { action: 'decline' } })).isError, true);
+  assert.equal((await web('GET', '/api/approvals')).activity.length, 1);
+});
+
+test('the linked preview is private and a change to the stack invalidates it', async (t) => {
+  const { web, other, tool, stackId } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'One', back: 'Two', hint: 'Three' }, 201);
+  const pending = await tool('trash_cards', { requestId: randomUUID(), cardIds: [id] });
+  assert.equal(pending.url, config.origin + '/approve?approval=' + pending.approvalId);
+  assert.equal(pending.preview, undefined);
+  const path = '/api/approvals/' + pending.approvalId;
+  await other('GET', path, undefined, 404);
+  const review = await web('GET', path);
+  assert.equal(review.domain, 'chatgpt.com');
+  assert.equal(review.userId, 'owner');
+  assert.deepEqual(review.preview.cards, [{ stack: 'Visible', front: 'One', back: 'Two', hint: 'Three' }]);
+  assert.equal(review.preview.retention, 30);
+  assert.equal((await web('GET', '/api/approvals')).pending[0].preview, undefined);
+  await web('POST', path, { allow: false });
+  const stack = await tool('trash_stack', { requestId: randomUUID(), stackId });
+  const target = '/api/approvals/' + stack.approvalId;
+  assert.deepEqual((await web('GET', target)).preview.fronts, ['One']);
+  await web('POST', '/api/cards', { stackId, front: 'New' }, 201);
+  await web('GET', target, undefined, 409);
+  await web('POST', target, { allow: true }, 409);
+  assert.equal((await tool('search_cards', { stackId })).cards.length, 2);
+});
+
+test('undo restores the stack with a free name if its original name is taken', async (t) => {
+  const { web, tool, stackId } = await setup(t);
+  const { approvalId } = await tool('trash_stack', { requestId: randomUUID(), stackId });
+  await web('POST', '/api/approvals/' + approvalId, { allow: true });
+  const { activityId } = await tool('get_request_status', { approvalId });
+  await web('POST', '/api/stacks', { name: 'Visible' }, 201);
+  await web('POST', '/api/approvals/' + activityId + '/undo', {});
+  assert.equal((await tool('get_stack', { stackId })).name, 'Visible (2)');
+});
+
+test('an hour of permission to pause does not grant permission to resume', async (t) => {
+  const { web, tool, stackId } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'One' }, 201);
+  const change = (suspended: boolean) => tool('set_suspension', { requestId: randomUUID(), cardIds: [id], suspended });
+  const pause = await change(true);
+  await web('POST', '/api/approvals/' + pause.approvalId, { allow: true, hour: true });
+  assert.equal((await change(false)).status, 'pending');
+  assert.equal((await tool('get_card', { cardId: id })).suspended, true);
+});
+
 test('interactive approval is bound to the exact request, including the rating choice', async (t) => {
   const { rpc, tool, stackId, web, conn, policy } = await setup(t);
   const capabilities = { elicitation: { form: {} } };
@@ -318,12 +378,13 @@ test('interactive approval is bound to the exact request, including the rating c
 });
 
 test('other accounts stay outside counts, edits and media while all owned stacks are accessible', async (t) => {
-  const { web, other, tool, hidden, stackId, policy, conn } = await setup(t);
+  const { web, other, tool, hidden, stackId, policy, handle } = await setup(t);
   const rights = {
     ...policy.rights,
     edit: 'allow',
     move: 'allow',
     images: 'allow',
+    manageDrafts: 'allow',
     presets: 'allow',
     undo: 'allow',
   } as const;
@@ -371,6 +432,13 @@ test('other accounts stay outside counts, edits and media while all owned stacks
   };
   await tool('attach_image', { ...image, requestId: randomUUID(), data: 'YWJj' }, true);
   await tool('attach_image', { ...image, requestId: randomUUID() });
+  const { batchId } = await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Picture' }] });
+  const [draft] = (await tool('get_draft_batch', { batchId })).drafts;
+  const revision = () =>
+    Number(handle.sqlite.prepare('SELECT revision FROM ai_boards WHERE batch_id=?').get(batchId)?.revision);
+  const before = revision();
+  await tool('attach_image', { requestId: randomUUID(), batchId, draftId: draft.id, data: image.data, side: 'back' });
+  assert.equal(revision(), before + 1);
   assert.equal((await tool('get_image', { cardId: id, side: 'front' })).data, image.data);
   await web('PATCH', '/api/cards/' + id, { stackId: hidden });
   await tool('get_image', { cardId: secret, side: 'front' }, true);
@@ -636,7 +704,8 @@ test('Claude public client and loopback port matching', async (t) => {
 test('draft and stack health pages report stable totals and offsets', async (t) => {
   const { tool, web, policy } = await setup(t);
   await web('PATCH', '/api/connections/permissions', {
-    ...policy, rights: { ...policy.rights, manageDrafts: 'allow' },
+    ...policy,
+    rights: { ...policy.rights, manageDrafts: 'allow' },
   });
   for (const front of ['A', 'B']) await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front }] });
   for (const [name, field] of [
@@ -771,6 +840,9 @@ test('manual ratings require an explicit choice and a later edit blocks undo', a
   await web('PATCH', '/api/cards/' + id, { front: 'Edited' });
   await tool('undo_review', args(), true);
   await web('POST', '/api/approvals/' + activityId + '/undo', {}, 409);
+  await web('DELETE', '/api/stats/history');
+  assert.equal((await web('GET', '/api/approvals')).activity.length, 0);
+  assert.equal((await tool('get_review_history')).reviews.length, 0);
 });
 
 test('two connections to one account stay separate across restarts and simultaneous retries', async (t) => {
@@ -887,6 +959,7 @@ test('read-only draft calls and Trash reject unrelated fields before approval', 
   const read = async () => (await tool('get_draft_batch', { batchId })).drafts[0];
   const { id, revision } = await read();
   const changes = [{ id, revision, front: 'Changed' }];
+  await tool('update_drafts', { requestId: randomUUID(), batchId, changes: [{ id, revision, front: ' ' }] }, true);
   await tool('get_draft_batch', { batchId, changes }, true);
   await tool('discard_batch', { requestId: randomUUID(), batchId, changes }, true);
   assert.equal((await read()).front, 'Original');

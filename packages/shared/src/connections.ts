@@ -82,3 +82,17 @@ export interface Approval {
   rating: boolean;
   form: boolean;
 }
+
+// These details are for the signed-in owner only. Never return them as part
+// of a tool result, a pending-list summary or an inline form.
+export type ApprovalPreview =
+  | { kind: 'stack'; stack: string; fronts: string[]; retention: number }
+  | {
+      kind: 'cards';
+      action: 'trash' | 'add' | 'move' | 'pause' | 'resume';
+      cards: { stack: string; front: string; back: string; hint: string }[];
+      destination?: string;
+      retention?: number;
+    };
+export type ApprovalReview = Approval & { userId: string; domain: string; preview?: ApprovalPreview };
+export const approvalPath = (id: string) => '/approve?approval=' + encodeURIComponent(id);

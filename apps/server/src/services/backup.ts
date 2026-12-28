@@ -234,7 +234,7 @@ export async function createBackup(
     let names: string[];
     try {
       copy.exec(
-        "DELETE FROM ai_keys; DELETE FROM sessions; DELETE FROM receipts; DELETE FROM mcp_records WHERE kind NOT IN ('activity','blocked'); UPDATE library_settings SET mcp=0; DELETE FROM auth_tokens;",
+        "DELETE FROM ai_keys; DELETE FROM sessions; DELETE FROM receipts; DELETE FROM mcp_records WHERE kind NOT IN ('activity','blocked','policy'); UPDATE library_settings SET mcp=0; DELETE FROM auth_tokens;",
       );
       copy.exec('VACUUM;');
       const check = integrityCheck(copy);

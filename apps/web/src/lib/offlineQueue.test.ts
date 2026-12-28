@@ -35,13 +35,14 @@ function installMockStorage() {
 
 test('offlineQueue enqueues, sends clientReviewId on flush, and handles permanent vs transient errors', async () => {
   installMockStorage();
-  clearPendingReviews();
+  clearPendingReviews('one');
 
   const idOk = createClientReviewId();
   const idGone = createClientReviewId();
   const idRetry = createClientReviewId();
 
   enqueueReview({
+    userId: 'one',
     cardId: 'crd_ok',
     rating: 3,
     mode: 'fsrs',
@@ -51,6 +52,7 @@ test('offlineQueue enqueues, sends clientReviewId on flush, and handles permanen
     clientReviewId: idOk,
   });
   enqueueReview({
+    userId: 'one',
     cardId: 'crd_gone',
     rating: 1,
     mode: 'fsrs',
@@ -60,6 +62,7 @@ test('offlineQueue enqueues, sends clientReviewId on flush, and handles permanen
     clientReviewId: idGone,
   });
   enqueueReview({
+    userId: 'one',
     cardId: 'crd_retry',
     rating: 4,
     mode: 'free',
@@ -86,7 +89,7 @@ test('offlineQueue enqueues, sends clientReviewId on flush, and handles permanen
   }) as typeof fetch;
 
   try {
-    const flushed = await flushPendingReviews();
+    const flushed = await flushPendingReviews('one');
     assert.deepEqual(flushed, { sent: 1, refused: 1 });
     assert.equal(sentBodies.length, 3);
     assert.equal(sentBodies[0].clientReviewId, idOk);
@@ -96,15 +99,16 @@ test('offlineQueue enqueues, sends clientReviewId on flush, and handles permanen
     assert.equal(getPendingReviewCount(), 1);
   } finally {
     globalThis.fetch = originalFetch;
-    clearPendingReviews();
+    clearPendingReviews('one');
   }
 });
 
 test('offlineQueue serializes concurrent flushes and preserves reviews enqueued mid-flush', async () => {
   installMockStorage();
-  clearPendingReviews();
+  clearPendingReviews('one');
 
   enqueueReview({
+    userId: 'one',
     cardId: 'crd_first',
     rating: 3,
     mode: 'fsrs',
@@ -121,6 +125,7 @@ test('offlineQueue serializes concurrent flushes and preserves reviews enqueued 
     // Enqueue a second review while the first flush is still in flight
     if (fetchCalls === 1) {
       enqueueReview({
+        userId: 'one',
         cardId: 'crd_second',
         rating: 2,
         mode: 'fsrs',
@@ -134,22 +139,23 @@ test('offlineQueue serializes concurrent flushes and preserves reviews enqueued 
   }) as typeof fetch;
 
   try {
-    const [a, b] = await Promise.all([flushPendingReviews(), flushPendingReviews()]);
+    const [a, b] = await Promise.all([flushPendingReviews('one'), flushPendingReviews('one')]);
     assert.deepEqual(a, { sent: 1, refused: 0 });
     assert.deepEqual(b, { sent: 1, refused: 0 });
     assert.equal(fetchCalls, 1);
     assert.equal(getPendingReviewCount(), 1);
   } finally {
     globalThis.fetch = originalFetch;
-    clearPendingReviews();
+    clearPendingReviews('one');
   }
 });
 
 test('removePendingReview cancels a queued review by clientReviewId', () => {
   installMockStorage();
-  clearPendingReviews();
+  clearPendingReviews('one');
 
   enqueueReview({
+    userId: 'one',
     cardId: 'crd_a',
     rating: 1,
     mode: 'fsrs',
@@ -159,6 +165,7 @@ test('removePendingReview cancels a queued review by clientReviewId', () => {
     clientReviewId: 'crev_cancel_me',
   });
   enqueueReview({
+    userId: 'one',
     cardId: 'crd_b',
     rating: 3,
     mode: 'fsrs',
@@ -171,5 +178,32 @@ test('removePendingReview cancels a queued review by clientReviewId', () => {
   assert.equal(removePendingReview('crev_missing'), false);
   assert.equal(removePendingReview('crev_cancel_me'), true);
   assert.equal(getPendingReviewCount(), 1);
-  clearPendingReviews();
+  clearPendingReviews('one');
+});
+
+test('signing in or out as someone else keeps offline answers and stops on a session change', async (t) => {
+  installMockStorage();
+  for (const userId of ['one', 'two', 'one']) {
+    enqueueReview({
+      userId,
+      cardId: 'card-' + userId,
+      rating: 3,
+      mode: 'fsrs',
+      recallMode: 'flip',
+      elapsedMs: 2000,
+      clientReviewedAt: Date.now(),
+    });
+  }
+  const sent: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (_url: string, init: RequestInit) => {
+    const { userId, cardId } = JSON.parse(String(init.body));
+    sent.push(userId + '/' + cardId);
+    return new Response(null, { status: 401 });
+  });
+  await flushPendingReviews('one');
+  await flushPendingReviews('two');
+  assert.deepEqual(sent, ['one/card-one', 'two/card-two']);
+  clearPendingReviews('two');
+  assert.equal(getPendingReviewCount('two'), 0);
+  assert.equal(getPendingReviewCount('one'), 2);
 });

@@ -140,6 +140,7 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     });
     assert.equal(getA.status, 200);
     assert.equal(getA.headers.get('content-type'), 'image/png');
+    assert.match(getA.headers.get('vary') ?? '', /cookie/i);
     assert.equal(getA.headers.get('content-security-policy'), "default-src 'none'; sandbox");
 
     const getB = await app.request(`/api/media/${mediaId}`, {
@@ -181,6 +182,15 @@ test('media upload, auth isolation, card image attachment, and study queue work 
     const qBody = (await qRes.json()) as { queue: { frontImageId: string | null }[] };
     assert.equal(qBody.queue[0]?.frontImageId, mediaId);
 
+    const owner = { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` };
+    const deleteImage = () => app.request('/api/media/' + mediaId, { method: 'DELETE', headers: owner });
+    assert.equal((await deleteImage()).status, 409);
+    const wrongAccount = await app.request('/api/study/review', {
+      method: 'POST', headers: { ...owner, 'content-type': 'application/json' },
+      body: JSON.stringify({ userId: 'different-account', cardId, rating: 3 }),
+    });
+    assert.equal(wrongAccount.status, 401);
+
     // 5. Retain the image until the card leaves Trash permanently.
     const delCard = await app.request(`/api/cards/${cardId}`, {
       method: 'DELETE',
@@ -192,6 +202,7 @@ test('media upload, auth isolation, card image attachment, and study queue work 
       headers: { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}` },
     });
     assert.equal(afterDel.status, 200);
+    assert.equal((await deleteImage()).status, 409);
     const { trashId } = (await delCard.json()) as { trashId: string };
     const headers = { cookie: `${SESSION_COOKIE_NAME}=${sessA.rawToken}`, 'X-Confirm-Delete': trashId };
     assert.equal((await app.request('/api/library/trash/' + trashId, { method: 'DELETE', headers })).status, 200);

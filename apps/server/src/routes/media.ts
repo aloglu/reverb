@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { and, eq, inArray, isNotNull, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, notExists, or } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
 import { aiDrafts, cards, media, retainedMedia } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -24,7 +24,7 @@ const MEDIA_TYPES: Record<string, string> = { png: 'image/png', jpg: 'image/jpeg
  * a name with "/" or ".." would point outside the media folder.
  */
 export function mediaFileName(row: { id: string; ext: string }): string | null {
-  if (!/^[A-Za-z0-9_-]{1,64}$/.test(row.id) || !(row.ext in MEDIA_TYPES)) return null;
+  if (!/^[A-Za-z0-9_-]{1,64}$/.test(row.id) || !Object.hasOwn(MEDIA_TYPES, row.ext)) return null;
   return `${row.id}.${row.ext}`;
 }
 
@@ -211,6 +211,7 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       headers: {
         'Content-Type': row.mimeType,
         'Cache-Control': 'private, max-age=31536000, immutable',
+        Vary: 'Cookie',
         'X-Content-Type-Options': 'nosniff',
         'Content-Security-Policy': "default-src 'none'; sandbox",
       },
@@ -230,25 +231,15 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
     if (found.length === 0) return c.json({ error: 'Image not found.' }, 404);
 
     const row = found[0];
-    if ((await db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, id)).limit(1)).length)
-      return c.json({ error: 'This image is still needed for recovery.' }, 409);
-    // Clear any references to this image, so no card and no draft keeps a dangling ID
-    await db
-      .update(cards)
-      .set({ frontImageId: null })
-      .where(and(eq(cards.userId, session.user.id), eq(cards.frontImageId, row.id)));
-    await db
-      .update(cards)
-      .set({ backImageId: null })
-      .where(and(eq(cards.userId, session.user.id), eq(cards.backImageId, row.id)));
-    await db
-      .update(aiDrafts)
-      .set({ frontImageId: null })
-      .where(and(eq(aiDrafts.userId, session.user.id), eq(aiDrafts.frontImageId, row.id)));
-    await db
-      .update(aiDrafts)
-      .set({ backImageId: null })
-      .where(and(eq(aiDrafts.userId, session.user.id), eq(aiDrafts.backImageId, row.id)));
+    // Test references in the DELETE itself so a new attachment cannot slip between checks.
+    const removed = await db.delete(media).where(and(
+      eq(media.id, id),
+      eq(media.userId, session.user.id),
+      notExists(db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, id))),
+      notExists(db.select().from(cards).where(or(eq(cards.frontImageId, id), eq(cards.backImageId, id)))),
+      notExists(db.select().from(aiDrafts).where(or(eq(aiDrafts.frontImageId, id), eq(aiDrafts.backImageId, id)))),
+    )).returning({ id: media.id });
+    if (!removed.length) return c.json({ error: 'This image is still in use.' }, 409);
 
     const name = mediaFileName(row);
     try {
@@ -257,7 +248,6 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       // Ignore already-deleted file
     }
 
-    await db.delete(media).where(eq(media.id, row.id));
     return c.json({ ok: true });
   });
 

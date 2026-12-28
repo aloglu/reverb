@@ -3,8 +3,7 @@ import { defaultPolicy, permissionKeys, permissions, type AccountPolicy, type As
 import { apiFetch, type PublicUser } from '../lib/api';
 import { useHeightChange } from '../lib/motion';
 import { playClick } from '../lib/sound';
-import { AuthBrand } from './AuthScreen';
-import './connect.css';
+import { ConnectionPage, ShowAll } from './ConnectionPage';
 
 type Consent = Pick<Assistant, 'name' | 'domain' | 'userId' | 'clientId'> & { policy: AccountPolicy };
 type Choice = AccountPolicy['rights'][keyof AccountPolicy['rights']];
@@ -87,82 +86,60 @@ export function ConnectScreen({ request, user }: { request: string; user: Public
   }
 
   return (
-    <main className="connect-page">
-      <article className="connect-card">
-        <header>
-          <AuthBrand />
-          <div className="connect-account">
-            Signed in as <bdi>{user.displayName}</bdi>
-          </div>
-        </header>
-        {client ? (
-          <>
-            <h1>
-              Connect <bdi>{client.name}</bdi>?
-            </h1>
-            <p>
-              Apps choose their own names. Only connect if you recognize <strong>{new URL(client.clientId).host}</strong>
-              {new URL(client.clientId).host !== client.domain && <> and its return address <strong>{client.domain}</strong></>}.
-            </p>
-            <div className="connect-heading">
-              <h2>Permissions</h2>
-              <button
-                aria-expanded={expanded}
-                aria-controls="permissions"
-                onClick={() => {
-                  playClick(320);
-                  setExpanded(!expanded);
-                }}
-              >
-                {expanded ? 'Show summary' : 'Show all ' + permissionKeys.length}
-                <svg
-                  aria-hidden="true"
-                  width="14"
-                  height="14"
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                >
-                  <path d="m6 9 6 6 6-6" />
-                </svg>
-              </button>
-            </div>
-            <dl id="permissions">
-              {(['allow', 'ask', 'off'] as const).map((choice) => (
-                <PermissionGroup key={choice} choice={choice} policy={client.policy} expanded={expanded} />
-              ))}
-            </dl>
-            <p className="connect-note">
-              Assistants can answer their own approval prompts. Manage permissions for all assistants in{' '}
-              <b>Settings → Connections</b>.
-            </p>
-          </>
-        ) : (
-          !error && (
-            <p className="mt-5" role="status">
-              Loading…
-            </p>
-          )
-        )}
-        {error && (
-          <p className="mt-5" role="alert">
-            {error}
+    <ConnectionPage user={user}>
+      {client ? (
+        <>
+          <h1>
+            Connect <bdi>{client.name}</bdi>?
+          </h1>
+          <p>
+            Apps choose their own names. Only connect if you recognize <strong>{new URL(client.clientId).host}</strong>
+            {new URL(client.clientId).host !== client.domain && (
+              <>
+                {' '}
+                and its return address <strong>{client.domain}</strong>
+              </>
+            )}
+            .
           </p>
-        )}
-        {client && (
-          <footer>
-            <button className="t-btn" disabled={busy} onClick={() => decide(false)}>
-              Decline
-            </button>
-            <button className="t-btn primary" disabled={busy} onClick={() => decide(true)}>
-              Connect
-            </button>
-          </footer>
-        )}
-      </article>
-    </main>
+          <div className="connect-heading">
+            <h2>Permissions</h2>
+            <ShowAll controls="permissions" expanded={expanded} toggle={setExpanded}>
+              {expanded ? 'Show summary' : 'Show all ' + permissionKeys.length}
+            </ShowAll>
+          </div>
+          <dl id="permissions">
+            {(['allow', 'ask', 'off'] as const).map((choice) => (
+              <PermissionGroup key={choice} choice={choice} policy={client.policy} expanded={expanded} />
+            ))}
+          </dl>
+          <p className="connect-note">
+            Assistants can answer their own approval prompts. Manage permissions for all assistants in{' '}
+            <b>Settings → Connections</b>.
+          </p>
+        </>
+      ) : (
+        !error && (
+          <p className="mt-5" role="status">
+            Loading…
+          </p>
+        )
+      )}
+      {error && (
+        <p className="mt-5" role="alert">
+          {error}
+        </p>
+      )}
+      {client && (
+        <footer>
+          <button className="t-btn" disabled={busy} onClick={() => decide(false)}>
+            Decline
+          </button>
+          <button className="t-btn primary" disabled={busy} onClick={() => decide(true)}>
+            Connect
+          </button>
+        </footer>
+      )}
+    </ConnectionPage>
   );
 }

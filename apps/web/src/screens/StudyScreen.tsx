@@ -32,6 +32,7 @@ import { Icon } from './create/icons';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 
 interface StudyScreenProps {
+  userId: string;
   stackId: string | null;
   stackName: string | null;
   defaultRecall: RecallMode;
@@ -80,6 +81,7 @@ const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }
 ];
 
 export function StudyScreen({
+  userId,
   stackId,
   stackName,
   defaultRecall,
@@ -170,7 +172,7 @@ export function StudyScreen({
     const seq = ++reqSeqRef.current;
     setLoadError(null);
     try {
-      await flushPendingReviews();
+      await flushPendingReviews(userId);
       const params = new URLSearchParams({ mode: studyMode });
       if (stackId) params.set('stackId', stackId);
       const data = await apiFetch<{ queue: StudyCardItem[] }>(`/api/study/queue?${params.toString()}`);
@@ -202,7 +204,7 @@ export function StudyScreen({
     } finally {
       if (seq === reqSeqRef.current) setInitialLoading(false);
     }
-  }, [clearTimers, stackId, studyMode]);
+  }, [clearTimers, stackId, studyMode, userId]);
 
   useEffect(() => {
     loadQueue();
@@ -275,9 +277,10 @@ export function StudyScreen({
       playClick(meta?.pitch ?? 400, 0.042);
 
       const currentIdx = idx;
-      const elapsedMs = Math.max(0, Date.now() - cardShownAtRef.current);
+      const elapsedMs = Math.min(3_600_000, Math.max(0, Date.now() - cardShownAtRef.current));
       const clientReviewId = createClientReviewId();
       const payload = {
+        userId,
         cardId: current.id,
         rating,
         mode: studyMode,
@@ -364,7 +367,7 @@ export function StudyScreen({
           }
           onReviewed(nearEnd);
           // The server answers again: send the answers it missed.
-          if (getPendingReviewCount() > 0) void flushPendingReviews();
+          if (getPendingReviewCount(userId) > 0) void flushPendingReviews(userId);
         } catch (err) {
           const status = err instanceof ApiError ? err.status : 0;
           const next = afterFailure(status);
@@ -383,7 +386,7 @@ export function StudyScreen({
       setUndoStack((prev) => [...prev.slice(-19), entry]);
       await entry.pendingPromise;
     },
-    [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onSignedOut, onToast, recallMode, reducedMotion, studyMode, undoing],
+    [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onSignedOut, onToast, recallMode, reducedMotion, studyMode, undoing, userId],
   );
 
   const handleUndo = useCallback(async () => {

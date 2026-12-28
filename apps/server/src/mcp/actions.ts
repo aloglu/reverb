@@ -8,6 +8,7 @@ import {
   createStackSchema,
   stackColorKeys,
   stackHexColor,
+  type ApprovalPreview,
   type Connection,
   type Permission,
 } from '@reverb/shared';
@@ -24,6 +25,7 @@ import {
   makeCards,
   makeStack,
   ownedStack,
+  settings,
   trashBatch,
   trashCards,
 } from '../services/library.js';
@@ -62,6 +64,8 @@ export type Context = {
 export interface Operation {
   summary: string;
   details?: string;
+  preview?: ApprovalPreview;
+  temporaryScope?: string;
   state?: unknown;
   stacks?: string[];
   needs?: Permission[];
@@ -404,6 +408,11 @@ define(
     const s = await stack(ctx, p.stackId);
     return {
       summary: 'Add ' + cardCount(p.cards.length) + ' directly to ' + s.name,
+      preview: {
+        kind: 'cards',
+        action: 'add',
+        cards: p.cards.map(({ front, back, hint }) => ({ stack: s.name, front, back, hint })),
+      },
       stacks: [s.id],
       state: s,
       run: async () => {
@@ -463,6 +472,15 @@ type CardChange = { stackId: string } | { suspended: boolean } | { trash: true }
 async function changeCards(ctx: Context, cardIds: string[], change: CardChange): Promise<Operation> {
   const rows = await readCards(ctx, cardIds);
   const dest = 'stackId' in change ? await stack(ctx, change.stackId) : null;
+  const sourceIds = [...new Set(rows.map((r) => r.stackId))];
+  const sources = await ctx.db
+    .select({ id: stacks.id, name: stacks.name })
+    .from(stacks)
+    .where(and(eq(stacks.userId, ctx.userId), inArray(stacks.id, sourceIds)))
+    .orderBy(asc(stacks.id));
+  const names = new Map(sources.map((s) => [s.id, s.name]));
+  const retention = 'trash' in change ? (await settings(ctx.db)).retention : undefined;
+  const action = 'trash' in change ? 'trash' : 'suspended' in change ? (change.suspended ? 'pause' : 'resume') : 'move';
   const count = cardCount(rows.length);
   const summary = dest
     ? 'Move ' + count + ' to ' + dest.name
@@ -473,7 +491,20 @@ async function changeCards(ctx: Context, cardIds: string[], change: CardChange):
     summary,
     details: rows.map((r) => r.front || 'Picture card').join('\n'),
     needs: ['library'],
-    state: { rows, dest },
+    state: { rows, dest, sources, retention },
+    temporaryScope: dest?.id ?? action,
+    preview: {
+      kind: 'cards',
+      action,
+      retention,
+      destination: dest?.name,
+      cards: rows.map((r) => ({
+        stack: names.get(r.stackId)!,
+        front: r.front || 'Picture card',
+        back: r.back || (r.backImageId ? 'Picture' : ''),
+        hint: r.hint,
+      })),
+    },
     stacks: [...rows.map((r) => r.stackId), ...(dest ? [dest.id] : [])],
     run: async () => {
       if ('trash' in change) {
@@ -523,11 +554,18 @@ define(
   { stackId: id },
   async (ctx, p) => {
     const s = await stack(ctx, p.stackId);
-    const rows = await ctx.db.select().from(cards).where(eq(cards.stackId, s.id));
+    const rows = await ctx.db
+      .select()
+      .from(cards)
+      .where(and(eq(cards.stackId, s.id), eq(cards.userId, ctx.userId)))
+      .orderBy(asc(cards.createdAt), asc(cards.id));
+    const { retention } = await settings(ctx.db);
+    const fronts = rows.map((r) => r.front || 'Picture card');
     return {
       summary: 'Move ' + s.name + ' and ' + cardCount(rows.length) + ' to Trash',
-      details: rows.map((r) => r.front || 'Picture card').join('\n'),
-      state: { s, rows },
+      details: fronts.join('\n'),
+      preview: { kind: 'stack', stack: s.name, fronts, retention },
+      state: { s, rows, retention },
       needs: ['library'],
       stacks: [s.id],
       run: async () => {
@@ -728,6 +766,7 @@ define(
         for (const { id, revision, ...d } of p.changes) {
           const draft = rows.find((r) => r.id === id && r.revision === revision);
           check(draft, 'Draft changed.', 409);
+          check(d.front !== '' || draft.frontImageId, 'Add a front or a picture.');
           check(!d.off || !draft.later, 'This draft is kept for later.', 409);
           await ctx.db
             .update(aiDrafts)

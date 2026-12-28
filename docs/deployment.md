@@ -123,7 +123,7 @@ A reverb backup is one zip file, for example `reverb-backup-20261205-031500-auto
 - `media/`: the images that the cards use.
 - `manifest.json`: the reverb version, the date and the counts.
 
-Backups exclude sign-in sessions, open invite links, MCP connections, access tokens, pending approvals and active study sessions.
+Backups keep each member’s MCP permission settings. They exclude sign-in sessions, open invite and recovery links, MCP connections, access tokens, pending approvals and active study sessions. After a restore, MCP is off. Check permissions before reconnecting assistants, especially if you restored an older backup.
 
 reverb makes a backup while it runs. It copies the database as it is at one moment, and SQLite checks the copy before reverb keeps it. Before a restore, reverb checks each file in the backup against the size and checksum that the zip file records. Do not copy `reverb.db` by hand while reverb runs: the copy can be incomplete.
 

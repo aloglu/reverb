@@ -3,7 +3,7 @@ import {
   type AccountPolicy,
   permissions,
   permissionKeys,
-  type Approval,
+  approvalPath,
   type Assistant,
   type Policy,
   type Permission,
@@ -17,7 +17,6 @@ import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
 import { Segmented, type SegmentedOption } from './Segmented';
 import { Icon } from '../screens/create/icons';
-import { Select } from './Select';
 import { Swap, SIDE } from './Swap';
 import { Reveal } from './Field';
 
@@ -66,39 +65,22 @@ export function Connections({ user, members, toast }: Props) {
   const [state, set] = useState<State | null>(() => settingsData().connections as State | null);
   const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
   const [permissionsOpen, showPermissions] = useState(false);
-  const [approval, review] = useState<Approval>();
-
   const [busy, block] = useState(false);
   const [error, warn] = useState('');
   const [ask, confirm] = useState('');
-  const [expired, expire] = useState(false);
-  const [rating, rate] = useState('');
-  const [hour, remember] = useState(false);
   const [activity, historyOpen] = useState(false);
-  const [expanded, expand] = useState(false);
   const [admin, manage] = useState(false);
   const lock = useRef(false);
   const top = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
   useHeightChange(body, state?.enabled);
-  const page = approval ? 'review' : activity ? 'history' : state ? 'main' : 'loading';
-  function reset() {
+  const page = activity ? 'history' : state ? 'main' : 'loading';
+  function back() {
     showPermissions(false);
-    review(undefined);
-    rate('');
-    remember(false);
-    expire(false);
     warn('');
     confirm('');
     historyOpen(false);
-    expand(false);
     manage(false);
-    if (location.pathname === '/settings' && /[?&]approval=/.test(location.search)) {
-      history.replaceState(history.state, '', '/settings');
-    }
-  }
-  function back() {
-    reset();
     playClick(320);
   }
   async function run(fn: () => Promise<void>) {
@@ -121,32 +103,18 @@ export function Connections({ user, members, toast }: Props) {
     const id = ++fetchId.current;
     const cache = settingsData();
     const [data, items] = await Promise.all([apiFetch<State>(base), apiFetch<ConnectionRequests>(approvals)]);
-    if (id !== fetchId.current || cache !== settingsData()) return items;
+    if (id !== fetchId.current || cache !== settingsData()) return;
     set(data);
     rememberConnections(data, items);
     load(items);
-    return items;
-  }
-  async function start(request: string) {
-    await run(async () => {
-      const items = await refresh();
-      const item = items.pending.find((a) => a.id === request);
-      if (!item) throw new Error('This approval expired or was already handled.');
-      review(await apiFetch<Approval>(approvals + '/' + item.id));
-    });
   }
   useEffect(() => {
-    const request = new URLSearchParams(location.search).get('approval');
-    if (request) void start(request);
-    else void refresh().catch((e) => warn(e.message));
+    const reload = () => void refresh().catch((e) => warn(e.message));
+    reload();
+    // Returning from an approval can restore Settings from browser history.
+    window.addEventListener('pageshow', reload);
+    return () => window.removeEventListener('pageshow', reload);
   }, []);
-  useEffect(() => {
-    if (!approval) return;
-    const timer = setTimeout(() => expire(true), Math.max(approval.expiresAt - Date.now(), 0));
-    return () => clearTimeout(timer);
-  }, [approval]);
-  // A normal visit to Settings keeps its scroll position. Follow deep links
-  // and return to the section heading after a change of view.
   const previous = useRef('main');
   useEffect(() => {
     if (!settled || page === 'loading' || (page === previous.current && !error)) return;
@@ -195,16 +163,6 @@ export function Connections({ user, members, toast }: Props) {
       lock.current = false;
     }
   }
-  function decide(allow: boolean) {
-    if (!approval) return;
-    void run(async () => {
-      await send(approvals + '/' + approval.id, 'POST', { allow, hour, rating: rating ? Number(rating) : undefined });
-      if (allow) draftsChanged();
-      await refresh();
-      reset();
-      toast(allow ? 'Approved' : 'Declined');
-    });
-  }
   function enable(enabled: boolean, userId?: string) {
     void run(async () => {
       await send(base + '/admin', 'PATCH', { enabled, userId });
@@ -247,69 +205,12 @@ export function Connections({ user, members, toast }: Props) {
         ref={top}
         tabIndex={-1}
       >
-        {approval ? 'Review request' : activity ? 'Recent activity' : 'Connections'}
+        {activity ? 'Recent activity' : 'Connections'}
       </h2>
       <div className="lib-settings connections">
         <div className="lib-content" ref={body}>
           <Swap id={page} motion={() => SIDE(page === 'main' ? -1 : 1)}>
-            {approval ? (
-              <div>
-                <p className="lib-note">
-                  Requested by {approval.name} ·{' '}
-                  {state?.connections.find((c) => c.id === approval.connectionId)?.domain}
-                </p>
-                <b>{approval.summary}</b>
-                <pre className="connection-details">{expanded ? approval.details : approval.details.slice(0, 600)}</pre>
-                {approval.details.length > 600 && (
-                  <button className="text-link min-h-11" onClick={() => expand(!expanded)}>
-                    {expanded ? 'Show less' : 'Show all'}
-                  </button>
-                )}
-                {approval.rating && (
-                  <Select
-                    kind="field"
-                    ariaLabel="Your rating"
-                    value={rating}
-                    onChange={rate}
-                    options={['Choose a rating', 'Again', 'Hard', 'Good', 'Easy'].map((label, i) => ({
-                      label,
-                      value: i ? String(i) : '',
-                    }))}
-                  />
-                )}
-                {approval.canRemember && (
-                  <label className="lib-line">
-                    <input
-                      className="t-check"
-                      type="checkbox"
-                      checked={hour}
-                      onChange={(e) => remember(e.target.checked)}
-                    />
-                    Allow this action on the same stacks for one hour
-                  </label>
-                )}
-                <p role="status" className="lib-note">
-                  {expired
-                    ? 'This request expired.'
-                    : 'Expires at ' + new Date(approval.expiresAt).toLocaleTimeString()}
-                </p>
-                <div className="lib-actions">
-                  <button className="t-btn" disabled={busy} onClick={back}>
-                    Back
-                  </button>
-                  <button className="t-btn" disabled={busy || expired} onClick={() => decide(false)}>
-                    Decline
-                  </button>
-                  <button
-                    className="t-btn primary"
-                    disabled={busy || expired || (approval.rating && !rating)}
-                    onClick={() => decide(true)}
-                  >
-                    Approve
-                  </button>
-                </div>
-              </div>
-            ) : activity ? (
+            {activity ? (
               <div>
                 <p className="lib-note">
                   Changes in the last 30 days. Undo is available for unchanged cards, recent ratings and items still in
@@ -396,15 +297,10 @@ export function Connections({ user, members, toast }: Props) {
                       </div>
                     )}
                     {requests.pending.map((a) => (
-                      <button
-                        key={a.id}
-                        className="lib-row"
-                        disabled={busy}
-                        onClick={() => void run(async () => review(await apiFetch<Approval>(approvals + '/' + a.id)))}
-                      >
+                      <a key={a.id} className="lib-row" href={approvalPath(a.id)}>
                         <b>Review · {a.name}</b>
                         <span>{a.summary}</span>
-                      </button>
+                      </a>
                     ))}
                     {state.connections.map((c) => (
                       <div key={c.id}>

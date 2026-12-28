@@ -4,9 +4,10 @@ import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
 import { loadConfig } from '../env.js';
 import { openDatabase } from '../db/client.js';
 import { createApp } from '../index.js';
-import { passkeys, users } from '../db/schema.js';
+import { put, get } from '../mcp/store.js';
+import { passkeys, sessions, users } from '../db/schema.js';
 import { createSession, SESSION_COOKIE_NAME } from './session.js';
-import { markAuthTokenUsed, mintAuthToken, validateAuthToken } from './tokens.js';
+import { endRecoveredAccess, markAuthTokenUsed, mintAuthToken, validateAuthToken } from './tokens.js';
 import { mintAdminRecoveryLink } from '../cli.js';
 
 const testConfig = loadConfig({
@@ -76,6 +77,18 @@ test('one-time invite and recovery tokens enforce expiry and single use', async 
     assert.ok(recovery.url.startsWith('https://reverb.example.com/recover/'));
     const validRecovery = await validateAuthToken(handle.db, testConfig, recovery.rawToken);
     assert.equal(validRecovery?.targetDisplayName, 'Alice');
+    const sibling = await mintAdminRecoveryLink(handle.db, testConfig);
+    await createSession(handle.db, testConfig, 'usr_admin');
+    await put(handle.db, 'connection', 'agent', {}, 'usr_admin');
+    await put(handle.db, 'access', 'access', {}, 'usr_admin', 'agent');
+    await put(handle.db, 'blocked', 'usr_admin', true, 'usr_admin');
+    await endRecoveredAccess(handle.db, 'usr_admin', Date.now());
+    assert.equal(await validateAuthToken(handle.db, testConfig, sibling.rawToken), null);
+    assert.equal(await validateAuthToken(handle.db, testConfig, recovery.rawToken), null);
+    assert.equal((await handle.db.select().from(sessions)).length, 0);
+    assert.equal(await get(handle.db, 'connection', 'agent'), undefined);
+    assert.equal(await get(handle.db, 'access', 'access'), undefined);
+    assert.equal(await get(handle.db, 'blocked', 'usr_admin'), true);
   } finally {
     handle.close();
   }

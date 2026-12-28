@@ -19,6 +19,7 @@ const STATE_LEARNING = 1;
 const STATE_RELEARNING = 3;
 
 const reviewInputSchema = z.object({
+  userId: z.string().min(1).optional(),
   cardId: z.string().min(1),
   rating: ratingSchema,
   mode: studyModeSchema.default('fsrs'),
@@ -116,6 +117,8 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
     const parsed = reviewInputSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: 'Invalid review payload.' }, 400);
 
+    // A different tab can switch the session while this tab is sending offline answers.
+    if (parsed.data.userId && parsed.data.userId !== session.user.id) return c.json({ error: 'Account changed.' }, 401);
     return c.json(await recordReview(db,transaction,session.user,parsed.data));
   });
 

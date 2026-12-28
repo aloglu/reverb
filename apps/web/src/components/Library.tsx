@@ -413,20 +413,11 @@ export function TrashSection({ stacks, toast, onChange }: Common & { onChange: (
   }
   function restore(e: EventRow) {
     void run(async () => {
-      // Preserve the original name unless it has been reused since deletion.
-      let name = e.label;
-      if (e.kind === 'stack' && !ids.length) {
-        for (let i = 2; stacks.some((s) => s.name === name); i++) {
-          const suffix = ' (' + i + ')';
-          name = e.label.slice(0, 80 - suffix.length) + suffix;
-        }
-      }
       await apiFetch(base + '/trash/' + e.id + '/restore', {
         method: 'POST',
         body: JSON.stringify({
           ids: ids.length ? ids : undefined,
           stackId: target || undefined,
-          name: e.kind === 'stack' && !ids.length ? name : undefined,
         }),
       });
       await load();

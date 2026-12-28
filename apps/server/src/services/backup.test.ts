@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import { defaultPolicy } from '@reverb/shared';
+import { accountPolicy, put } from '../mcp/store.js';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -51,6 +53,8 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     await seed(handle, dataDir);
     const cfg = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', DATA_DIR: dataDir });
     await createSession(handle.db, cfg, 'u1');
+    const policy = { revision: 3, rights: { ...defaultPolicy.rights, library: 'off' } };
+    await put(handle.db, 'policy', 'u1', policy, 'u1');
     handle.sqlite.exec(`UPDATE library_settings SET mcp=1;
       INSERT INTO mcp_records(kind,id,value,expires_at) VALUES ('access','access','SENSITIVE',9999999999999),('pending','one','SENSITIVE',9999999999999),('connection','id','{}',9999999999999);`);
     // The running server holds an open write transaction on its own connection.
@@ -82,7 +86,9 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     assert.equal(n("SELECT count(*) AS n FROM stacks WHERE id = 's_half'"), 0, 'an open transaction is not in the copy');
     assert.equal(n('SELECT count(*) AS n FROM ai_keys'), 0, 'AI keys are not in a backup');
     assert.equal(n('SELECT count(*) AS n FROM sessions'), 0, 'sessions are not in a backup');
-    assert.equal(n('SELECT count(*) AS n FROM mcp_records'), 0);
+    assert.equal(n('SELECT count(*) AS n FROM mcp_records'), 1);
+    const saved = copy.prepare("SELECT value FROM mcp_records WHERE kind='policy' AND id='u1'").get();
+    assert.deepEqual(JSON.parse(String(saved?.value)), policy);
     assert.equal(n('SELECT mcp n FROM library_settings'), 0);
     assert.equal(handle.sqlite.prepare('SELECT mcp FROM library_settings').get()!.mcp, 1);
     assert.equal(Buffer.from(files['reverb.db']).includes('SENSITIVE'), false);
@@ -119,6 +125,8 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
 
     assert.equal((await app.request('/api/backups', as(member))).status, 403, 'members cannot see backups');
 
+    const permissions = { revision: 4, rights: { ...defaultPolicy.rights, create: 'off' } };
+    await put(handle.db, 'policy', 'u2', permissions, 'u2');
     const made = (await (await app.request('/api/backups', as(admin, { method: 'POST' }))).json()) as { name: string };
     const download = await app.request(`/api/backups/${made.name}`, as(admin));
     assert.equal(download.status, 200);
@@ -126,6 +134,7 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
     const zipBytes = new Uint8Array(await download.arrayBuffer());
 
     // The data changes after the backup.
+    await put(handle.db, 'policy', 'u2', { ...defaultPolicy, revision: 5 }, 'u2');
     await handle.db.insert(stacks).values({ id: 's2', userId: 'u1', name: 'New', createdAt: 2, updatedAt: 2 });
     await handle.db.delete(cards).where(eq(cards.id, 'c1'));
     fs.writeFileSync(path.join(dataDir, 'media', 'med_new.png'), 'new');
@@ -143,6 +152,7 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
     assert.match(safetyBackup, /-before-restore\.zip$/);
 
     // The data is as it was, on the same handle (the server did not restart).
+    assert.deepEqual(await accountPolicy(handle.db, 'u2'), permissions);
     assert.equal((await handle.db.select().from(stacks)).length, 1);
     assert.equal((await handle.db.select().from(cards)).length, 50);
     assert.equal(fs.existsSync(path.join(dataDir, 'media', 'med_a.png')), true);

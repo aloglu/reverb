@@ -343,8 +343,14 @@ export async function restoreEvent(
   let name: string | undefined;
   if (data.stack && !requested) {
     const st = data.stack;
-    name = options.name || st.name;
-    check(!active.some((s) => s.name === name), 'Choose a different name for the restored stack.', 409);
+    // Both Trash and Undo use the names that are current in this transaction.
+    const taken = new Set(active.map((s) => s.name));
+    const base = options.name || st.name;
+    name = base;
+    for (let i = 2; taken.has(name); i++) {
+      const suffix = ' (' + i + ')';
+      name = base.slice(0, 80 - suffix.length) + suffix;
+    }
     const preset =
       st.presetId &&
       (

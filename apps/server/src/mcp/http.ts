@@ -8,7 +8,7 @@ import {
   inputRequired,
 } from '@modelcontextprotocol/server';
 import { z } from 'zod';
-import type { Connection } from '@reverb/shared';
+import { approvalPath, type Connection } from '@reverb/shared';
 import type { Handler } from 'hono';
 import { LibraryError, settings } from '../services/library.js';
 import { RateLimiter } from '../services/rateLimit.js';
@@ -110,7 +110,9 @@ function serverFor(services: Services, grant: Connection) {
           const capabilities = (ctx.mcpReq.envelope as Record<string, ClientCapabilities> | undefined)?.[
             CLIENT_CAPABILITIES_META_KEY
           ];
-          const forms = !!capabilities?.elicitation?.form;
+          // MCP 2026-07-28 defines an empty elicitation declaration as form-only.
+          const elicitation = capabilities?.elicitation;
+          const forms = !!elicitation && (!!elicitation.form || Object.keys(elicitation).length === 0);
           const reply = await call(
             services,
             grant,
@@ -127,7 +129,7 @@ function serverFor(services: Services, grant: Connection) {
               status: 'pending',
               approvalId: a.id,
               expiresAt: a.expiresAt,
-              url: services.config.origin + '/settings?approval=' + a.id,
+              url: services.config.origin + approvalPath(a.id),
             });
           const approval = a.canRemember
             ? z.enum(['once', 'hour']).describe('Allow once or for one hour for this action and stack selection')

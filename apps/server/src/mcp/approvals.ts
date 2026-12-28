@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
-import { defaultPolicy, ratingSchema, type Activity, type Approval, type Connection } from '@reverb/shared';
+import {
+  defaultPolicy,
+  ratingSchema,
+  type Activity,
+  type Approval,
+  type ApprovalReview,
+  type Connection,
+} from '@reverb/shared';
 import { getSessionUser, parseUserPreferences } from '../auth/session.js';
 import { cards, mcpRecords, retainedMedia, trash } from '../db/schema.js';
 import { undoReview } from '../routes/study.js';
@@ -15,6 +22,7 @@ export type Services = Pick<Context, 'handle' | 'config' | 'boards'>;
 type Entry = Activity & { undo?: Undo; userId: string; revision: number };
 type Pending = {
   view: Approval;
+  hasPreview?: boolean;
   tool: string;
   input: Record<string, unknown>;
   state: string;
@@ -23,6 +31,7 @@ type Pending = {
   hash: string;
 };
 type Receipt = {
+  inlineAnswer?: string;
   read?: Pick<Pending, 'tool' | 'input' | 'state'> & { resultHash: string };
   cardId?: string;
   hash: string;
@@ -121,7 +130,7 @@ define(
 );
 
 const temporaryKey = (ctx: Context, name: string, op: Operation) =>
-  digest([ctx.grant.id, ctx.grant.revision, name, op.needs, [...new Set(op.stacks)].sort()]);
+  digest([ctx.grant.id, ctx.grant.revision, name, op.needs, [...new Set(op.stacks)].sort(), op.temporaryScope]);
 const fingerprint = (ctx: Context, op: Operation) =>
   digest([ctx.grant.revision, op.needs, op.stacks, op.summary, op.state]);
 function rights(ctx: Context, keys: (keyof Connection['rights'])[]) {
@@ -180,6 +189,7 @@ async function resolve(ctx: Context, p: Pending, answer: Answer) {
     rights(ctx, op.needs ?? []);
     check(p.state === fingerprint(ctx, op), 'The item or its permissions changed. Request a new approval.', 409);
     check(!op.requireChoice || answer.rating, 'Choose a rating.');
+    check(op.requireChoice || answer.rating === undefined, 'This action does not accept a rating.');
     check(!answer.hour || view.canRemember, 'Only a single approval is available.');
     if (answer.hour)
       await put(ctx.db, 'temporary', temporaryKey(ctx, name, op), true, ctx.userId, ctx.grant.id, Date.now() + 3600000);
@@ -194,6 +204,7 @@ async function resolve(ctx: Context, p: Pending, answer: Answer) {
       ? { read: { tool: name, input: p.input, state: p.state, resultHash: digest(result) } }
       : { result, cardId }),
     hash: p.hash,
+    inlineAnswer: view.form ? digest([view.id, answer]) : undefined,
     revision: ctx.grant.revision,
   });
   await put(
@@ -261,13 +272,25 @@ export async function call(
     const hash = digest([name, input]);
     const key = digest([grant.id, tool.write ? input.requestId : (response?.id ?? randomUUID())]);
     if (response) {
+      const answer = decision.parse(response.answer);
       const p = await get<Pending>(db, 'pending', response.id);
+      // The reply can be lost after the transaction commits. Replay only the same decision.
+      if (form && !p && tool.write) {
+        const saved = await get<Receipt>(db, 'result', key);
+        if (
+          saved?.result &&
+          saved.hash === hash &&
+          saved.revision === active.revision &&
+          saved.inlineAnswer === digest([response.id, answer])
+        )
+          return { result: (await replay(ctx, saved))! };
+      }
       check(
         form && p && p.view.form && p.hash === hash && p.view.connectionId === grant.id,
         'Invalid or expired form.',
         409,
       );
-      const result = await resolve(ctx, p, decision.parse(response.answer));
+      const result = await resolve(ctx, p, answer);
       signal?.throwIfAborted();
       return { result };
     }
@@ -324,7 +347,19 @@ export async function call(
           details.length + op.summary.length < 3500,
         rating: !!op.requireChoice,
       };
-      const p: Pending = { key, hash, tool: name, state: fingerprint(ctx, op), userId: ctx.userId, view, input };
+      // Store the fingerprint, not another copy of a potentially large stack.
+      // Only a signed-in owner can load a structured preview.
+      if (op.preview && !view.form) view.details = '';
+      const p: Pending = {
+        key,
+        hash,
+        tool: name,
+        state: fingerprint(ctx, op),
+        userId: ctx.userId,
+        view,
+        input,
+        hasPreview: !!op.preview,
+      };
       await put(db, 'pending', id, p, ctx.userId, grant.id, expiresAt);
       if (tool.write) await saveResult(ctx, key, { hash, approvalId: id, revision: grant.revision });
       return { approval: view, rating: !!op.requireChoice };
@@ -375,7 +410,20 @@ export function approvals(services: Services) {
   app.get('/:id', async (c) => {
     const p = await get<Pending>(db, 'pending', c.req.param('id'));
     check(p && p.userId === c.get('userId') && !p.view.form, 'This request has expired or was already handled.', 404);
-    return c.json(p.view);
+    const grant = await connection(db, p.view.connectionId, p.userId);
+    let preview: ApprovalReview['preview'];
+    if (p.hasPreview) {
+      const ctx = { ...services, db, grant, userId: p.userId };
+      const op = await tools.get(p.tool)!.prepare(ctx, p.input);
+      check(p.state === fingerprint(ctx, op), 'The item or its permissions changed. Request a new approval.', 409);
+      preview = op.preview;
+    }
+    return c.json({
+      ...p.view,
+      userId: p.userId,
+      domain: new URL(grant.clientId).host,
+      preview,
+    } satisfies ApprovalReview);
   });
   app.post('/:id', async (c) => {
     const answer = decision.parse(await c.req.json());

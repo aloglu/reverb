@@ -1,0 +1,286 @@
+import { useEffect, useRef, useState } from 'react';
+import type { ApprovalPreview, ApprovalReview } from '@reverb/shared';
+import { ApiError, apiFetch, type PublicUser } from '../lib/api';
+import { useHeightChange } from '../lib/motion';
+import { playClick } from '../lib/sound';
+import { Select } from '../components/Select';
+import { ConnectionPage, ShowAll } from './ConnectionPage';
+
+function CardList({ preview }: { preview: ApprovalPreview }) {
+  const [expanded, toggle] = useState(false);
+  const reveal = useRef<HTMLDivElement>(null);
+  useHeightChange(reveal, expanded);
+  const stack =
+    preview.kind === 'stack'
+      ? preview.stack
+      : preview.cards.every((c) => c.stack === preview.cards[0].stack)
+        ? preview.cards[0].stack
+        : null;
+  const count = preview.kind === 'stack' ? preview.fronts.length : preview.cards.length;
+  const single = preview.kind === 'cards' && count === 1 ? preview.cards[0] : null;
+  return (
+    <>
+      <dl className="approval-details">
+        {stack && (
+          <div>
+            <dt>Stack</dt>
+            <dd>{stack}</dd>
+          </div>
+        )}
+        {preview.kind === 'cards' && preview.destination && (
+          <div>
+            <dt>To</dt>
+            <dd>{preview.destination}</dd>
+          </div>
+        )}
+        {single ? (
+          <>
+            <div>
+              <dt>Front</dt>
+              <dd>{single.front}</dd>
+            </div>
+            <div>
+              <dt>Back</dt>
+              <dd>{single.back || '—'}</dd>
+            </div>
+            {single.hint && (
+              <div>
+                <dt>Hint</dt>
+                <dd>{single.hint}</dd>
+              </div>
+            )}
+          </>
+        ) : (
+          <div>
+            <dt>Cards</dt>
+            <dd className="approval-count">
+              {count}
+              {count > 0 && (
+                <ShowAll controls="card-reveal" expanded={expanded} toggle={toggle}>
+                  {expanded ? 'Hide' : 'Show all'}
+                </ShowAll>
+              )}
+            </dd>
+          </div>
+        )}
+      </dl>
+      <div id="card-reveal" ref={reveal} inert={!expanded} aria-hidden={!expanded}>
+        {!single && count > 0 && (
+          <ol tabIndex={0} aria-label="Cards">
+            {preview.kind === 'stack'
+              ? preview.fronts.map((front, i) => <li key={i}>{front}</li>)
+              : preview.cards.map((card, i) => (
+                  <li key={i}>
+                    {!stack && <b>{card.stack} · </b>}
+                    {card.front}
+                    {preview.action === 'add' && (
+                      <>
+                        <div>{card.back}</div>
+                        {card.hint && <div>Hint · {card.hint}</div>}
+                      </>
+                    )}
+                  </li>
+                ))}
+          </ol>
+        )}
+      </div>
+      {preview.retention !== undefined && (
+        <p className="connect-note">
+          You can restore{' '}
+          {preview.kind === 'stack'
+            ? 'this stack and its cards'
+            : single
+              ? 'this card from Trash'
+              : 'these cards from Trash'}{' '}
+          for {preview.retention} {preview.retention === 1 ? 'day' : 'days'}.
+        </p>
+      )}
+    </>
+  );
+}
+
+function requestCopy(approval: ApprovalReview) {
+  const p = approval.preview;
+  if (p?.kind === 'stack')
+    return { title: 'Move this stack to Trash?', confirm: 'Move to Trash', done: 'Stack moved to Trash' };
+  if (p?.action === 'trash') {
+    const subject = p.cards.length === 1 ? 'this card' : 'these ' + p.cards.length + ' cards';
+    return {
+      title: 'Move ' + subject + ' to Trash?',
+      confirm: 'Move to Trash',
+      done: p.cards.length === 1 ? 'Card moved to Trash' : 'Cards moved to Trash',
+    };
+  }
+  return { title: 'Review request', confirm: 'Approve', done: 'Request approved' };
+}
+
+function Review({ approval }: { approval: ApprovalReview }) {
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState('');
+  const [error, setError] = useState('');
+  const [expired, setExpired] = useState(false);
+  const [hour, remember] = useState(false);
+  const [rating, rate] = useState('');
+  const body = useRef<HTMLDivElement>(null);
+  const title = useRef<HTMLHeadingElement>(null);
+  useHeightChange(body, result);
+  const copy = requestCopy(approval);
+  const preview = approval.preview;
+  useEffect(() => {
+    if (result) {
+      title.current?.focus({ preventScroll: true });
+      return;
+    }
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, approval.expiresAt - Date.now()));
+    return () => clearTimeout(timer);
+  }, [approval.expiresAt, result]);
+  async function decide(allow: boolean) {
+    if (busy || result || expired) return;
+    if (Date.now() >= approval.expiresAt) {
+      setExpired(true);
+      return;
+    }
+    setBusy(true);
+    setError('');
+    playClick(allow ? 420 : 320);
+    try {
+      await apiFetch('/api/approvals/' + encodeURIComponent(approval.id), {
+        method: 'POST',
+        body: JSON.stringify({ allow, hour: allow && hour, rating: allow && rating ? Number(rating) : undefined }),
+      });
+      setResult(allow ? copy.done : 'Request declined');
+    } catch (e) {
+      setError((e as Error).message);
+      if (e instanceof ApiError && [401, 403, 404, 409].includes(e.status)) setExpired(true);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <div ref={body} className="approval-body">
+      {result ? (
+        <>
+          <h1 tabIndex={-1} ref={title}>
+            {result}
+          </h1>
+          <p>
+            You can close this page and return to <bdi>{approval.name}</bdi>.
+          </p>
+        </>
+      ) : (
+        <>
+          <h1>{copy.title}</h1>
+          <p>
+            Requested by{' '}
+            <strong>
+              <bdi>{approval.name}</bdi>
+            </strong>{' '}
+            (<bdi>{approval.domain}</bdi>)
+          </p>
+          <div className="connect-heading approval-heading">
+            <h2>{preview?.kind === 'stack' ? 'Stack details' : preview ? 'Card details' : 'Request details'}</h2>
+            {!expired && (
+              <time dateTime={new Date(approval.expiresAt).toISOString()}>
+                Request expires at{' '}
+                {new Date(approval.expiresAt).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}
+              </time>
+            )}
+          </div>
+          {preview?.kind !== 'stack' && preview?.action !== 'trash' && (
+            <p className="approval-summary">
+              <strong>{approval.summary}</strong>
+            </p>
+          )}
+          {preview ? (
+            <CardList preview={preview} />
+          ) : (
+            approval.details &&
+            approval.details !== '{}' && <pre className="connection-details">{approval.details}</pre>
+          )}
+          {approval.rating && (
+            <div className="mt-4">
+              <Select
+                kind="field"
+                ariaLabel="Your rating"
+                value={rating}
+                onChange={rate}
+                disabled={busy || expired}
+                options={['Choose a rating', 'Again', 'Hard', 'Good', 'Easy'].map((label, i) => ({
+                  label,
+                  value: i ? String(i) : '',
+                }))}
+              />
+            </div>
+          )}
+          {approval.canRemember && (
+            <label className="approval-hour">
+              <input
+                className="t-check"
+                type="checkbox"
+                checked={hour}
+                disabled={busy || expired}
+                onChange={(e) => remember(e.target.checked)}
+              />
+              Allow this action on the same stacks for one hour
+            </label>
+          )}
+          {(expired || error) && (
+            <p role="alert" className="mt-4">
+              {error || 'This request expired.'}
+            </p>
+          )}
+          <footer>
+            <button className="t-btn" disabled={busy || expired} onClick={() => decide(false)}>
+              Decline
+            </button>
+            <button
+              className="t-btn primary"
+              disabled={busy || expired || (approval.rating && !rating)}
+              onClick={() => decide(true)}
+            >
+              {copy.confirm}
+            </button>
+          </footer>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function ApprovalScreen({ request, user }: { request: string; user: PublicUser }) {
+  const [approval, setApproval] = useState<ApprovalReview>();
+  const [error, setError] = useState('');
+  useEffect(() => {
+    if (!/^[\w-]{1,128}$/.test(request)) {
+      setError('Invalid approval link. Start again from your assistant.');
+      return;
+    }
+    const controller = new AbortController();
+    void apiFetch<ApprovalReview>('/api/approvals/' + encodeURIComponent(request), { signal: controller.signal })
+      .then((data) => {
+        if (controller.signal.aborted) return;
+        if (data.userId !== user.id || data.id !== request)
+          setError('Your account changed. Reload to review this request.');
+        else setApproval(data);
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [request, user.id]);
+  return (
+    <ConnectionPage user={user}>
+      {error ? (
+        <p role="alert" className="mt-5">
+          {error}
+        </p>
+      ) : approval ? (
+        <Review approval={approval} />
+      ) : (
+        <p className="mt-5" role="status">
+          Loading…
+        </p>
+      )}
+    </ConnectionPage>
+  );
+}

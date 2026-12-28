@@ -1,5 +1,6 @@
 import { and, eq, gt, inArray, ne } from 'drizzle-orm';
-import { defaultPolicy, type AccountPolicy, type Assistant } from '@reverb/shared';
+import { z } from 'zod';
+import { policySchema, defaultPolicy, type AccountPolicy, type Assistant } from '@reverb/shared';
 import { mcpRecords, users } from '../db/schema.js';
 import type { ReverbDb } from '../db/client.js';
 import { check, settings } from '../services/library.js';
@@ -74,8 +75,10 @@ export async function revoke(db: ReverbDb, filter: { userId?: string; connection
 export async function permitted(db: ReverbDb, userId: string) {
   return (await settings(db)).mcp && !(await get(db, 'blocked', userId));
 }
+const storedPolicy = policySchema.extend({ revision: z.number().int().positive() });
 export async function accountPolicy(db: ReverbDb, userId: string): Promise<AccountPolicy> {
-  return (await get<AccountPolicy>(db, 'policy', userId)) ?? { ...defaultPolicy, revision: 1 };
+  const saved = await get<unknown>(db, 'policy', userId);
+  return saved === undefined ? { ...defaultPolicy, revision: 1 } : storedPolicy.parse(saved);
 }
 export async function connection(db: ReverbDb, id: string, userId?: string) {
   const app = await get<Assistant>(db, 'connection', id);

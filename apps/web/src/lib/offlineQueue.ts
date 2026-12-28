@@ -2,6 +2,8 @@ import type { RatingValue, RecallMode, StudyMode } from '@reverb/shared';
 
 export interface QueuedReview {
   id: string;
+  /** Older saved answers do not carry an account ID. */
+  userId?: string;
   clientReviewId?: string;
   cardId: string;
   rating: RatingValue;
@@ -19,7 +21,7 @@ export function createClientReviewId(): string {
 }
 
 const STORAGE_KEY = 'reverb:pending-reviews:v1';
-let inFlightFlush: Promise<FlushResult> | null = null;
+const inFlight = new Map<string, Promise<FlushResult>>();
 
 export interface FlushResult {
   /** Answers that the server saved. */
@@ -57,12 +59,17 @@ function writeQueue(items: QueuedReview[]): void {
   }
 }
 
-export function getPendingReviewCount(): number {
-  return readQueue().length;
+function belongsTo(item: QueuedReview, userId: string): boolean {
+  return !item.userId || item.userId === userId;
 }
 
-export function clearPendingReviews(): void {
-  writeQueue([]);
+export function getPendingReviewCount(userId?: string): number {
+  const queue = readQueue();
+  return userId ? queue.filter((item) => belongsTo(item, userId)).length : queue.length;
+}
+
+export function clearPendingReviews(userId: string): void {
+  writeQueue(readQueue().filter((item) => !belongsTo(item, userId)));
 }
 
 export function removePendingReview(clientReviewId: string): boolean {
@@ -73,7 +80,7 @@ export function removePendingReview(clientReviewId: string): boolean {
   return true;
 }
 
-export function enqueueReview(item: Omit<QueuedReview, 'id'>): void {
+export function enqueueReview(item: Omit<QueuedReview, 'id'> & { userId: string }): void {
   const queue = readQueue();
   const clientReviewId = item.clientReviewId || createClientReviewId();
   queue.push({ ...item, clientReviewId, id: clientReviewId });
@@ -84,31 +91,30 @@ export function enqueueReview(item: Omit<QueuedReview, 'id'>): void {
  * Attempts to flush any queued review submissions from flaky mobile connections.
  * Serialized with an in-flight lock so concurrent callers never duplicate reviews.
  */
-export function flushPendingReviews(): Promise<FlushResult> {
-  if (inFlightFlush) return inFlightFlush;
-  inFlightFlush = runFlush().finally(() => {
-    inFlightFlush = null;
-  });
-  return inFlightFlush;
+export function flushPendingReviews(userId: string): Promise<FlushResult> {
+  const flushing = inFlight.get(userId);
+  if (flushing) return flushing;
+  const task = runFlush(userId).finally(() => inFlight.delete(userId));
+  inFlight.set(userId, task);
+  return task;
 }
 
-async function runFlush(): Promise<FlushResult> {
-  const snapshot = readQueue();
+async function runFlush(userId: string): Promise<FlushResult> {
+  const snapshot = readQueue().filter((item) => belongsTo(item, userId));
   if (snapshot.length === 0) return { sent: 0, refused: 0 };
 
   const processedIds = new Set<string>();
-  const retryIds = new Set<string>();
   let sent = 0;
   let refused = 0;
 
   for (const item of snapshot) {
-    processedIds.add(item.id);
     try {
       const res = await fetch('/api/study/review', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
+          userId,
           cardId: item.cardId,
           rating: item.rating,
           mode: item.mode,
@@ -124,16 +130,16 @@ async function runFlush(): Promise<FlushResult> {
         // The card is gone: sending again cannot help.
         refused++;
       } else {
-        retryIds.add(item.id);
+        // Stop on a session change or a temporary failure. Preserve answer order.
+        break;
       }
+      processedIds.add(item.id);
     } catch {
-      retryIds.add(item.id);
+      break;
     }
   }
 
-  // Merge with any new reviews enqueued while the flush was running
-  const latest = readQueue();
-  const nextQueue = latest.filter((item) => !processedIds.has(item.id) || retryIds.has(item.id));
-  writeQueue(nextQueue);
+  // Keep answers queued during the request and answers for other accounts.
+  if (processedIds.size) writeQueue(readQueue().filter((item) => !processedIds.has(item.id)));
   return { sent, refused };
 }

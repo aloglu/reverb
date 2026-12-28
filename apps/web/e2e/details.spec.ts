@@ -303,7 +303,6 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   const joined = gp.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
   await gp.getByRole('button', { name: 'Register Passkey' }).click();
   await joined;
-  await guest.close();
 
   await page.goto('/settings');
   const row = page.locator('#settings-members div').filter({ hasText: name }).filter({ has: page.getByRole('button', { name: 'Edit' }) }).last();
@@ -326,6 +325,29 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await expect(link).toHaveText(/^http.*\/recover\//);
   await expect(dialog.getByText(/It works once, until .+, and signs them out on all devices\./)).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Make New Link' })).toBeVisible();
+
+  // Recover on a new device. The old session and the other link must stop working.
+  const oldLink = await link.innerText();
+  await dialog.getByRole('button', { name: 'Make New Link' }).click();
+  await expect(link).not.toHaveText(oldLink);
+  const recovery = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const reset = await recovery.newPage();
+  const device = await recovery.newCDPSession(reset);
+  await device.send('WebAuthn.enable');
+  await device.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  await reset.goto(await link.innerText());
+  await reset.getByRole('checkbox').check();
+  const recovered = reset.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
+  await reset.getByRole('button', { name: 'Register Passkey' }).click();
+  await recovered;
+  expect((await gp.request.get(new URL('/api/stacks', url).href)).status()).toBe(401);
+  expect((await page.request.get('/api/auth/token/' + oldLink.split('/').pop())).status()).toBe(404);
+  const keys = await reset.request.get(new URL('/api/auth/passkeys', url).href);
+  expect((await keys.json()).passkeys).toHaveLength(1);
+  await recovery.close();
+  await guest.close();
 
   // Delete asks first, like Delete Stack. Cancel goes back to the form, and its changes stay.
   await dialog.locator('#member-name').fill('Changed name');

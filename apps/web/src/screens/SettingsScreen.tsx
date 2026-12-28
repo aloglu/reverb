@@ -627,7 +627,7 @@ function SettingsContent({
             </Swap>
           </div>
 
-          <ClearHistoryRow onCleared={() => void onRefreshAccount().catch(() => {})} onToast={onToast} />
+          <ClearHistoryRow userId={user.id} onCleared={() => void onRefreshAccount().catch(() => {})} onToast={onToast} />
         </div>
       </div>
 

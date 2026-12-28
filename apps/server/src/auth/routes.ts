@@ -26,7 +26,7 @@ import {
   setSessionCookie,
 } from './session.js';
 import { consumeChallenge, issueChallenge } from './challenges.js';
-import { mintAuthToken, validateAuthToken } from './tokens.js';
+import { endRecoveredAccess, mintAuthToken, validateAuthToken } from './tokens.js';
 
 const displayNameSchema = z.object({
   displayName: z.string().trim().min(1).max(60),
@@ -235,15 +235,15 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
       return c.json({ error: 'Passkey verification failed.' }, 401);
     }
 
-    await db
-      .update(passkeys)
-      .set({
-        counter: verification.authenticationInfo.newCounter,
-        lastUsedAt: Date.now(),
-      })
-      .where(eq(passkeys.id, stored.id));
-
-    const session = await createSession(db, config, stored.userId);
+    const session = await transaction(async () => {
+      // The key may have been removed during verification, including by recovery.
+      const updated = await db.update(passkeys)
+        .set({ counter: verification.authenticationInfo.newCounter, lastUsedAt: Date.now() })
+        .where(and(eq(passkeys.id, stored.id), eq(passkeys.userId, stored.userId), eq(passkeys.counter, stored.counter)))
+        .returning({ id: passkeys.id });
+      return updated.length ? createSession(db, config, stored.userId) : null;
+    });
+    if (!session) return c.json({ error: 'Passkey changed. Sign in again.' }, 401);
     setSessionCookie(c, config, session.rawToken, session.expiresAt);
     return c.json({ ok: true });
   });
@@ -349,9 +349,8 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
     }
 
     const { credential } = verification.registrationInfo;
-    const now = Date.now();
-
-    const claimed = await transaction(async () => {
+    const session = await transaction(async () => {
+      const now = Date.now();
       // Claim the link first. If another request used it a moment ago, nothing is written.
       const used = await db
         .update(authTokens)
@@ -370,8 +369,7 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
           createdAt: now,
         });
       } else if (validated.type === 'recovery') {
-        // Recovery always signs out every device.
-        await db.delete(sessions).where(eq(sessions.userId, linkUserId));
+        await endRecoveredAccess(db, linkUserId, now);
         if (parsed.data.removeOtherPasskeys) {
           await db.delete(passkeys).where(eq(passkeys.userId, linkUserId));
         }
@@ -387,13 +385,11 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
         createdAt: now,
         lastUsedAt: now,
       });
-      return true;
+      return createSession(db, config, linkUserId);
     });
-    if (!claimed) {
+    if (!session) {
       return c.json({ error: 'This link has already been used or expired.' }, 409);
     }
-
-    const session = await createSession(db, config, challengeRec.userId);
     setSessionCookie(c, config, session.rawToken, session.expiresAt);
     return c.json({ ok: true });
   });
@@ -495,19 +491,24 @@ export function createAuthRoutes(db: ReverbDb, config: ServerConfig, transaction
     }
 
     const { credential } = verification.registrationInfo;
-    const now = Date.now();
-    await db.insert(passkeys).values({
-      id: credential.id,
-      userId: session.user.id,
-      publicKey: Buffer.from(credential.publicKey).toString('base64'),
-      counter: credential.counter,
-      transports: JSON.stringify(credential.transports ?? []),
-      deviceLabel: parsed.data.deviceLabel ?? deviceName(c.req.header('user-agent')),
-      createdAt: now,
-      lastUsedAt: now,
-    });
+    return transaction(async () => {
+      // Recovery or "Sign Out Others" can end this session during registration.
+      const current = await getSessionUser(c, db, config);
+      if (current?.sessionId !== session.sessionId) return c.json({ error: 'Sign in again.' }, 401);
+      const now = Date.now();
+      await db.insert(passkeys).values({
+        id: credential.id,
+        userId: session.user.id,
+        publicKey: Buffer.from(credential.publicKey).toString('base64'),
+        counter: credential.counter,
+        transports: JSON.stringify(credential.transports ?? []),
+        deviceLabel: parsed.data.deviceLabel ?? deviceName(c.req.header('user-agent')),
+        createdAt: now,
+        lastUsedAt: now,
+      });
 
-    return c.json({ ok: true });
+      return c.json({ ok: true });
+    });
   });
 
   /** Rename one of your passkeys. */

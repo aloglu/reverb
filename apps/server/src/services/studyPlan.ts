@@ -2,7 +2,7 @@ import { and, count, eq, gte, inArray, sql } from 'drizzle-orm';
 import { STUDY_DAY_START_HOUR, type UserPreferences } from '@reverb/shared';
 import { loadStudyOptions, type StudyLimits, type StudyOptions } from './presets.js';
 import type { ReverbDb } from '../db/client.js';
-import { cards, reviewLogs, users } from '../db/schema.js';
+import { cards, mcpRecords, reviewLogs, users } from '../db/schema.js';
 
 /**
  * The stack an answer counts for: the card's stack now, or, for a deleted
@@ -269,6 +269,14 @@ export async function clearHistory(db: ReverbDb, userId: string, timeZone: strin
   };
   await db.update(users).set({ clearedTodayJson: JSON.stringify(cleared) }).where(eq(users.id, userId));
   await db.delete(reviewLogs).where(eq(reviewLogs.userId, userId));
+  // The assistant activity list also stores the card front, rating and an undo link.
+  await db.delete(mcpRecords).where(and(
+    eq(mcpRecords.userId, userId),
+    eq(mcpRecords.kind, 'activity'),
+    sql`json_extract(value,'$.undo.type')='review'`,
+  ));
+  await db.update(mcpRecords).set({ value: sql`json_remove(value,'$.last')` })
+    .where(and(eq(mcpRecords.userId, userId), eq(mcpRecords.kind, 'study')));
 }
 
 /** Load the data that `allocateStudyCards` needs for one user. */

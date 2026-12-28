@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { eq, and, gt, isNull } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
-import { authTokens, users } from '../db/schema.js';
+import { revoke } from '../mcp/store.js';
+import { authTokens, sessions, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { generateRandomToken, hashToken } from '../services/crypto.js';
 
@@ -104,4 +105,13 @@ export async function markAuthTokenUsed(db: ReverbDb, tokenId: string): Promise<
     .update(authTokens)
     .set({ usedAt: Date.now() })
     .where(and(eq(authTokens.id, tokenId), isNull(authTokens.usedAt)));
+}
+
+/** Called inside the transaction that claims a recovery link and installs the new passkey. */
+export async function endRecoveredAccess(db: ReverbDb, userId: string, now: number) {
+  await db.delete(sessions).where(eq(sessions.userId, userId));
+  await db.update(authTokens).set({ usedAt: now }).where(and(
+    eq(authTokens.type, 'recovery'), eq(authTokens.targetUserId, userId), isNull(authTokens.usedAt),
+  ));
+  await revoke(db, { userId });
 }

@@ -35,6 +35,8 @@ You can remove old Passkeys from the same list. reverb blocks deleting your last
 
 ## Account Recovery
 
+Using a recovery link signs out all devices, cancels other recovery links for that account and disconnects its assistants. Connect them again after recovery. Your permission settings stay in place.
+
 ### Recovering a Member
 Open **Settings → Members**, click **Edit** next to the member's name, and click **Reset Passkey**. Send them the one-time link (valid for 1 hour) to register a new Passkey.
 
