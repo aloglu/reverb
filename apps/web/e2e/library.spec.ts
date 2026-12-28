@@ -154,10 +154,11 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(page.getByText('Added remotely', { exact: true })).toBeVisible();
   await button(page, 'Back').click();
   await nav.getByRole('button', { name: 'Stats' }).click();
-  await expect(page.getByText(external.name, { exact: true })).toBeVisible();
+  const health = page.getByRole('button');
+  await expect(health.getByText(external.name, { exact: true })).toBeVisible();
   const another = await sendTool('create_stack', { name: 'Stats ' + randomUUID().slice(0, 8) });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.getByText(another.name, { exact: true })).toBeVisible();
+  await expect(health.getByText(another.name, { exact: true })).toBeVisible();
   await nav.getByRole('button', { name: 'Settings' }).click();
   await button(page, 'Disconnect Test assistant').click();
   await button(page, 'Revoke').click();

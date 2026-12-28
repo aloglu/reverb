@@ -3,7 +3,6 @@ import {
   type AccountPolicy,
   permissions,
   permissionKeys,
-  type Activity,
   type Approval,
   type Assistant,
   type Policy,
@@ -13,7 +12,7 @@ import { apiFetch, type PublicUser, type AdminUserItem } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { draftsChanged } from '../lib/draftBoard';
 import { useScreenSettled } from './ScreenStage';
-import { rememberConnections, settingsData } from '../lib/settingsData';
+import { rememberConnections, settingsData, type ConnectionRequests } from '../lib/settingsData';
 import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
 import { Segmented, type SegmentedOption } from './Segmented';
@@ -30,7 +29,6 @@ type State = {
   policy: AccountPolicy | null;
   blocked: string[];
 };
-type Requests = { pending: Omit<Approval, 'details'>[]; activity: Activity[] };
 type Client = Pick<Assistant, 'name' | 'domain' | 'clientId'> & { policy: AccountPolicy };
 type Props = { user: PublicUser; members: AdminUserItem[]; toast: (message: string) => void };
 const base = '/api/connections';
@@ -71,7 +69,7 @@ function Access({ policy, update }: { policy: AccountPolicy; update?: (rights: P
 export function Connections({ user, members, toast }: Props) {
   const settled = useScreenSettled();
   const [state, set] = useState<State | null>(() => settingsData().connections as State | null);
-  const [requests, load] = useState<Requests>({ pending: [], activity: [] });
+  const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
   const [client, identify] = useState<Client>();
   const [consent, authorize] = useState('');
   const [permissionsOpen, showPermissions] = useState(false);
@@ -130,10 +128,11 @@ export function Connections({ user, members, toast }: Props) {
   const fetchId = useRef(0);
   async function refresh() {
     const id = ++fetchId.current;
-    const [data, items] = await Promise.all([apiFetch<State>(base), apiFetch<Requests>(approvals)]);
-    if (id !== fetchId.current) return items;
+    const cache = settingsData();
+    const [data, items] = await Promise.all([apiFetch<State>(base), apiFetch<ConnectionRequests>(approvals)]);
+    if (id !== fetchId.current || cache !== settingsData()) return items;
     set(data);
-    rememberConnections(data);
+    rememberConnections(data, items);
     load(items);
     return items;
   }

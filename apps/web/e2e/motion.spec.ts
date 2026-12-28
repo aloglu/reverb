@@ -148,7 +148,12 @@ test('motion: Settings opens complete, with no blank page and no late section', 
   expect(first(`${layer} #settings-connections`)).toBe(heading);
 });
 
-test('motion: on a slow connection Settings waits for the saved backups, so they do not push the page down', { tag: '@once' }, async ({ page }) => {
+test('motion: Settings waits for saved backups and recent activity without pushing Account down', { tag: '@once' }, async ({ page }) => {
+  await page.route('**/api/approvals', async (route) => {
+    await new Promise((r) => setTimeout(r, 350));
+    const activity = [{ id: 'one', name: 'Assistant', summary: 'Created a stack', time: Date.now(), outcome: 'Completed', undoable: false }];
+    await route.fulfill({ json: { pending: [], activity } });
+  });
   await page.route('**/api/backups', async (route) => {
     await new Promise((r) => setTimeout(r, 700));
     const backups = [{ name: 'reverb-backup-1.zip', kind: 'auto', bytes: 90_000, createdAt: Date.now() - 3_600_000 }];
@@ -160,6 +165,7 @@ test('motion: on a slow connection Settings waits for the saved backups, so they
   // record() fails when the section is pushed down in one frame.
   expect(f.some((x) => x.s[account]), 'Settings opens').toBe(true);
   await expect(page.getByRole('list', { name: 'Saved backups' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /Recent activity/ })).toBeVisible();
 });
 
 test('motion: the typed field opens and closes with its height, and Free Practice swaps the card', { tag: '@once' }, async ({ page }) => {
@@ -426,7 +432,8 @@ test('motion: the line under Automatic Backups closes when set to Off and opens 
 
 test('motion: renaming a passkey swaps its lines and the name field with motion, both ways', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
-  const acct = page.locator('#settings-account');
+  // Scroll the page after the entry clip is gone, before recording the rename.
+  const acct = page.locator('.screen-layer:not(.screen-layer-pending):not(.screen-layer-clip) #settings-account');
   await acct.scrollIntoViewIfNeeded();
   const lines = '#settings-account .item-row .item-title';
   const field = '#settings-account .item-row input';

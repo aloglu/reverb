@@ -1,3 +1,4 @@
+import type { Activity, Approval } from '@reverb/shared';
 import { apiFetch, type StudyPreset } from './api';
 
 /**
@@ -6,16 +7,21 @@ import { apiFetch, type StudyPreset } from './api';
  * Settings still loads it again in the background to stay current.
  */
 export type LibraryLimits = { maxBatches: number; retention: number };
+export type ConnectionRequests = { pending: Omit<Approval, 'details'>[]; activity: Activity[] };
 export interface SettingsData {
   library: LibraryLimits | null;
   connections: unknown | null;
+  requests: ConnectionRequests | null;
   presets: StudyPreset[] | null;
   version: { currentVersion: string } | null;
   /** The saved backups. Only the admin can see them. */
   backups: unknown | null;
 }
 
-const data: SettingsData = { library: null, connections: null, presets: null, version: null, backups: null };
+const empty = (): SettingsData => ({
+  library: null, connections: null, requests: null, presets: null, version: null, backups: null,
+});
+let data = empty();
 let pending: Promise<void> | null = null;
 
 export function settingsData(): SettingsData {
@@ -27,6 +33,7 @@ export function settingsReady(admin: boolean): boolean {
     data.presets !== null &&
     data.version !== null &&
     data.connections !== null &&
+    data.requests !== null &&
     (!admin || (data.backups !== null && data.library !== null))
   );
 }
@@ -34,14 +41,17 @@ export function settingsReady(admin: boolean): boolean {
 /** Load everything Settings needs (once at a time). Errors leave the old values. */
 export function prefetchSettings(admin: boolean): Promise<void> {
   if (pending) return pending;
+  // Keep responses tied to the session that requested them, even after sign-out.
+  const cache = data;
   pending = Promise.allSettled([
-    apiFetch<{ presets: StudyPreset[] }>('/api/presets').then((r) => (data.presets = r.presets)),
-    apiFetch<{ currentVersion: string }>('/api/version').then((r) => (data.version = r)),
-    admin ? apiFetch<LibraryLimits>('/api/library/settings').then(rememberLibrary) : null,
-    apiFetch<unknown>('/api/connections').then(rememberConnections),
-    admin ? apiFetch<unknown>('/api/backups').then((r) => (data.backups = r)) : null,
+    apiFetch<{ presets: StudyPreset[] }>('/api/presets').then((r) => (cache.presets = r.presets)),
+    apiFetch<{ currentVersion: string }>('/api/version').then((r) => (cache.version = r)),
+    admin ? apiFetch<LibraryLimits>('/api/library/settings').then((r) => (cache.library = r)) : null,
+    apiFetch<unknown>('/api/connections').then((r) => (cache.connections = r)),
+    apiFetch<ConnectionRequests>('/api/approvals').then((r) => (cache.requests = r)),
+    admin ? apiFetch<unknown>('/api/backups').then((r) => (cache.backups = r)) : null,
   ]).then(() => {
-    pending = null;
+    if (cache === data) pending = null;
   });
   return pending;
 }
@@ -53,8 +63,9 @@ export function rememberPresets(presets: StudyPreset[]) {
 export function rememberLibrary(value: LibraryLimits) {
   data.library = value;
 }
-export function rememberConnections(value: unknown) {
+export function rememberConnections(value: unknown, requests?: ConnectionRequests) {
   data.connections = value;
+  if (requests) data.requests = requests;
 }
 
 export function rememberBackups(backups: unknown) {
@@ -63,9 +74,6 @@ export function rememberBackups(backups: unknown) {
 
 /** After sign-out, another user may sign in: forget this user's data. */
 export function forgetSettings() {
-  data.presets = null;
-  data.version = null;
-  data.backups = null;
-  data.library = null;
-  data.connections = null;
+  data = empty();
+  pending = null;
 }
