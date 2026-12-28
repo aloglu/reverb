@@ -33,10 +33,7 @@ async function prepareSignIn(page: Page) {
 async function registerAssistant(page: Page, baseURL: string) {
   const resource = baseURL + '/mcp';
   const redirect_uri = 'http://127.0.0.1:51345/return';
-  const reg = await page.request.post('/oauth/register', {
-    data: { client_name: 'Test assistant', redirect_uris: [redirect_uri] },
-  });
-  const { client_id } = await reg.json();
+  const client_id = 'https://assistant.example/client.json';
   const code_verifier = randomBytes(32).toString('base64url');
   const code_challenge = createHash('sha256').update(code_verifier).digest('base64url');
   const url =

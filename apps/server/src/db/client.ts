@@ -624,6 +624,14 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_mcp_expiry ON mcp_records(expires_at);`);
     }
   },
+  {
+    version:16,
+    up(db){
+      // Require fresh consent under the metadata-only OAuth model. Retain
+      // account settings, member restrictions, library updates and history.
+      db.exec(`DELETE FROM mcp_records WHERE kind NOT IN ('policy','blocked','activity','libraryRevision')`);
+    }
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

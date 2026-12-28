@@ -269,3 +269,23 @@ test('version 12 draft upgrade preserves work and repairs an orphan batch, with 
     upgraded.close();
   }
 });
+
+test('migration 16 disconnects old clients once and preserves MCP policy and activity', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-upgrade-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'reverb.db');
+  const before = openDatabase(file);
+  const keep = ['activity', 'blocked', 'libraryRevision', 'policy'];
+  const insert = "INSERT INTO mcp_records(kind,id,value,expires_at) VALUES (?, 'id', '{}', 9999999999999)";
+  for (const kind of [...keep, 'access', 'client', 'connection', 'consent', 'refresh', 'code', 'pending', 'temporary'])
+    before.sqlite.prepare(insert).run(kind);
+  before.sqlite.exec('PRAGMA user_version=15');
+  before.close();
+  const after = openDatabase(file);
+  assert.deepEqual(after.sqlite.prepare('SELECT kind FROM mcp_records ORDER BY kind').all().map(row => row.kind), keep);
+  after.sqlite.prepare(insert).run('connection');
+  after.close();
+  const restart = openDatabase(file);
+  assert.ok(restart.sqlite.prepare("SELECT id FROM mcp_records WHERE kind='connection'").get());
+  restart.close();
+});

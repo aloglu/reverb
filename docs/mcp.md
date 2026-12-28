@@ -25,10 +25,12 @@ The default recovery period is 30 days. An administrator can choose 1 to 365 day
 
 ## Connect an assistant
 
+Use an assistant that supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) and an OAuth Client ID Metadata Document (CIMD). This document tells reverb which app is connecting and where to send you after sign-in. When you upgrade from 0.4.2 or earlier, reconnect each assistant. Your permissions and drafts stay in place.
+
 1. As an administrator, open **Settings → Connections** and turn on **MCP server**. Use **Member access** to restrict individual members.
 2. As the account you want to share, go to **Settings → Connections** and copy the server URL. Select **Edit** beside **Permissions** to set access before connecting. For example, use `https://reverb.example.com/mcp`.
-3. Add that URL as a remote MCP server in your assistant. Choose Streamable HTTP and OAuth if asked. The assistant must be able to reach reverb. A hosted service cannot use your computer's localhost address.
-4. Sign in to reverb with your passkey if prompted. On the connection page, check the signed-in account and the return address. The app supplies its own name. Only proceed if you recognize the app and address.
+3. Add that URL as a remote MCP server in your assistant. Choose Streamable HTTP and OAuth if asked. For client registration, choose **CIMD**. In Claude, this is **Claude's OAuth client (CIMD)**. The assistant must be able to reach reverb. A hosted service cannot use your computer's localhost address.
+4. Sign in to reverb with your passkey if prompted. On the connection page, check the signed-in account, the client domain and any separate return address. The app supplies its own name. Only proceed if you recognize the app and address.
 5. Review the permission groups. Select **Show all 20** to see each action. Choose **Connect** or **Decline**. Your settings apply to all your stacks and all current and future assistants. You can change them at any time in **Settings → Connections → Edit**. Each change saves immediately and clears pending requests, temporary access and active assistant study sessions.
 
 Try asking the assistant to “Make three draft cards about photosynthesis and leave them in reverb for me to review.” Check the batch in Drafts before adding it. For a read-only trial, turn off every action except reading stacks, cards and progress.
@@ -60,12 +62,13 @@ Set `APP_URL` to the exact public origin. Use HTTPS, except for local developmen
 | `/mcp` | Streamable HTTP, bearer token required |
 | `/.well-known/oauth-protected-resource/mcp` | Protected resource metadata |
 | `/.well-known/oauth-authorization-server` | Authorization server metadata |
-| `/oauth/register` | Public client registration |
 | `/oauth/authorize`, `/oauth/token`, `/oauth/revoke` | Consent, token exchange and revocation |
 
-Use authorization code with PKCE S256. PKCE ties the code to the client that started sign-in. Use scope `reverb`, the full MCP URL as the resource and token authentication method `none`. Client secrets and static API keys are unsupported. Use a public HTTPS client ID metadata document or dynamic registration. For advance registration, POST JSON with `client_name`, `redirect_uris` and `token_endpoint_auth_method` set to `none` to the registration endpoint. Use the returned `client_id`. Callback addresses must match exactly. Only loopback callbacks may use HTTP.
+Use authorization code with PKCE S256. PKCE ties the code to the client that started sign-in. Send the full MCP URL as `resource` in authorization, token and refresh requests. Use scope `reverb`. The client ID must be a public HTTPS URL for a [client metadata document](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03) on port 443 without a query or fragment. Allow outbound HTTPS to the client's domain. The document must list the exact client ID, app name and allowed callback addresses. Only loopback callbacks may use HTTP. A local app can choose a free port for a loopback callback registered without a port.
 
-Codes last 90 seconds. Access tokens last one hour. Refresh tokens rotate and last 30 days. Keep only the newest refresh token. Reuse of an old token revokes the connection. Inactive registrations expire after 90 days. Legacy sessions expire after 30 minutes idle and must be initialized again after restart or a permission change.
+reverb supports public clients. Include `none` in `token_endpoint_auth_methods_supported`. Send no secret or signed assertion. To get refresh tokens, list both `authorization_code` and `refresh_token` in `grant_types`. Codes last 90 seconds. Access tokens last one hour. Refresh tokens rotate and last 30 days. Keep only the newest token. Reusing an unexpired code or a rotated refresh token revokes the connection.
+
+Send each request as a separate POST to `/mcp` with its bearer token and [request headers and metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). Use `server/discover` for capabilities. Clients that start with `initialize` or require dynamic registration cannot connect.
 
 ### Calling tools
 
@@ -95,4 +98,4 @@ For example, the following arguments for `submit_drafts` create an unassigned ba
 
 A 404 at discovery can mean MCP is off or the server address requires HTTPS. A 401 from an unauthenticated MCP request is expected. Check its `WWW-Authenticate` header for the metadata URL. A 403 can mean a blocked browser origin or a revoked permission. Check the return address, protocol headers and resource URL if connection setup fails. A proxy login interstitial can block discovery or token exchange.
 
-Local protocol tests cover the 2025-11-25 and 2026-07-28 paths, including forms and web approvals. These checks do not certify a particular assistant, account plan or public tunnel.
+Local protocol tests cover the 2026-07-28 protocol, including forms and web approvals. These checks do not certify a particular assistant, account plan or public tunnel.

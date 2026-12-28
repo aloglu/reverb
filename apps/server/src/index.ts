@@ -1,4 +1,5 @@
 import { mcp } from './mcp/http.js';
+import type { MetadataLoader } from './mcp/metadata.js';
 import { oauthRoutes, controls } from './mcp/oauth.js';
 import { approvals } from './mcp/approvals.js';
 import {createLibraryRoutes} from './routes/library.js';
@@ -49,7 +50,7 @@ function inlineScriptHashes(html: string): string[] {
 export function createApp(
   config: ServerConfig,
   dbHandle: DatabaseHandle,
-  opts?: { signInLimit?: RateLimiter },
+  opts?: { signInLimit?: RateLimiter; loadMetadata?: MetadataLoader },
 ) {
   const app = new Hono();
   const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
@@ -164,7 +165,7 @@ export function createApp(
   const services = { handle: dbHandle, boards, config };
   for (const path of ['/oauth/*', '/.well-known/*', '/mcp']) app.use(path, restoreGate);
   app.all('/mcp', mcp(services));
-  app.route('/', oauthRoutes(dbHandle, config));
+  app.route('/', oauthRoutes(dbHandle, config, opts?.loadMetadata));
   app.route('/api/connections', controls(dbHandle, config));
   app.route('/api/approvals', approvals(services));
   app.route('/api/library', createLibraryRoutes(dbHandle.db, config, dbHandle.transaction, boards));
@@ -217,10 +218,11 @@ export function createApp(
 export const IDLE_LIMIT_MS = 2 * 60 * 1000;
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isMain) {
+if (isMain) startServer();
+export function startServer(loadMetadata?: MetadataLoader) {
   const config = loadConfig();
   const dbHandle = openDatabase(config.dbPath);
-  const app = createApp(config, dbHandle);
+  const app = createApp(config, dbHandle, { loadMetadata });
   const stopCleanup = scheduleCleanup(dbHandle, config);
   const stopBackups = scheduleBackups(dbHandle, config);
 

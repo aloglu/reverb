@@ -321,7 +321,7 @@ for (const name of ['update_preset', 'delete_preset'])
       : 'Change a shared study preset for every stack using it. Use set_stack_options for one stack.',
     'presets',
     true,
-    { presetId: id, options: updatePresetSchema.optional() },
+    { presetId: id, ...(name === 'update_preset' ? { options: updatePresetSchema } : {}) },
     async (ctx, p) => {
       const entry = (await presets(ctx)).find((e) => e.row.id === p.presetId);
       check(entry, 'Preset unavailable. Use a separate preset.', 403);
@@ -397,7 +397,7 @@ for (const name of ['preview_import', 'import_cards'])
       : 'Save cards from preview_import. Supply the same stackId, format and content with the returned previewId within 30 minutes.',
     'import',
     name === 'import_cards',
-    { ...file, previewId: id.optional() },
+    { ...file, ...(name === 'import_cards' ? { previewId: id } : {}) },
     async (ctx, p) => {
       const st = await stack(ctx, p.stackId);
       let parsed;
@@ -483,9 +483,13 @@ for (const name of ['attach_image', 'get_image'])
       batchId: id.optional(),
       draftId: id.optional(),
       side: z.enum(['front', 'back']),
-      data: z.string().max(6990510).optional(),
+      ...(name === 'attach_image' ? { data: z.string().min(1).max(6990510) } : {}),
     },
     async (ctx, p) => {
+      check(
+        p.cardId ? !p.batchId && !p.draftId : p.batchId && p.draftId,
+        'Supply either cardId or both batchId and draftId.',
+      );
       const data = p.batchId ? await accessibleBatch(ctx, p.batchId) : null;
       const row = data
         ? data.rows.find((r) => r.id === p.draftId)

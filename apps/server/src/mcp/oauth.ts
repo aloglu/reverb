@@ -1,8 +1,14 @@
 import { randomUUID, randomBytes, createHmac } from 'node:crypto';
-import { isIP } from 'node:net';
-import { lookup } from 'node:dns/promises';
-import https from 'node:https';
-import ipaddr from 'ipaddr.js';
+import {
+  clientResolver,
+  IdentityMismatch,
+  Unavailable,
+  loopback,
+  redirect,
+  acceptsRedirect,
+  type MetadataLoader,
+  type Client,
+} from './metadata.js';
 import OAuth from '@node-oauth/oauth2-server';
 import { Hono } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
@@ -15,31 +21,11 @@ import { librarySettings, mcpRecords } from '../db/schema.js';
 import { getSessionUser, type AuthUser } from '../auth/session.js';
 import { clientIp } from '../auth/clientIp.js';
 import { RateLimiter } from '../services/rateLimit.js';
-import { check, DAY, settings } from '../services/library.js';
+import { check, settings } from '../services/library.js';
 import { connection, drop, get, list, member, permitted, put, revoke, updatePolicy, accountPolicy } from './store.js';
 
 const scopes = ['reverb'];
 const grants = ['authorization_code', 'refresh_token'];
-const loopback = ['localhost', '127.0.0.1', '[::1]'];
-const redirect = z
-  .string()
-  .url()
-  .max(2048)
-  .refine((raw) => {
-    if (!URL.canParse(raw)) return false;
-    const u = new URL(raw);
-    return (
-      !u.username &&
-      !u.password &&
-      !u.hash &&
-      (u.protocol === 'https:' || (u.protocol === 'http:' && loopback.includes(u.hostname)))
-    );
-  });
-const registration = z.object({
-  client_name: z.string().trim().min(1).max(100).default('Unnamed assistant'),
-  redirect_uris: z.array(redirect).min(1).max(16),
-  token_endpoint_auth_method: z.literal('none').default('none'),
-});
 const authorization = z.object({
   response_type: z.literal('code'),
   client_id: z.string().max(2048),
@@ -48,9 +34,8 @@ const authorization = z.object({
   code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   state: z.string().max(2048).optional(),
   scope: z.literal('reverb').default('reverb'),
-  resource: z.string().optional(),
+  resource: z.string(),
 });
-type Client = z.infer<typeof registration>;
 type Consent = z.infer<typeof authorization> & { name: string; userId?: string };
 type Credential = { connectionId: string; clientId: string; resource: string; userId: string; expires: number };
 type Code = Credential & { challenge: string; redirect: string };
@@ -59,57 +44,6 @@ function key(cfg: ServerConfig, token: string) {
   return createHmac('sha256', cfg.keys.mcpKey).update(token).digest('hex');
 }
 
-// Client metadata is an untrusted URL. Pin one checked public address to the
-// TLS connection, verify the original hostname and never follow a redirect.
-async function metadata(id: string): Promise<Client> {
-  const url = new URL(id);
-  check(
-    !isIP(url.hostname.replace(/[\[\]]/g, '')) &&
-      url.protocol === 'https:' &&
-      url.pathname !== '/' &&
-      !url.port &&
-      !url.hash &&
-      !url.username &&
-      !url.password,
-    'Invalid client metadata URL.',
-  );
-  const addresses = await lookup(url.hostname, { all: true });
-  check(
-    addresses.length && addresses.every((a) => ipaddr.process(a.address).range() === 'unicast'),
-    'A public HTTPS client URL is required.',
-  );
-  const a = addresses[0];
-  const body = await new Promise<string>((resolve, reject) => {
-    const req = https.get(
-      url,
-      {
-        agent: false,
-        family: a.family,
-        lookup: (_host, _opts, cb) => cb(null, a.address, a.family),
-        signal: AbortSignal.timeout(4500),
-      },
-      (res) => {
-        if (res.statusCode !== 200) {
-          res.destroy();
-          reject(new Error());
-          return;
-        }
-        let data = '';
-        res.setEncoding('utf8');
-        res.on('data', (chunk) => {
-          data += chunk;
-          if (data.length > 32768) res.destroy(new Error());
-        });
-        res.on('error', reject);
-        res.on('end', () => resolve(data));
-      },
-    );
-    req.on('error', reject);
-  });
-  const doc = JSON.parse(body);
-  check(doc.client_id === id, 'Client identity mismatch.');
-  return registration.parse(doc);
-}
 function issuerOf(cfg: ServerConfig) {
   return cfg.origin;
 }
@@ -125,18 +59,21 @@ export async function bearer(db: ReverbDb, cfg: ServerConfig, header?: string) {
   return connection(db, auth.connectionId, auth.userId);
 }
 
-function tokenServer(db: ReverbDb, cfg: ServerConfig) {
+function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
   const resource = resourceOf(cfg);
   const model: OAuth.AuthorizationCodeModel & OAuth.RefreshTokenModel = {
     async getClient(id) {
-      const client = await get<Client>(db, 'client', id);
-      if (!client) return false;
-      await put(db, 'client', id, client, undefined, undefined, Date.now() + 90 * DAY);
-      return { id, grants };
+      return id === metadata.client_id ? { id, grants: grants.filter((g) => metadata.grant_types.includes(g)) } : false;
     },
     async getAuthorizationCode(raw) {
-      const code = await get<Code>(db, 'code', key(cfg, raw));
-      if (!code || code.resource !== resource) return false;
+      const id = key(cfg, raw);
+      const used = await get<Credential>(db, 'usedCode', id);
+      if (used) {
+        await revoke(db, { connectionId: used.connectionId });
+        return false;
+      }
+      const code = await get<Code>(db, 'code', id);
+      if (!code || code.resource !== resource || !acceptsRedirect(metadata, code.redirect)) return false;
       return {
         authorizationCode: raw,
         codeChallenge: code.challenge,
@@ -149,7 +86,11 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig) {
       };
     },
     async revokeAuthorizationCode(code) {
-      await drop(db, 'code', key(cfg, code.authorizationCode));
+      const id = key(cfg, code.authorizationCode);
+      const record = await get<Code>(db, 'code', id);
+      if (!record) return false;
+      await drop(db, 'code', id);
+      await put(db, 'usedCode', id, record, record.userId, record.connectionId, record.expires);
       return true;
     },
     async saveAuthorizationCode() {
@@ -199,7 +140,16 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig) {
         );
       };
       await save('access', t.accessToken, t.accessTokenExpiresAt!);
+      if (!client.grants.includes('refresh_token')) {
+        delete t.refreshToken;
+        delete t.refreshTokenExpiresAt;
+      }
       if (t.refreshToken) await save('refresh', t.refreshToken, t.refreshTokenExpiresAt!);
+      // A grant only lives as long as its latest usable credential.
+      await db
+        .update(mcpRecords)
+        .set({ expiresAt: (t.refreshTokenExpiresAt ?? t.accessTokenExpiresAt!).getTime() })
+        .where(and(eq(mcpRecords.kind, 'connection'), eq(mcpRecords.id, grant.id)));
       return { ...t, accessToken: t.accessToken, client, user };
     },
   };
@@ -213,13 +163,25 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig) {
   });
 }
 
-export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig) {
+export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig, load?: MetadataLoader) {
   const { db, transaction: tx } = handle;
   const app = new Hono();
   const issuer = issuerOf(cfg),
     resource = resourceOf(cfg);
   const limit = new RateLimiter(60, 300000);
-  const server = tokenServer(db, cfg);
+  const resolve = clientResolver(load);
+  async function metadata(id: string) {
+    try {
+      return await resolve(id);
+    } catch (error) {
+      if (error instanceof IdentityMismatch)
+        await tx(async () => {
+          const rows = await db.select().from(mcpRecords).where(eq(mcpRecords.kind, 'connection'));
+          for (const row of rows) if (JSON.parse(row.value).clientId === id) await revoke(db, { connectionId: row.id });
+        });
+      return error instanceof Unavailable ? 'unavailable' : 'invalid';
+    }
+  }
   for (const path of ['/oauth/*', '/.well-known/*'])
     app.use(path, bodyLimit({ maxSize: 65536 }), async (c, next) => {
       c.header('Cache-Control', 'no-store');
@@ -245,7 +207,7 @@ export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig) {
       issuer,
       authorization_endpoint: issuer + '/oauth/authorize',
       token_endpoint: issuer + '/oauth/token',
-      registration_endpoint: issuer + '/oauth/register',
+      revocation_endpoint_auth_methods_supported: ['none'],
       revocation_endpoint: issuer + '/oauth/revoke',
       response_types_supported: ['code'],
       grant_types_supported: grants,
@@ -256,47 +218,55 @@ export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig) {
       authorization_response_iss_parameter_supported: true,
     }),
   );
-  app.post('/oauth/register', async (c) => {
-    const client = registration.safeParse(await c.req.json().catch(() => null));
-    if (!client.success) return c.json({ error: 'invalid_client_metadata' }, 400);
-    const id = randomUUID();
-    await put(db, 'client', id, client.data, undefined, undefined, Date.now() + 90 * DAY);
-    return c.json(
-      {
-        ...client.data,
-        client_id: id,
-        client_id_issued_at: Math.floor(Date.now() / 1000),
-        grant_types: grants,
-        response_types: ['code'],
-      },
-      201,
-    );
-  });
   app.get('/oauth/authorize', async (c) => {
     const values = new URL(c.req.url).searchParams;
     if (new Set(values.keys()).size !== values.size) return c.json({ error: 'invalid_request' }, 400);
     const parsed = authorization.safeParse(c.req.query());
-    if (!parsed.success || (parsed.data.resource && parsed.data.resource !== resource))
-      return c.json({ error: 'invalid_request' }, 400);
+    if (!parsed.success) return c.json({ error: 'invalid_request' }, 400);
     const a = parsed.data;
-    const client = a.client_id.startsWith('https:')
-      ? await metadata(a.client_id).catch(() => undefined)
-      : await get<Client>(db, 'client', a.client_id);
-    if (!client?.redirect_uris.includes(a.redirect_uri)) return c.json({ error: 'invalid_client' }, 400);
-    await put(db, 'client', a.client_id, client, undefined, undefined, Date.now() + 90 * DAY);
+    if (a.resource !== resource) return c.json({ error: 'invalid_target' }, 400);
+    const client = await metadata(a.client_id);
+    if (client === 'unavailable') return c.json({ error: 'temporarily_unavailable' }, 503);
+    if (client === 'invalid' || !acceptsRedirect(client, a.redirect_uri))
+      return c.json({ error: 'invalid_client' }, 400);
     const id = secret();
     await put(db, 'consent', id, { ...a, name: client.client_name }, undefined, undefined, Date.now() + 600000);
     return c.redirect('/connect?authorize=' + id);
   });
   app.post('/oauth/token', async (c) => {
+    if (c.req.header('content-type')?.split(';')[0].trim().toLowerCase() !== 'application/x-www-form-urlencoded')
+      return c.json({ error: 'invalid_request' }, 400);
+    c.header('Pragma', 'no-cache');
     const raw = await c.req.text();
     const params = new URLSearchParams(raw);
     if (new Set(params.keys()).size !== params.size) return c.json({ error: 'invalid_request' }, 400);
     const body = Object.fromEntries(params);
     if (body.scope && body.scope !== 'reverb') return c.json({ error: 'invalid_scope' }, 400);
-    if (body.resource && body.resource !== resource) return c.json({ error: 'invalid_target' }, 400);
-    if (!grants.includes(body.grant_type) || body.client_secret || c.req.header('authorization'))
-      return c.json({ error: 'invalid_request' }, 400);
+    if (body.resource !== resource) return c.json({ error: 'invalid_target' }, 400);
+    if (!grants.includes(body.grant_type)) return c.json({ error: 'unsupported_grant_type' }, 400);
+    if (
+      !body.client_id ||
+      ['client_secret', 'client_assertion', 'client_assertion_type'].some((k) => params.has(k)) ||
+      c.req.header('authorization') !== undefined
+    )
+      return c.json({ error: 'invalid_client' }, 400);
+    // Only fetch metadata for known credentials. Never hold a SQLite transaction over the network.
+    const exchange = body.grant_type === 'authorization_code';
+    const credential = exchange ? body.code : body.refresh_token;
+    if (!credential) return c.json({ error: 'invalid_request' }, 400);
+    const hash = key(cfg, credential);
+    const record = exchange
+      ? ((await get<Code>(db, 'code', hash)) ?? (await get<Code>(db, 'usedCode', hash)))
+      : ((await get<Credential>(db, 'refresh', hash)) ?? (await get<Credential>(db, 'used', hash)));
+    if (!record || record.resource !== resource || record.clientId !== body.client_id)
+      return c.json({ error: 'invalid_grant' }, 400);
+    const client = await metadata(record.clientId);
+    if (client === 'unavailable') return c.json({ error: 'temporarily_unavailable' }, 503);
+    if (client === 'invalid' || !client.grant_types.includes(body.grant_type))
+      return c.json({ error: 'invalid_client' }, 400);
+    // OAuth 2.1 omits redirect_uri on exchange. If sent it must still match exactly.
+    if (exchange && !params.has('redirect_uri')) body.redirect_uri = (record as Code).redirect;
+    const server = tokenServer(db, cfg, client);
     return tx(async () => {
       const res = new OAuth.Response();
       try {
@@ -319,13 +289,18 @@ export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig) {
   });
   app.post('/oauth/revoke', async (c) => {
     const body = new URLSearchParams(await c.req.text());
-    const id = key(cfg, body.get('token') ?? '');
+    if (!body.get('token') || !body.get('client_id') || new Set(body.keys()).size !== body.size)
+      return c.json({ error: 'invalid_request' }, 400);
+    if (body.has('client_secret') || body.has('client_assertion') || c.req.header('authorization') !== undefined)
+      return c.json({ error: 'invalid_client' }, 400);
+    const id = key(cfg, body.get('token')!);
     await tx(async () => {
       const record = (await get<Credential>(db, 'access', id)) ?? (await get<Credential>(db, 'refresh', id));
       if (record && record.clientId === body.get('client_id')) await revoke(db, { connectionId: record.connectionId });
     });
     return c.body(null, 200);
   });
+  app.all('/oauth/*', (c) => c.json({ error: 'Not found' }, 404));
   return app;
 }
 
@@ -423,7 +398,7 @@ export function controls(handle: DatabaseHandle, cfg: ServerConfig) {
       check(a && a.userId === userId && (await permitted(db, userId)), 'This request has expired or is disabled.', 403);
       await drop(db, 'consent', id);
       const destination = new URL(a.redirect_uri);
-      if (a.state) destination.searchParams.set('state', a.state);
+      if (a.state !== undefined) destination.searchParams.set('state', a.state);
       destination.searchParams.set('iss', cfg.origin);
       if (answer.allow) {
         check(
@@ -439,9 +414,9 @@ export function controls(handle: DatabaseHandle, cfg: ServerConfig) {
           domain: destination.host,
           createdAt: Date.now(),
         };
-        await put(db, 'connection', grant.id, grant, userId, grant.id);
         const code = secret(),
           expires = Date.now() + 90000;
+        await put(db, 'connection', grant.id, grant, userId, grant.id, expires);
         const data: Code = {
           clientId: a.client_id,
           userId,

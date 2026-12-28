@@ -6,7 +6,7 @@ import { playClick } from '../lib/sound';
 import { AuthBrand } from './AuthScreen';
 import './connect.css';
 
-type Consent = Pick<Assistant, 'name' | 'domain' | 'userId'> & { policy: AccountPolicy };
+type Consent = Pick<Assistant, 'name' | 'domain' | 'userId' | 'clientId'> & { policy: AccountPolicy };
 type Choice = AccountPolicy['rights'][keyof AccountPolicy['rights']];
 const groups = {
   allow: {
@@ -101,8 +101,8 @@ export function ConnectScreen({ request, user }: { request: string; user: Public
               Connect <bdi>{client.name}</bdi>?
             </h1>
             <p>
-              Apps choose their own names. Only connect if you recognize <strong>{client.domain}</strong> as the return
-              address.
+              Apps choose their own names. Only connect if you recognize <strong>{new URL(client.clientId).host}</strong>
+              {new URL(client.clientId).host !== client.domain && <> and its return address <strong>{client.domain}</strong></>}.
             </p>
             <div className="connect-heading">
               <h2>Permissions</h2>

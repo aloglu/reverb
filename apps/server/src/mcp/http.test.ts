@@ -18,16 +18,29 @@ const protocolVersion = '2026-07-28';
 const accept = 'application/json, text/event-stream';
 const json = { 'content-type': 'application/json' };
 
-async function setup(t: test.TestContext) {
+const chatgpt = {
+  client_id: 'https://chatgpt.com/oauth/client.json',
+  client_name: 'ChatGPT',
+  redirect_uris: ['https://chatgpt.com/connector_platform_oauth_redirect'],
+  token_endpoint_auth_method: 'private_key_jwt',
+  token_endpoint_auth_methods_supported: ['none', 'private_key_jwt'],
+  jwks_uri: 'https://chatgpt.com/oauth/jwks.json',
+  grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
+  response_types: ['code'],
+};
+async function setup(t: test.TestContext, doc: Record<string, unknown> = { ...chatgpt }) {
+  const client_id = String(doc.client_id);
+  const redirect_uri = (doc.redirect_uris as string[])[0];
+  const options = { loadMetadata: async () => ({ body: doc, maxAge: 0 }) };
   const dataDir = mkdtempSync(join(tmpdir(), 'reverb-mcp-'));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   let handle = openDatabase(join(dataDir, 'test.db'));
   t.after(() => handle.close());
-  let app = createApp({ ...config, dataDir }, handle);
+  let app = createApp({ ...config, dataDir }, handle, options);
   const restart = () => {
     handle.close();
     handle = openDatabase(join(dataDir, 'test.db'));
-    app = createApp({ ...config, dataDir }, handle);
+    app = createApp({ ...config, dataDir }, handle, options);
   };
   async function account(id: string, role: 'admin' | 'member') {
     await handle.db.insert(users).values({
@@ -59,14 +72,6 @@ async function setup(t: test.TestContext) {
   assert.equal((await app.request('/mcp', { headers: { origin: 'https://elsewhere.test' } })).status, 403);
   const stackId = (await web('POST', '/api/stacks', { name: 'Visible' }, 201)).id;
   const hidden = (await web('POST', '/api/stacks', { name: 'Hidden' }, 201)).id;
-  const redirect_uri = 'http://127.0.0.1:1234/callback';
-  const registration = await app.request('/oauth/register', {
-    method: 'POST',
-    headers: json,
-    body: JSON.stringify({ client_name: 'Local test', redirect_uris: [redirect_uri] }),
-  });
-  assert.equal(registration.status, 201);
-  const { client_id } = (await registration.json()) as any;
   const code_verifier = randomBytes(32).toString('base64url');
   const code_challenge = createHash('sha256').update(code_verifier).digest('base64url');
   const params = {
@@ -92,6 +97,7 @@ async function setup(t: test.TestContext) {
   const { redirect } = await web('POST', '/api/connections/consent/' + key, { allow: true, revision: policy.revision });
   const result = new URL(redirect);
   assert.equal(result.searchParams.get('state'), 'one');
+  assert.equal(result.searchParams.get('iss'), config.origin);
   const code = result.searchParams.get('code')!;
   const token = async (fields: Record<string, string>, status = 200) => {
     const r = await app.request('/oauth/token', {
@@ -154,8 +160,8 @@ async function setup(t: test.TestContext) {
   };
 }
 
-test('discovery and consent, both MCP transports, refresh rotation and revocation', async (t) => {
-  const { app, rpc, tool, token, auth, request, headers } = await setup(t);
+test('discovery and consent, stateless HTTP, refresh rotation and revocation', async (t) => {
+  const { app, rpc, tool, token, auth, headers } = await setup(t);
   const discovery = await app.request('/.well-known/oauth-protected-resource/mcp');
   assert.equal(((await discovery.json()) as any).resource, resource);
   assert.ok((await rpc('server/discover')).result);
@@ -172,24 +178,84 @@ test('discovery and consent, both MCP transports, refresh rotation and revocatio
       params: { protocolVersion: '2025-11-25', capabilities: {}, clientInfo },
     }),
   });
-  assert.equal(r.status, 200);
-  assert.match(await r.text(), /2025-11-25/);
-  const sid = r.headers.get('mcp-session-id');
-  assert.ok(sid);
-  const legacy = { ...headers, 'mcp-session-id': sid, 'mcp-protocol-version': '2025-11-25' };
-  const legacyList = await app.request('/mcp', {
-    method: 'POST',
-    headers: legacy,
-    body: JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} }),
-  });
-  assert.match(await legacyList.text(), /submit_drafts/);
-  await app.request('/mcp', { method: 'DELETE', headers: legacy });
-  await token(request, 400);
+  assert.equal(r.status, 400);
+  assert.equal(r.headers.has('mcp-session-id'), false);
+  const server = (await (await app.request('/.well-known/oauth-authorization-server')).json()) as any;
+  assert.equal(server.client_id_metadata_document_supported, true);
+  assert.equal(server.registration_endpoint, undefined);
+  assert.equal((await app.request('/oauth/register', { method: 'POST' })).status, 404);
   const refresh = { grant_type: 'refresh_token', refresh_token: auth.refresh_token };
   const next = await token(refresh);
   assert.notEqual(next.refresh_token, auth.refresh_token);
   await token(refresh, 400);
   assert.equal((await app.request('/mcp', { headers })).status, 401);
+});
+
+test('code-only clients do not receive refresh tokens and can omit redirect_uri on exchange', async (t) => {
+  const { web, authorize, request, auth, token } = await setup(t, { ...chatgpt, grant_types: ['authorization_code'] });
+  assert.equal(auth.refresh_token, undefined);
+  const grant = async () => {
+    const id = new URL((await authorize()).headers.get('location')!, config.origin).searchParams.get('authorize');
+    const path = '/api/connections/consent/' + id;
+    await web('GET', path);
+    const { redirect } = await web('POST', path, { allow: true, revision: 1 });
+    return new URL(redirect).searchParams.get('code')!;
+  };
+  const { code_verifier, grant_type } = request;
+  assert.ok((await token({ code: await grant(), code_verifier, grant_type })).access_token);
+  await token({ ...request, code: await grant(), redirect_uri: 'https://other.example/cb' }, 400);
+  await token({ ...request, code: await grant(), code_verifier: randomBytes(32).toString('base64url') }, 400);
+});
+
+test('a repeated code invalidates its grant, and revocation also stops refresh', async (t) => {
+  const { token, request, auth, app, headers } = await setup(t);
+  await token(request, 400);
+  assert.equal((await app.request('/mcp', { headers })).status, 401);
+  await token({ grant_type: 'refresh_token', refresh_token: auth.refresh_token }, 400);
+  const second = await setup(t);
+  const r = await second.app.request('/oauth/revoke', {
+    method: 'POST',
+    headers: { 'content-type': 'application/x-www-form-urlencoded' },
+    body: new URLSearchParams({ client_id: chatgpt.client_id, token: second.auth.access_token }),
+  });
+  assert.equal(r.status, 200);
+  await second.token({ grant_type: 'refresh_token', refresh_token: second.auth.refresh_token }, 400);
+});
+
+test('stateless HTTP requires matching request metadata', async (t) => {
+  const { app, headers } = await setup(t);
+  const meta = {
+    'io.modelcontextprotocol/clientInfo': clientInfo,
+    'io.modelcontextprotocol/clientCapabilities': {},
+    'io.modelcontextprotocol/protocolVersion': protocolVersion,
+  };
+  for (const change of [
+    { 'mcp-method': 'server/discover' },
+    { 'mcp-protocol-version': '2025-11-25' },
+    { 'mcp-name': 'get_card' },
+  ]) {
+    const r = await app.request('/mcp', {
+      method: 'POST',
+      headers: {
+        ...headers,
+        'mcp-method': 'tools/call',
+        'mcp-protocol-version': protocolVersion,
+        'mcp-name': 'list_stacks',
+        ...change,
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { _meta: meta, name: 'list_stacks', arguments: {} },
+      }),
+    });
+    assert.equal(r.status, 400);
+    assert.ok(((await r.json()) as any).error);
+  }
+  assert.equal((await app.request('/mcp', { headers })).status, 405);
+  const challenge = await app.request('/mcp', { headers: { authorization: 'Bearer expired' } });
+  assert.match(challenge.headers.get('www-authenticate')!, /error="invalid_token"/);
 });
 
 test('scoped drafts, web approval, retry, stale preview and safe undo', async (t) => {
@@ -441,13 +507,19 @@ test('a duplicate marked Later survives publishing, including batches flagged by
     drafts: [{ front: 'Same', back: 'Keep me' }, { front: 'New' }],
   });
   const base = '/api/library/drafts/' + batchId;
-  const { drafts: [later, add], revision } = await web('GET', base);
+  const {
+    drafts: [later, add],
+    revision,
+  } = await web('GET', base);
   await web('PATCH', base + '/items/' + later.id, { revision: later.revision, later: true });
   await web('POST', '/api/cards', { stackId, front: 'Same', back: 'Different' }, 201);
   assert.equal((await web('GET', base)).drafts[0].off, false);
   handle.sqlite.prepare('UPDATE ai_drafts SET off=1, known_in=? WHERE id=?').run(stackId, later.id);
   await web('POST', base + '/add', {
-    revision, requestId: randomUUID(), stackId, newStackName: null,
+    revision,
+    requestId: randomUUID(),
+    stackId,
+    newStackName: null,
     items: [{ id: add.id, revision: add.revision }],
     excluded: [{ id: later.id, revision: later.revision + 1 }],
   });
@@ -517,48 +589,80 @@ test('Trash restores the original schedule, never restores cleared history, and 
   assert.equal((await web('GET', '/api/cards?stackId=' + stackId)).cards.length, 0);
 });
 
-test('2025 Streamable HTTP clients receive a form over the initialized channel', { timeout: 8000 }, async (t) => {
-  const { app, headers, stackId, web } = await setup(t);
-  const post = (params: object, session?: string) =>
-    app.request('/mcp', {
-      method: 'POST',
-      headers: { ...headers, ...(session ? { 'mcp-session-id': session, 'mcp-protocol-version': '2025-11-25' } : {}) },
-      body: JSON.stringify({ jsonrpc: '2.0', ...params }),
-    });
-  const init = await post({
-    id: 1,
-    method: 'initialize',
-    params: { protocolVersion: '2025-11-25', clientInfo, capabilities: { elicitation: { form: {} } } },
+test('OAuth public clients use the declared methods, scope and exact resource', async (t) => {
+  const doc: Record<string, unknown> = { ...chatgpt };
+  const { token, auth, authorize } = await setup(t, doc);
+  const refresh = { grant_type: 'refresh_token', refresh_token: auth.refresh_token };
+  for (const field of ['client_secret', 'client_assertion', 'client_assertion_type'])
+    assert.equal((await token({ ...refresh, [field]: '' }, 400)).error, 'invalid_client');
+  assert.equal((await token({ ...refresh, resource: '' }, 400)).error, 'invalid_target');
+  assert.equal((await authorize({ resource: 'https://elsewhere.test/mcp' })).status, 400);
+  assert.equal((await authorize({ client_id: 'old-registration' })).status, 400);
+  assert.equal((await authorize({ code_challenge_method: 'plain' })).status, 400);
+  doc.token_endpoint_auth_methods_supported = ['private_key_jwt'];
+  assert.equal((await authorize()).status, 400);
+  assert.equal((await token(refresh, 400)).error, 'invalid_client');
+  doc.token_endpoint_auth_methods_supported = ['none'];
+  assert.equal((await authorize()).status, 400);
+  delete doc.token_endpoint_auth_method;
+  assert.equal((await authorize()).status, 302);
+  delete doc.token_endpoint_auth_methods_supported;
+  assert.equal((await authorize()).status, 302);
+  doc.client_id = 'https://changed.example/client.json';
+  assert.equal((await token(refresh, 400)).error, 'invalid_client');
+  doc.client_id = chatgpt.client_id;
+  assert.equal((await token(refresh, 400)).error, 'invalid_grant');
+});
+
+test('Claude public client and loopback port matching', async (t) => {
+  const doc = {
+    client_id: 'https://claude.ai/oauth/mcp-oauth-client-metadata',
+    client_name: 'Claude',
+    token_endpoint_auth_method: 'none',
+    grant_types: ['authorization_code', 'refresh_token'],
+    redirect_uris: ['https://claude.ai/api/mcp/auth_callback', 'http://127.0.0.1/callback'],
+  };
+  const { authorize, tool } = await setup(t, doc);
+  assert.equal((await tool('list_stacks')).total, 2);
+  assert.equal((await authorize({ redirect_uri: 'http://127.0.0.1:51345/callback' })).status, 302);
+  for (const redirect_uri of [
+    'http://127.0.0.1:51345/else',
+    'https://claude.ai:3000/api/mcp/auth_callback',
+    'http://localhost:51345/callback',
+  ])
+    assert.equal((await authorize({ redirect_uri })).status, 400);
+});
+
+test('draft and stack health pages report stable totals and offsets', async (t) => {
+  const { tool, web, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy, rights: { ...policy.rights, manageDrafts: 'allow' },
   });
-  const session = init.headers.get('mcp-session-id')!;
-  await init.text();
-  await post({ method: 'notifications/initialized' }, session);
-  const change = { requestId: randomUUID(), stackId, cards: [{ front: 'Approved once' }] };
-  const r = await post({ id: 2, method: 'tools/call', params: { name: 'create_cards', arguments: change } }, session);
-  const stream = r.body!.pipeThrough(new TextDecoderStream()).getReader();
-  let buffer = '';
-  async function message() {
-    while (!buffer.includes('\n\n')) {
-      const part = await stream.read();
-      assert.equal(part.done, false, buffer);
-      buffer += part.value;
-    }
-    const end = buffer.indexOf('\n\n');
-    const text = buffer.slice(0, end);
-    buffer = buffer.slice(end + 2);
-    return JSON.parse(text.slice(text.indexOf('data:') + 5));
+  for (const front of ['A', 'B']) await tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front }] });
+  for (const [name, field] of [
+    ['list_draft_batches', 'batches'],
+    ['get_stats', 'stackHealth'],
+  ]) {
+    const first = await tool(name, { limit: 1 });
+    assert.equal(first.total, 2);
+    assert.equal(first.nextOffset, 1);
+    const second = await tool(name, { limit: 1, offset: first.nextOffset });
+    assert.notDeepEqual(first[field], second[field]);
+    assert.equal(second.nextOffset, null);
   }
-  const prompt = await message();
-  assert.equal(prompt.method, 'elicitation/create', JSON.stringify(prompt));
-  assert.equal((await web('GET', '/api/approvals')).pending.length, 0);
-  const reply = await post({ id: prompt.id, result: { action: 'accept', content: { approval: 'once' } } }, session);
-  assert.equal(reply.status, 202);
-  const final = await message();
-  assert.equal(final.result.structuredContent.ids.length, 1);
-  await app.request('/mcp', {
-    method: 'DELETE',
-    headers: { ...headers, 'mcp-session-id': session, 'mcp-protocol-version': '2025-11-25' },
-  });
+});
+
+test('a retry without form capability moves the pending decision to reverb', async (t) => {
+  const { web, rpc, stackId } = await setup(t);
+  const params = {
+    name: 'create_cards',
+    arguments: { requestId: randomUUID(), stackId, cards: [{ front: 'Question' }] },
+  };
+  const first = await rpc('tools/call', params, { elicitation: { form: {} } });
+  const [id] = Object.keys(first.result.inputRequests);
+  const next = await rpc('tools/call', params, { elicitation: { url: {} } });
+  assert.equal(next.result.structuredContent.approvalId, id);
+  assert.equal((await web('GET', '/api/approvals')).pending[0].id, id);
 });
 
 test('the 5,000-card import limit works and a large batch can be undone', async (t) => {
@@ -715,7 +819,7 @@ test('the batch limit serializes submissions, permits appends and leaves drafts 
   const list = await web('GET', '/api/library/drafts');
   assert.equal(list.batches.length, 1);
   assert.equal(list.batches[0].count, 2);
-  assert.equal(list.batches[0].label, 'Local test');
+  assert.equal(list.batches[0].label, chatgpt.client_name);
 });
 
 test('tool discovery separates read, edit and Trash inputs and documents colors and pagination', async (t) => {
@@ -737,7 +841,27 @@ test('tool discovery separates read, edit and Trash inputs and documents colors 
     assert.equal(inputSchema.additionalProperties, false);
     assert.equal(annotations.readOnlyHint, name === 'get_draft_batch');
   }
-  for (const name of ['search_cards', 'find_difficult_cards', 'list_stacks']) {
+  for (const [name, field] of [
+    ['delete_preset', 'options'],
+    ['preview_import', 'previewId'],
+    ['get_image', 'data'],
+    ['get_forecast', 'limit'],
+  ])
+    assert.equal(field in byName[name].inputSchema.properties, false, name);
+  for (const [name, field] of [
+    ['update_preset', 'options'],
+    ['import_cards', 'previewId'],
+    ['attach_image', 'data'],
+  ])
+    assert.ok(byName[name].inputSchema.required.includes(field), name);
+  for (const name of [
+    'search_cards',
+    'find_difficult_cards',
+    'list_stacks',
+    'get_stats',
+    'get_review_history',
+    'list_draft_batches',
+  ]) {
     const output = byName[name].outputSchema.properties;
     assert.ok(output.total && output.nextOffset);
   }

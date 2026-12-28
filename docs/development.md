@@ -74,6 +74,6 @@ node --test apps/server/dist/mcp/http.test.js
 (cd apps/web && npx playwright test e2e/library.spec.ts e2e/create.spec.ts)
 ```
 
-The protocol tests use temporary SQLite databases, synthetic accounts and local HTTP requests. They cover registration, consent, token rotation, shared permissions, account isolation, tool calls, two protocol versions, approvals, retries and undo. The browser tests use the real app and a local MCP test client. No paid assistant account or key is required. Test a real client separately before claiming compatibility.
+The protocol tests use temporary SQLite databases, synthetic accounts and local HTTP requests. They cover client metadata, consent, token rotation, shared permissions, account isolation, tool calls, MCP 2026-07-28 and rejection of older versions, approvals, retries and undo. The browser tests run the built app and supply a local client metadata document in place of the external HTTPS response. With the TypeScript client SDK 2.6.0, use `versionNegotiation: { mode: 'auto' }` to enable modern discovery. No paid assistant account or key is required. Test a real client separately before claiming compatibility.
 
 Keep MCP disabled in fixtures until each test enables it. To check a reverse proxy, verify that unauthenticated discovery identifies the public resource address and a request to the enabled MCP endpoint returns 401 with the metadata challenge. Check that the consent callback returns to the exact registered address.

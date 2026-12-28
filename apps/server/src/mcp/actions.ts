@@ -77,13 +77,15 @@ export type Tool = {
   prepare: (ctx: Context, data: unknown) => Promise<Operation>;
 };
 export const tools = new Map<string, Tool>();
+// Preserve the types of fields included only on one variant of a tool.
+type ToolInput<T extends z.ZodRawShape> = { [K in keyof T]: z.output<NonNullable<T[K]>> };
 export function define<T extends z.ZodRawShape>(
   name: string,
   description: string,
   permission: Permission,
   write: boolean,
   shape: T,
-  prepare: (ctx: Context, input: z.infer<z.ZodObject<T>>) => Promise<Operation>,
+  prepare: (ctx: Context, input: ToolInput<T>) => Promise<Operation>,
 ) {
   const schema = z.strictObject({
     ...shape,
@@ -95,7 +97,7 @@ export function define<T extends z.ZodRawShape>(
     permission,
     write,
     schema,
-    prepare: (ctx, data) => prepare(ctx, schema.parse(data) as z.infer<z.ZodObject<T>>),
+    prepare: (ctx, data) => prepare(ctx, schema.parse(data) as ToolInput<T>),
   });
 }
 export async function allowed(ctx: Context) {
@@ -261,10 +263,10 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
       ? 'List individual reviews newest first, including reviews of deleted cards. Optionally filter by stack.'
       : name === 'get_forecast'
         ? 'See scheduled reviews for the next seven days across the account or for one stack.'
-        : 'Summarize learning progress, retention, activity and stack health for the account or one stack.',
+        : 'Summarize learning progress, retention, activity and stack health for the account or one stack. Pagination applies to stack health.',
     'progress',
     false,
-    { ...page, stackId: id.optional() },
+    { ...(name === 'get_forecast' ? {} : page), stackId: id.optional() },
     async (ctx, p) => {
       // Deleted stacks still count toward account history. Only filter an explicit stack request.
       const filter = p.stackId ? [(await stack(ctx, p.stackId)).id] : undefined;
@@ -274,28 +276,40 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
         stacks: scope,
         needs: ['library'],
         run: async () => {
-          if (name === 'get_review_history')
+          if (name === 'get_forecast')
             return {
               scope,
-              reviews: await ctx.db
-                .select({
-                  cardId: reviewLogs.cardId,
-                  stackId: answerStackId,
-                  rating: reviewLogs.rating,
-                  mode: reviewLogs.mode,
-                  reviewedAt: reviewLogs.reviewedAt,
-                })
-                .from(reviewLogs)
-                .leftJoin(cards, eq(cards.id, reviewLogs.cardId))
-                .where(and(eq(reviewLogs.userId, ctx.userId), withinScope(ctx.db, ctx.userId, filter)))
-                .orderBy(desc(reviewLogs.reviewedAt))
-                .limit(p.limit)
-                .offset(p.offset),
+              forecast: (await learningStats(ctx.db, ctx.userId, await preferences(ctx), filter)).forecast,
             };
+          const { limit = 30, offset = 0 } = p;
+          if (name === 'get_review_history') {
+            const where = and(eq(reviewLogs.userId, ctx.userId), withinScope(ctx.db, ctx.userId, filter));
+            const reviews = await ctx.db
+              .select({
+                cardId: reviewLogs.cardId,
+                stackId: answerStackId,
+                rating: reviewLogs.rating,
+                mode: reviewLogs.mode,
+                reviewedAt: reviewLogs.reviewedAt,
+              })
+              .from(reviewLogs)
+              .leftJoin(cards, eq(cards.id, reviewLogs.cardId))
+              .where(where)
+              .orderBy(desc(reviewLogs.reviewedAt), asc(reviewLogs.id))
+              .limit(limit)
+              .offset(offset);
+            const [count] = await ctx.db
+              .select({ total: sql<number>`count(*)` })
+              .from(reviewLogs)
+              .leftJoin(cards, eq(cards.id, reviewLogs.cardId))
+              .where(where);
+            return { scope, reviews, ...pagination(offset, reviews.length, count.total) };
+          }
           const stats = await learningStats(ctx.db, ctx.userId, await preferences(ctx), filter);
-          return name === 'get_forecast'
-            ? { scope, forecast: stats.forecast }
-            : { scope, ...stats, stackHealth: stats.stackHealth.slice(p.offset, p.offset + p.limit) };
+          const order = new Map(scope.map((id, index) => [id, index]));
+          stats.stackHealth.sort((a, b) => (order.get(a.id) ?? 0) - (order.get(b.id) ?? 0));
+          const stackHealth = stats.stackHealth.slice(offset, offset + limit);
+          return { scope, ...stats, stackHealth, ...pagination(offset, stackHealth.length, stats.stackHealth.length) };
         },
       };
     },
@@ -450,12 +464,11 @@ async function changeCards(ctx: Context, cardIds: string[], change: CardChange):
   const rows = await readCards(ctx, cardIds);
   const dest = 'stackId' in change ? await stack(ctx, change.stackId) : null;
   const count = cardCount(rows.length);
-  const summary =
-    dest
-      ? 'Move ' + count + ' to ' + dest.name
-      : 'suspended' in change
-        ? (change.suspended ? 'Pause ' : 'Resume ') + count
-        : 'Move ' + count + ' to Trash';
+  const summary = dest
+    ? 'Move ' + count + ' to ' + dest.name
+    : 'suspended' in change
+      ? (change.suspended ? 'Pause ' : 'Resume ') + count
+      : 'Move ' + count + ' to Trash';
   return {
     summary,
     details: rows.map((r) => r.front || 'Picture card').join('\n'),
@@ -627,8 +640,8 @@ define(
   async (ctx, p) => ({
     summary: p.includeOthers ? 'List batches from all permitted sources' : 'List submitted batches',
     needs: p.includeOthers ? ['otherDrafts'] : [],
-    run: async () => ({
-      batches: (
+    run: async () => {
+      const rows = (
         await ctx.db
           .select({
             batchId: aiBoards.batchId,
@@ -638,12 +651,13 @@ define(
           })
           .from(aiBoards)
           .where(eq(aiBoards.userId, ctx.userId))
-          .orderBy(desc(aiBoards.updatedAt))
-      )
-        .filter((b) => b.connectionId === ctx.grant.id || p.includeOthers)
+          .orderBy(desc(aiBoards.updatedAt), asc(aiBoards.batchId))
+      ).filter((b) => b.connectionId === ctx.grant.id || p.includeOthers);
+      const batches = rows
         .slice(p.offset, p.offset + p.limit)
-        .map(({ batchId, title, stackId }) => ({ batchId, title, stackId })),
-    }),
+        .map(({ batchId, title, stackId }) => ({ batchId, title, stackId }));
+      return { batches, ...pagination(p.offset, batches.length, rows.length) };
+    },
   }),
 );
 async function draftOperation(ctx: Context, batchId: string, action: string) {

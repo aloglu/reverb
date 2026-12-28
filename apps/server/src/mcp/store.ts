@@ -5,7 +5,6 @@ import type { ReverbDb } from '../db/client.js';
 import { check, settings } from '../services/library.js';
 
 type Kind =
-  | 'client'
   | 'consent'
   | 'policy'
   | 'connection'
@@ -13,6 +12,7 @@ type Kind =
   | 'refresh'
   | 'used'
   | 'code'
+  | 'usedCode'
   | 'blocked'
   | 'pending'
   | 'activity'

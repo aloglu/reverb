@@ -262,7 +262,11 @@ export async function call(
     const key = digest([grant.id, tool.write ? input.requestId : (response?.id ?? randomUUID())]);
     if (response) {
       const p = await get<Pending>(db, 'pending', response.id);
-      check(p && p.view.form && p.hash === hash && p.view.connectionId === grant.id, 'Invalid or expired form.', 409);
+      check(
+        form && p && p.view.form && p.hash === hash && p.view.connectionId === grant.id,
+        'Invalid or expired form.',
+        409,
+      );
       const result = await resolve(ctx, p, decision.parse(response.answer));
       signal?.throwIfAborted();
       return { result };
@@ -277,6 +281,10 @@ export async function call(
       if (old.result) return { result: (await replay(ctx, old))! };
       const p = await get<Pending>(db, 'pending', old.approvalId!);
       check(p, 'Approval expired. Use a new request ID.', 409);
+      if (p.view.form && !form) {
+        p.view.form = false;
+        await put(db, 'pending', p.view.id, p, ctx.userId, grant.id, p.view.expiresAt);
+      }
       return { approval: p.view, rating: p.view.rating };
     }
     const op = await tool.prepare(ctx, input);

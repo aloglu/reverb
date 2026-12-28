@@ -33,7 +33,7 @@ export default defineConfig({
     { name: 'desktop', use: { ...devices['Desktop Chrome'] }, grepInvert: /@once/ },
   ],
   webServer: {
-    command: 'node ../server/dist/index.js',
+    command: 'node e2e/server.mjs',
     url: `http://localhost:${PORT}/api/health`,
     reuseExistingServer: false,
     env: {
