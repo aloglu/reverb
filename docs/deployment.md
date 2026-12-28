@@ -115,6 +115,16 @@ reverb accepts images up to 5 MB and JSON or CSV stack files up to 6 MB. Some pr
 
 A backup file that you upload to restore can be much larger, because it holds all images. reverb has no fixed size limit for it, but the server needs free disk space for about three times the backup's size. An upload can take as long as it needs, but if no data arrives for 2 minutes, reverb ends it. Cloudflare refuses uploads larger than 100 MB (free plan). If your backup is larger, open reverb on its local address to restore, or use the [manual restore steps](#restore-by-hand). For Nginx, set `client_max_body_size` higher than your backup size.
 
+## Notifications
+
+Open **Settings → Notifications** on each device where you want alerts. On iPhone, add reverb to the Home Screen and open it there first. On Android, install it from Chrome. Signing out stops future notifications for that session.
+
+- Daily Reminder checks Today at the selected local time. If no cards are due, it skips the reminder.
+- Drafts Ready opens the batch. Approval Requests opens the request when the assistant cannot show it in chat.
+- On supported devices, the app icon shows the due count. It updates when you use reverb or receive a notification. Android manages notification dots.
+
+Use HTTPS for `APP_URL`. The server uses `REVERB_SECRET` to sign push requests and encrypt stored subscriptions. No extra service or key setup is needed. If you restrict outbound traffic, allow HTTPS to the push services your devices use. These include `web.push.apple.com` for Apple devices and `fcm.googleapis.com` for Chrome. Push messages omit card text and stack names. Backups exclude subscriptions.
+
 ## Backups
 
 A reverb backup is one zip file, for example `reverb-backup-20261205-031500-auto.zip`. The end of the name shows the kind: `-auto` (automatic), nothing (made by hand) or `-before-restore`. It holds:

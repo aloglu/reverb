@@ -56,7 +56,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     title: 'Creating cards and reviewing drafts',
     body: [
       'On Today, choose New Stack or open a stack with Edit. Choose Add Card to write one card at a time.',
-      'An assistant can send cards to Drafts. Open its review link or choose Drafts, then open a batch. Edit any card, leave it out or keep it for later. Check the stack before adding the cards.',
+      'New cards from assistants go to Drafts by default. Open its review link or choose Drafts, then open a batch. Edit any card, leave it out or keep it for later. Check the stack before adding the cards.',
       'Open Trash in Settings to restore a card, stack or discarded batch before it expires.',
     ].join('\n\n'),
   },
@@ -65,6 +65,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     body: [
       'An administrator can enable the MCP server in Settings under Connections. Choose Edit beside Permissions, then copy the server URL to your assistant. Check its return address before connecting.',
       'Permissions apply to all your stacks and assistants. Off blocks an action. Ask requests approval in your assistant or in reverb. An assistant can answer its own forms. Allow skips approval.',
+      'Turn on Add cards directly to let assistants skip Drafts. You can still ask them to send drafts for review.',
       'Use Recent activity to check changes and undo eligible actions. Disconnect an assistant to revoke its access.'
     ].join('\n\n'),
   },

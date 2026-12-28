@@ -56,6 +56,8 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     const policy = { revision: 3, rights: { ...defaultPolicy.rights, library: 'off' } };
     await put(handle.db, 'policy', 'u1', policy, 'u1');
     handle.sqlite.exec(`UPDATE library_settings SET mcp=1;
+      INSERT INTO push_devices(id,session_id,subscription,settings) SELECT 'device',id,'SENSITIVE','{}' FROM sessions;
+      INSERT INTO push_queue VALUES('device','study','test',1,1);
       INSERT INTO mcp_records(kind,id,value,expires_at) VALUES ('access','access','SENSITIVE',9999999999999),('pending','one','SENSITIVE',9999999999999),('connection','id','{}',9999999999999);`);
     // The running server holds an open write transaction on its own connection.
     // The backup command uses a second connection, as `reverb backup` does.
@@ -85,6 +87,8 @@ test('a backup is one zip file: a checked database copy without secrets, its ima
     assert.equal(n('SELECT count(*) AS n FROM cards'), 50);
     assert.equal(n("SELECT count(*) AS n FROM stacks WHERE id = 's_half'"), 0, 'an open transaction is not in the copy');
     assert.equal(n('SELECT count(*) AS n FROM ai_keys'), 0, 'AI keys are not in a backup');
+    assert.equal(n('SELECT count(*) AS n FROM push_devices'), 0);
+    assert.equal(n('SELECT count(*) AS n FROM push_queue'), 0);
     assert.equal(n('SELECT count(*) AS n FROM sessions'), 0, 'sessions are not in a backup');
     assert.equal(n('SELECT count(*) AS n FROM mcp_records'), 1);
     const saved = copy.prepare("SELECT value FROM mcp_records WHERE kind='policy' AND id='u1'").get();

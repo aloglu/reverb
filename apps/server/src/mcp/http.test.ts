@@ -1,4 +1,6 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createECDH, createHash, randomBytes, randomUUID } from 'node:crypto';
+import { generateRequestDetails } from 'web-push';
+import { deliverNotifications, pushIdentity, scheduleReminders, type PushMessage } from '../services/notifications.js';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -261,17 +263,19 @@ test('stateless HTTP requires matching request metadata', async (t) => {
 test('scoped drafts, web approval, retry, stale preview and safe undo', async (t) => {
   const { tool, web, other, hidden, stackId } = await setup(t);
   await tool('get_stack', { stackId: hidden });
-  const args = { requestId: randomUUID(), stackId, cards: [{ front: 'Question', back: 'Answer' }] };
-  const first = await tool('create_cards', args);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);
+  const args = { requestId: randomUUID(), cards: [{ id, front: 'Question', back: 'Answer' }] };
+  const first = await tool('edit_cards', args);
   assert.equal(first.status, 'pending');
-  assert.deepEqual(await tool('create_cards', args), first);
+  assert.deepEqual(await tool('edit_cards', args), first);
   await other('POST', '/api/approvals/' + first.approvalId, { allow: true }, 409);
   await web('POST', '/api/approvals/' + first.approvalId, { allow: true });
   await web('POST', '/api/approvals/' + first.approvalId, { allow: true }, 409);
   const complete = await tool('get_request_status', { approvalId: first.approvalId });
-  assert.deepEqual(await tool('create_cards', args), complete);
-  await tool('create_cards', { ...args, cards: [{ front: 'different' }] }, true);
-  const cardId = complete.ids[0];
+  assert.deepEqual(await tool('edit_cards', args), complete);
+  await tool('edit_cards', { ...args, cards: [{ id, front: 'different' }] }, true);
+  const cardId = id;
+  assert.equal(complete.updated, 1);
   const edit = await tool('edit_cards', { requestId: randomUUID(), cards: [{ id: cardId, back: 'new' }] });
   await web('PATCH', '/api/cards/' + cardId, { front: 'Changed' });
   await web('POST', '/api/approvals/' + edit.approvalId, { allow: true }, 409);
@@ -352,12 +356,13 @@ test('interactive approval is bound to the exact request, including the rating c
     assert.ok(data.result?.inputRequests, JSON.stringify(data).slice(0, 600));
     return Object.keys(data.result.inputRequests)[0];
   };
-  const create = { requestId: randomUUID(), stackId, cards: [{ front: 'Question', back: 'Answer' }] };
-  const key = await form('create_cards', create);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);
+  const change = { requestId: randomUUID(), cards: [{ id, front: 'Question', back: 'Answer' }] };
+  const key = await form('edit_cards', change);
   const answer = { [key]: { action: 'accept', content: { approval: 'once' } } };
-  assert.ok((await form('create_cards', { ...create, cards: [{ front: 'Different' }] }, answer)).error);
-  const result = await form('create_cards', create, answer);
-  assert.ok(result?.ids, JSON.stringify(result));
+  assert.ok((await form('edit_cards', { ...change, cards: [{ id, front: 'Different' }] }, answer)).error);
+  const result = await form('edit_cards', change, answer);
+  assert.ok(result?.updated, JSON.stringify(result));
   const { sessionId } = await tool('start_study', { requestId: randomUUID(), stackId });
   const next = await tool('next_card', { requestId: randomUUID(), sessionId });
   assert.equal(next.question, 'Question');
@@ -479,21 +484,23 @@ test('free practice leaves the schedule intact and automatic grading requires a 
 
 test('accept once, decline, one-hour consent, expiry and member controls', async (t) => {
   const { tool, web, other, handle, headers, app, stackId } = await setup(t);
-  const create = () => ({ requestId: randomUUID(), stackId, cards: [{ front: 'Question' }] });
-  const args = create();
-  const ask = await tool('create_cards', args);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);
+  const change = (cardId = id) => ({ requestId: randomUUID(), cards: [{ id: cardId, front: 'Question' }] });
+  const args = change();
+  const ask = await tool('edit_cards', args);
   await web('POST', '/api/approvals/' + ask.approvalId, { allow: false });
-  assert.equal((await tool('create_cards', args)).status, 'declined');
-  const grant = await tool('create_cards', create());
+  assert.equal((await tool('edit_cards', args)).status, 'declined');
+  const grant = await tool('edit_cards', change());
   await web('POST', '/api/approvals/' + grant.approvalId, { allow: true, hour: true });
-  assert.equal((await tool('create_cards', create())).ids.length, 1);
+  assert.equal((await tool('edit_cards', change())).updated, 1);
   const otherStack = await tool('create_stack', { name: 'Another', requestId: randomUUID() });
-  assert.equal((await tool('create_cards', { ...create(), stackId: otherStack.id })).status, 'pending');
+  const otherCard = await web('POST', '/api/cards', { stackId: otherStack.id, front: 'Other' }, 201);
+  assert.equal((await tool('edit_cards', change(otherCard.id))).status, 'pending');
   handle.sqlite.exec("UPDATE mcp_records SET expires_at=1 WHERE kind='temporary'");
-  const expired = create();
-  assert.equal((await tool('create_cards', expired)).status, 'pending');
+  const expired = change();
+  assert.equal((await tool('edit_cards', expired)).status, 'pending');
   handle.sqlite.exec("UPDATE mcp_records SET expires_at=1 WHERE kind='pending'");
-  await tool('create_cards', expired, true);
+  await tool('edit_cards', expired, true);
   await other('PATCH', '/api/connections/admin', { enabled: false }, 403);
   await web('PATCH', '/api/connections/admin', { enabled: false, userId: 'other' });
   assert.equal((await other('GET', '/api/connections')).allowed, false);
@@ -723,9 +730,10 @@ test('draft and stack health pages report stable totals and offsets', async (t) 
 
 test('a retry without form capability moves the pending decision to reverb', async (t) => {
   const { web, rpc, stackId } = await setup(t);
+  const { id: cardId } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);
   const params = {
-    name: 'create_cards',
-    arguments: { requestId: randomUUID(), stackId, cards: [{ front: 'Question' }] },
+    name: 'edit_cards',
+    arguments: { requestId: randomUUID(), cards: [{ id: cardId, front: 'Question' }] },
   };
   const first = await rpc('tools/call', params, { elicitation: { form: {} } });
   const [id] = Object.keys(first.result.inputRequests);
@@ -778,7 +786,8 @@ test('approved reads respect later moves', async (t) => {
 
 test('permission changes apply to existing and future clients without changing another account', async (t) => {
   const { web, tool, stackId, other, policy, authorize, request, headers, token } = await setup(t);
-  const pending = await tool('create_cards', { requestId: randomUUID(), stackId, cards: [{ front: 'Old request' }] });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);
+  const pending = await tool('edit_cards', { requestId: randomUUID(), cards: [{ id, front: 'Old request' }] });
   const url = '/api/connections/permissions';
   const ask = async () =>
     new URL((await authorize()).headers.get('location')!, config.origin).searchParams.get('authorize');
@@ -788,7 +797,7 @@ test('permission changes apply to existing and future clients without changing a
   await web('POST', consent, { allow: true, revision: 1 }, 409);
   await web('POST', '/api/approvals/' + pending.approvalId, { allow: true }, 409);
   await web('PATCH', url, policy, 409);
-  assert.equal((await other('GET', '/api/connections')).policy.rights.create, 'ask');
+  assert.equal((await other('GET', '/api/connections')).policy.rights.create, 'off');
   const add = () => tool('create_cards', { stackId, requestId: randomUUID(), cards: [{ front: randomUUID() }] });
   assert.equal((await add()).ids.length, 1);
   assert.equal((await web('GET', consent)).policy.revision, next.revision);
@@ -798,9 +807,9 @@ test('permission changes apply to existing and future clients without changing a
   headers.authorization = 'Bearer ' + second.access_token;
   assert.equal((await add()).ids.length, 1);
   await web('PATCH', url, { ...policy, revision: next.revision });
-  assert.equal((await add()).status, 'pending');
+  assert.equal((await add()).received, 1);
   headers.authorization = first;
-  assert.equal((await add()).status, 'pending');
+  assert.equal((await add()).received, 1);
 });
 
 test('private text stays in reverb until read access is approved', async (t) => {
@@ -847,8 +856,9 @@ test('manual ratings require an explicit choice and a later edit blocks undo', a
 
 test('two connections to one account stay separate across restarts and simultaneous retries', async (t) => {
   const { web, tool, stackId, authorize, restart, request, headers, token, policy } = await setup(t);
-  const args = { requestId: randomUUID(), stackId, cards: [{ front: 'Only once' }] };
-  const [{ approvalId }, duplicate] = await Promise.all([tool('create_cards', args), tool('create_cards', args)]);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);
+  const args = { requestId: randomUUID(), cards: [{ id, front: 'Only once' }] };
+  const [{ approvalId }, duplicate] = await Promise.all([tool('edit_cards', args), tool('edit_cards', args)]);
   assert.equal(duplicate.approvalId, approvalId);
   const redirectResponse = await authorize();
   const consent = new URL(redirectResponse.headers.get('location')!, config.origin).searchParams.get('authorize');
@@ -862,15 +872,17 @@ test('two connections to one account stay separate across restarts and simultane
   const first = headers.authorization;
   headers.authorization = 'Bearer ' + second.access_token;
   assert.equal((await tool('get_request_status', { approvalId })).status, 'unavailable');
-  const unrelated = await tool('create_cards', args);
+  const unrelated = await tool('edit_cards', args);
   assert.notEqual(unrelated.approvalId, approvalId);
   headers.authorization = first;
   restart();
-  assert.equal((await tool('create_cards', args)).approvalId, approvalId);
+  assert.equal((await tool('edit_cards', args)).approvalId, approvalId);
   await web('POST', '/api/approvals/' + approvalId, { allow: true });
   restart();
-  const [a, b] = await Promise.all([tool('create_cards', args), tool('create_cards', args)]);
+  const [a, b] = await Promise.all([tool('edit_cards', args), tool('edit_cards', args)]);
   assert.deepEqual(a, b);
+  assert.equal(a.updated, 1);
+  assert.equal((await tool('get_card', {cardId:id})).front, 'Only once');
   assert.equal((await tool('get_stack', { stackId })).count, 1);
   headers.authorization = 'Bearer ' + second.access_token;
   assert.equal((await tool('get_request_status', { approvalId })).status, 'unavailable');
@@ -1010,4 +1022,178 @@ test('stack counts and filtered totals agree across full, partial and empty page
   const empty = { cards: [], total: 0, nextOffset: null };
   assert.deepEqual(await tool('search_cards', { suspended: true }), empty);
   assert.deepEqual(await tool('find_difficult_cards', { stackId }), empty);
+});
+
+const alerts = { study: true, time: '09:00', timeZone: 'Europe/Istanbul', drafts: true, approvals: true, badge: true };
+function pushDevice(endpoint = 'https://web.push.apple.com/' + randomUUID()) {
+  return {
+    endpoint,
+    keys: {
+      auth: randomBytes(16).toString('base64url'),
+      p256dh: createECDH('prime256v1').generateKeys().toString('base64url'),
+    },
+  };
+}
+test('ordinary adds land in Drafts, direct saves require the toggle, explicit drafts stay drafts', async (t) => {
+  const { web, other, handle, stackId, tool, policy, rpc } = await setup(t);
+  const subscription = pushDevice();
+  const url = '/api/notifications';
+  await web('PUT', url, { subscription, settings: alerts });
+  await other('PUT', url, { subscription: pushDevice(), settings: alerts });
+  const android = pushDevice('https://fcm.googleapis.com/fcm/send/' + randomUUID());
+  await web('PUT', url, { subscription: android, settings: { ...alerts, drafts: false } });
+  const args = {
+    stackId,
+    requestId: randomUUID(),
+    cards: Array.from({ length: 10 }, (_, i) => ({ front: 'Private ' + i })),
+  };
+  const result = await tool('create_cards', args);
+  assert.equal(result.received, 10);
+  assert.equal(result.reviewUrl, config.origin + '/drafts/' + result.batchId);
+  assert.deepEqual(await tool('create_cards', args), result);
+  assert.equal((await web('GET', '/api/approvals')).pending.length, 0);
+  assert.equal((await tool('get_stack', { stackId })).count, 0);
+  const { batches } = await web('GET', '/api/library/drafts');
+  assert.equal(batches.length, 1);
+  assert.equal(batches[0].stackId, stackId);
+  assert.equal(batches[0].count, 10);
+  const sent: PushMessage[] = [];
+  const deliver = () =>
+    deliverNotifications(handle, config, Date.now(), async (sub, payload, TTL) => {
+      assert.deepEqual(sub, subscription);
+      const vapidDetails = pushIdentity({ ...config, appUrl: new URL('https://reverb.example') });
+      const request = generateRequestDetails(sub, JSON.stringify(payload), { vapidDetails, TTL });
+      assert.ok(request.body && !request.body.includes('drafts are ready'));
+      assert.equal(request.headers['Content-Encoding'], 'aes128gcm');
+      sent.push(payload);
+    });
+  await deliver();
+  await deliver();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/drafts/' + result.batchId);
+  assert.equal(sent[0].badge, 0);
+  assert.doesNotMatch(JSON.stringify(sent), /Private|Visible/);
+  const set = (revision: number, rights: object) =>
+    web('PATCH', '/api/connections/permissions', { revision, rights: { ...policy.rights, ...rights } });
+  const on = await set(policy.revision, { create: 'allow' });
+  assert.equal((await tool('create_cards', { ...args, requestId: randomUUID() })).ids.length, 10);
+  assert.equal(
+    (await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Still a draft' }] })).received,
+    1,
+  );
+  assert.equal((await tool('get_stack', { stackId })).count, 10);
+  await set(on.revision, { create: 'off', submit: 'off' });
+  assert.equal(
+    (await rpc('tools/list')).result.tools.some((x: { name: string }) =>
+      ['submit_drafts', 'create_cards'].includes(x.name),
+    ),
+    false,
+  );
+  const list = await web('GET', '/api/library/drafts');
+  assert.equal(list.batches.length, 2);
+  assert.equal((await other('POST', url + '/status', { url: subscription.endpoint })).settings, null);
+});
+
+test('push only for web approvals, dismiss resolved requests, remove dead subscriptions', async (t) => {
+  const { web, rpc, handle, stackId, tool } = await setup(t);
+  const subscription = pushDevice('https://fcm.googleapis.com/fcm/send/' + randomUUID());
+  await web('PUT', '/api/notifications', { subscription, settings: { ...alerts, badge: false } });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Secret' }, 201);
+  const change = () => ({ requestId: randomUUID(), cards: [{ id, front: 'Private' }] });
+  const input = change();
+  const form = await rpc('tools/call', { name: 'edit_cards', arguments: input }, { elicitation: { form: {} } });
+  assert.ok(form.result.inputRequests);
+  const sent: PushMessage[] = [];
+  const deliver = () =>
+    deliverNotifications(handle, config, Date.now(), async (_, payload) => {
+      sent.push(payload);
+    });
+  await deliver();
+  assert.equal(sent.length, 0);
+  const pending = await tool('edit_cards', input);
+  await tool('edit_cards', input);
+  await deliver();
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].path, '/approve?approval=' + pending.approvalId);
+  assert.equal(sent[0].badge, undefined);
+  assert.doesNotMatch(JSON.stringify(sent), /Secret|Private/);
+  const other = await tool('edit_cards', change());
+  await web('POST', '/api/approvals/' + other.approvalId, { allow: false });
+  await deliver();
+  assert.equal(sent.length, 1);
+  await tool('edit_cards', change());
+  await deliverNotifications(handle, config, Date.now(), async () => {
+    throw { statusCode: 410 };
+  });
+  assert.equal((await web('POST', '/api/notifications/status', { url: subscription.endpoint })).settings, null);
+});
+
+test('local reminders check the live study plan once a day and stop at remote sign-out', async (t) => {
+  const { web, handle, stackId, app } = await setup(t);
+  const session = await createSession(handle.db, config, 'owner');
+  const headers = { ...json, cookie: SESSION_COOKIE_NAME + '=' + session.rawToken };
+  const subscription = pushDevice();
+  const data = { subscription, settings: alerts };
+  const send = async (body: object) =>
+    app.request('/api/notifications', { method: 'PUT', headers, body: JSON.stringify(body) });
+  assert.equal((await send({ ...data, subscription: pushDevice('https://example.com/push') })).status, 400);
+  assert.equal((await send({ ...data, settings: { ...alerts, time: '24:00' } })).status, 400);
+  assert.equal((await send(data)).status, 200);
+  const now = new Date();
+  now.setUTCDate(now.getUTCDate() + 1);
+  now.setUTCHours(6, 0, 0, 0);
+  const start = +now,
+    day = 86400000;
+  const sent: PushMessage[] = [];
+  const tick = async (at: number) => {
+    await scheduleReminders(handle, at);
+    await deliverNotifications(handle, config, at, async (_, payload) => {
+      sent.push(payload);
+    });
+  };
+  await tick(start);
+  assert.equal(sent.length, 0);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Private' }, 201);
+  await tick(start + day - 60000);
+  assert.equal(sent.length, 0);
+  await tick(start + day);
+  await tick(start + day + 30000);
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0].badge, 1);
+  await scheduleReminders(handle, start + 2 * day);
+  await web('PATCH', '/api/cards/' + id, { suspended: true });
+  await tick(start + 2 * day + 1000);
+  assert.equal(sent.length, 1);
+  await web('PATCH', '/api/cards/' + id, { suspended: false });
+  await scheduleReminders(handle, start + 3 * day);
+  await web('POST', '/api/auth/sessions/sign-out-others', {});
+  await tick(start + 3 * day + 1000);
+  assert.equal(sent.length, 1);
+  assert.equal(handle.sqlite.prepare('select count(*) n from push_devices').get()!.n, 0);
+  assert.equal(handle.sqlite.prepare('select count(*) n from push_queue').get()!.n, 0);
+});
+
+test('temporary delivery failures retry and disabling the alert cancels queued deliveries', async (t) => {
+  const { handle, web, tool } = await setup(t);
+  const subscription = pushDevice();
+  const url = '/api/notifications';
+  await web('PUT', url, { subscription, settings: alerts });
+  const submit = () => tool('submit_drafts', { requestId: randomUUID(), drafts: [{ front: 'Retry' }] });
+  await submit();
+  const now = Date.now();
+  let attempts = 0;
+  const deliver = (time: number) => deliverNotifications(handle, config, time, async () => {
+    attempts++;
+    if (attempts === 1) throw { statusCode: 503 };
+  });
+  await deliver(now);
+  await deliver(now + 1000);
+  assert.equal(attempts, 1);
+  await deliver(now + 60000);
+  assert.equal(attempts, 2);
+  await submit();
+  await web('PUT', url, { subscription, settings: { ...alerts, drafts: false } });
+  await deliver(now + 70000);
+  assert.equal(attempts, 2);
+  assert.equal(handle.sqlite.prepare('select count(*) n from push_queue').get()!.n, 0);
 });

@@ -360,3 +360,28 @@ export const mcpRecords = sqliteTable(
     index('idx_mcp_expiry').on(t.expiresAt),
   ],
 );
+
+// Browser subscriptions have the same lifetime as the session that registered them.
+export const pushDevices = sqliteTable('push_devices', {
+  id: text('id').primaryKey(),
+  sessionId: text('session_id')
+    .notNull()
+    .references(() => sessions.id, { onDelete: 'cascade' }),
+  subscription: text('subscription').notNull(),
+  settings: text('settings').notNull(),
+  lastDay: text('last_day'),
+});
+
+export const pushQueue = sqliteTable(
+  'push_queue',
+  {
+    deviceId: text('device_id')
+      .notNull()
+      .references(() => pushDevices.id, { onDelete: 'cascade' }),
+    kind: text('kind', { enum: ['study', 'drafts', 'approvals'] }).notNull(),
+    target: text('target').notNull(),
+    expiresAt: integer('expires_at').notNull(),
+    nextAttempt: integer('next_attempt').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.deviceId, t.kind, t.target] })],
+);

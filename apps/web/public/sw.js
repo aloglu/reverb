@@ -103,3 +103,28 @@ self.addEventListener('fetch', (event) => {
 
   event.respondWith(fetch(request).catch(async () => (await caches.match(request)) || Response.error()));
 });
+
+// A push always has a visible notification. The payload contains no card or stack text.
+self.addEventListener('push', (event) => {
+  const { body, path, tag, badge } = event.data.json();
+  const tasks = [self.registration.showNotification('reverb', {
+    body, tag, data: { path }, icon: '/icon-192.png',
+  })];
+  if (Number.isSafeInteger(badge) && badge >= 0 && self.navigator.setAppBadge) {
+    tasks.push(badge ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge());
+  }
+  event.waitUntil(Promise.all(tasks));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const target = new URL(event.notification.data.path, self.location.origin);
+  if (target.origin !== self.location.origin) return;
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const exact = windows.find(client => client.url === target.href);
+    if (exact) return exact.focus();
+    // Do not navigate an unrelated tab away from an unfinished review.
+    return self.clients.openWindow(target.href);
+  })());
+});

@@ -289,3 +289,33 @@ test('migration 16 disconnects old clients once and preserves MCP policy and act
   assert.ok(restart.sqlite.prepare("SELECT id FROM mcp_records WHERE kind='connection'").get());
   restart.close();
 });
+
+test('migration 17 switches one-time creation to drafts and preserves explicit choices', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-notifications-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'reverb.db');
+  const before = openDatabase(file);
+  before.sqlite.exec('DROP TABLE push_queue; DROP TABLE push_devices; PRAGMA user_version=16;');
+  const insert = before.sqlite.prepare(
+    'INSERT INTO mcp_records(kind,id,value,expires_at) VALUES (?,?,?,9999999999999)',
+  );
+  for (const create of ['off', 'ask', 'allow'])
+    insert.run('policy', create, JSON.stringify({ revision: 2, rights: { create, submit: 'off' } }));
+  for (const tool of ['edit_cards', 'create_cards']) insert.run('pending', tool, JSON.stringify({ tool }));
+  before.close();
+  const after = openDatabase(file);
+  t.after(() => after.close());
+  for (const row of after.sqlite.prepare("SELECT id,value FROM mcp_records WHERE kind='policy'").all()) {
+    assert.deepEqual(JSON.parse(String(row.value)), {
+      revision: 2,
+      rights: { create: row.id === 'allow' ? 'allow' : 'off', submit: 'off' },
+    });
+  }
+  assert.deepEqual(
+    after.sqlite
+      .prepare("SELECT id FROM mcp_records WHERE kind='pending'")
+      .all()
+      .map((row) => row.id),
+    ['edit_cards'],
+  );
+});

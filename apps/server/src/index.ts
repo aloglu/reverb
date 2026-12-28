@@ -1,3 +1,4 @@
+import { notificationRoutes, startNotifications } from './services/notifications.js';
 import { mcp } from './mcp/http.js';
 import type { MetadataLoader } from './mcp/metadata.js';
 import { oauthRoutes, controls } from './mcp/oauth.js';
@@ -174,6 +175,7 @@ export function createApp(
   app.route('/api/stacks', createStackRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/cards', createCardRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/study', createStudyRoutes(dbHandle.db, config, dbHandle.transaction));
+  app.route('/api/notifications', notificationRoutes(dbHandle, config));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/presets', createPresetRoutes(dbHandle.db, config));
@@ -223,6 +225,7 @@ export function startServer(loadMetadata?: MetadataLoader) {
   const config = loadConfig();
   const dbHandle = openDatabase(config.dbPath);
   const app = createApp(config, dbHandle, { loadMetadata });
+  const stopNotifications = startNotifications(dbHandle, config);
   const stopCleanup = scheduleCleanup(dbHandle, config);
   const stopBackups = scheduleBackups(dbHandle, config);
 
@@ -250,6 +253,7 @@ export function startServer(loadMetadata?: MetadataLoader) {
   server.setTimeout(IDLE_LIMIT_MS);
 
   const shutdown = () => {
+    stopNotifications();
     stopCleanup();
     stopBackups();
     const forceTimer = setTimeout(() => {

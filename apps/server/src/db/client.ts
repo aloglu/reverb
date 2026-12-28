@@ -632,6 +632,26 @@ const MIGRATIONS: Migration[] = [
       db.exec(`DELETE FROM mcp_records WHERE kind NOT IN ('policy','blocked','activity','libraryRevision')`);
     }
   },
+  {
+    version: 17,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS push_devices (
+          id TEXT PRIMARY KEY NOT NULL,
+          session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+          subscription TEXT NOT NULL, settings TEXT NOT NULL, last_day TEXT
+        );
+        CREATE TABLE IF NOT EXISTS push_queue (
+          device_id TEXT NOT NULL REFERENCES push_devices(id) ON DELETE CASCADE,
+          kind TEXT NOT NULL, target TEXT NOT NULL, expires_at INTEGER NOT NULL,
+          next_attempt INTEGER NOT NULL, PRIMARY KEY(device_id,kind,target)
+        );
+        UPDATE mcp_records SET value=json_set(value,'$.rights.create','off')
+          WHERE kind='policy' AND json_extract(value,'$.rights.create')='ask';
+        DELETE FROM mcp_records WHERE kind='pending' AND json_extract(value,'$.tool')='create_cards';
+      `);
+    },
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

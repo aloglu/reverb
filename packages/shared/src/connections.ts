@@ -35,7 +35,7 @@ export const defaultPolicy: Policy = {
     submit: 'allow',
     manageDrafts: 'ask',
     otherDrafts: 'off',
-    create: 'ask',
+    create: 'off',
     edit: 'ask',
     move: 'ask',
     pause: 'ask',

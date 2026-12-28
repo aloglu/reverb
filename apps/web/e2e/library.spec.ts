@@ -155,6 +155,8 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(
     permissionsSheet.getByRole('radiogroup', { name: 'Submit drafts' }).getByRole('radio', { name: 'Allow' }),
   ).toBeChecked();
+  const direct = permissionsSheet.getByRole('switch', { name: 'Add cards directly' });
+  await expect(direct).not.toBeChecked();
   const move = permissionsSheet.getByRole('radiogroup', { name: 'Move cards', exact: true });
   await move.getByRole('radio', { name: 'Off' }).click();
   await expect.poll(permissions).toMatchObject({ move: 'off' });
@@ -207,7 +209,18 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await move.getByRole('radio', { name: 'Ask' }).click();
   await expect.poll(permissions).toMatchObject({ move: 'ask' });
   await permissionsSheet.getByRole('button', { name: 'Close' }).click();
-  const proposed = await sendTool('create_cards', { stackId: stack.id, cards: [{ front: 'Approved' }] });
+  const draft = await sendTool('create_cards', { stackId: stack.id, cards: [{ front: 'For review' }] });
+  expect(draft.reviewUrl).toBe(baseURL + '/drafts/' + draft.batchId);
+  expect(await serverCards(page, stack.id)).toEqual([]);
+  await button(page, 'Edit').click();
+  await direct.click();
+  await expect.poll(permissions).toMatchObject({ create: 'allow' });
+  await permissionsSheet.getByRole('button', { name: 'Close' }).click();
+  const added = await sendTool('create_cards', { stackId: stack.id, cards: [{ front: 'Direct' }] });
+  expect(added.ids).toHaveLength(1);
+  const editTarget = await makeStack(page, [{ front: 'Before' }]);
+  const [card] = await serverCards(page, editTarget.id);
+  const proposed = await sendTool('edit_cards', { cards: [{ id:card.id, front:'Approved' }] });
   await page.goto(proposed.url);
   await expect(button(page, 'Approve')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Review request' })).toBeInViewport();
@@ -216,7 +229,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   const activity = page.getByRole('button', { name: /Recent activity/ });
   const refresh = () => page.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
   await expect(nav).toHaveCount(0);
-  await expect(page.locator('dl')).toContainText('Approved');
+  await expect(page.locator('pre.connection-details')).toContainText('Approved');
   await button(page, 'Approve').click();
   await expect(page.getByRole('heading', { name: 'Request approved' })).toBeVisible();
   await page.goto('/settings');
@@ -250,8 +263,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await button(page, 'Edit ' + external.name).click();
   await expect(page.getByText('No cards in this stack yet.')).toBeVisible();
   const change = await sendTool('create_cards', { stackId: external.id, cards: [{ front: 'Added remotely' }] });
-  const approved = await page.request.post('/api/approvals/' + change.approvalId, { data: { allow: true } });
-  expect(approved.ok()).toBe(true);
+  expect(change.ids).toHaveLength(1);
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(page.getByText('Added remotely', { exact: true })).toBeVisible();
   await button(page, 'Back').click();
@@ -262,6 +274,10 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect(health.getByText(another.name, { exact: true })).toBeVisible();
   await nav.getByRole('button', { name: 'Settings' }).click();
+  await button(page, 'Edit').click();
+  await direct.click();
+  await expect.poll(permissions).toMatchObject({ create: 'off' });
+  await permissionsSheet.getByRole('button', { name: 'Close' }).click();
   await button(page, 'Disconnect Test assistant').click();
   await button(page, 'Revoke').click();
   await expect(page.getByRole('button', { name: /Test assistant/ })).toHaveCount(0);

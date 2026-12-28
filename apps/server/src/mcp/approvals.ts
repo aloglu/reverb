@@ -1,3 +1,4 @@
+import { notify } from '../services/notifications.js';
 import { randomUUID } from 'node:crypto';
 import { Hono } from 'hono';
 import { and, eq, sql } from 'drizzle-orm';
@@ -147,6 +148,8 @@ async function saveResult(ctx: Context, key: string, r: Receipt) {
 }
 async function execute(ctx: Context, name: string, op: Operation, answer?: Answer) {
   const result = await op.run(answer?.rating);
+  if (name === 'submit_drafts' && 'batchId' in result)
+    await notify(ctx.db, ctx.userId, 'drafts', String(result.batchId));
   if (!tools.get(name)!.write || ['start_study', 'end_study', 'next_card', 'reveal_answer'].includes(name))
     return result;
   const id = randomUUID(),
@@ -265,6 +268,12 @@ export async function call(
         },
       };
     }
+    // Apply the current policy on the server, even for assistants with a cached tool list.
+    if (name === 'create_cards' && active.rights.create !== 'allow') {
+      const { requestId, stackId, cards } = tools.get(name)!.schema.parse(args);
+      name = 'submit_drafts';
+      args = { requestId, stackId, drafts: cards };
+    }
     const tool = tools.get(name);
     check(tool, 'Unknown tool.');
     const ask = rights(ctx, [tool.permission]);
@@ -306,6 +315,7 @@ export async function call(
       check(p, 'Approval expired. Use a new request ID.', 409);
       if (p.view.form && !form) {
         p.view.form = false;
+        await notify(db, ctx.userId, 'approvals', p.view.id, p.view.expiresAt);
         await put(db, 'pending', p.view.id, p, ctx.userId, grant.id, p.view.expiresAt);
       }
       return { approval: p.view, rating: p.view.rating };
@@ -361,6 +371,7 @@ export async function call(
         hasPreview: !!op.preview,
       };
       await put(db, 'pending', id, p, ctx.userId, grant.id, expiresAt);
+      if (!view.form) await notify(db, ctx.userId, 'approvals', id, expiresAt);
       if (tool.write) await saveResult(ctx, key, { hash, approvalId: id, revision: grant.revision });
       return { approval: view, rating: !!op.requireChoice };
     }

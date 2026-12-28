@@ -49,12 +49,20 @@ function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Po
       {permissionKeys.map((k) => (
         <div key={k} className="lib-line justify-between">
           <span>{permissions[k]}</span>
-          <Segmented
+          {k === 'create' ? (
+            <button
+              className={policy.rights.create === 'allow' ? 'switch on' : 'switch'}
+              role="switch"
+              aria-label={permissions.create}
+              aria-checked={policy.rights.create === 'allow'}
+              onClick={() => update({ ...policy.rights, create: policy.rights.create === 'allow' ? 'off' : 'allow' })}
+            />
+          ) : <Segmented
             ariaLabel={permissions[k]}
             options={choices}
             value={policy.rights[k]}
             onChange={(v) => update({ ...policy.rights, [k]: v })}
-          />
+          />}
         </div>
       ))}
     </>

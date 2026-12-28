@@ -400,7 +400,7 @@ define(
 );
 define(
   'create_cards',
-  'Save cards directly only when requested. Use submit_drafts for review.',
+  'Add cards to a stack. With direct saves enabled this saves immediately. For review use submit_drafts.',
   'create',
   true,
   { stackId: id, cards: batch },
@@ -598,7 +598,7 @@ export async function accessibleBatch(ctx: Context, batchId: string) {
 }
 define(
   'submit_drafts',
-  'Propose cards for review and return a review link. Use batchId only to append to your own batch. Use create_cards only for explicit direct saves.',
+  'Propose cards for review and return a review link. Use batchId only to append to your own batch. Use create_cards when asked to add cards to a stack without a review request.',
   'submit',
   true,
   { stackId: id.optional(), title: z.string().trim().max(80).optional(), batchId: id.optional(), drafts: batch },

@@ -3123,3 +3123,19 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .trash-rows .lib-row { flex: 1; }
 .trash-rows .lib-row span { white-space: normal; }
 @media (max-width:400px) {.draft-inbox .item-tile {display:none}.draft-inbox .ix-rw>div{padding-inline:12px}.draft-inbox .item-body{gap:8px}}
+
+.notification-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 16px;
+  border-top: 1px solid var(--line);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+.lib-settings > .notification-row { border-top: none; }
+.notification-row p { line-height: 18px; }
+.notification-row input { min-width: 0; cursor: pointer; font-weight: 600; }
+.notification-row input::-webkit-date-and-time-value { text-align: left; }

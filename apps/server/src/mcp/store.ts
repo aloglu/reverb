@@ -92,6 +92,7 @@ export async function connection(db: ReverbDb, id: string, userId?: string) {
 }
 export async function updatePolicy(db: ReverbDb, userId: string, policy: AccountPolicy) {
   check(await permitted(db, userId), 'MCP is disabled.', 403);
+  check(policy.rights.create !== 'ask', 'Choose whether to allow direct saves.');
   const old = await accountPolicy(db, userId);
   check(policy.revision === old.revision, 'Permissions changed. Reload Settings and try again.', 409);
   const next = { rights: policy.rights, revision: old.revision + 1 };

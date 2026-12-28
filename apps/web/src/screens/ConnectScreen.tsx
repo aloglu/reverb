@@ -12,8 +12,8 @@ const groups = {
     label: 'Allow',
     summary: 'Read all stacks, cards and study history. Create stacks, submit drafts and use Free Practice.',
   },
-  ask: { label: 'Ask', summary: 'Add or edit cards, move items to Trash, record ratings and more.' },
-  off: { label: 'Off', summary: 'Access drafts from other sources or grade answers automatically.' },
+  ask: { label: 'Ask', summary: 'Edit cards, move items to Trash, record ratings and more.' },
+  off: { label: 'Off', summary: 'Add cards directly, access other sources’ drafts or grade answers automatically.' },
 };
 
 function PermissionGroup({ choice, policy, expanded }: { choice: Choice; policy: AccountPolicy; expanded: boolean }) {

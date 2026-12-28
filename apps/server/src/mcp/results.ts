@@ -44,7 +44,7 @@ const fields: Record<string, z.ZodRawShape> = {
   create_stack: { id: text, name: text },
   rename_stack: { name: text },
   trash_stack: { moved: number },
-  create_cards: { ids: identifiers },
+  create_cards: { ids: identifiers, batchId: text, received: number, reviewUrl: text },
   submit_drafts: { batchId: text, received: number, reviewUrl: text },
   list_draft_batches: { batches: records, ...pagination },
   get_draft_batch: { drafts: records },

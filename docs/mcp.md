@@ -40,8 +40,10 @@ Try asking the assistant to “Make three draft cards about photosynthesis and l
 | Initial choice | What it covers |
 | --- | --- |
 | Allow | Read cards, stacks and progress. Submit drafts, create stacks and use Free Practice. |
-| Ask | Edit submitted drafts. Add, edit, move, pause and resume cards. Rename or reorder stacks. Change study options. Submit scheduled ratings. Attach images, transfer files, move items to Trash and undo changes. |
-| Off | Access drafts from other sources or grade automatically. |
+| Ask | Edit submitted drafts. Edit, move, pause and resume cards. Rename or reorder stacks. Change study options. Submit scheduled ratings. Attach images, transfer files, move items to Trash and undo changes. |
+| Off | Add cards directly, access drafts from other sources or grade automatically. |
+
+**Add cards directly** is a switch. Leave it off to send new cards to Drafts. The **Submit drafts** permission still applies. Turn it on to let all connected assistants save cards to stacks immediately. Asking for drafts still works. File imports through MCP require both direct saves and import permission.
 
 **Off** blocks the action. **Allow** lets it run without another permission prompt. **Ask** uses a form inside assistants that advertise form support. An assistant can answer its own forms. Only give Ask access to an app you trust with that action. Initial consent and permanent permission changes take place in reverb.
 
@@ -91,7 +93,7 @@ For example, the following arguments for `submit_drafts` create an unassigned ba
 - For `create_stack`, set `tabColor` to `accent` (default), `easy`, `good`, `hard`, `plum`, `teal`, `rose`, `slate` or a six-digit hex color such as `#57e389`.
 - Use `trash_cards` with `cardIds` to move saved cards to Trash. To pause or resume them, use `set_suspension` with `suspended` set to `true` or `false`.
 - Return the `reviewUrl` from `submit_drafts` to the user. It opens that batch in reverb. The user must sign in to the account that owns it.
-- Supply a batch ID to append drafts from the same connection. Read a batch with `get_draft_batch`. Send its draft IDs and revisions with `changes` to `update_drafts`. Direct creation uses `create_cards` and a separate permission.
+- Supply a batch ID to append drafts from the same connection. Read a batch with `get_draft_batch`. Send its draft IDs and revisions with `changes` to `update_drafts`. For a request to add cards to a stack, call `create_cards`. If the result includes `reviewUrl`, give it to the user. Only a result with card IDs means the cards were saved.
 - Call `start_study`, then `next_card`, `reveal_answer` and `submit_rating` with the session ID. Send a new request ID for each step. Use `undo_review` for the latest eligible rating or `end_study` to finish. Sessions expire after an hour of inactivity.
 - Call `preview_import` before `import_cards`. Reuse the same destination, format and content with the preview ID within 30 minutes. Imports allow 5,000 cards. JSON and CSV transfers exclude images. Use reverb for exports over 5,000,000 bytes. Images use separate tools and support PNG, JPEG, GIF and WebP up to 5 MiB.
 - MCP requests are limited to 8 MiB, 240 requests per minute per user and per connection, and 900 per minute per IP. Authorization and discovery share 60 requests per five minutes per IP. Configure trusted proxy hops correctly.

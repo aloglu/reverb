@@ -1,3 +1,4 @@
+import { Notifications, type DeviceNotifications } from '../components/Notifications';
 import {hasDraftEdits} from '../lib/draftBoard';
 import { Connections } from '../components/Connections';
 import { LibrarySettings, TrashSection } from '../components/Library';
@@ -46,6 +47,7 @@ function passkeyDates(pk: PasskeyItem, now = new Date()): string {
 }
 
 interface SettingsScreenProps {
+  notifications: DeviceNotifications;
   onRestore: () => Promise<void>;
   user: PublicUser;
   preferences: UserPreferences;
@@ -88,12 +90,14 @@ export function SettingsScreen(props: SettingsScreenProps) {
       live = false;
     };
   }, [ready, admin]);
-  useScreenReady(ready);
-  if (!ready) return <div className="flex-1" />;
+  const complete = ready && props.notifications.ready;
+  useScreenReady(complete);
+  if (!complete) return <div className="flex-1" />;
   return <SettingsContent {...props} />;
 }
 
 function SettingsContent({
+  notifications,
   onRestore,
   user,
   preferences,
@@ -331,6 +335,7 @@ function SettingsContent({
 
   const navSections = [
     { id: 'settings-preferences', label: 'Preferences' },
+    { id: 'settings-notifications', label: 'Notifications' },
     { id: 'settings-study', label: 'Study' },
     ...(user.role === 'admin' ? [{ id: 'settings-data', label: 'Data' }, { id: 'settings-library', label: 'Drafts and Trash' }] : []),
     { id: 'settings-connections', label: 'Connections' },
@@ -452,6 +457,8 @@ function SettingsContent({
           </div>
         </div>
       </div>
+
+      <Notifications device={notifications} />
 
       {/* Study options presets */}
       {/* Load the presets again when stacks change: their stack counts change. */}

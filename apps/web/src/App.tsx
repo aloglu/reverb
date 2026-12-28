@@ -1,3 +1,4 @@
+import { useNotifications } from './lib/notifications';
 import { DraftsScreen, useBatches } from './components/Library';
 import { ReviewBatch } from './screens/CreateScreen';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -186,6 +187,7 @@ export function App() {
   // Both assistant handoffs need sign-in and the account theme without loading the library.
   const approving = window.location.pathname === '/approve';
   const connecting = approving || window.location.pathname === '/connect';
+  const notifications = useNotifications(status ? status.user?.id ?? null : undefined, stacksLoaded ? totalDue : undefined);
   const activeScreen = route.screen;
   const activeScreenRef = useRef(activeScreen);
   activeScreenRef.current = activeScreen;
@@ -457,7 +459,11 @@ export function App() {
     const onBack = () => {
       if (document.visibilityState === 'hidden') return;
       if (waitingForServer) return void openApp();
-      if (connecting || !status?.user || getPendingReviewCount(status.user.id) === 0) return;
+      if (connecting || !status?.user) return;
+      if (getPendingReviewCount(status.user.id) === 0) {
+        if (notifications.enabled && activeScreenRef.current !== 'study') loadStacks().catch(() => {});
+        return;
+      }
       void sendKeptAnswers(status.user.id).then((sent) => {
         if (sent > 0) loadStacks().catch(() => {});
       });
@@ -468,7 +474,7 @@ export function App() {
       window.removeEventListener('online', onBack);
       document.removeEventListener('visibilitychange', onBack);
     };
-  }, [connecting, loadStacks, openApp, sendKeptAnswers, status?.user, waitingForServer]);
+  }, [connecting, loadStacks, notifications.enabled, openApp, sendKeptAnswers, status?.user, waitingForServer]);
 
   /** The server says that the session has ended: go to sign-in. Answers on this device wait there. */
   const handleSignedOut = useCallback(() => {
@@ -495,7 +501,10 @@ export function App() {
   }, [hasBottomBarSpace]);
 
   function handleNavigate(next: ScreenName) {
-    if (next === activeScreen && !route.stackSlug) return;
+    if (next === activeScreen && !route.stackSlug) {
+      if (next === 'drafts') draftsChanged();
+      return;
+    }
     if (next === 'study' && totalCards === 0) {
       playClick(260, 0.02);
       showToast('Add cards first to start studying', 'info');
@@ -691,6 +700,7 @@ export function App() {
 
         {screen === 'settings' && (
           <SettingsScreen
+            notifications={notifications}
             onRestore={loadStacks}
             user={status.user}
             preferences={preferences}
