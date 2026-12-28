@@ -435,12 +435,14 @@ test('motion: renaming a passkey swaps its lines and the name field with motion,
   // Scroll the page after the entry clip is gone, before recording the rename.
   const acct = page.locator('.screen-layer:not(.screen-layer-pending):not(.screen-layer-clip) #settings-account');
   await acct.scrollIntoViewIfNeeded();
-  const lines = '#settings-account .item-row .item-title';
-  const field = '#settings-account .item-row input';
-  const open = await record(page, [lines, field], () => acct.getByRole('button', { name: /^Rename / }).first().click(), 700);
+  // Follow the same row as its title fades, even when another passkey is fully visible.
+  const row = '.item-list[aria-label="Your passkeys"] .item-row:first-child';
+  const lines = `${row} .item-title`;
+  const field = `${row} input`;
+  const open = await record(page, [lines, field], () => acct.locator(row).getByRole('button', { name: /^Rename / }).click(), 700);
   expect(instantExits(open, lines), 'the name leaves with motion').toEqual([]);
   expect(instantEntries(open, field), 'the field comes in with motion').toEqual([]);
-  const close = await record(page, [lines, field], () => acct.getByRole('button', { name: 'Cancel' }).click(), 700);
+  const close = await record(page, [lines, field], () => acct.locator(row).getByRole('button', { name: 'Cancel' }).click(), 700);
   expect(instantExits(close, field), 'the field leaves with motion').toEqual([]);
   expect(instantEntries(close, lines), 'the name comes back with motion').toEqual([]);
 });
