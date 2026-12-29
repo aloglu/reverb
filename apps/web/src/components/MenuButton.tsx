@@ -127,7 +127,7 @@ export function MenuButton({ label, items, children, className = '', align = 'en
         {children}
       </button>
       {mounted && (
-        <div ref={menuRef} id={menuId} role="menu" aria-label={label} className={deal ? `add-stack ${align === 'start' ? 'add-start' : ''} ${leaving ? 'add-stack-out' : ''}` : `menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} data-placement={deal ? 'down' : undefined} onKeyDown={onMenuKey}>
+        <div ref={menuRef} id={menuId} role="menu" inert={leaving} aria-label={label} className={deal ? `add-stack ${align === 'start' ? 'add-start' : ''} ${leaving ? 'add-stack-out' : ''}` : `menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} data-placement={deal ? 'down' : undefined} onKeyDown={onMenuKey}>
           {items.map((item, i) => (
             <button
               key={item.label}

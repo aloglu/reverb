@@ -554,6 +554,13 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   await page.mouse.up();
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(page.locator('.card-flipper.flipped')).toHaveCount(0);
+  // Dismissing a menu must also release the keyboard during the exit animation.
+  await press(page.getByRole('button', { name: /^More for / }));
+  await expect(page.getByRole('menuitem', { name: 'Edit Card' })).toBeFocused();
+  await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2);
+  await page.keyboard.press('Enter');
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   await press(page.getByRole('button', { name: 'Show Answer' }));
   await expect(page.locator('.card-flipper.flipped')).toBeVisible();
 });
@@ -586,4 +593,29 @@ test('phone: a sheet follows the finger down and closes; a short pull lets it co
   await expect.poll(async () => Math.abs((await sheet.boundingBox())!.y - rest)).toBeLessThan(1);
   await pull(170);
   await expect(sheet).toHaveCount(0);
+});
+
+test('Escape closes a custom dropdown in a sheet before the sheet itself', { tag: '@once' }, async ({ page }) => {
+  // Exercise the non-native dropdown used on Safari.
+  await page.addInitScript(() => {
+    const supports = CSS.supports.bind(CSS);
+    CSS.supports = (property: string, value?: string) =>
+      property === 'appearance' && value === 'base-select' ? false : value ? supports(property, value) : supports(property);
+  });
+  const stack = await makeStack(page, [{ front: 'Options', back: 'Yes' }]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  await page.getByRole('button', { name: 'Edit stack' }).click();
+  const sheet = page.getByRole('dialog');
+  const field = sheet.getByRole('combobox').first();
+  await field.click();
+  await expect(page.getByRole('listbox')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('listbox')).toBeHidden();
+  await expect(sheet).toBeVisible();
+  await expect(field).toBeFocused();
+  await field.press('ArrowDown');
+  await expect(page.getByRole('option', { selected: true })).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(field).toBeFocused();
+  await expect(sheet).toBeVisible();
 });

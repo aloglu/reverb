@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
 import { createPortal } from 'react-dom';
 import { attachScrollBar } from '../lib/scrollBar';
 import { canAutoFocus, usePresence } from '../lib/presence';
@@ -118,6 +118,7 @@ function CustomSelect({
   selectRef,
 }: SelectProps) {
   const [open, setOpen] = useState(false);
+  const listId = useId();
   const [pos, setPos] = useState<PopPos | null>(null);
   // Longer than its exit: taking the list off the page costs a frame, so that waits until the key's words are at rest.
   const pop = usePresence(open, 420);
@@ -149,21 +150,32 @@ function CustomSelect({
       () => setOpen(false),
     );
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
+      if (e.key === 'Escape' || e.key === 'Tab') {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation();
+        }
         setOpen(false);
-        if (canAutoFocus()) btnRef.current?.focus();
+        btnRef.current?.focus({ preventScroll: true });
+        return;
       }
+      if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return;
+      const items = Array.from(popRef.current?.querySelectorAll<HTMLButtonElement>('button:enabled') ?? []);
+      if (!items.length) return;
+      e.preventDefault();
+      const at = items.findIndex((item) => item === document.activeElement);
+      const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : at + (e.key === 'ArrowDown' ? 1 : -1);
+      items[(next + items.length) % items.length].focus();
     };
     const onViewportChange = () => {
       if (btnRef.current) setPos(computePopPosition(btnRef.current, kind));
     };
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     return () => {
       release();
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);
     };
@@ -175,6 +187,7 @@ function CustomSelect({
   const pickOption = (opt: SelectOption) => {
     if (opt.disabled) return;
     setOpen(false);
+    if (popRef.current?.contains(document.activeElement)) btnRef.current?.focus({ preventScroll: true });
     if (opt.value !== value) onChange(opt.value);
   };
 
@@ -187,6 +200,13 @@ function CustomSelect({
         role="combobox"
         aria-haspopup="listbox"
         aria-expanded={open}
+        aria-controls={open ? listId : undefined}
+        onKeyDown={(e) => {
+          if (open || !['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) return;
+          e.preventDefault();
+          setOpen(true);
+          requestAnimationFrame(() => popRef.current?.querySelector<HTMLButtonElement>('[aria-selected="true"]')?.focus());
+        }}
         aria-label={ariaLabel}
         disabled={disabled}
         data-open={open ? 'true' : undefined}
@@ -210,6 +230,8 @@ function CustomSelect({
         createPortal(
           <div
             ref={popRef}
+            id={listId}
+            inert={!open}
             role="listbox"
             aria-label={ariaLabel}
             className={`dd-pop dd-pop-${kind} ${pop.leaving ? 'dd-pop-out' : 'dd-pop-in'} ${pos.above ? 'dd-pop-above' : ''}`.trim()}

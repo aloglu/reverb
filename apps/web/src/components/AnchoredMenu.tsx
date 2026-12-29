@@ -97,6 +97,7 @@ export function AnchoredMenu({
     <div
       ref={menu}
       role="menu"
+      inert={leaving}
       aria-label={label}
       className={`menu-pop anchored-menu ${leaving ? 'menu-out' : ''}`}
       style={{ top: pos?.top ?? -9999, left: pos?.left ?? 0, right: 'auto', transformOrigin: pos?.origin, visibility: pos ? undefined : 'hidden' }}
