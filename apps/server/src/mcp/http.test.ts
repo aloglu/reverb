@@ -1618,12 +1618,15 @@ test('direct saves and import previews need permission to compare against saved 
   assert.equal((await tool('preview_import', file)).status, 'pending');
 });
 
-test('a direct add keeps different answers, and imports keep different hidden words and negative numbers', async (t) => {
+test('a direct add names a card with a known front, and imports keep different hidden words and negative numbers', async (t) => {
   const { tool, web, stackId, policy } = await setup(t);
   await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, create: 'allow', import: 'allow' } });
   const cards = [{ front: 'Bank', back: 'Ufer' }, { front: 'Bank', back: 'Geldinstitut' }];
   const added = await tool('create_cards', { stackId, cards, requestId: randomUUID() });
-  assert.equal(added.ids.length, 2);
+  // The same front with another answer is most often a repeat. The assistant hears of it and can add it on request.
+  assert.deepEqual([added.ids.length, added.duplicates], [1, ['Bank']]);
+  const both = await tool('create_cards', { stackId, cards: [cards[1]], allowDuplicates: true, requestId: randomUUID() });
+  assert.equal(both.ids.length, 1);
   const file = { stackId, format: 'csv', content: 'front,back\n{{A}} is B,\nA is {{B}},\nRoot,5\nRoot,-5' };
   assert.equal((await tool('preview_import', file)).duplicates, 0);
 });

@@ -30,7 +30,7 @@ import {
   trashBatch,
   trashCards,
 } from '../services/library.js';
-import { createDuplicateFilter, createExactFilter, foldCase } from '../services/duplicates.js';
+import { createDuplicateFilter, foldCase } from '../services/duplicates.js';
 import { loadStudyOptions } from '../services/presets.js';
 import { learningStats, withinScope } from '../routes/stats.js';
 import { answerStackId, studyDayKey } from '../services/studyPlan.js';
@@ -453,7 +453,7 @@ define(
   },
   async (ctx, p) => {
     const s = await stack(ctx, p.stackId);
-    const fresh = p.allowDuplicates ? p.cards : p.cards.filter(createExactFilter(await stackCards(ctx, s.id)));
+    const fresh = p.allowDuplicates ? p.cards : p.cards.filter(createDuplicateFilter(await stackCards(ctx, s.id)));
     return {
       summary: 'Add ' + (fresh.length ? cardCount(fresh.length) : 'no new cards') + ' directly to ' + s.name,
       preview: {

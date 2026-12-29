@@ -10,8 +10,9 @@ export function normalizeCardKey(text: string): string {
     .normalize('NFC')
     .toLowerCase()
     .replace(/\u0307/g, '')
-    // Signs that change the meaning stay: 2 + 3 is not 2 × 3, and C++ is not C#.
-    .replace(/-(?=\s*\d)/g, '−')
+    // Signs that change the meaning stay: 2 + 3 is not 2 × 3, −5 is not 5, and C++ is not C#.
+    // A hyphen after a word is only a hyphen: COVID-19.
+    .replace(/(?<!\p{L}\s*)-(?=\s*\d)/gu, '−')
     .replace(/(?<=\d\s*)\*(?=\s*\d)/g, '×')
     .replace(/(?<=\d\s*)\/(?=\s*\d)/g, '÷')
     .replace(/(?<=\p{L})#/gu, '♯')
@@ -20,16 +21,19 @@ export function normalizeCardKey(text: string): string {
     .trim();
 }
 
-/** Extract the hidden answer text(s) from a cloze front, or the normalized back for a basic card. */
-function normalizedAnswerKey(card: { front: string; back?: string }): string {
-  const back = card.back ? normalizeCardKey(card.back) : '';
-  if (back) return back;
+/** The hidden words of a cloze front. */
+function hiddenWords(front: string): string {
   const clozes: string[] = [];
-  for (const match of card.front.matchAll(/\{\{([^}]+)\}\}/g)) {
+  for (const match of front.matchAll(/\{\{([^}]+)\}\}/g)) {
     const part = normalizeCardKey(match[1]);
     if (part) clozes.push(part);
   }
   return clozes.join(' ');
+}
+
+/** The answer of a card: its back, or the hidden words of a cloze front. */
+function normalizedAnswerKey(card: { front: string; back?: string }): string {
+  return (card.back && normalizeCardKey(card.back)) || hiddenWords(card.front);
 }
 
 function significantWords(text: string): Set<string> {
@@ -56,8 +60,9 @@ function highWordOverlap(a: Set<string>, b: Set<string>): boolean {
  * and the same back. A file is the user's own data, so cards that only look alike stay.
  */
 export function createExactFilter(existing: CardWords[]) {
-  // Keep the blanks and signs, including a leading minus. Only ignore ordinary end punctuation.
-  const part = (s: string) => foldCase(s.trim()).replace(/([\p{L}\p{N}])[.!?]+$/u, '$1');
+  // Keep the blanks and signs, including a leading minus. Only ignore line endings, spacing and
+  // ordinary end punctuation.
+  const part = (s: string) => foldCase(s.trim()).replace(/\s+/g, ' ').replace(/([\p{L}\p{N}])[.!?]+$/u, '$1');
   const key = (c: CardWords) => JSON.stringify([part(c.front), part(c.back ?? '')]);
   const seen = new Set(existing.map(key));
   return (card: CardWords): boolean => {
@@ -72,12 +77,12 @@ type CardWords = { front: string; back?: string };
 
 /**
  * Finds cards that repeat an existing card or an earlier card of the same run, after
- * normalization: the same front, the same front and back, or nearly the same words with the
+ * normalization: the same front, or nearly the same words with the
  * same answer. Takes one card at a time, because drafts come in one after the other.
  */
 export function createDuplicateFilter(existingCards: (string | CardWords)[], { remembers = true } = {}) {
-  const seenFronts = new Set<string>();
-  const seenFull = new Set<string>();
+  // Each front with the words hidden in it. One sentence that hides another word is another card.
+  const seenFronts = new Map<string, Set<string>>();
   // The overlap check ignores short words, including the signs that distinguish two questions.
   const group = (card: CardWords) => {
     const answer = normalizedAnswerKey(card);
@@ -88,9 +93,7 @@ export function createDuplicateFilter(existingCards: (string | CardWords)[], { r
 
   const remember = (card: CardWords) => {
     const frontKey = normalizeCardKey(card.front);
-    if (frontKey) seenFronts.add(frontKey);
-    const backKey = card.back ? normalizeCardKey(card.back) : '';
-    if (frontKey && backKey) seenFull.add(`${frontKey} ${backKey}`);
+    if (frontKey) seenFronts.set(frontKey, (seenFronts.get(frontKey) ?? new Set()).add(hiddenWords(card.front)));
     const ansKey = group(card);
     if (ansKey) {
       const words = significantWords(`${card.front} ${card.back ?? ''}`);
@@ -106,9 +109,9 @@ export function createDuplicateFilter(existingCards: (string | CardWords)[], { r
   /** True if the card is new. It is then remembered, unless `remembers` is false: cards are compared with `existingCards` only. */
   return (card: CardWords): boolean => {
     const frontKey = normalizeCardKey(card.front);
-    const backKey = card.back ? normalizeCardKey(card.back) : '';
-    if ((frontKey && seenFronts.has(frontKey)) || (frontKey && backKey && seenFull.has(`${frontKey} ${backKey}`)))
-      return false;
+    const hidden = hiddenWords(card.front);
+    const known = seenFronts.get(frontKey);
+    if (known && (!hidden || known.has('') || known.has(hidden))) return false;
     const ansKey = group(card);
     if (ansKey) {
       const words = significantWords(`${card.front} ${card.back ?? ''}`);

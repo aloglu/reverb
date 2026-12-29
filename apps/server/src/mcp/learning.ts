@@ -399,7 +399,7 @@ for (const name of ['preview_import', 'import_cards'])
   define(
     name,
     name === 'preview_import'
-      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards. duplicateFronts lists the cards left out because the stack or file already has them.'
+      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards. duplicates counts the cards left out because the stack or file already has them, and duplicateFronts names the first 50.'
       : 'Save cards from preview_import. Supply the same stackId, format and content with the returned previewId within 30 minutes.',
     'import',
     name === 'import_cards',
@@ -418,16 +418,16 @@ for (const name of ['preview_import', 'import_cards'])
         if (err instanceof ImportFieldError) throw new LibraryError(err.message);
         throw new LibraryError('Choose a valid JSON or CSV file with up to 5,000 cards.');
       }
-
       check(
         parsed.cards.length && parsed.cards.length <= MAX_IMPORT_CARDS,
         'Choose a valid stack file with up to 5,000 cards.',
       );
       const isNew = createExactFilter(await stackCards(ctx, st.id));
       const duplicateFronts: string[] = [];
+      let duplicates = 0;
       const fresh = parsed.cards.filter((card) => {
         if (isNew(card)) return true;
-        duplicateFronts.push(card.front);
+        if (duplicates++ < 50) duplicateFronts.push(card.front);
         return false;
       });
       const previewId = digest([ctx.grant.revision, st.id, p.format, p.content, fresh]);
@@ -436,7 +436,6 @@ for (const name of ['preview_import', 'import_cards'])
           p.previewId === previewId && (await get(ctx.db, 'result', 'preview:' + ctx.grant.id + previewId)),
           'Preview this file before importing.',
         );
-      const duplicates = duplicateFronts.length;
       const summary =
         cardCount(fresh.length) +
         ' to ' +

@@ -410,10 +410,10 @@ export function StudyScreen({
   // The Free Practice badge pops in beside the stack name and shrinks back out.
   const practiceBadge = usePresence((headWaits ? lastHead.current.mode : studyMode) === 'free', 260);
   useEffect(() => {
-    if (canAutoFocus() && recallMode === 'type' && !flipped && !optionsOpen && !editing) {
+    if (canAutoFocus() && recallMode === 'type' && !flipped && !optionsOpen && !editing && !loadingQueue) {
       typedRef.current?.focus({ preventScroll: true });
     }
-  }, [recallMode, flipped, optionsOpen, editing]);
+  }, [recallMode, flipped, optionsOpen, editing, loadingQueue]);
 
   /** Put a waiting card at queue position `at`, if one is due (or may be shown early there). */
   const insertWaitingAt = useCallback(
