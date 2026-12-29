@@ -1,7 +1,7 @@
 import http from 'node:http';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { DEFAULT_USER_PREFERENCES, speechTextTag } from '@reverb/shared';
 import { openDatabase } from '../db/client.js';
 import { aiKeys, cards, stacks, users } from '../db/schema.js';
 import { loadConfig } from '../env.js';
@@ -422,6 +422,7 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   // Cloze front NEVER sends the hidden word to OpenRouter.
   const clozeFrontRes = await app.request('/api/speech/card/c_cloze/front', { headers: memberCookie });
   assert.equal(clozeFrontRes.status, 200);
+  assert.match(clozeFrontRes.headers.get('vary') ?? '', /cookie/i);
   assert.equal(clozeFrontRes.headers.get('content-type'), 'audio/mpeg');
   assert.match(clozeFrontRes.headers.get('cache-control') ?? '', /private, max-age=\d+, immutable/);
   const lastReq = fake.requests.at(-1)!;
@@ -596,6 +597,17 @@ test('each person has their own voice, choice survives model changes, card tag c
   assert.notEqual(adminStatusAfter.tag, memberStatusAfter.tag);
   assert.equal(member2Status.tag, memberStatusBefore.tag);
 
+  const cardUrl = (tag: string, text: string) => `/api/speech/card/c_basic/front?v=${tag}-${speechTextTag(text)}`;
+  const count = fake.requests.length;
+  for (const url of [cardUrl(memberStatusBefore.tag, 'Hello world'), cardUrl(memberStatusAfter.tag, 'Old text'),
+    '/api/speech/sample?voice=Kore&v=old-model']) {
+    const stale = await app.request(url, { headers: memberCookie });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.headers.get('cache-control'), 'no-store');
+  }
+  assert.equal(fake.requests.length, count);
+  assert.equal((await app.request(cardUrl(memberStatusAfter.tag, 'Hello world'), { headers: memberCookie })).status, 200);
+
   // Each person's card audio uses their own voice (or automatic voice when unset).
   await app.request('/api/speech/card/c_admin_only/front', { headers: adminCookie });
   assert.equal(fake.requests.at(-1)!.body.voice, 'Puck');
@@ -667,7 +679,7 @@ test('GET /api/speech/status makes zero requests to OpenRouter', async (t) => {
   assert.equal(fake.getTotalHttpRequests(), before, 'status must not make any request to OpenRouter');
 });
 
-test('speech card and sample endpoints share the per-user rate limit without caching', async (t) => {
+test('speech card, voice list and sample endpoints share the per-user rate limit without caching', async (t) => {
   const fake = await startFakeOpenRouter();
   t.after(() => fake.close());
   const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl, new RateLimiter(2, 60_000));
@@ -683,6 +695,8 @@ test('speech card and sample endpoints share the per-user rate limit without cac
   assert.equal((await app.request('/api/speech/sample?voice=Kore', { headers: memberCookie })).status, 200);
   const limited = await app.request('/api/speech/sample?voice=Puck', { headers: memberCookie });
   assert.equal(limited.status, 429);
+  assert.equal((await app.request('/api/speech/voices', { headers: memberCookie })).status, 429);
+  assert.equal((await app.request('/api/speech/status', { headers: memberCookie })).status, 200);
   assert.equal(limited.headers.get('cache-control'), 'no-store');
 });
 

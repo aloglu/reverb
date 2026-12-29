@@ -61,6 +61,18 @@ export function stripClozeSyntax(input: string): string {
     .join('');
 }
 
+/** Fast deterministic text fingerprint so the audio URL changes whenever the card text changes. */
+export function speechTextTag(text: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193);
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
+  }
+  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 12);
+}
+
 function normalizeSpeechLines(text: string): string {
   return text
     .split('\n')

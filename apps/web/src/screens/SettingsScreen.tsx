@@ -1,6 +1,6 @@
 import { Notifications, type DeviceNotifications } from '../components/Notifications';
 import {hasDraftEdits} from '../lib/draftBoard';
-import { Connections, type ConnectionState } from '../components/Connections';
+import { Connections, useConnections } from '../components/Connections';
 import { LibrarySettings, TrashSection } from '../components/Library';
 import { useEffect, useRef, useState } from 'react';
 import { useScreenReady } from '../components/ScreenStage';
@@ -27,7 +27,7 @@ import { BackupsSection } from '../components/BackupsSection';
 import { ClearHistoryRow } from '../components/ClearHistoryRow';
 import { SpeechSettings } from '../components/SpeechSettings';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
-import { prefetchSettings, rememberConnections, settingsData, settingsReady } from '../lib/settingsData';
+import { loadSpeechSettings, prefetchSettings, settingsData, settingsReady } from '../lib/settingsData';
 import { Icon } from './create/icons';
 import type { ShowToast } from '../lib/toast';
 import { canAutoFocus } from '../lib/presence';
@@ -83,11 +83,12 @@ function lastReviewText(at: number | null): string {
 
 export function SettingsScreen(props: SettingsScreenProps) {
   const admin = props.user.role === 'admin';
-  const [ready, setReady] = useState(() => settingsReady(admin));
+  const [cached] = useState(() => settingsReady(admin));
+  const [ready, setReady] = useState(cached);
   useEffect(() => {
     if (ready) return;
     let live = true;
-    prefetchSettings(admin).then(() => live && setReady(true));
+    void Promise.allSettled([prefetchSettings(admin), loadSpeechSettings(admin)]).then(() => live && setReady(true));
     return () => {
       live = false;
     };
@@ -95,10 +96,11 @@ export function SettingsScreen(props: SettingsScreenProps) {
   const complete = ready && props.notifications.ready;
   useScreenReady(complete);
   if (!complete) return <div className="flex-1" />;
-  return <SettingsContent {...props} />;
+  return <SettingsContent {...props} refreshSpeech={cached} />;
 }
 
 function SettingsContent({
+  refreshSpeech,
   notifications,
   onRestore,
   user,
@@ -111,7 +113,7 @@ function SettingsContent({
   onOpenHelp,
   onLogout,
   onToast,
-}: SettingsScreenProps) {
+}: SettingsScreenProps & { refreshSpeech: boolean }) {
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
@@ -131,19 +133,23 @@ function SettingsContent({
   }>(() => settingsData().version ?? { currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [mcpState, setMcpState] = useState<{ enabled: boolean; blocked: string[] }>(() => {
-    const conn = settingsData().connections as ConnectionState | null;
-    return { enabled: Boolean(conn?.enabled), blocked: conn?.blocked ?? [] };
-  });
+  const mcp = useConnections();
+  const mcpState = mcp.state;
   const [confirmMcpOff, setConfirmMcpOff] = useState(false);
   const [memberModalError, setMemberModalError] = useState('');
-  const mcpSeqRef = useRef(0);
-  const memberHeadingRef = useRef<HTMLHeadingElement>(null);
+  // A response for a closed member must never reach the next member's form or clipboard.
+  const memberVisit = useRef(0);
+  function closeMemberModal() {
+    memberVisit.current++;
+    setMemberModalOpen(false);
+  }
+  useEffect(() => () => { memberVisit.current++; }, []);
+  const memberPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!memberModalOpen) return;
-    memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
-  }, [memberModalOpen, confirmMcpOff]);
+    memberPanelRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+  }, [memberModalOpen, confirmMcpOff, confirmDeleteMember]);
 
   useEffect(() => {
     setMembers(adminUsers);
@@ -178,6 +184,7 @@ function SettingsContent({
 
   function openMemberModal(member: AdminUserItem) {
     playClick(340, 0.02);
+    memberVisit.current++;
     setEditingMember(member);
     setMemberModalOpen(true);
     setEditName(member.displayName);
@@ -186,19 +193,15 @@ function SettingsContent({
     setMemberModalError('');
     setMemberResetLink(null);
     setResetCopied(false);
-    const seq = ++mcpSeqRef.current;
-    apiFetch<ConnectionState>('/api/connections')
-      .then((data) => {
-        if (seq !== mcpSeqRef.current) return;
-        setMcpState({ enabled: data.enabled, blocked: data.blocked });
-        rememberConnections(data);
-      })
-      .catch(() => {});
+    const visit = memberVisit.current;
+    void mcp.refresh().catch((err) => {
+      if (visit === memberVisit.current) setMemberModalError(err.message);
+    });
   }
 
   async function handleMemberMcpAccess(memberId: string, nextEnabled: boolean) {
-    if (busyAction) return;
-    const seq = ++mcpSeqRef.current;
+    if (busyAction || !mcpState) return;
+    const visit = memberVisit.current;
     setBusyAction('mcpAccess');
     setMemberModalError('');
     try {
@@ -206,30 +209,19 @@ function SettingsContent({
         method: 'PATCH',
         body: JSON.stringify({ enabled: nextEnabled, userId: memberId }),
       });
-      setMcpState((prev) => {
-        const blocked = nextEnabled
-          ? prev.blocked.filter((id) => id !== memberId)
-          : prev.blocked.includes(memberId)
-            ? prev.blocked
-            : [...prev.blocked, memberId];
-        const cached = settingsData().connections as ConnectionState | null;
-        if (cached) rememberConnections({ ...cached, blocked });
-        return { ...prev, blocked };
-      });
-      setConfirmMcpOff(false);
+      const blocked = mcpState.blocked.filter((id) => id !== memberId);
+      if (!nextEnabled) blocked.push(memberId);
+      mcp.patch({ blocked });
+      if (visit === memberVisit.current) setConfirmMcpOff(false);
       playClick(420);
     } catch (err) {
-      setMemberModalError(err instanceof Error ? err.message : 'Could not update MCP access');
-      apiFetch<ConnectionState>('/api/connections')
-        .then((data) => {
-          if (seq !== mcpSeqRef.current) return;
-          setMcpState({ enabled: data.enabled, blocked: data.blocked });
-          rememberConnections(data);
-        })
-        .catch(() => {});
+      if (visit === memberVisit.current) {
+        setMemberModalError(err instanceof Error ? err.message : 'Could not update MCP access');
+      }
     } finally {
       setBusyAction(null);
     }
+    void mcp.refresh().catch(() => {});
   }
 
   async function handleSaveMemberModal(e: React.FormEvent) {
@@ -241,6 +233,7 @@ function SettingsContent({
       onToast('Enter a member name');
       return;
     }
+    const visit = memberVisit.current;
     setBusyAction('saveMember');
     setMemberModalError('');
     try {
@@ -261,11 +254,11 @@ function SettingsContent({
         ),
       );
       playClick(500);
-      setMemberModalOpen(false);
+      if (visit === memberVisit.current) closeMemberModal();
       onToast('Member updated');
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      setMemberModalError(err instanceof Error ? err.message : 'Could not update member');
+      if (visit === memberVisit.current) setMemberModalError(err instanceof Error ? err.message : 'Could not update member');
     } finally {
       setBusyAction(null);
     }
@@ -273,17 +266,18 @@ function SettingsContent({
 
   async function handleDeleteMember(target: AdminUserItem) {
     if (busyAction) return;
+    const visit = memberVisit.current;
     setBusyAction('deleteMember');
     setMemberModalError('');
     try {
       await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
       setMembers((prev) => prev.filter((m) => m.id !== target.id));
-      setMemberModalOpen(false);
+      if (visit === memberVisit.current) closeMemberModal();
       playClick(260);
       onToast(`Deleted ${target.displayName}`);
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      setMemberModalError(err instanceof Error ? err.message : 'Could not delete member');
+      if (visit === memberVisit.current) setMemberModalError(err instanceof Error ? err.message : 'Could not delete member');
     } finally {
       setBusyAction(null);
     }
@@ -376,17 +370,19 @@ function SettingsContent({
 
   async function handleMintRecovery(userId: string) {
     if (busyAction) return;
+    const visit = memberVisit.current;
     setBusyAction(`recover:${userId}`);
     setMemberModalError('');
     try {
       const res = await apiFetch<{ url: string; expiresAt: number }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
         method: 'POST',
       });
+      if (visit !== memberVisit.current) return;
       setMemberResetLink({ url: res.url, expiresAt: res.expiresAt });
       playClick(480);
       await copyResetLink(res.url);
     } catch (err) {
-      setMemberModalError(err instanceof Error ? err.message : 'Could not create reset link');
+      if (visit === memberVisit.current) setMemberModalError(err instanceof Error ? err.message : 'Could not create reset link');
     } finally {
       setBusyAction(null);
     }
@@ -551,20 +547,13 @@ function SettingsContent({
 
       {user.role === 'admin' && <LibrarySettings toast={onToast} />}
       <SpeechSettings
+        refresh={refreshSpeech}
         isAdmin={user.role === 'admin'}
         enabled={preferences.textToSpeech}
         speechVoice={preferences.speechVoice}
         onUpdatePreferences={onUpdatePreferences}
       />
-      <Connections
-        user={user}
-        toast={onToast}
-        onMcpChange={(next) => {
-          mcpSeqRef.current++;
-          setMcpState(next);
-          if (!next.enabled) setConfirmMcpOff(false);
-        }}
-      />
+      <Connections user={user} toast={onToast} mcp={mcp} />
       {/* 4. Account */}
       <div id="settings-account" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
@@ -855,12 +844,12 @@ function SettingsContent({
       </div>
 
       {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
-      <SheetModal open={memberModalOpen && !!editingMember} ariaLabel={confirmDeleteMember ? 'Delete Member' : 'Edit Member'} onClose={() => setMemberModalOpen(false)} maxWidthClass="max-w-md">
+      <SheetModal open={memberModalOpen && !!editingMember} ariaLabel={confirmDeleteMember ? 'Delete Member' : 'Edit Member'} onClose={closeMemberModal} maxWidthClass="max-w-md">
         {editingMember && (
           <Swap id={confirmDeleteMember ? 'delete' : 'edit'}>
           {confirmDeleteMember ? (
           // The same question as for a stack. Cancel goes back to the form, with its changes.
-          <div className="flex flex-col gap-4">
+          <div ref={memberPanelRef} className="flex flex-col gap-4">
             <div className="text-base font-bold">Delete “{editingMember.displayName}”?</div>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
               This permanently removes the member
@@ -889,9 +878,9 @@ function SettingsContent({
           </div>
           ) : (
           <form className="flex flex-col" onSubmit={handleSaveMemberModal}>
-            <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+            <div ref={memberPanelRef} className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
               <div className="min-w-0">
-                <h2 ref={memberHeadingRef} className="text-lg font-bold">
+                <h2 className="text-lg font-bold">
                   Edit Member
                 </h2>
                 <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
@@ -902,7 +891,7 @@ function SettingsContent({
               <button
                 type="button"
                 className="t-btn icon-only"
-                onClick={() => setMemberModalOpen(false)}
+                onClick={closeMemberModal}
                 title="Close"
                 aria-label="Close"
               >
@@ -979,7 +968,7 @@ function SettingsContent({
               </>
             )}
 
-            {mcpState.enabled && editingMember.role === 'member' && (
+            {mcpState?.enabled && editingMember.role === 'member' && (
               <div className="member-row member-mcp-row">
                 <div className="min-w-0">
                   <span className="text-sm font-semibold">MCP Access</span>
@@ -1049,7 +1038,7 @@ function SettingsContent({
               ) : (
                 <span />
               )}
-              <button type="submit" className="t-btn primary" disabled={busyAction === 'saveMember'}>
+              <button type="submit" className="t-btn primary" disabled={busyAction !== null}>
                 {busyAction === 'saveMember' ? 'Saving…' : 'Save Changes'}
               </button>
             </div>

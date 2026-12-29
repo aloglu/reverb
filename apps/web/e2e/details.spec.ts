@@ -423,3 +423,29 @@ test('Settings: a passkey has a name and its dates, and can be renamed', { tag: 
   await acct.getByRole('button', { name: 'Save' }).click();
   await expect(first.locator('.item-title')).toHaveText(before);
 });
+
+test('a late reset link never appears in another member’s popup', { tag: '@once' }, async ({ page }) => {
+  const users = ['First member', 'Second member'].map((displayName, i) => ({
+    id: 'member' + i, displayName, role: 'member', cardCount: 0, stackCount: 0, lastReviewAt: null, createdAt: Date.now(),
+  }));
+  await page.route('**/api/admin/users', (route) => route.fulfill({ json: { users } }));
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/admin/users/member0/recovery', async (route) => {
+    await wait;
+    await route.fulfill({ json: { url: 'https://example.test/recover/first', expiresAt: Date.now() + 60000 } });
+  });
+  await page.goto('/settings');
+  const buttons = page.locator('#settings-members').getByRole('button', { name: 'Edit' });
+  const dialog = page.getByRole('dialog', { name: 'Edit Member' });
+  await buttons.first().click();
+  await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await buttons.last().click();
+  await expect(dialog.getByLabel('Name')).toHaveValue('Second member');
+  release();
+  await expect(dialog.getByRole('button', { name: 'Delete Member…' })).toBeEnabled();
+  await expect(dialog.getByLabel('Passkey reset link')).toBeHidden();
+  await expect(dialog.getByRole('button', { name: 'Make Reset Link' })).toBeVisible();
+});

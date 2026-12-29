@@ -1,3 +1,4 @@
+import type { ConnectionState } from '../components/Connections';
 import type { Activity, Approval } from '@reverb/shared';
 import { apiFetch, type StudyPreset } from './api';
 import type { SpeechAdminSettings, SpeechStatus, SpeechVoices } from './speech';
@@ -11,7 +12,7 @@ export type LibraryLimits = { maxBatches: number; retention: number };
 export type ConnectionRequests = { pending: Omit<Approval, 'details'>[]; activity: Activity[] };
 export interface SettingsData {
   library: LibraryLimits | null;
-  connections: unknown | null;
+  connections: ConnectionState | null;
   requests: ConnectionRequests | null;
   presets: StudyPreset[] | null;
   version: { currentVersion: string } | null;
@@ -19,6 +20,7 @@ export interface SettingsData {
   backups: unknown | null;
   /** Whether AI speech is configured (for Study; never calls OpenRouter). */
   speechStatus: SpeechStatus | null;
+  speechSave: Promise<void> | null;
   /** Voice list for the current model (for Settings, all signed-in users). */
   speechVoices: SpeechVoices | null;
   /** Full speech settings (admin only). */
@@ -33,6 +35,7 @@ const empty = (): SettingsData => ({
   version: null,
   backups: null,
   speechStatus: null,
+  speechSave: null,
   speechVoices: null,
   speechAdmin: null,
 });
@@ -54,7 +57,7 @@ export function settingsReady(admin: boolean): boolean {
   );
 }
 
-/** Load everything Settings needs (once at a time). Errors leave the old values. */
+/** Load the local Settings data once at a time. Errors leave the old values. */
 export function prefetchSettings(admin: boolean): Promise<void> {
   if (pending) return pending;
   // Keep responses tied to the session that requested them, even after sign-out.
@@ -63,25 +66,9 @@ export function prefetchSettings(admin: boolean): Promise<void> {
     apiFetch<{ presets: StudyPreset[] }>('/api/presets').then((r) => (cache.presets = r.presets)),
     apiFetch<{ currentVersion: string }>('/api/version').then((r) => (cache.version = r)),
     admin ? apiFetch<LibraryLimits>('/api/library/settings').then((r) => (cache.library = r)) : null,
-    apiFetch<unknown>('/api/connections').then((r) => (cache.connections = r)),
+    apiFetch<ConnectionState>('/api/connections').then((r) => (cache.connections = r)),
     apiFetch<ConnectionRequests>('/api/approvals').then((r) => (cache.requests = r)),
     admin ? apiFetch<unknown>('/api/backups').then((r) => (cache.backups = r)) : null,
-    admin
-      ? apiFetch<SpeechAdminSettings>('/api/speech/settings').then((r) => {
-          cache.speechAdmin = r;
-          cache.speechVoices = {
-            configured: r.hasKey,
-            voice: r.voice,
-            voices: r.voices,
-            tag: r.tag,
-            sampleTag: r.sampleTag,
-          };
-          cache.speechStatus = { configured: r.hasKey, tag: r.tag };
-        })
-      : apiFetch<SpeechVoices>('/api/speech/voices').then((r) => {
-          cache.speechVoices = r;
-          cache.speechStatus = { configured: r.configured, tag: r.tag };
-        }),
   ]).then(() => {
     if (cache === data) pending = null;
   });
@@ -95,22 +82,38 @@ export function rememberPresets(presets: StudyPreset[]) {
 export function rememberLibrary(value: LibraryLimits) {
   data.library = value;
 }
-export function rememberConnections(value: unknown, requests?: ConnectionRequests) {
-  data.connections = value;
-  if (requests) data.requests = requests;
-}
 
 export function rememberBackups(backups: unknown) {
   data.backups = backups;
 }
 
-export function rememberSpeechStatus(status: SpeechStatus | null) {
-  data.speechStatus = status;
+/** Study can open during a save. Only its speech status needs to wait for the new voice or model. */
+export function trackSpeechSave<T>(request: Promise<T>): Promise<T> {
+  const cache = data;
+  cache.speechStatus = null;
+  const pending = Promise.allSettled([cache.speechSave, request]).then(() => {
+    if (cache.speechSave === pending) cache.speechSave = null;
+  });
+  cache.speechSave = pending;
+  return request;
+}
+
+/** Only Settings needs the voice list, which can require a call to OpenRouter. */
+export async function loadSpeechSettings(admin: boolean) {
+  const cache = data;
+  if (cache.speechSave) await cache.speechSave;
+  if (cache !== data) return;
+  if (admin) {
+    const settings = await apiFetch<SpeechAdminSettings>('/api/speech/settings');
+    if (cache === data) rememberSpeechAdmin(settings);
+  } else {
+    const voices = await apiFetch<SpeechVoices>('/api/speech/voices');
+    if (cache === data) rememberSpeechVoices(voices);
+  }
 }
 
 export function rememberSpeechVoices(voices: SpeechVoices) {
   data.speechVoices = voices;
-  data.speechStatus = { configured: voices.configured, tag: voices.tag };
 }
 
 export function rememberSpeechAdmin(settings: SpeechAdminSettings) {
@@ -122,7 +125,6 @@ export function rememberSpeechAdmin(settings: SpeechAdminSettings) {
     tag: settings.tag,
     sampleTag: settings.sampleTag,
   };
-  data.speechStatus = { configured: settings.hasKey, tag: settings.tag };
 }
 
 /** After sign-out, another user may sign in: forget this user's data. */

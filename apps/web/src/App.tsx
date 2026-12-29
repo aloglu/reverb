@@ -25,7 +25,7 @@ import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
-import { forgetSettings, prefetchSettings, rememberSpeechStatus } from './lib/settingsData';
+import { forgetSettings, prefetchSettings, settingsData } from './lib/settingsData';
 import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
 import {draftsChanged, forgetBoard, saveBoard, hasDraftEdits} from './lib/draftBoard';
 
@@ -200,7 +200,7 @@ export function App() {
   const navRef = useRef<{ back: boolean; instant: boolean; scrollY: number }>({ back: false, instant: false, scrollY: 0 });
   const lastDeskColorRef = useRef<string | null>(null);
   const [newStackOpen, setNewStackOpen] = useState(false);
-  const [speechStatusRev, setSpeechStatusRev] = useState(0);
+  const preferenceSave = useRef<Promise<UserPreferences> | null>(null);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
   const stackRequest = useRef(0);
@@ -484,6 +484,7 @@ export function App() {
     setStackRevision(undefined);
     setStacks([]);
     setStacksLoaded(false);
+    preferenceSave.current = null;
     forgetSettings();
     forgetStats();
     forgetBoard();
@@ -528,32 +529,31 @@ export function App() {
   }
 
   async function handleUpdatePreferences(patch: Partial<UserPreferences>) {
-    const previous = preferences;
-    const optimistic = { ...preferences, ...patch };
-    if (patch.soundPack !== undefined) {
-      setSoundPack(patch.soundPack);
-    }
-    if (patch.speechVoice !== undefined) {
-      rememberSpeechStatus(null);
-    }
-    setPreferences(optimistic);
-    if (patch.soundPack === undefined && patch.speechVoice === undefined) {
-      playClick(380, 0.024);
-    }
-    try {
-      const res = await apiFetch<{ preferences: UserPreferences }>('/api/me/preferences', {
-        method: 'PATCH',
-        body: JSON.stringify(patch),
-      });
-      setPreferences(res.preferences);
-      if (patch.speechVoice !== undefined) {
-        setSpeechStatusRev((n) => n + 1);
+    if (patch.soundPack !== undefined) setSoundPack(patch.soundPack);
+    setPreferences((current) => ({ ...current, ...patch }));
+    if (patch.soundPack === undefined && patch.speechVoice === undefined) playClick(380, 0.024);
+
+    // Keep rapid changes in order. Only the last reply can replace the optimistic choices.
+    const cache = settingsData();
+    const previous = preferenceSave.current ?? Promise.resolve(preferences);
+    const save = previous.then(async (saved) => {
+      if (cache !== settingsData()) return saved;
+      try {
+        const res = await apiFetch<{ preferences: UserPreferences }>('/api/me/preferences', {
+          method: 'PATCH',
+          body: JSON.stringify(patch),
+        });
+        return res.preferences;
+      } catch {
+        if (cache === settingsData()) showToast('Failed to save preference');
+        return saved;
       }
-    } catch {
-      setPreferences(previous);
-      setSoundPack(previous.soundPack);
-      showToast('Failed to save preference');
-    }
+    });
+    preferenceSave.current = save;
+    const saved = await save;
+    if (preferenceSave.current !== save) return;
+    preferenceSave.current = null;
+    if (cache === settingsData()) setPreferences(saved);
   }
 
   /**
@@ -577,6 +577,7 @@ export function App() {
         return -1;
       }
     }
+    preferenceSave.current = null;
     forgetSettings();
     forgetStats();
     clearPendingReviews(userId);
@@ -656,7 +657,6 @@ export function App() {
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
             textToSpeech={preferences.textToSpeech}
-            speechStatusRev={speechStatusRev}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
             startInPractice={practiceStart}

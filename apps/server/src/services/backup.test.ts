@@ -134,6 +134,7 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
 
     assert.equal((await app.request('/api/backups', as(member))).status, 403, 'members cannot see backups');
 
+    await handle.db.update(users).set({ preferencesJson: '{"speechVoice":"Puck"}' }).where(eq(users.id, 'u2'));
     const permissions = { revision: 4, rights: { ...defaultPolicy.rights, create: 'off' } };
     await put(handle.db, 'policy', 'u2', permissions, 'u2');
     const made = (await (await app.request('/api/backups', as(admin, { method: 'POST' }))).json()) as { name: string };
@@ -143,6 +144,7 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
     const zipBytes = new Uint8Array(await download.arrayBuffer());
 
     // The data changes after the backup.
+    await handle.db.update(users).set({ preferencesJson: '{}' }).where(eq(users.id, 'u2'));
     await put(handle.db, 'policy', 'u2', { ...defaultPolicy, revision: 5 }, 'u2');
     await handle.db.insert(stacks).values({ id: 's2', userId: 'u1', name: 'New', createdAt: 2, updatedAt: 2 });
     await handle.db.delete(cards).where(eq(cards.id, 'c1'));
@@ -162,6 +164,8 @@ test('restore: check, then replace all data; a safety backup first; everyone sig
 
     // The data is as it was, on the same handle (the server did not restart).
     assert.deepEqual(await accountPolicy(handle.db, 'u2'), permissions);
+    const [restoredMember] = await handle.db.select().from(users).where(eq(users.id, 'u2'));
+    assert.equal(JSON.parse(restoredMember.preferencesJson).speechVoice, 'Puck');
     assert.equal((await handle.db.select().from(stacks)).length, 1);
     assert.equal((await handle.db.select().from(cards)).length, 50);
     assert.equal(fs.existsSync(path.join(dataDir, 'media', 'med_a.png')), true);

@@ -1,7 +1,7 @@
 import { Hono, type Context } from 'hono';
 import { z } from 'zod';
 import { and, eq } from 'drizzle-orm';
-import { spokenCardText } from '@reverb/shared';
+import { speechTextTag, spokenCardText } from '@reverb/shared';
 import type { ReverbDb } from '../db/client.js';
 import { cards } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -12,7 +12,6 @@ import {
   pickVoice,
   SAMPLE_SPEECH_TEXT,
   SpeechService,
-  SpeechSynthesisError,
   speechConfigTag,
   speechSampleTag,
   type StoredSpeechConfig,
@@ -35,6 +34,14 @@ export function createSpeechRoutes(
   const service = new SpeechService(opts?.openRouterUrl);
   // 60 speech requests per minute per signed-in user.
   const limit = opts?.speechLimit ?? new RateLimiter(60, 60 * 1000);
+
+  function checkLimit(c: Context, userId: string) {
+    const wait = limit.hit(userId);
+    if (wait > 0) {
+      c.header('Retry-After', String(wait));
+      return c.json({ error: 'Too many speech requests. Try again shortly.' }, 429);
+    }
+  }
 
   async function resolveVoices(stored: StoredSpeechConfig, userVoice: string, modelsTimeoutMs?: number) {
     const fallbackVoice = userVoice || (stored.model === DEFAULT_SPEECH_MODEL ? 'Kore' : '');
@@ -72,6 +79,8 @@ export function createSpeechRoutes(
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
     c.header('Cache-Control', 'no-store');
+    const limited = checkLimit(c, session.user.id);
+    if (limited) return limited;
     const stored = await service.loadConfig(db, config);
     if (!stored) {
       return c.json({
@@ -99,11 +108,8 @@ export function createSpeechRoutes(
       return c.json({ error: 'Invalid side.' }, 400);
     }
 
-    const wait = limit.hit(session.user.id);
-    if (wait > 0) {
-      c.header('Retry-After', String(wait));
-      return c.json({ error: 'Too many speech requests. Try again shortly.' }, 429);
-    }
+    const limited = checkLimit(c, session.user.id);
+    if (limited) return limited;
 
     const cardId = c.req.param('cardId');
     const found = await db
@@ -130,6 +136,13 @@ export function createSpeechRoutes(
       return c.json({ error: 'Speech voice is not configured.' }, 503);
     }
 
+    // A card, voice or model can change after the queue loads. Never cache the new audio at the old URL.
+    const version = c.req.query('v');
+    const tag = speechConfigTag(stored.model, session.user.preferences.speechVoice);
+    if (version !== undefined && version !== `${tag}-${speechTextTag(text)}`) {
+      return c.json({ error: 'Card or voice changed.' }, 409);
+    }
+
     try {
       const { audio, contentType } = await service.synthesize({
         apiKey: stored.apiKey,
@@ -143,13 +156,11 @@ export function createSpeechRoutes(
           'Content-Type': contentType,
           'Content-Length': String(audio.length),
           'Cache-Control': 'private, max-age=604800, immutable',
+          'Vary': 'Cookie',
           'X-Content-Type-Options': 'nosniff',
         },
       });
-    } catch (err) {
-      if (err instanceof SpeechSynthesisError) {
-        return c.json({ error: 'Could not generate speech.' }, 502);
-      }
+    } catch {
       return c.json({ error: 'Could not generate speech.' }, 502);
     }
   });
@@ -160,11 +171,8 @@ export function createSpeechRoutes(
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
-    const wait = limit.hit(session.user.id);
-    if (wait > 0) {
-      c.header('Retry-After', String(wait));
-      return c.json({ error: 'Too many speech requests. Try again shortly.' }, 429);
-    }
+    const limited = checkLimit(c, session.user.id);
+    if (limited) return limited;
 
     const isAdmin = session.user.role === 'admin';
     const stored = await service.loadConfig(db, config);
@@ -172,6 +180,10 @@ export function createSpeechRoutes(
       return c.json({ error: isAdmin ? 'Add an OpenRouter key first.' : 'Speech voice is not configured.' }, 400);
     }
 
+    const version = c.req.query('v');
+    if (version !== undefined && version !== speechSampleTag(stored.model)) {
+      return c.json({ error: 'Could not play sample.' }, 409);
+    }
     const requestedVoice = c.req.query('voice')?.trim();
     const models = await service.getModels();
     if (!models) {

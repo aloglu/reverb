@@ -22,7 +22,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   },
   {
     title: 'Basic vs. Cloze cards',
-    body: 'A Basic card has a prompt on the front and the answer on the back. A Cloze card hides one or more words inside a sentence—wrap words in double curly braces like {{look after}} (or highlight text and click "Make blank") to turn them into fill-in-the-blank cards.',
+    body: 'A Basic card has a prompt on the front and the answer on the back. A Cloze card hides one or more words inside a sentence—wrap words in double curly braces like {{look after}} (or highlight text and choose "Hide word") to turn them into fill-in-the-blank cards.',
   },
   {
     id: 'presets',
@@ -31,7 +31,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
       'A preset is a set of study options. Many stacks can use the same preset. When you change a preset, you change the options of each stack that uses it.',
       'Each stack uses the Default preset until you choose a different one. To choose a stack\'s preset, open the stack and select Edit Stack. In Edit Stack, you can also set limits for one stack only, or for today only.',
       'The default limits are 20 new cards and 200 reviews a day for each stack. New cards also count toward the review limit.',
-      'Maximum Interval is the longest time that a card can wait before it comes back. A shorter maximum shows the card more often, and gives you more reviews.',
+      'Max Interval is the longest time that a card can wait before it comes back. A shorter maximum shows the card more often, and gives you more reviews.',
       'Study All uses the limits of the Default preset for its total. A new day starts at 4 AM.',
     ].join('\n\n'),
   },

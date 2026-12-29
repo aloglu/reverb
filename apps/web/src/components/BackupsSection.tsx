@@ -72,6 +72,8 @@ const plural = (v: number, one: string, many = `${one}s`) => `${n(v)} ${v === 1 
  */
 export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) {
   const [list, setList] = useState<BackupList | null>(() => settingsData().backups as BackupList | null);
+  const [saving, setSaving] = useState(false);
+  const listRequest = useRef(0);
   const [making, setMaking] = useState(false);
   const [downloading, setDownloading] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
@@ -94,13 +96,14 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
     if (panel) panel.scrollTop = 0;
   }, [backupsError]);
 
-  const load = () =>
-    apiFetch<BackupList>('/api/backups')
-      .then((next) => {
-        rememberBackups(next);
-        setList(next);
-      })
-      .catch(() => undefined);
+  const load = async () => {
+    const id = ++listRequest.current;
+    const cache = settingsData();
+    const next = await apiFetch<BackupList>('/api/backups').catch(() => null);
+    if (!next || id !== listRequest.current || cache !== settingsData()) return;
+    rememberBackups(next);
+    setList(next);
+  };
   useEffect(() => {
     void load();
   }, []);
@@ -140,14 +143,19 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   };
 
   const saveSettings = async (next: BackupSettings) => {
-    if (!list) return;
+    if (!list || saving) return;
+    listRequest.current++;
+    setSaving(true);
     const before = list;
     setList({ ...list, settings: next });
     try {
       await apiFetch('/api/backups/settings', { method: 'PUT', body: JSON.stringify(next) });
+      await load();
     } catch (err) {
       setList(before);
       onToast(err instanceof Error ? err.message : 'The setting was not saved.');
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -163,11 +171,12 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(typeof data?.error === 'string' ? data.error : 'The backup could not be checked.');
-      if (previousId) void apiFetch(`/api/backups/inspect/${previousId}`, { method: 'DELETE' }).catch(() => undefined);
       setChecked({ ...(data as Omit<Checked, 'fileName'>), fileName: file.name });
     } catch (err) {
+      setChecked(null);
       onToast(err instanceof Error ? err.message : 'The backup could not be checked.');
     } finally {
+      if (previousId) void apiFetch(`/api/backups/inspect/${previousId}`, { method: 'DELETE' }).catch(() => undefined);
       setChecking(false);
     }
   };
@@ -232,7 +241,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
           <Select
             ariaLabel="Auto Backups"
             value={settings?.frequency ?? 'daily'}
-            disabled={!settings}
+            disabled={!settings || saving || making}
             onChange={(v) => settings && saveSettings({ ...settings, frequency: v as BackupSettings['frequency'] })}
             options={[
               { value: 'daily', label: 'Daily' },
@@ -253,7 +262,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
         <Select
           ariaLabel="Keep"
           value={String(settings?.keep ?? 7)}
-          disabled={!settings}
+          disabled={!settings || saving || making}
           onChange={(v) => settings && saveSettings({ ...settings, keep: Number(v) })}
           options={(list?.keepChoices ?? [7]).map((k) => ({ value: String(k), label: `${k} newest` }))}
         />
@@ -281,7 +290,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
 
       <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
         <div className="text-sm font-semibold">Export</div>
-        <button type="button" className="t-btn shrink-0" onClick={makeBackup} disabled={making}>
+        <button type="button" className="t-btn shrink-0" onClick={makeBackup} disabled={making || saving}>
           {making ? 'Preparing…' : 'Export Backup'}
         </button>
       </div>
@@ -324,10 +333,10 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
                 of the current data, so you can undo this. Everyone must sign in again.
               </span>
               <div className="flex justify-end gap-1.5 pt-1">
-                <button type="button" className="t-btn" onClick={cancel} disabled={restoring}>
+                <button type="button" className="t-btn" onClick={cancel} disabled={checking || restoring}>
                   Cancel
                 </button>
-                <button type="button" className="t-btn primary" style={RED} onClick={restore} disabled={restoring}>
+                <button type="button" className="t-btn primary" style={RED} onClick={restore} disabled={checking || restoring}>
                   {restoring ? 'Restoring…' : 'Restore This Backup'}
                 </button>
               </div>

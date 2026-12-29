@@ -1,3 +1,5 @@
+import { speechTextTag } from '@reverb/shared';
+
 /**
  * Text to speech playback for study cards and voice samples.
  *
@@ -84,20 +86,8 @@ function clearActiveTimer() {
   }
 }
 
-/** Fast deterministic text fingerprint so the audio URL changes whenever the card text changes. */
-function hashText(text: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < text.length; i++) {
-    const c = text.charCodeAt(i);
-    h1 = Math.imul(h1 ^ c, 0x01000193);
-    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b);
-  }
-  return ((h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)).slice(0, 12);
-}
-
 export function cardSpeechUrl(cardId: string, side: 'front' | 'back', tag: string, text: string): string {
-  const v = `${tag}-${hashText(text)}`;
+  const v = `${tag}-${speechTextTag(text)}`;
   return `/api/speech/card/${encodeURIComponent(cardId)}/${side}?v=${encodeURIComponent(v)}`;
 }
 
@@ -371,14 +361,13 @@ export function speakCard(opts: {
 }
 
 /** Play a voice sample for the current model and chosen voice. Returns any error message. */
-export async function playVoiceSample(voice: string, sampleTag: string): Promise<string | null> {
+export async function playVoiceSample(voice: string, sampleTag: string, onPlaybackError: () => void): Promise<string | null> {
   stopSpeech();
   const token = ++activeToken;
   const url = `/api/speech/sample?voice=${encodeURIComponent(voice)}&v=${encodeURIComponent(sampleTag)}`;
-
   const cached = blobCache.get(url);
   if (cached) {
-    playObjectUrl(cached, 1, token, () => {}, () => {});
+    playObjectUrl(cached, 1, token, () => {}, onPlaybackError);
     return null;
   }
 
@@ -390,10 +379,10 @@ export async function playVoiceSample(voice: string, sampleTag: string): Promise
     }
     const blob = await res.blob();
     if (blob.size === 0) return 'Could not play sample.';
+    if (token !== activeToken) return null;
     const objectUrl = URL.createObjectURL(blob);
     cacheClip(url, objectUrl);
-    if (token !== activeToken) return null;
-    playObjectUrl(objectUrl, 1, token, () => {}, () => {});
+    playObjectUrl(objectUrl, 1, token, () => {}, onPlaybackError);
     return null;
   } catch {
     return 'Could not reach the server.';

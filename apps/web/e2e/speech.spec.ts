@@ -96,11 +96,16 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await setTtsPref(page, false);
   await clearServerKey(page);
 
+  const settingsRequests: string[] = [];
+  page.on('request', (req) => {
+    if (/\/api\/speech\/(settings|voices)$/.test(req.url())) settingsRequests.push(req.url());
+  });
   const stack = await makeStack(page, [{ front: 'Default off card', back: 'Back text' }]);
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toBeVisible();
   await expect(page.getByRole('button', { name: /Read aloud/ })).toHaveCount(0);
 
+  expect(settingsRequests).toHaveLength(0);
   await page.goto('/settings');
   // Nothing about Text to Speech stays in Preferences.
   await expect(page.locator('#settings-preferences').getByText('Text to Speech')).toHaveCount(0);
@@ -250,6 +255,15 @@ test('member sees Text to Speech section without admin controls, picks their own
     await gp.getByRole('button', { name: /Read aloud/ }).click();
     await expect.poll(() => cardUrls.length).toBeGreaterThan(1);
     expect(cardUrls.at(-1)).not.toBe(firstCardUrl);
+
+    // A successful HTTP response can still fail when the browser tries to play it.
+    await gp.goto('/settings');
+    await expect(voiceSelect).toHaveValue('Puck');
+    await gp.evaluate(() => {
+      HTMLMediaElement.prototype.play = () => Promise.reject(new Error('Playback blocked'));
+    });
+    await voiceSelect.selectOption('Kore');
+    await expect(section.getByText('Could not play sample.')).toBeVisible();
   } finally {
     await guest.close();
     await clearServerKey(page);
@@ -498,5 +512,52 @@ test('clicking the speaker with a mouse does not trap Space; keyboard focus stil
     await expect(page.locator('.card-flipper.flipped')).toBeVisible();
   } finally {
     await setTtsPref(page, false);
+  }
+});
+
+test('quick voice changes finish in order while Study opens without waiting for the save', { tag: '@once' }, async ({ page }) => {
+  await stubSpeechAPIs(page);
+  await page.request.put('/api/speech/key', { data: { apiKey: 'sk-or-e2e-valid-4f2a' } });
+  await page.request.patch('/api/me/preferences', { data: { textToSpeech: true, speechVoice: 'Kore' } });
+  const stack = await makeStack(page, [{ front: 'Quick voice', back: 'Answer' }]);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const writes: string[] = [];
+  const cards: string[] = [];
+  await page.route('**/api/me/preferences', async (route) => {
+    const voice = route.request().postDataJSON().speechVoice;
+    if (voice) writes.push(voice);
+    if (voice === 'Aoede') await wait;
+    await route.continue();
+  });
+  page.on('request', (r) => {
+    if (r.url().includes('/api/speech/card/')) cards.push(r.url());
+  });
+  try {
+    await page.goto('/settings');
+    const voice = page.locator('#settings-speech').getByLabel('Voice');
+    await voice.selectOption('Aoede');
+    await expect.poll(() => writes).toEqual(['Aoede']);
+    await voice.selectOption('Puck');
+    await page.evaluate((slug) => {
+      history.pushState(null, '', '/study/' + slug);
+      dispatchEvent(new PopStateEvent('popstate'));
+    }, stack.slug);
+    await expect(cardFront(page)).toContainText('Quick voice');
+    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    await speaker.click();
+    expect(writes).toEqual(['Aoede']);
+    expect(cards).toHaveLength(0);
+    const fresh = page.waitForResponse((r) => r.url().endsWith('/api/speech/status') && r.ok());
+    release();
+    const status = await (await fresh).json();
+    expect(writes).toEqual(['Aoede', 'Puck']);
+    expect((await (await page.request.get('/api/speech/settings')).json()).voice).toBe('Puck');
+    await speaker.click();
+    await expect.poll(() => cards[0]).toContain('?v=' + status.tag + '-');
+  } finally {
+    release();
+    await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
+    await clearServerKey(page);
   }
 });

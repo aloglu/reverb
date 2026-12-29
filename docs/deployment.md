@@ -133,7 +133,7 @@ An administrator can add an OpenRouter API key and choose a speech model in **Se
 
 - **What is sent:** When a member plays a card, reverb sends only the visible plain text of that side (with Markdown removed and Cloze blanks omitted on the front) to `openrouter.ai`. Audio is cached in the member's browser and is not stored on the server.
 - **Spending limits:** Set a monthly or total spending limit on the key in OpenRouter before saving it in reverb.
-- **Security:** The key is encrypted at rest with a subkey derived from `REVERB_SECRET`, is never returned to browsers, and is excluded from backups (and kept on the server across restores). If you restrict outbound traffic, allow HTTPS to `openrouter.ai`.
+- **Security:** reverb encrypts the key with a subkey derived from `REVERB_SECRET`. Only the admin can see its last four characters. Backups exclude the key, and a restore keeps the server’s current key. If you restrict outbound traffic, allow HTTPS to `openrouter.ai`.
 
 ## Backups
 
@@ -222,7 +222,7 @@ Select **Restore This Backup** to continue. Then reverb:
 3. replaces all data on the server with the data in the backup.
 4. signs out everyone. Each member signs in again with their passkey.
 
-Restoring a backup disables MCP. Review member access before enabling it again.
+Restoring a backup turns off **MCP Server** and keeps the member restrictions from the backup. If you turn it back on in **Settings → Connections**, check **MCP Access** for each member in **Settings → Members → Edit**.
 
 reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
 

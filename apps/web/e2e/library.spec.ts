@@ -301,6 +301,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await assistantsDialog.getByRole('button', { name: 'Close' }).click();
   await expect(assistantsDialog).toHaveCount(0);
   await expect(assistantsRow).toHaveCount(0);
+  await expect(button(page, 'Edit')).toBeFocused();
   expect((await page.request.get('/mcp', { headers })).status()).toBe(401);
   await server.click();
   await button(page, 'Disable and revoke').click();
@@ -1169,6 +1170,16 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     await expect(dialog.getByRole('button', { name: 'Turn Off' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toHaveCount(0);
+
+    // A second admin tab changes MCP. Opening Edit Member refreshes both views.
+    await page.request.patch('/api/connections/admin', { data: { enabled: false } });
+    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await expect(mcpAccess).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(mcpServerSwitch).not.toBeChecked();
+    await mcpServerSwitch.click();
+    await expect(mcpServerSwitch).toBeChecked();
 
     // Turning MCP Server off hides MCP Access again.
     await mcpServerSwitch.click();

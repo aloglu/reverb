@@ -37,7 +37,7 @@ test('admin makes a backup, opens Saved Backups popup, and checks a file before 
   // Close with Escape and verify focus returns to Open.
   await page.keyboard.press('Escape');
   await expect(dialog).toHaveCount(0);
-  if (info.project.name === 'desktop') await expect(openBtn).toBeFocused();
+  await expect(openBtn).toBeFocused();
 
   await data.locator('input[type=file]').setInputFiles(file);
   await expect(data.getByText('✓ This is a complete reverb backup')).toBeVisible();
@@ -48,9 +48,12 @@ test('admin makes a backup, opens Saved Backups popup, and checks a file before 
   await data.getByRole('button', { name: 'Cancel' }).click();
   await expect(data.getByText('✓ This is a complete reverb backup')).toBeHidden();
 
-  // A file that is not a backup is refused with a plain message.
+  // Replacing a checked file with an invalid file cannot leave the old Restore button active.
+  await data.locator('input[type=file]').setInputFiles(file);
+  await expect(data.getByRole('button', { name: 'Restore This Backup' })).toBeVisible();
   await data.locator('input[type=file]').setInputFiles({ name: 'notes.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
   await expect(page.getByText(/damaged|not a reverb backup/)).toBeVisible();
+  await expect(data.getByRole('button', { name: 'Restore This Backup' })).toBeHidden();
 });
 
 test('Saved Backups popup scrolls with many backups and a backup failure shows on the page', { tag: '@once' }, async ({ page }) => {

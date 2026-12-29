@@ -11,7 +11,7 @@ import {
 import { apiFetch, type PublicUser } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { draftsChanged } from '../lib/draftBoard';
-import { rememberConnections, settingsData, type ConnectionRequests } from '../lib/settingsData';
+import { settingsData, type ConnectionRequests } from '../lib/settingsData';
 import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
 import { Segmented, type SegmentedOption } from './Segmented';
@@ -30,7 +30,7 @@ export type ConnectionState = {
 type Props = {
   user: PublicUser;
   toast: (message: string) => void;
-  onMcpChange?: (mcp: { enabled: boolean; blocked: string[] }) => void;
+  mcp: ReturnType<typeof useConnections>;
 };
 const base = '/api/connections';
 const approvals = '/api/approvals';
@@ -84,8 +84,34 @@ function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Po
   );
 }
 
-export function Connections({ user, toast, onMcpChange }: Props) {
-  const [state, set] = useState<ConnectionState | null>(() => settingsData().connections as ConnectionState | null);
+/** Connections and Edit Member use the same response, even when requests finish out of order. */
+export function useConnections() {
+  const [state, set] = useState(() => settingsData().connections);
+  const revision = useRef(0);
+  const cache = settingsData();
+
+  function save(next: ConnectionState) {
+    if (cache !== settingsData()) return;
+    revision.current++;
+    set(next);
+    cache.connections = next;
+  }
+
+  async function refresh() {
+    const id = ++revision.current;
+    const next = await apiFetch<ConnectionState>(base);
+    if (id === revision.current) save(next);
+  }
+
+  function patch(changes: Partial<ConnectionState>) {
+    if (cache.connections) save({ ...cache.connections, ...changes });
+  }
+
+  return { state, patch, refresh };
+}
+
+export function Connections({ user, toast, mcp }: Props) {
+  const { state, patch } = mcp;
   const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
   const [permissionsOpen, showPermissions] = useState(false);
   const [assistantsOpen, setAssistantsOpen] = useState(false);
@@ -99,6 +125,7 @@ export function Connections({ user, toast, onMcpChange }: Props) {
   const [askDisconnect, setAskDisconnect] = useState('');
   const lock = useRef(false);
   const body = useRef<HTMLDivElement>(null);
+  const permissionsButton = useRef<HTMLButtonElement>(null);
   const permissionsHeading = useRef<HTMLHeadingElement>(null);
   const assistantsHeading = useRef<HTMLHeadingElement>(null);
   const activityHeading = useRef<HTMLHeadingElement>(null);
@@ -145,12 +172,14 @@ export function Connections({ user, toast, onMcpChange }: Props) {
   async function refresh() {
     const id = ++fetchId.current;
     const cache = settingsData();
-    const [data, items] = await Promise.all([apiFetch<ConnectionState>(base), apiFetch<ConnectionRequests>(approvals)]);
-    if (id !== fetchId.current || cache !== settingsData()) return;
-    set(data);
-    rememberConnections(data, items);
-    load(items);
-    onMcpChange?.({ enabled: data.enabled, blocked: data.blocked });
+    await Promise.all([
+      mcp.refresh(),
+      apiFetch<ConnectionRequests>(approvals).then((items) => {
+        if (id !== fetchId.current || cache !== settingsData()) return;
+        cache.requests = items;
+        load(items);
+      }),
+    ]);
   }
 
   useEffect(() => {
@@ -168,7 +197,7 @@ export function Connections({ user, toast, onMcpChange }: Props) {
     if (!state?.policy) return;
     playClick(420);
     setPermissionsError('');
-    set({ ...state, policy: { ...state.policy, rights } });
+    patch({ policy: { ...state.policy, rights } });
     if (pendingRights.current) {
       pendingRights.current = rights;
       return;
@@ -176,9 +205,9 @@ export function Connections({ user, toast, onMcpChange }: Props) {
     pendingRights.current = rights;
     // A settings fetch started before this choice can still be in flight.
     fetchId.current++;
-    void savePermissions(state, state.policy);
+    void savePermissions(state.policy);
   }
-  async function savePermissions(initial: ConnectionState, policy: AccountPolicy) {
+  async function savePermissions(policy: AccountPolicy) {
     lock.current = true;
     block(true);
     try {
@@ -188,14 +217,13 @@ export function Connections({ user, toast, onMcpChange }: Props) {
           method: 'PATCH',
           body: JSON.stringify({ rights, revision: policy.revision }),
         });
-        rememberConnections({ ...initial, policy });
         load((r) => ({ ...r, pending: [] }));
         if (pendingRights.current === rights) pendingRights.current = null;
       }
-      set({ ...initial, policy });
+      patch({ policy });
     } catch (e) {
       pendingRights.current = null;
-      set({ ...initial, policy });
+      patch({ policy });
       const msg = (e as Error).message;
       if (permissionsOpenRef.current) setPermissionsError(msg);
       else toast(msg);
@@ -206,12 +234,21 @@ export function Connections({ user, toast, onMcpChange }: Props) {
     }
   }
 
+  function closeAssistants() {
+    setAssistantsOpen(false);
+    setAskDisconnect('');
+    setAssistantsError('');
+    // Revoking the last connection removes the Open button.
+    if (!state?.connections.length) permissionsButton.current?.focus({ preventScroll: true });
+  }
+
   function setServerEnabled(enabled: boolean) {
     void run(warn, async () => {
       await send(base + '/admin', 'PATCH', { enabled });
-      await refresh();
       setAskDisableServer(false);
       showPermissions(false);
+      patch(enabled ? { enabled } : { enabled, allowed: false, connections: [], policy: null });
+      await refresh();
     });
   }
 
@@ -290,6 +327,7 @@ export function Connections({ user, toast, onMcpChange }: Props) {
                         type="button"
                         className="t-btn shrink-0"
                         aria-haspopup="dialog"
+                        ref={permissionsButton}
                         aria-disabled={busy}
                         onClick={() => {
                           if (!busy) {
@@ -397,11 +435,7 @@ export function Connections({ user, toast, onMcpChange }: Props) {
       <SheetModal
         open={assistantsOpen}
         ariaLabel="Assistants"
-        onClose={() => {
-          setAssistantsOpen(false);
-          setAskDisconnect('');
-          setAssistantsError('');
-        }}
+        onClose={closeAssistants}
         maxWidthClass="max-w-lg"
       >
         <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
@@ -412,11 +446,7 @@ export function Connections({ user, toast, onMcpChange }: Props) {
             type="button"
             className="t-btn icon-only"
             aria-label="Close"
-            onClick={() => {
-              setAssistantsOpen(false);
-              setAskDisconnect('');
-              setAssistantsError('');
-            }}
+            onClick={closeAssistants}
           >
             <Icon name="x" />
           </button>
@@ -454,8 +484,9 @@ export function Connections({ user, toast, onMcpChange }: Props) {
                           onClick={() =>
                             void run(setAssistantsError, async () => {
                               await send(base + '/' + c.id, 'DELETE');
-                              await refresh();
+                              patch({ connections: state.connections.filter((item) => item.id !== c.id) });
                               setAskDisconnect('');
+                              await refresh();
                               toast('Access revoked');
                             })
                           }

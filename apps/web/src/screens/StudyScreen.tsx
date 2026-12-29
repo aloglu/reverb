@@ -33,7 +33,7 @@ import { SpeakerButton } from '../components/SpeakerButton';
 import { Icon } from './create/icons';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 import { speakCard, stopSpeech, unlockSpeechAudio, type SpeechState, type SpeechStatus } from '../lib/speech';
-import { rememberSpeechStatus, settingsData } from '../lib/settingsData';
+import { settingsData } from '../lib/settingsData';
 
 interface StudyScreenProps {
   userId: string;
@@ -42,7 +42,6 @@ interface StudyScreenProps {
   defaultRecall: RecallMode;
   showIntervals: boolean;
   textToSpeech: boolean;
-  speechStatusRev: number;
   reducedMotion: boolean;
   /** The learn ahead limit, in minutes. */
   learnAheadMinutes: number;
@@ -93,7 +92,6 @@ export function StudyScreen({
   defaultRecall,
   showIntervals,
   textToSpeech,
-  speechStatusRev,
   reducedMotion,
   learnAheadMinutes,
   startInPractice = false,
@@ -123,12 +121,8 @@ export function StudyScreen({
   const [dealEpoch, setDealEpoch] = useState(0);
   /** The card on screen, for loadQueue: the same card stays when a new deal starts with it. */
   const currentKeyRef = useRef<string | null>(null);
-  const [speechStatus, setSpeechStatus] = useState<SpeechStatus>(
-    () => settingsData().speechStatus ?? { configured: false, tag: '' },
-  );
-  const [speechReady, setSpeechReady] = useState(() => !textToSpeech || settingsData().speechStatus !== null);
-  // The page comes in with its first card, not with a loading note.
-  useScreenReady(!initialLoading && speechReady);
+  const [speechStatus, setSpeechStatus] = useState<SpeechStatus>({ configured: false, tag: '' });
+  useScreenReady(!initialLoading);
   // Phones: lock the outer Study screen to the viewport height only once Study is on screen,
   // so a scrolled previous page (like Today) does not jump to the top while playing its exit.
   const screenShown = useScreenShown();
@@ -229,25 +223,27 @@ export function StudyScreen({
   }, [loadQueue]);
 
   useEffect(() => {
-    if (!textToSpeech) {
-      setSpeechReady(true);
-      return;
-    }
+    if (!textToSpeech) return;
     let live = true;
-    apiFetch<SpeechStatus>('/api/speech/status')
-      .then((s) => {
-        if (!live) return;
-        rememberSpeechStatus(s);
-        setSpeechStatus(s);
-        setSpeechReady(true);
-      })
-      .catch(() => {
-        if (live) setSpeechReady(true);
-      });
+    const cache = settingsData();
+    async function refresh() {
+      if (cache.speechSave) await cache.speechSave;
+      if (!live || cache !== settingsData()) return;
+      try {
+        const status = await apiFetch<SpeechStatus>('/api/speech/status');
+        if (!live || cache !== settingsData()) return;
+        cache.speechStatus = status;
+        setSpeechStatus(status);
+      } catch {
+        // Offline, a previously played card can still use its cached recording.
+        if (live && cache.speechStatus) setSpeechStatus(cache.speechStatus);
+      }
+    }
+    void refresh();
     return () => {
       live = false;
     };
-  }, [textToSpeech, speechStatusRev]);
+  }, [textToSpeech]);
 
   // Unlock the shared Audio element on the first tap in Study so a later hold can start sound on iOS.
   useEffect(() => {

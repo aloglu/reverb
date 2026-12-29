@@ -6,12 +6,11 @@ import {
   stopSpeech,
   unlockSpeechAudio,
   type SpeechAdminSettings,
-  type SpeechStatus,
   type SpeechVoices,
 } from '../lib/speech';
 import {
   rememberSpeechAdmin,
-  rememberSpeechStatus,
+  trackSpeechSave,
   rememberSpeechVoices,
   settingsData,
 } from '../lib/settingsData';
@@ -19,6 +18,7 @@ import { Reveal } from './Field';
 import { Select } from './Select';
 
 interface SpeechSettingsProps {
+  refresh: boolean;
   isAdmin: boolean;
   enabled: boolean;
   speechVoice: string;
@@ -27,7 +27,7 @@ interface SpeechSettingsProps {
 
 const DEFAULT_MODEL = 'google/gemini-3.8-flash-lite-tts';
 
-export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferences }: SpeechSettingsProps) {
+export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdatePreferences }: SpeechSettingsProps) {
   const cachedAdmin = settingsData().speechAdmin;
   const cachedVoices = settingsData().speechVoices;
 
@@ -65,6 +65,7 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
   const [savingModel, setSavingModel] = useState(false);
 
   const [sampleError, setSampleError] = useState('');
+  const editingModel = useRef(false);
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const lastSavedKeyRef = useRef('');
@@ -87,29 +88,25 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
   useEffect(() => {
     mountedRef.current = true;
     const req = ++adminReqRef.current;
-    if (isAdmin) {
-      apiFetch<SpeechAdminSettings>('/api/speech/settings')
-        .then((next) => {
-          if (!mountedRef.current || req !== adminReqRef.current) return;
-          setAdminState(next);
-          setModelInput((prev) => (modelError ? prev : next.model));
-          rememberSpeechAdmin(next);
-        })
-        .catch(() => {});
-    } else {
-      apiFetch<SpeechVoices>('/api/speech/voices')
-        .then((next) => {
-          if (!mountedRef.current || req !== adminReqRef.current) return;
-          applyVoiceState(next);
-        })
-        .catch(() => {});
+    async function reload() {
+      const cache = settingsData();
+      if (cache.speechSave) await cache.speechSave;
+      if (!mountedRef.current || req !== adminReqRef.current || cache !== settingsData()) return;
+      if (isAdmin) {
+        const next = await apiFetch<SpeechAdminSettings>('/api/speech/settings');
+        if (mountedRef.current && req === adminReqRef.current) applyAdminSettings(next, !editingModel.current);
+      } else {
+        const next = await apiFetch<SpeechVoices>('/api/speech/voices');
+        if (mountedRef.current && req === adminReqRef.current) applyVoiceState(next);
+      }
     }
+    if (refresh) void reload().catch(() => {});
     return () => {
       mountedRef.current = false;
       if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
       stopSpeech();
     };
-  }, [isAdmin]);
+  }, [isAdmin, refresh]);
 
   async function saveKey(rawValue?: string) {
     const candidate = (rawValue ?? keyInputRef.current?.value ?? keyInput).trim();
@@ -120,10 +117,10 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
     setSavingKey(true);
     setKeyError('');
     try {
-      const next = await apiFetch<SpeechAdminSettings>('/api/speech/key', {
+      const next = await trackSpeechSave(apiFetch<SpeechAdminSettings>('/api/speech/key', {
         method: 'PUT',
         body: JSON.stringify({ apiKey: candidate }),
-      });
+      }));
       if (!mountedRef.current || req !== adminReqRef.current) return;
       setKeyInput('');
       setModelError('');
@@ -142,6 +139,7 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
 
   async function handleRemoveKey() {
     if (removingKey) return;
+    sampleReqRef.current++;
     stopSpeech();
     const req = ++adminReqRef.current;
     setRemovingKey(true);
@@ -149,9 +147,9 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
     setModelError('');
     setSampleError('');
     try {
-      const next = await apiFetch<SpeechAdminSettings>('/api/speech/key', {
+      const next = await trackSpeechSave(apiFetch<SpeechAdminSettings>('/api/speech/key', {
         method: 'DELETE',
-      });
+      }));
       if (!mountedRef.current || req !== adminReqRef.current) return;
       setKeyInput('');
       lastSavedKeyRef.current = '';
@@ -175,16 +173,17 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
     }
     if (savingModel) return;
     const req = ++adminReqRef.current;
+    sampleReqRef.current++;
+    stopSpeech();
     setSavingModel(true);
     try {
-      const next = await apiFetch<SpeechAdminSettings>('/api/speech/settings', {
+      const next = await trackSpeechSave(apiFetch<SpeechAdminSettings>('/api/speech/settings', {
         method: 'PATCH',
         body: JSON.stringify({ model: trimmed }),
-      });
+      }));
       if (!mountedRef.current || req !== adminReqRef.current) return;
       setModelError('');
       setSampleError('');
-      stopSpeech();
       applyAdminSettings(next);
     } catch (err) {
       if (mountedRef.current && req === adminReqRef.current) {
@@ -215,25 +214,21 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
     setSampleError('');
     const seq = ++sampleReqRef.current;
 
-    const prefTask = onUpdatePreferences({ speechVoice: nextVoice }).then(() =>
-      apiFetch<SpeechStatus>('/api/speech/status')
-        .then((s) => {
-          if (seq === sampleReqRef.current) rememberSpeechStatus(s);
-        })
-        .catch(() => {}),
-    );
-    const sampleTask = playVoiceSample(nextVoice, sampleTag);
+    const prefTask = trackSpeechSave(onUpdatePreferences({ speechVoice: nextVoice }));
+    const sampleTask = playVoiceSample(nextVoice, sampleTag, () => {
+      if (mountedRef.current && seq === sampleReqRef.current) setSampleError('Could not play sample.');
+    });
     const [, sampleErr] = await Promise.all([prefTask, sampleTask]);
 
     if (!mountedRef.current || seq !== sampleReqRef.current) return;
     if (sampleErr) {
       if (isAdmin) {
-        const req = ++adminReqRef.current;
+        const req = adminReqRef.current;
         apiFetch<SpeechAdminSettings>('/api/speech/settings')
           .then((fresh) => {
-            if (!mountedRef.current || req !== adminReqRef.current) return;
+            if (!mountedRef.current || req !== adminReqRef.current || seq !== sampleReqRef.current) return;
             applyAdminSettings(fresh, false);
-            if (!fresh.problem && seq === sampleReqRef.current) setSampleError(sampleErr);
+            if (!fresh.problem) setSampleError(sampleErr);
           })
           .catch(() => {
             if (mountedRef.current && seq === sampleReqRef.current) setSampleError(sampleErr);
@@ -242,10 +237,10 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
         setSampleError(sampleErr);
       }
     } else if (isAdmin && adminState.problem) {
-      const req = ++adminReqRef.current;
+      const req = adminReqRef.current;
       apiFetch<SpeechAdminSettings>('/api/speech/settings')
         .then((fresh) => {
-          if (mountedRef.current && req === adminReqRef.current) applyAdminSettings(fresh, false);
+          if (mountedRef.current && req === adminReqRef.current && seq === sampleReqRef.current) applyAdminSettings(fresh, false);
         })
         .catch(() => {});
     }
@@ -346,8 +341,10 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
                   disabled={savingModel}
                   aria-invalid={Boolean(modelError)}
                   aria-describedby={modelError ? 'speech-model-error' : undefined}
+                  onFocus={() => { editingModel.current = true; }}
                   onChange={(e) => setModelInput(e.target.value)}
                   onBlur={(e) => {
+                    editingModel.current = false;
                     e.currentTarget.scrollLeft = 0;
                     void saveModel();
                   }}
@@ -394,6 +391,7 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
             aria-describedby={hasKey ? 'pref-tts-detail' : undefined}
             className={`switch ${enabled ? 'on' : ''}`}
             onClick={() => {
+              sampleReqRef.current++;
               if (enabled) stopSpeech();
               setSampleError('');
               void onUpdatePreferences({ textToSpeech: !enabled });
@@ -408,7 +406,7 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
               ariaLabel="Voice"
               value={selectedVoice}
               options={voiceOptions}
-              disabled={!hasVoices}
+              disabled={!hasVoices || savingModel || removingKey}
               onChange={(v) => void handleVoiceChange(v)}
             />
           </div>
