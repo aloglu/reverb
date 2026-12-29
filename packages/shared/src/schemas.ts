@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-export const themeIdSchema = z.enum(['paper', 'studio', 'sage', 'ocean', 'plum', 'punch']);
+export const themeIdSchema = z.enum(['paper', 'studio', 'sage', 'ocean', 'plum']);
 export type ThemeId = z.infer<typeof themeIdSchema>;
 
 export const appearanceSchema = z.enum(['light', 'dark', 'system']);
@@ -32,8 +32,8 @@ export type RatingValue = z.infer<typeof ratingSchema>;
 const userPreferencesObjectSchema = z.object({
   theme: themeIdSchema.default('paper'),
   appearance: appearanceSchema.default('light'),
-  sound: z.boolean().default(true),
-  soundPack: soundPackSchema.default('paper'),
+  sound: z.boolean().default(false),
+  soundPack: soundPackSchema.default('off'),
   textToSpeech: z.boolean().default(false),
   speechVoice: z.string().trim().max(120).default(''),
   defaultRecall: recallModeSchema.default('flip'),

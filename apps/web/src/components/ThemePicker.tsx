@@ -8,7 +8,6 @@ const THEMES: { id: ThemeId; name: string }[] = [
   { id: 'sage', name: 'Sage Desk' },
   { id: 'ocean', name: 'Ocean Blue' },
   { id: 'plum', name: 'Soft Plum' },
-  { id: 'punch', name: 'Fruit Punch' },
 ];
 
 interface ThemePickerProps {

@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { dismissOutside } from '../lib/dismiss';
 import { usePresence } from '../lib/presence';
 const DEAL_EXIT_MS=320;
@@ -35,7 +35,28 @@ export function MenuButton({ label, items, children, className = '', align = 'en
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const itemRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const menuRef = useRef<HTMLDivElement>(null);
   const menuId = useId();
+
+  // Keep the menu inside the screen, and inside a box that cuts off what leaves it (a Settings card).
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    const root = rootRef.current;
+    if (!mounted || !menu || !root) return;
+    let left = 8;
+    let right = document.documentElement.clientWidth - 8;
+    for (let el = root.parentElement; el; el = el.parentElement) {
+      if (el === document.body || getComputedStyle(el).overflowX === 'visible') continue;
+      const box = el.getBoundingClientRect();
+      left = Math.max(left, box.left + 8);
+      right = Math.min(right, box.right - 8);
+    }
+    menu.style.maxWidth = `${right - left}px`;
+    // offsetLeft leaves out the opening motion.
+    const at = root.getBoundingClientRect().left + menu.offsetLeft;
+    const shift = Math.max(left - at, Math.min(0, right - at - menu.offsetWidth));
+    menu.style.translate = shift ? `${shift}px 0` : '';
+  }, [mounted, items]);
 
   const focusItem = (i: number) => {
     const enabled = items.map((it, k) => (it.disabled ? -1 : k)).filter((k) => k >= 0);
@@ -106,7 +127,7 @@ export function MenuButton({ label, items, children, className = '', align = 'en
         {children}
       </button>
       {mounted && (
-        <div id={menuId} role="menu" aria-label={label} className={deal ? `add-stack ${align === 'start' ? 'add-start' : ''} ${leaving ? 'add-stack-out' : ''}` : `menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} data-placement={deal ? 'down' : undefined} onKeyDown={onMenuKey}>
+        <div ref={menuRef} id={menuId} role="menu" aria-label={label} className={deal ? `add-stack ${align === 'start' ? 'add-start' : ''} ${leaving ? 'add-stack-out' : ''}` : `menu-pop ${align === 'start' ? 'menu-start' : ''} ${leaving ? 'menu-out' : ''}`} data-placement={deal ? 'down' : undefined} onKeyDown={onMenuKey}>
           {items.map((item, i) => (
             <button
               key={item.label}
@@ -124,7 +145,7 @@ export function MenuButton({ label, items, children, className = '', align = 'en
                 item.onSelect();
               }}
             >
-              {item.label}
+              <span className="truncate">{item.label}</span>
             </button>
           ))}
         </div>

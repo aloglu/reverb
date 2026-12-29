@@ -662,7 +662,8 @@ function StackStudyFields({
   const preset = presets.find((p) => p.id === presetId) ?? presets[0];
   const cell = (key: keyof LimitFields, placeholder: number, label: string) => (
     <input
-      className="t-input no-spinner w-full text-right tabular-nums"
+      className="t-input no-spinner w-full num-end"
+      style={{ '--len': (fields[key] || String(placeholder)).length } as React.CSSProperties}
       type="number"
       inputMode="numeric"
       min={0}

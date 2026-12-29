@@ -8,7 +8,7 @@ import { cardFront, makeStack, openList } from './helpers';
  * Every screen below is checked in every theme, light and dark.
  */
 
-const THEMES = ['paper', 'studio', 'sage', 'ocean', 'plum', 'punch'] as const;
+const THEMES = ['paper', 'studio', 'sage', 'ocean', 'plum'] as const;
 const MODES = ['light', 'dark'] as const;
 
 interface Failure {

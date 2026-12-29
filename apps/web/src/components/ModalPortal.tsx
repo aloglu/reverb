@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { afterPaint, canAutoFocus, motionReduced } from '../lib/presence';
 
@@ -93,6 +93,15 @@ function hasScrollableAncestor(target: EventTarget | null, stopAt: HTMLElement):
     if (canScrollY || canScrollX) return true;
     if (node === stopAt) break;
     node = node.parentElement;
+  }
+  return false;
+}
+
+/** Something between the touch and the sheet is scrolled down: the finger scrolls that back up first. */
+function scrolledDown(target: EventTarget | null, panel: HTMLElement): boolean {
+  for (let node = target instanceof Element ? target : null; node; node = node.parentElement) {
+    if (node.scrollTop > 0) return true;
+    if (node === panel) break;
   }
   return false;
 }
@@ -206,6 +215,80 @@ export function SheetModal({
       if (fixBody) unlockBackgroundScroll();
     };
   }, [mounted, variant]);
+
+  // Phones: pull the sheet down to close it. It follows the finger; a short, slow pull lets it spring back.
+  const latest = useRef({ open, onClose });
+  latest.current = { open, onClose };
+  useEffect(() => {
+    if (!mounted || variant !== 'sheet') return;
+    const panel = panelRef.current;
+    if (!panel) return;
+    let from: { x: number; y: number } | null = null;
+    let pulling = false;
+    let last = { y: 0, t: 0 };
+    let speed = 0;
+    let back = 0;
+    const start = (e: TouchEvent) => {
+      const t = e.touches[0];
+      const field = e.target instanceof Element ? e.target.closest(EDITABLE_SELECTOR) : null;
+      pulling = false;
+      // In the field being edited, the finger moves the caret.
+      const blocked = e.touches.length !== 1 || !latest.current.open || !window.matchMedia('(max-width: 639px)').matches || (field && field === document.activeElement);
+      from = blocked ? null : { x: t.clientX, y: t.clientY };
+      last = { y: t.clientY, t: e.timeStamp };
+      speed = 0;
+    };
+    const move = (e: TouchEvent) => {
+      if (!from) return;
+      const t = e.touches[0];
+      const dx = t.clientX - from.x;
+      const dy = t.clientY - from.y;
+      if (!pulling) {
+        if (!dx && !dy) return;
+        if (dy <= Math.abs(dx) || scrolledDown(e.target, panel)) {
+          from = null;
+          return;
+        }
+        pulling = true;
+        window.clearTimeout(back);
+        panel.style.transition = 'none';
+      }
+      e.preventDefault();
+      if (e.timeStamp > last.t) speed = (t.clientY - last.y) / (e.timeStamp - last.t);
+      last = { y: t.clientY, t: e.timeStamp };
+      panel.style.top = `${Math.max(0, dy)}px`;
+    };
+    const end = (e: TouchEvent) => {
+      if (!from || !pulling) return;
+      const pulled = last.y - from.y;
+      from = null;
+      pulling = false;
+      panel.style.transition = '';
+      const quick = speed > 0.5 && e.timeStamp - last.t < 80;
+      if (e.type === 'touchend' && (pulled > Math.min(140, panel.offsetHeight / 3) || (quick && pulled > 24))) {
+        latest.current.onClose();
+        // Closed: it goes on down from here (the effect below). Still open, for example while it saves: it comes back.
+        back = window.setTimeout(() => latest.current.open && (panel.style.top = ''), 60);
+      } else {
+        panel.style.top = '';
+      }
+    };
+    panel.addEventListener('touchstart', start, { passive: true });
+    panel.addEventListener('touchmove', move, { passive: false });
+    panel.addEventListener('touchend', end);
+    panel.addEventListener('touchcancel', end);
+    return () => {
+      window.clearTimeout(back);
+      panel.removeEventListener('touchstart', start);
+      panel.removeEventListener('touchmove', move);
+      panel.removeEventListener('touchend', end);
+      panel.removeEventListener('touchcancel', end);
+    };
+  }, [mounted, variant]);
+
+  useLayoutEffect(() => {
+    if (!visible && panelRef.current) panelRef.current.style.top = '';
+  }, [visible]);
 
   // Prevent touch scrolling on the backdrop (or a non-scrolling sheet) from dragging the page behind it on iOS.
   useEffect(() => {

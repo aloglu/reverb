@@ -125,6 +125,11 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   const ttsSwitch = section.getByRole('switch', { name: 'Text to Speech' });
   await expect(ttsSwitch).not.toBeChecked();
   await expect(section.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
+  // While it is off, only the switch shows.
+  await expect(section.getByLabel('OpenRouter Key')).toBeHidden();
+  await expect(section.getByText('Without a key, each device uses its own voice.')).toBeHidden();
+  await ttsSwitch.click();
+  await expect(ttsSwitch).toBeChecked();
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
   await expect(section.getByLabel('Model')).toBeHidden();
   await expect(section.getByLabel('Voice')).toBeHidden();
@@ -136,7 +141,7 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await expect(section.getByRole('status')).toContainText('did not accept');
   await expect(section.getByLabel('Model')).toBeHidden();
 
-  // Valid key saves, shows masked tail, reveals Model and OpenRouter notice; Voice stays hidden while switch is off.
+  // Valid key saves, shows masked tail, reveals Model, Voice and OpenRouter notice.
   await keyInput.fill('sk-or-e2e-valid-4f2a');
   await keyInput.press('Enter');
   await expect(section.getByText('••••4f2a')).toBeVisible();
@@ -144,7 +149,6 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   const modelInput = section.getByLabel('Model');
   await expect(modelInput).toBeVisible();
   await expect(modelInput).toHaveValue('google/gemini-3.8-flash-lite-tts');
-  await expect(section.getByLabel('Voice')).toBeHidden();
 
   // Model label and input stay on one line at 360px with no overflow.
   await page.setViewportSize({ width: 360, height: 640 });
@@ -156,9 +160,12 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   expect(inputBox!.x).toBeGreaterThan(labelBox!.x + labelBox!.width);
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
 
-  // Turning Text to Speech on reveals Voice.
+  // Turning Text to Speech off hides all but the switch.
   await ttsSwitch.click();
-  await expect(ttsSwitch).toBeChecked();
+  await expect(modelInput).toBeHidden();
+  await expect(section.getByText('••••4f2a')).toBeHidden();
+  await ttsSwitch.click();
+  await expect(modelInput).toBeVisible();
   const voiceSelect = section.getByLabel('Voice');
   await expect(voiceSelect).toBeVisible();
   await expect(voiceSelect).toHaveValue('Kore');
@@ -184,8 +191,15 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await expect(voiceSelect).toBeEnabled();
   await expect(voiceSelect).toHaveValue('Puck');
 
-  // Remove key hides Model/Voice and removes OpenRouter notice.
-  await section.getByRole('button', { name: 'Remove' }).click();
+  // Remove asks first. Then it hides Model/Voice and removes OpenRouter notice.
+  await section.getByRole('button', { name: 'Remove…' }).click();
+  const ask = page.getByRole('dialog', { name: 'Remove OpenRouter Key' });
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
+  await expect(section.getByText('••••4f2a')).toBeVisible();
+  await section.getByRole('button', { name: 'Remove…' }).click();
+  await ask.getByRole('button', { name: 'Remove Key' }).click();
+  await expect(ask).toHaveCount(0);
   await expect(section.getByLabel('OpenRouter Key')).toBeVisible();
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
   await expect(section.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
@@ -345,7 +359,36 @@ test('speaker taps for normal speed, holds for 1/4 speed, stops on flip, and fal
   }
 });
 
-test('speaker drags to an edge, remembers its spot across reload, and returns home above the card', async ({ page }) => {
+test('desktop: the speaker stays in the header', async ({ page }, info) => {
+  test.skip(info.project.name !== 'desktop', 'Mouse');
+  await stubSpeechAPIs(page);
+  await setTtsPref(page, true);
+  await clearServerKey(page);
+  try {
+    const stack = await makeStack(page, [{ front: 'Fixed card', back: 'Back' }]);
+    await page.goto(`/study/${stack.slug}`);
+    // A spot from before, on this computer, does not count.
+    await page.evaluate(() => localStorage.setItem('reverb.speakerSpot', '{"side":"left","y":0.5}'));
+    await page.reload();
+    await expect(cardFront(page)).toBeVisible();
+    const speaker = page.getByRole('button', { name: 'Read aloud. Hold to read slowly.', exact: true });
+    const home = (await speaker.boundingBox())!;
+    const stage = (await page.locator('.card-stage').boundingBox())!;
+    expect(home.y + home.height).toBeLessThanOrEqual(stage.y);
+    await page.mouse.move(home.x + 15, home.y + 15);
+    await page.mouse.down();
+    await page.mouse.move(stage.x + 20, stage.y + 200, { steps: 8 });
+    expect((await speaker.boundingBox())!.x).toBeCloseTo(home.x, 0);
+    await page.mouse.up();
+    await expect(speaker).not.toHaveClass(/\bout\b/);
+  } finally {
+    await page.evaluate(() => localStorage.removeItem('reverb.speakerSpot'));
+    await setTtsPref(page, false);
+  }
+});
+
+test('speaker drags to an edge, remembers its spot across reload, and returns home above the card', async ({ page }, info) => {
+  test.skip(info.project.name !== 'phone', 'Only phones and tablets can move it');
   await stubSpeechAPIs(page);
   await setTtsPref(page, true);
   await clearServerKey(page);

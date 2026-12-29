@@ -69,6 +69,10 @@ test('Settings: the preset actions are in a menu with clear names', async ({ pag
   await page.getByRole('button', { name: 'Preset actions' }).click();
   const menu = page.getByRole('menu');
   await expect(menu.getByRole('menuitem', { name: 'New Preset…' })).toBeVisible();
+  // The whole menu is inside the card, which cuts off what leaves it.
+  const [m, card] = await Promise.all([menu.boundingBox(), page.locator('#settings-study > div').last().boundingBox()]);
+  expect(m!.x).toBeGreaterThanOrEqual(card!.x);
+  expect(m!.x + m!.width).toBeLessThanOrEqual(card!.x + card!.width);
   await expect(menu.getByRole('menuitem', { name: /^Copy “.+”…$/ })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await menu.getByRole('menuitem', { name: 'New Preset…' }).click();
@@ -121,7 +125,7 @@ test('Stats: Stack Health says what the bar is, and "N due" stays on one line', 
 test('Settings: the theme picker shows swatches and works with arrows', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const group = page.getByRole('radiogroup', { name: 'Theme' });
-  await expect(group.getByRole('radio')).toHaveCount(6);
+  await expect(group.getByRole('radio')).toHaveCount(5);
   await expect(group.getByRole('radio', { name: 'Warm Paper' })).toHaveAttribute('aria-checked', 'true');
   // Each swatch is drawn with its own theme's colours.
   const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -467,6 +471,15 @@ test('Settings: dropdowns share one width, number fields fit their value, and a 
     await field.fill(value);
     expect(await field.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
     expect((await field.boundingBox())!.width, name).toBeLessThan(widths[0]);
+    // The number ends at the right, with room for the caret after its last digit.
+    const room = await field.evaluate((el: HTMLInputElement) => {
+      const s = getComputedStyle(el);
+      const c = document.createElement('canvas').getContext('2d')!;
+      c.font = `${s.fontWeight} ${s.fontSize} ${s.fontFamily}`;
+      return el.getBoundingClientRect().width - parseFloat(s.paddingLeft) - parseFloat(s.paddingRight) - c.measureText('0'.repeat(el.value.length)).width;
+    });
+    expect(room, name).toBeGreaterThan(2);
+    expect(room, name).toBeLessThan(9);
     await field.fill(before);
   }
   const row = page.locator('#settings-study > div').last();
@@ -479,14 +492,14 @@ test('Settings: dropdowns share one width, number fields fit their value, and a 
 
 test('Settings: the theme row scrolls sideways and opens with the chosen theme in view', { tag: '@once' }, async ({ page }) => {
   const prefs = async (theme: string) => expect((await page.request.patch('/api/me/preferences', { data: { theme } })).ok()).toBe(true);
-  await prefs('punch');
+  await prefs('plum');
   try {
-    await page.setViewportSize({ width: 390, height: 844 });
+    await page.setViewportSize({ width: 340, height: 740 });
     await page.goto('/settings');
-    const chosen = page.getByRole('radio', { name: 'Fruit Punch' });
+    const chosen = page.getByRole('radio', { name: 'Soft Plum' });
     await expect(chosen).toBeChecked();
     await expect(chosen).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'punch');
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'plum');
     await expect(page.getByRole('radio', { name: 'Warm Paper' })).not.toBeInViewport({ ratio: 1 });
     // The arrow keys go round, and bring the next theme into view.
     await chosen.press('ArrowRight');
@@ -533,4 +546,34 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   await expect(page.locator('.card-flipper.flipped')).toHaveCount(0);
   await press(page.getByRole('button', { name: 'Show Answer' }));
   await expect(page.locator('.card-flipper.flipped')).toBeVisible();
+});
+
+test('phone: a sheet follows the finger down and closes; a short pull lets it come back', async ({ page }, info) => {
+  test.skip(!isPhone(info), 'Touch');
+  await page.goto('/settings');
+  await page.getByRole('button', { name: 'Clear Study History' }).click();
+  const sheet = page.getByRole('dialog', { name: 'Clear Study History' });
+  await expect(sheet).toHaveAttribute('data-state', 'open');
+  await page.waitForTimeout(450);
+  const cdp = await page.context().newCDPSession(page);
+  const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', y?: number) =>
+    cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === undefined ? [] : [{ x: 200, y }] });
+  const pull = async (by: number) => {
+    const box = (await sheet.boundingBox())!;
+    const y = box.y + 30;
+    await touch('touchStart', y);
+    for (let i = 1; i <= 8; i++) {
+      await touch('touchMove', y + (by * i) / 8);
+      await page.waitForTimeout(25);
+    }
+    expect((await sheet.boundingBox())!.y - box.y, 'it follows the finger').toBeGreaterThan(by - 4);
+    // The finger rests, so it is not a flick.
+    await page.waitForTimeout(150);
+    await touch('touchEnd');
+    return box.y;
+  };
+  const rest = await pull(40);
+  await expect.poll(async () => Math.abs((await sheet.boundingBox())!.y - rest)).toBeLessThan(1);
+  await pull(170);
+  await expect(sheet).toHaveCount(0);
 });

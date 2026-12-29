@@ -1,7 +1,7 @@
 import type { SoundPack } from '@reverb/shared';
 
 let audioCtx: AudioContext | null = null;
-let currentPack: SoundPack = 'paper';
+let currentPack: SoundPack = 'off';
 
 export function setSoundPack(pack: SoundPack): void {
   currentPack = pack;

@@ -64,8 +64,12 @@ export function NumberField({
     >
       <input
         id={id}
-        className="no-spinner"
-        style={{ paddingLeft: pad.left, paddingRight: pad.right }}
+        className={`no-spinner ${digits ? 'num-end' : ''}`}
+        style={
+          digits
+            ? ({ paddingRight: pad.right, '--len': value.length, ...(pad.right ? { '--end': `${pad.right}px` } : {}) } as CSSProperties)
+            : { paddingLeft: pad.left, paddingRight: pad.right }
+        }
         type={grouped ? 'text' : 'number'}
         inputMode={decimal ? 'decimal' : 'numeric'}
         min={grouped ? undefined : min}

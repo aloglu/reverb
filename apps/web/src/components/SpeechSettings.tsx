@@ -15,6 +15,7 @@ import {
   settingsData,
 } from '../lib/settingsData';
 import { Reveal } from './Field';
+import { SheetModal } from './ModalPortal';
 import { Select } from './Select';
 
 interface SpeechSettingsProps {
@@ -59,6 +60,7 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
   const [keyError, setKeyError] = useState('');
   const [savingKey, setSavingKey] = useState(false);
   const [removingKey, setRemovingKey] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
 
   const [modelInput, setModelInput] = useState(() => cachedAdmin?.model ?? DEFAULT_MODEL);
   const [modelError, setModelError] = useState('');
@@ -159,7 +161,10 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
         setKeyError(err instanceof Error ? err.message : 'Could not remove the key.');
       }
     } finally {
-      if (mountedRef.current) setRemovingKey(false);
+      if (mountedRef.current) {
+        setRemovingKey(false);
+        setConfirmRemove(false);
+      }
     }
   }
 
@@ -256,124 +261,6 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
         Text to Speech
       </h2>
       <div className="lib-settings overflow-hidden">
-        {isAdmin && (
-          <>
-            <div className="notification-row speech-key-row">
-              {adminState.hasKey ? (
-                <>
-                  <span>OpenRouter Key</span>
-                  <span className="speech-key-saved">
-                    <b>••••{adminState.keyTail ?? ''}</b>
-                    <button
-                      type="button"
-                      className="t-btn"
-                      disabled={removingKey}
-                      onClick={() => void handleRemoveKey()}
-                    >
-                      Remove
-                    </button>
-                  </span>
-                </>
-              ) : (
-                <>
-                  <span id="speech-key-name">OpenRouter Key</span>
-                  <input
-                    ref={keyInputRef}
-                    id="speech-key"
-                    aria-labelledby="speech-key-name"
-                    className="t-input setting-control key-mask"
-                    type="text"
-                    autoComplete="off"
-                    autoCapitalize="off"
-                    autoCorrect="off"
-                    spellCheck={false}
-                    placeholder="Paste key"
-                    data-1p-ignore=""
-                    data-lpignore="true"
-                    value={keyInput}
-                    disabled={savingKey}
-                    aria-invalid={Boolean(keyError)}
-                    aria-describedby={keyError ? 'speech-key-error' : undefined}
-                    onChange={(e) => {
-                      setKeyInput(e.target.value);
-                      if (keyError) setKeyError('');
-                    }}
-                    onPaste={() => {
-                      if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
-                      pasteTimerRef.current = window.setTimeout(() => {
-                        pasteTimerRef.current = null;
-                        void saveKey();
-                      }, 0);
-                    }}
-                    onBlur={() => void saveKey()}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        e.currentTarget.blur();
-                      }
-                    }}
-                  />
-                </>
-              )}
-            </div>
-
-            <Reveal open={Boolean(keyError)}>
-              <p id="speech-key-error" className="draft-status px-4 pb-3" role="status">
-                {keyError}
-              </p>
-            </Reveal>
-
-            <Reveal open={!adminState.hasKey}>
-              <p className="draft-status px-4 pb-3">Without a key, each device uses its own voice.</p>
-            </Reveal>
-
-            <Reveal open={adminState.hasKey}>
-              <div className="notification-row model-line">
-                <span id="speech-model-name">Model</span>
-                <input
-                  id="speech-model"
-                  aria-labelledby="speech-model-name"
-                  className="t-input"
-                  type="text"
-                  autoComplete="off"
-                  autoCapitalize="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  value={modelInput}
-                  disabled={savingModel}
-                  aria-invalid={Boolean(modelError)}
-                  aria-describedby={modelError ? 'speech-model-error' : undefined}
-                  onFocus={() => { editingModel.current = true; }}
-                  onChange={(e) => setModelInput(e.target.value)}
-                  onBlur={(e) => {
-                    editingModel.current = false;
-                    e.currentTarget.scrollLeft = 0;
-                    void saveModel();
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      e.currentTarget.blur();
-                    }
-                  }}
-                />
-              </div>
-
-              <Reveal open={Boolean(modelError)}>
-                <p id="speech-model-error" className="draft-status px-4 pb-3" role="status">
-                  {modelError}
-                </p>
-              </Reveal>
-
-              <Reveal open={Boolean(adminState.problem)}>
-                <p className="draft-status speech-problem" role="status">
-                  {adminState.problem}
-                </p>
-              </Reveal>
-            </Reveal>
-          </>
-        )}
-
         <div className="notification-row">
           <div>
             <label htmlFor="pref-tts" className="cursor-pointer">
@@ -401,25 +288,163 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
           />
         </div>
 
-        <Reveal open={enabled && hasKey}>
-          <div className="notification-row">
-            <span>Voice</span>
-            <Select
-              ariaLabel="Voice"
-              value={selectedVoice}
-              options={voiceOptions}
-              disabled={!hasVoices || savingModel || removingKey}
-              onChange={(v) => void handleVoiceChange(v)}
-            />
-          </div>
+        {/* Off: only the switch shows. The key stays on the server for the other members. */}
+        <Reveal open={enabled}>
+          {isAdmin && (
+            <>
+              <div className="notification-row speech-key-row">
+                {adminState.hasKey ? (
+                  <>
+                    <span>OpenRouter Key</span>
+                    <span className="speech-key-saved">
+                      <b>••••{adminState.keyTail ?? ''}</b>
+                      <button
+                        type="button"
+                        className="t-btn"
+                        disabled={removingKey}
+                        onClick={() => setConfirmRemove(true)}
+                      >
+                        Remove…
+                      </button>
+                    </span>
+                  </>
+                ) : (
+                  <>
+                    <span id="speech-key-name">OpenRouter Key</span>
+                    <input
+                      ref={keyInputRef}
+                      id="speech-key"
+                      aria-labelledby="speech-key-name"
+                      className="t-input setting-control key-mask"
+                      type="text"
+                      autoComplete="off"
+                      autoCapitalize="off"
+                      autoCorrect="off"
+                      spellCheck={false}
+                      placeholder="Paste key"
+                      data-1p-ignore=""
+                      data-lpignore="true"
+                      value={keyInput}
+                      disabled={savingKey}
+                      aria-invalid={Boolean(keyError)}
+                      aria-describedby={keyError ? 'speech-key-error' : undefined}
+                      onChange={(e) => {
+                        setKeyInput(e.target.value);
+                        if (keyError) setKeyError('');
+                      }}
+                      onPaste={() => {
+                        if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
+                        pasteTimerRef.current = window.setTimeout(() => {
+                          pasteTimerRef.current = null;
+                          void saveKey();
+                        }, 0);
+                      }}
+                      onBlur={() => void saveKey()}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.currentTarget.blur();
+                        }
+                      }}
+                    />
+                  </>
+                )}
+              </div>
 
-          <Reveal open={Boolean(sampleError)}>
-            <p className="draft-status px-4 pb-3" role="status">
-              {sampleError}
-            </p>
+              <Reveal open={Boolean(keyError)}>
+                <p id="speech-key-error" className="draft-status px-4 pb-3" role="status">
+                  {keyError}
+                </p>
+              </Reveal>
+
+              <Reveal open={!adminState.hasKey}>
+                <p className="draft-status px-4 pb-3">Without a key, each device uses its own voice.</p>
+              </Reveal>
+
+              <Reveal open={adminState.hasKey}>
+                <div className="notification-row model-line">
+                  <span id="speech-model-name">Model</span>
+                  <input
+                    id="speech-model"
+                    aria-labelledby="speech-model-name"
+                    className="t-input"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    value={modelInput}
+                    disabled={savingModel}
+                    aria-invalid={Boolean(modelError)}
+                    aria-describedby={modelError ? 'speech-model-error' : undefined}
+                    onFocus={() => { editingModel.current = true; }}
+                    onChange={(e) => setModelInput(e.target.value)}
+                    onBlur={(e) => {
+                      editingModel.current = false;
+                      e.currentTarget.scrollLeft = 0;
+                      void saveModel();
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      }
+                    }}
+                  />
+                </div>
+
+                <Reveal open={Boolean(modelError)}>
+                  <p id="speech-model-error" className="draft-status px-4 pb-3" role="status">
+                    {modelError}
+                  </p>
+                </Reveal>
+
+                <Reveal open={Boolean(adminState.problem)}>
+                  <p className="draft-status speech-problem" role="status">
+                    {adminState.problem}
+                  </p>
+                </Reveal>
+              </Reveal>
+            </>
+          )}
+
+          <Reveal open={hasKey}>
+            <div className="notification-row">
+              <span>Voice</span>
+              <Select
+                ariaLabel="Voice"
+                value={selectedVoice}
+                options={voiceOptions}
+                disabled={!hasVoices || savingModel || removingKey}
+                onChange={(v) => void handleVoiceChange(v)}
+              />
+            </div>
+
+            <Reveal open={Boolean(sampleError)}>
+              <p className="draft-status px-4 pb-3" role="status">
+                {sampleError}
+              </p>
+            </Reveal>
           </Reveal>
         </Reveal>
       </div>
+
+      <SheetModal open={confirmRemove} ariaLabel="Remove OpenRouter Key" onClose={() => setConfirmRemove(false)} maxWidthClass="max-w-sm">
+        <div className="flex flex-col gap-4">
+          <div className="text-base font-bold">Remove the OpenRouter key?</div>
+          <p className="text-sm leading-relaxed m-0" style={{ color: 'var(--ink-2)' }}>
+            Every member goes back to the voice of their device. To use these voices again, you paste the key again.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="t-btn" onClick={() => setConfirmRemove(false)}>
+              Cancel
+            </button>
+            <button type="button" className="t-btn primary danger-fill" disabled={removingKey} onClick={() => void handleRemoveKey()}>
+              {removingKey ? 'Removing…' : 'Remove Key'}
+            </button>
+          </div>
+        </div>
+      </SheetModal>
     </section>
   );
 }

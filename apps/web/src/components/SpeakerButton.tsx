@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { motionReduced } from '../lib/presence';
 import type { SpeechState } from '../lib/speech';
+import { useMediaQuery } from '../lib/useMediaQuery';
 
 const HOLD_MS = 350;
 const DRAG_PX = 10;
@@ -66,6 +67,10 @@ export function SpeakerButton({
 }: SpeakerButtonProps) {
   const homeRef = useRef<HTMLDivElement>(null);
   const btnRef = useRef<HTMLButtonElement>(null);
+  // Phones and tablets only: with a mouse, the button stays in the header.
+  const movable = useMediaQuery('(hover: none) and (pointer: coarse)');
+  const movableRef = useRef(movable);
+  movableRef.current = movable;
   const spotRef = useRef<SpeakerSpot | null>(loadSpot());
   const offRef = useRef({ x: 0.5, y: 0.5 });
   const pressRef = useRef<{
@@ -79,7 +84,7 @@ export function SpeakerButton({
   const heldAtRef = useRef(0);
   const [down, setDown] = useState(false);
   const [lifted, setLifted] = useState(false);
-  const [out, setOut] = useState(() => spotRef.current !== null);
+  const [out, setOut] = useState(() => movable && spotRef.current !== null);
 
   const onSpeakRef = useRef(onSpeak);
   const onStopRef = useRef(onStop);
@@ -118,7 +123,7 @@ export function SpeakerButton({
   }, [getRange]);
 
   const rest = useCallback(() => {
-    const spot = spotRef.current;
+    const spot = movableRef.current ? spotRef.current : null;
     const btn = btnRef.current;
     onFreeRef.current(spot !== null);
     setOut(spot !== null);
@@ -138,7 +143,7 @@ export function SpeakerButton({
 
   useLayoutEffect(() => {
     rest();
-  }, [rest]);
+  }, [rest, movable]);
 
   useEffect(() => {
     const onResize = () => {
@@ -177,7 +182,7 @@ export function SpeakerButton({
     const onPointerMove = (e: PointerEvent) => {
       const p = pressRef.current;
       if (!p || e.pointerId !== p.id) return;
-      if (!p.moved && Math.hypot(e.clientX - p.x, e.clientY - p.y) > DRAG_PX) {
+      if (!p.moved && movableRef.current && Math.hypot(e.clientX - p.x, e.clientY - p.y) > DRAG_PX) {
         p.moved = true;
         if (p.timer !== null) {
           window.clearTimeout(p.timer);
@@ -278,9 +283,9 @@ export function SpeakerButton({
         className={`t-btn icon-only study-action speech-key${isPressed ? ' down' : ''}${isPlaying ? ' on' : ''}${out ? ' out' : ''}${lifted ? ' lift' : ''}`}
         style={{ '--beat': beatSec } as React.CSSProperties}
         disabled={disabled}
-        aria-label="Read aloud. Hold to read slowly, drag to move."
+        aria-label={`Read aloud. Hold to read slowly${movable ? ', drag to move' : ''}.`}
         aria-pressed={isPlaying}
-        title="Read aloud (R). Hold to read slowly, drag to move."
+        title={`Read aloud (R). Hold to read slowly${movable ? ', drag to move' : ''}.`}
         onContextMenu={(e) => e.preventDefault()}
         onMouseDown={(e) => e.preventDefault()}
         onBlur={() => {

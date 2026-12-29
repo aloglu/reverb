@@ -357,58 +357,6 @@
   --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.54);
 }
 
-/* ---------- FRUIT PUNCH ----------
-   A bright theme. The depth is quiet, as in the others: soft shadows, and key edges in a darker shade of the key. */
-[data-surface="punch"][data-theme="light"] {
-  --desk: #FFBB45;
-  --well: #F59E33;
-  /* Empty parts in Stats: the well is too strong there, it looks like a value. */
-  --meter: #FFDFA8;
-  --surface: #FFF7E6;
-  --surface-2: #FFECC8;
-  --folder-body: #FFF3DA;
-  --ink: #33032A;
-  --ink-2: #5E1550;
-  --ink-3: #74295F;
-  --line: rgba(127, 9, 103, 0.16);
-  --line-strong: rgba(127, 9, 103, 0.32);
-  --accent: #7F0967;
-  --accent-soft: rgba(127, 9, 103, 0.13);
-  --accent-ink: #FFF7E6;
-  --c-again: #A10F34;
-  --c-hard: #7E3C00;
-  --c-good: #0B5A4D;
-  --c-easy: #3C3A9E;
-  --key-face: #FFF7E6;
-  --key-edge: #E2BE84;
-  --card-shadow: 0 1px 2px rgba(92, 34, 8, 0.1), 0 8px 20px -6px rgba(92, 34, 8, 0.16), 0 20px 36px -18px rgba(92, 34, 8, 0.2);
-  --card-shadow-air: 0 28px 54px -12px rgba(92, 34, 8, 0.3), 0 10px 20px -8px rgba(92, 34, 8, 0.17);
-  --well-shadow: inset 0 1.5px 4px rgba(92, 34, 8, 0.14);
-}
-[data-surface="punch"][data-theme="dark"] {
-  --desk: #3B0430;
-  --well: #2A0222;
-  --surface: #650A53;
-  --surface-2: #780C62;
-  --folder-body: #6C0B58;
-  --ink: #FFF3DC;
-  --ink-2: #F3C9DC;
-  --ink-3: #E0A3C6;
-  --line: rgba(255, 243, 220, 0.15);
-  --line-strong: rgba(255, 243, 220, 0.28);
-  --accent: #FFBB45;
-  --accent-soft: rgba(255, 187, 69, 0.18);
-  --accent-ink: #33032A;
-  --c-again: #FF9FAF;
-  --c-hard: #FFA56E;
-  --c-good: #62DCC6;
-  --c-easy: #B7BEFF;
-  --key-face: #780C62;
-  --key-edge: #22021B;
-  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 26px -6px rgba(0, 0, 0, 0.5);
-  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.75);
-  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
-}
 
 html {
   scrollbar-gutter: stable;
@@ -1283,7 +1231,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   opacity: 1;
   transform: translateY(0);
   pointer-events: auto;
-  visibility: visible;
+  visibility: inherit;
   transition-delay: 0s;
 }
 
@@ -1796,6 +1744,10 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   transition: border-color 0.14s ease;
 }
 
+/* A little air after each letter: on iPhones the caret is wide and half of it lies on the letter before it. */
+.t-input,
+.t-field > input { letter-spacing: 0.03em; }
+
 /* A field with its unit inside: "$ 2.00", "20 min". The input fills the whole
    box, so every tap lands on it; the units sit on top and let taps through. */
 .t-field {
@@ -1968,7 +1920,9 @@ html[data-motion="reduced"] .pic-view { animation: none; }
    Number and time fields are as wide as their longest value. */
 .setting-control { width: 184px; max-width: 58%; flex-shrink: 0; }
 .t-field.fit { width: calc(var(--digits) * 0.62em + var(--unit) + 28px); flex-shrink: 0; }
-.t-field.fit > input { text-align: right; }
+/* Numbers that end at the right. Text aligned right leaves the caret no room, so it lies on the last digit:
+   the text starts at the left and is pushed there, with room for the caret after it. */
+.num-end { --end: 11px; text-align: left; font-variant-numeric: tabular-nums; padding-left: max(8px, calc(100% - var(--end) - var(--len) * (1ch + 0.03em) - 4px)) !important; }
 .t-input.time-fit { width: max-content; min-width: 0; flex-shrink: 0; padding-inline: 14px; text-align: center; font-variant-numeric: tabular-nums; }
 .time-fit::-webkit-date-and-time-value { text-align: center; margin: 0; }
 .time-fit::-webkit-calendar-picker-indicator { display: none; }
