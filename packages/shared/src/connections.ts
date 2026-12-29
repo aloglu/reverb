@@ -11,7 +11,7 @@ export const permissions = {
   move: 'Move cards',
   pause: 'Pause or resume cards',
   newStack: 'Create stacks',
-  organize: 'Rename or reorder stacks',
+  organize: 'Rename, recolor or reorder stacks',
   trash: 'Move items to Trash',
   practice: 'Free Practice',
   rate: 'Submit review ratings',
@@ -20,7 +20,7 @@ export const permissions = {
   images: 'Attach images',
   import: 'Import cards',
   export: 'Export stacks',
-  undo: 'Undo changes',
+  undo: 'Undo changes and restore from Trash',
 };
 export type Permission = keyof typeof permissions;
 export const permissionKeys = Object.keys(permissions) as Permission[];

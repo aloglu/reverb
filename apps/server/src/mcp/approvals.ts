@@ -18,6 +18,7 @@ import { check, DAY, digest, restoreEvent, retain, trashCards } from '../service
 import { define, id, readCards, stack, tools, type Context, type Operation, type Undo } from './actions.js';
 import { connection, drop, get, member, put } from './store.js';
 import './learning.js';
+import './trash.js';
 
 export type Services = Pick<Context, 'handle' | 'config' | 'boards'>;
 type Entry = Activity & { undo?: Undo; userId: string; revision: number };

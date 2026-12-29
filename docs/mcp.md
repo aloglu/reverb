@@ -40,10 +40,10 @@ Try asking the assistant to “Make three draft cards about photosynthesis and l
 | Initial choice | What it covers |
 | --- | --- |
 | Allow | Read cards, stacks and progress. Submit drafts, create stacks and use Free Practice. |
-| Ask | Edit submitted drafts. Edit, move, pause and resume cards. Rename or reorder stacks. Change study options. Submit scheduled ratings. Attach images, transfer files, move items to Trash and undo changes. |
+| Ask | Edit submitted drafts. Edit, move, pause and resume cards. Rename, recolor or reorder stacks. Change study options. Submit scheduled ratings. Attach images, transfer files, move items to Trash, undo changes and restore from Trash. |
 | Off | Add cards directly, access drafts from other sources or grade automatically. |
 
-**Add cards directly** is a switch. Leave it off to send new cards to Drafts. The **Submit drafts** permission still applies. Turn it on to let all connected assistants save cards to stacks immediately. Asking for drafts still works. File imports through MCP require both direct saves and import permission.
+**Add cards directly** is a switch. Leave it off to send new cards to Drafts. The **Submit drafts** permission still applies. Turn it on to let all connected assistants save cards to stacks immediately. Asking for drafts still works. File imports through MCP require both direct saves and import permission. An assistant that adds cards directly leaves out the ones that are already in the stack and tells you which. In Drafts, such cards start switched off.
 
 **Off** blocks the action. **Allow** lets it run without another permission prompt. **Ask** uses a form inside assistants that advertise form support. An assistant can answer its own forms. Only give Ask access to an app you trust with that action. Initial consent and permanent permission changes take place in reverb.
 
@@ -68,7 +68,7 @@ Set `APP_URL` to the exact public origin. Use HTTPS, except for local developmen
 
 Use authorization code with PKCE S256. PKCE ties the code to the client that started sign-in. Send the full MCP URL as `resource` in authorization, token and refresh requests. Use scope `reverb`. The client ID must be a public HTTPS URL for a [client metadata document](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03) on port 443 without a query or fragment. Allow outbound HTTPS to the client's domain. The document must list the exact client ID, app name and allowed callback addresses. Only loopback callbacks may use HTTP. A local app can choose a free port for a loopback callback registered without a port.
 
-reverb supports public clients. Include `none` in `token_endpoint_auth_methods_supported`. Send no secret or signed assertion. To get refresh tokens, list both `authorization_code` and `refresh_token` in `grant_types`. Codes last 90 seconds. Access tokens last one hour. Refresh tokens rotate and last 30 days. Keep only the newest token. Reusing an unexpired code or a rotated refresh token revokes the connection.
+reverb supports public clients. Include `none` in `token_endpoint_auth_methods_supported`. Send no secret or signed assertion. To get refresh tokens, list both `authorization_code` and `refresh_token` in `grant_types`. Codes last 90 seconds. Access tokens last one hour. Refresh tokens rotate and last 30 days. Keep only the newest token. If the reply to a refresh gets lost, the same refresh token works again for 30 seconds. Reusing it later, or reusing an unexpired code, revokes the connection.
 
 Send each request as a separate POST to `/mcp` with its bearer token and [request headers and metadata](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http). Use `server/discover` for capabilities. Clients that start with `initialize` or require dynamic registration cannot connect.
 
@@ -93,11 +93,12 @@ For example, the following arguments for `submit_drafts` propose a batch for a n
 - Use `list_stacks` for stack IDs and card counts. Each stack’s `count` includes paused cards. Use `get_stats`, `get_forecast` or `get_review_history` for study progress.
 - For `list_stacks`, `search_cards` and `find_difficult_cards`, `total` counts all matches. Pass `nextOffset` as `offset` with the same filters until it is `null`. Pages default to 30 entries and allow up to 100.
 - For `create_stack`, set `tabColor` to `accent` (default), `easy`, `good`, `hard`, `plum`, `teal`, `rose`, `slate` or a six-digit hex color such as `#57e389`.
-- Use `trash_cards` with `cardIds` to move saved cards to Trash. To pause or resume them, use `set_suspension` with `suspended` set to `true` or `false`.
+- Use `get_stack` to read a stack's preset and daily limits, and `list_presets` for the stacks that use each preset. Use `set_stack_options` to change them and `set_stack_color` to change a stack's color.
+- Use `trash_cards` with `cardIds` to move saved cards to Trash. To pause or resume them, use `set_suspension` with `suspended` set to `true` or `false`. Use `list_trash` and `get_trash_item` to look through Trash, and `restore_from_trash` to put something back. Draft batches from other sources appear only if the user allows access to them.
 - Return the `reviewUrl` from `submit_drafts` to the user. It opens that batch in reverb. The user must sign in to the account that owns it.
-- Supply a batch ID to append drafts from the same connection. Read a batch with `get_draft_batch`. Send its draft IDs and revisions with `changes` to `update_drafts`. For a request to add cards to a stack, call `create_cards`. If the result includes `reviewUrl`, give it to the user. Only a result with card IDs means the cards were saved.
+- Supply a batch ID to append drafts from the same connection. Read a batch with `get_draft_batch`. Send its draft IDs and revisions with `changes` to `update_drafts`. For a request to add cards to a stack, call `create_cards`. If the result includes `reviewUrl`, give it to the user. Only a result with card IDs means the cards were saved. `duplicates` lists the fronts that were left out of a direct add or switched off in Drafts. Set `allowDuplicates` in `create_cards` only if the user asks to add them anyway.
 - Call `start_study`, then `next_card`, `reveal_answer` and `submit_rating` with the session ID. Send a new request ID for each step. Use `undo_review` for the latest eligible rating or `end_study` to finish. Sessions expire after an hour of inactivity.
-- Call `preview_import` before `import_cards`. Reuse the same destination, format and content with the preview ID within 30 minutes. Imports allow 5,000 cards. JSON and CSV transfers exclude images. Use reverb for exports over 5,000,000 bytes. Images use separate tools and support PNG, JPEG, GIF and WebP up to 5 MiB.
+- Call `preview_import` before `import_cards`. Reuse the same destination, format and content with the preview ID within 30 minutes. Both need **Add cards directly**. Imports allow 5,000 cards and leave out cards with the same front and back as one in the stack or file. JSON and CSV transfers exclude images. Use reverb for exports over 5,000,000 bytes. Images use separate tools and support PNG, JPEG, GIF and WebP up to 5 MiB.
 - MCP requests are limited to 8 MiB, 240 requests per minute per user and per connection, and 900 per minute per IP. Authorization and discovery share 60 requests per five minutes per IP. Configure trusted proxy hops correctly.
 
 ### Troubleshooting

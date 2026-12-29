@@ -20,6 +20,7 @@ import { parseUserPreferences } from '../auth/session.js';
 import { cards, media, stacks, studyPresets, aiBoards, aiDrafts, mcpRecords } from '../db/schema.js';
 import { mediaFileName, getMediaDir, storeImage } from '../routes/media.js';
 import { recordReview, undoReview } from '../routes/study.js';
+import { createExactFilter } from '../services/duplicates.js';
 import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
 import { ensureDefaultPreset, schedulerForStack } from '../services/presets.js';
 import { previewIntervals } from '../services/fsrs.js';
@@ -27,12 +28,14 @@ import { getTransferAdapter, ImportFieldError, MAX_IMPORT_CARDS } from '../servi
 import { LibraryError, batchWhere, check, digest, makeCards } from '../services/library.js';
 import {
   allowed,
+  cardCount,
   define,
   id,
   readCards,
   rememberCards,
   stack,
   type Context,
+  stackCards,
   type Row,
   accessibleBatch,
 } from './actions.js';
@@ -284,14 +287,17 @@ async function presets(ctx: Context) {
 }
 define(
   'list_presets',
-  'List saved study settings and their preset IDs for use with set_stack_options.',
+  'List saved study settings, their preset IDs for use with set_stack_options, and the stackIds that use each one.',
   'library',
   false,
   {},
   async (ctx) => ({
     summary: 'List study options',
     run: async () => ({
-      presets: (await presets(ctx)).map(({ row: { userId, ...r } }) => r),
+      presets: (await presets(ctx)).map(({ row: { userId, ...r }, uses }) => ({
+        ...r,
+        stackIds: uses.map((s) => s.id),
+      })),
     }),
   }),
 );
@@ -393,12 +399,17 @@ for (const name of ['preview_import', 'import_cards'])
   define(
     name,
     name === 'preview_import'
-      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards.'
+      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards. duplicates counts the cards that the import leaves out because the stack or file already has them.'
       : 'Save cards from preview_import. Supply the same stackId, format and content with the returned previewId within 30 minutes.',
     'import',
     name === 'import_cards',
     { ...file, ...(name === 'import_cards' ? { previewId: id } : {}) },
     async (ctx, p) => {
+      check(
+        ctx.grant.rights.create === 'allow',
+        'An import saves cards directly, and “Add cards directly” is off in reverb. Use submit_drafts instead, or ask the user to turn it on in Settings → Connections → Edit.',
+        403,
+      );
       const st = await stack(ctx, p.stackId);
       let parsed;
       try {
@@ -417,7 +428,16 @@ for (const name of ['preview_import', 'import_cards'])
           p.previewId === previewId && (await get(ctx.db, 'result', 'preview:' + ctx.grant.id + previewId)),
           'Preview this file before importing.',
         );
-      const summary = parsed.cards.length + ' cards to ' + st.name + ', ' + parsed.skipped + ' skipped';
+      const fresh = parsed.cards.filter(createExactFilter(await stackCards(ctx, st.id)));
+      const duplicates = parsed.cards.length - fresh.length;
+      const summary =
+        cardCount(fresh.length) +
+        ' to ' +
+        st.name +
+        ', ' +
+        parsed.skipped +
+        ' skipped' +
+        (duplicates ? ', ' + duplicates + ' already there' : '');
       return {
         summary: name === 'import_cards' ? 'Import ' + summary : 'Preview ' + summary,
         state: st,
@@ -434,13 +454,13 @@ for (const name of ['preview_import', 'import_cards'])
               ctx.grant.id,
               Date.now() + 1800000,
             );
-            return { previewId, summary, sample: parsed.cards.slice(0, 5) };
+            return { previewId, summary, duplicates, sample: fresh.slice(0, 5) };
           }
-          const ids = await makeCards(ctx.db, ctx.userId, st.id, parsed.cards);
-          const paused = ids.filter((_, i) => parsed.cards[i].suspended);
+          const ids = await makeCards(ctx.db, ctx.userId, st.id, fresh);
+          const paused = ids.filter((_, i) => fresh[i].suspended);
           if (paused.length) await ctx.db.update(cards).set({ suspended: true }).where(inArray(cards.id, paused));
-          await rememberCards(ctx, ids);
-          return { imported: ids.length, skipped: parsed.skipped };
+          if (ids.length) await rememberCards(ctx, ids);
+          return { imported: ids.length, skipped: parsed.skipped, duplicates };
         },
       };
     },

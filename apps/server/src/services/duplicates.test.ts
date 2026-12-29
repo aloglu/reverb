@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { createDuplicateFilter, normalizeCardKey } from './duplicates.js';
+import { createDuplicateFilter, createExactFilter, normalizeCardKey } from './duplicates.js';
 
 test('normalizeCardKey handles Turkish letters, cloze markers, and punctuation', () => {
   assert.equal(normalizeCardKey('İstanbul'), normalizeCardKey('istanbul'));
@@ -27,4 +27,23 @@ test('the duplicate filter drops stack duplicates, rephrased same-answer duplica
     kept.map((c) => c.front),
     ['{{Arduino}} nedir?', 'ESP32 nedir?', 'Amasya Genelgesi hangi tarihte yayımlandı?'],
   );
+});
+
+test('signs that change the meaning make a different card, and other punctuation does not', () => {
+  const different = [['2 + 3', '2 × 3'], ['5-3', '5+3'], ['6/3', '6*3'], ['C++', 'C#'], ['C', 'C#'], ['x < 2', 'x > 2']];
+  for (const [a, b] of different) assert.notEqual(normalizeCardKey(a), normalizeCardKey(b), a + ' and ' + b);
+  const same = [['2+3', '2 + 3 ?'], ['5 - 3', '5−3'], ['**well-known**', 'Well known!'], ['# Title', 'title'], ['and/or', 'and or']];
+  for (const [a, b] of same) assert.equal(normalizeCardKey(a), normalizeCardKey(b), a + ' and ' + b);
+});
+
+test('an import leaves out only the same front with the same back', () => {
+  const isNew = createExactFilter([{ front: 'Bank', back: 'Ufer' }]);
+  const file = [
+    { front: 'bank', back: 'ufer.' },
+    { front: 'Bank', back: 'Geldinstitut' },
+    { front: '!', back: 'a' },
+    { front: '?', back: 'a' },
+    { front: '?', back: 'a' },
+  ];
+  assert.deepEqual(file.map(isNew), [false, true, true, true, false]);
 });

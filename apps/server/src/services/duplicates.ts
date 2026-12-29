@@ -1,3 +1,8 @@
+/** Lower case for searches. Capitals with accents match too, and so does the Turkish İ. */
+export function foldCase(text: string): string {
+  return text.normalize('NFC').replace(/\u0130/g, 'i').toLowerCase();
+}
+
 export function normalizeCardKey(text: string): string {
   return text
     .replace(/\{\{([^}]+)\}\}/g, '$1')
@@ -5,7 +10,13 @@ export function normalizeCardKey(text: string): string {
     .normalize('NFC')
     .toLowerCase()
     .replace(/\u0307/g, '')
-    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    // Signs that change the meaning stay: 2 + 3 is not 2 × 3, and C++ is not C#.
+    .replace(/(?<=\d\s*)-(?=\s*\d)/g, '−')
+    .replace(/(?<=\d\s*)\*(?=\s*\d)/g, '×')
+    .replace(/(?<=\d\s*)\/(?=\s*\d)/g, '÷')
+    .replace(/(?<=\p{L})#/gu, '♯')
+    .replace(/[+−×÷=<>±√♯]/g, ' $& ')
+    .replace(/[^\p{L}\p{N}+−×÷=<>±√♯]+/gu, ' ')
     .trim();
 }
 
@@ -38,6 +49,21 @@ function highWordOverlap(a: Set<string>, b: Set<string>): boolean {
     if (b.has(w)) shared += 1;
   }
   return shared / smaller >= 0.85;
+}
+
+/**
+ * True for a card that is not in `existing` or earlier in the same file, with the same front
+ * and the same back. A file is the user's own data, so cards that only look alike stay.
+ */
+export function createExactFilter(existing: CardWords[]) {
+  const key = (c: CardWords) => JSON.stringify([c.front, c.back ?? ''].map((s) => normalizeCardKey(s) || s.trim()));
+  const seen = new Set(existing.map(key));
+  return (card: CardWords): boolean => {
+    const k = key(card);
+    if (seen.has(k)) return false;
+    seen.add(k);
+    return true;
+  };
 }
 
 type CardWords = { front: string; back?: string };

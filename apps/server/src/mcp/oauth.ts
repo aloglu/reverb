@@ -38,7 +38,10 @@ const authorization = z.object({
 });
 type Consent = z.infer<typeof authorization> & { name: string; userId?: string };
 type Credential = { connectionId: string; clientId: string; resource: string; userId: string; expires: number };
+type Used = Credential & { usedAt?: number };
 type Code = Credential & { challenge: string; redirect: string };
+// A reply can get lost on the way. The app then sends the same refresh token again.
+const REFRESH_RETRY = 30_000;
 const secret = () => randomBytes(32).toString('base64url');
 function key(cfg: ServerConfig, token: string) {
   return createHmac('sha256', cfg.keys.mcpKey).update(token).digest('hex');
@@ -98,12 +101,13 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
     },
     async getRefreshToken(raw) {
       const id = key(cfg, raw);
-      const used = await get<Credential>(db, 'used', id);
-      if (used) {
+      const used = await get<Used>(db, 'used', id);
+      const retry = !!used?.usedAt && Date.now() - used.usedAt < REFRESH_RETRY;
+      if (used && !retry) {
         await revoke(db, { connectionId: used.connectionId });
         return false;
       }
-      const record = await get<Credential>(db, 'refresh', id);
+      const record = used ?? (await get<Credential>(db, 'refresh', id));
       if (!record || record.resource !== resource) return false;
       return {
         refreshToken: raw,
@@ -116,9 +120,11 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
     async revokeToken(t) {
       const id = key(cfg, t.refreshToken);
       const record = await get<Credential>(db, 'refresh', id);
-      if (!record) return false;
+      // A retry does not start the 30 seconds again.
+      if (!record) return !!(await get(db, 'used', id));
       await drop(db, 'refresh', id);
-      await put(db, 'used', id, record, record.userId, record.connectionId, record.expires);
+      const used: Used = { ...record, usedAt: Date.now() };
+      await put(db, 'used', id, used, record.userId, record.connectionId, record.expires);
       return true;
     },
     async getAccessToken() {

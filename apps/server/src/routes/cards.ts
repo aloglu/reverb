@@ -1,3 +1,4 @@
+import { foldCase } from '../services/duplicates.js';
 import {trashCards,check,makeStack,makeCards,once} from '../services/library.js';
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
@@ -59,7 +60,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const stackId = c.req.query('stackId');
-    const q = (c.req.query('q') || '').trim().toLowerCase();
+    const q = foldCase((c.req.query('q') || '').trim());
 
     const whereClause = stackId
       ? and(eq(cards.userId, session.user.id), eq(cards.stackId, stackId))
@@ -87,7 +88,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
       }))
       .filter((r) => {
         if (!q) return true;
-        return r.front.toLowerCase().includes(q) || r.back.toLowerCase().includes(q);
+        return foldCase(r.front).includes(q) || foldCase(r.back).includes(q);
       });
 
     return c.json({ cards: filtered });

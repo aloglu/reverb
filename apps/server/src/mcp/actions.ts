@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { eq, and, inArray, asc, desc, like, gte, or, sql } from 'drizzle-orm';
+import { eq, and, inArray, asc, desc, gte, sql } from 'drizzle-orm';
 import {
   LEECH_THRESHOLD,
   cardTypeOf,
@@ -30,15 +30,16 @@ import {
   trashBatch,
   trashCards,
 } from '../services/library.js';
-import { createDuplicateFilter } from '../services/duplicates.js';
+import { createDuplicateFilter, foldCase } from '../services/duplicates.js';
+import { loadStudyOptions } from '../services/presets.js';
 import { learningStats, withinScope } from '../routes/stats.js';
-import { answerStackId } from '../services/studyPlan.js';
+import { answerStackId, studyDayKey } from '../services/studyPlan.js';
 import { member } from './store.js';
 import type { DraftBoards } from '../services/draftBoard.js';
 
 export const id = z.string().regex(/^[\w-]{1,128}$/);
 export const page = { offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(100).default(30) };
-const cardCount = (n: number) => (n === 1 ? '1 card' : n + ' cards');
+export const cardCount = (n: number) => (n === 1 ? '1 card' : n + ' cards');
 const ids = z.array(id).min(1).max(300);
 const card = createCardSchema.omit({ stackId: true, frontImageId: true, backImageId: true, cardType: true });
 // Defaults belong only to creation. A partial edit must leave absent fields untouched.
@@ -128,7 +129,7 @@ export async function readCards(ctx: Context, ids: string[]) {
 export async function rememberCards(ctx: Context, ids: string[], before: Row[] = []) {
   ctx.undo = { type: 'cards', ids, before, after: digest(await readCards(ctx, ids)) };
 }
-async function preferences(ctx: Context) {
+export async function preferences(ctx: Context) {
   return parseUserPreferences((await member(ctx.db, ctx.userId)).preferencesJson);
 }
 const showCard = ({ id, stackId, front, back, hint, cardType, suspended, frontImageId, backImageId }: Row) => ({
@@ -143,7 +144,7 @@ const showCard = ({ id, stackId, front, back, hint, cardType, suspended, frontIm
   backImage: !!backImageId,
 });
 
-function pagination(offset: number, returned: number, total: number) {
+export function pagination(offset: number, returned: number, total: number) {
   const end = offset + returned;
   return { total, nextOffset: end < total ? end : null };
 }
@@ -176,7 +177,7 @@ define(
 );
 define(
   'get_stack',
-  'Read the name, color and card count for one known stack ID. Use search_cards for its contents.',
+  'Read the name, color, card count and study options for one known stack ID. newPerDay and reviewsPerDay are the limits in use today. A null stack limit means the preset decides. Use search_cards for its contents.',
   'library',
   false,
   { stackId: id },
@@ -188,7 +189,25 @@ define(
       stacks: [s.id],
       run: async () => {
         const count = await ctx.db.$count(cards, and(eq(cards.stackId, s.id), eq(cards.userId, ctx.userId)));
-        return { id: s.id, name: s.name, tabColor: s.tabColor, count };
+        const day = studyDayKey(Date.now(), (await preferences(ctx)).timeZone);
+        const options = await loadStudyOptions(ctx.db, ctx.userId, day);
+        const preset = (s.presetId && options.presets.get(s.presetId)) || options.defaultPreset;
+        const today = s.limitsTodayDay === day;
+        return {
+          id: s.id,
+          name: s.name,
+          tabColor: s.tabColor,
+          count,
+          study: {
+            presetId: preset.id,
+            presetName: preset.name,
+            ...options.limitsFor(s.id),
+            newLimit: s.newLimit,
+            reviewLimit: s.reviewLimit,
+            newLimitToday: today ? s.newLimitToday : null,
+            reviewLimitToday: today ? s.reviewLimitToday : null,
+          },
+        };
       },
     };
   },
@@ -241,17 +260,21 @@ for (const difficult of [false, true])
                   : p.state === 'due'
                     ? and(eq(cards.suspended, false), sql`${cards.due}<=${Date.now()}`)
                     : undefined,
-            p.query ? or(like(cards.front, '%' + p.query + '%'), like(cards.back, '%' + p.query + '%')) : undefined,
           );
-          const rows = await ctx.db
-            .select()
-            .from(cards)
-            .where(filter)
-            .orderBy(desc(cards.createdAt), asc(cards.id))
-            .limit(p.limit)
-            .offset(p.offset);
+          const found = ctx.db.select().from(cards).where(filter).orderBy(desc(cards.createdAt), asc(cards.id));
+          let rows: Row[], total: number;
+          if (p.query) {
+            // SQLite ignores case only in plain English letters. Compare here, as the app's own search does.
+            const q = foldCase(p.query.trim());
+            const all = (await found).filter((r) => foldCase(r.front).includes(q) || foldCase(r.back).includes(q));
+            rows = all.slice(p.offset, p.offset + p.limit);
+            total = all.length;
+          } else {
+            rows = await found.limit(p.limit).offset(p.offset);
+            total = await ctx.db.$count(cards, filter);
+          }
           return {
-            ...pagination(p.offset, rows.length, await ctx.db.$count(cards, filter)),
+            ...pagination(p.offset, rows.length, total),
             cards: rows.map((r) => ({
               ...showCard(r),
               ...(difficult || p.state ? { lapses: r.lapses, due: r.due, state: r.state } : {}),
@@ -322,6 +345,7 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
 
 const colorGuide =
   'Use ' + stackColorKeys.join(', ') + ' or a six-digit hex color such as #57e389. Defaults to accent.';
+const stackColor = z.union([z.enum(stackColorKeys), z.string().regex(stackHexColor)]);
 define(
   'create_stack',
   'Create an empty stack and return its ID. Do not use this just to hold drafts; pass newStackName to submit_drafts instead. ' + colorGuide,
@@ -329,10 +353,7 @@ define(
   true,
   {
     name: createStackSchema.shape.name,
-    tabColor: z
-      .union([z.enum(stackColorKeys), z.string().regex(stackHexColor)])
-      .optional()
-      .describe(colorGuide),
+    tabColor: stackColor.optional().describe(colorGuide),
   },
   async (ctx, p) => ({
     summary: 'Create stack “' + p.name + '”',
@@ -373,6 +394,25 @@ define(
   },
 );
 define(
+  'set_stack_color',
+  'Change the color of an existing stack. ' + colorGuide,
+  'organize',
+  true,
+  { stackId: id, tabColor: stackColor },
+  async (ctx, p) => {
+    const s = await stack(ctx, p.stackId);
+    return {
+      summary: 'Change the color of ' + s.name + ' to ' + p.tabColor,
+      state: s,
+      stacks: [s.id],
+      run: async () => {
+        await ctx.db.update(stacks).set({ tabColor: p.tabColor, updatedAt: Date.now() }).where(eq(stacks.id, s.id));
+        return { tabColor: p.tabColor };
+      },
+    };
+  },
+);
+define(
   'reorder_stacks',
   'Set the library order. Supply every stack ID from list_stacks exactly once.',
   'organize',
@@ -399,27 +439,35 @@ define(
     };
   },
 );
+export const stackCards = (ctx: Context, stackId: string) =>
+  ctx.db.select({ front: cards.front, back: cards.back }).from(cards).where(eq(cards.stackId, stackId));
 define(
   'create_cards',
-  'Add cards to a stack. With direct saves enabled this saves immediately. For review use submit_drafts.',
+  'Add cards to a stack. With direct saves enabled this saves immediately. For review use submit_drafts. Cards already in the stack are left out and returned in duplicates: tell the user about them.',
   'create',
   true,
-  { stackId: id, cards: batch },
+  {
+    stackId: id,
+    cards: batch,
+    allowDuplicates: z.boolean().default(false).describe('Set to true only if the user asks to add the duplicates anyway.'),
+  },
   async (ctx, p) => {
     const s = await stack(ctx, p.stackId);
+    const isNew = createDuplicateFilter(p.allowDuplicates ? [] : await stackCards(ctx, s.id));
+    const fresh = p.allowDuplicates ? p.cards : p.cards.filter(isNew);
     return {
-      summary: 'Add ' + cardCount(p.cards.length) + ' directly to ' + s.name,
+      summary: 'Add ' + (fresh.length ? cardCount(fresh.length) : 'no new cards') + ' directly to ' + s.name,
       preview: {
         kind: 'cards',
         action: 'add',
-        cards: p.cards.map(({ front, back, hint }) => ({ stack: s.name, front, back, hint })),
+        cards: fresh.map(({ front, back, hint }) => ({ stack: s.name, front, back, hint })),
       },
       stacks: [s.id],
       state: s,
       run: async () => {
-        const ids = await makeCards(ctx.db, ctx.userId, s.id, p.cards);
-        await rememberCards(ctx, ids);
-        return { ids };
+        const ids = await makeCards(ctx.db, ctx.userId, s.id, fresh);
+        if (ids.length) await rememberCards(ctx, ids);
+        return { ids, duplicates: p.cards.filter((c) => !fresh.includes(c)).map((c) => c.front) };
       },
     };
   },
@@ -599,7 +647,7 @@ export async function accessibleBatch(ctx: Context, batchId: string) {
 }
 define(
   'submit_drafts',
-  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request.',
+  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request. Drafts already in the stack or batch start switched off and are returned in duplicates: tell the user about them.',
   'submit',
   true,
   {
@@ -682,28 +730,31 @@ define(
             .update(aiBoards)
             .set({ stackId: target, newStackName, updatedAt: now, revision: prior.board.revision + 1 })
             .where(batchWhere(userId, batchId));
-        const known = target
-          ? await db.select({ front: cards.front, back: cards.back }).from(cards).where(eq(cards.stackId, target))
-          : [];
+        const known = target ? await stackCards(ctx, target) : [];
         const fresh = createDuplicateFilter(known, { remembers: false });
         const within = createDuplicateFilter(prior?.rows ?? []);
         const position = Math.max(-1, ...(prior?.rows ?? []).map((r) => r.position)) + 1;
-        await db.insert(aiDrafts).values(
-          p.drafts.map((d, i) => ({
+        const rows = p.drafts.map((d, i) => {
+          const inStack = !fresh(d);
+          return {
             ...d,
             id: randomUUID(),
             userId,
             batchId,
             position: position + i,
-            off: !fresh(d) || !within(d),
-            knownIn: !fresh(d) ? target : null,
+            off: inStack || !within(d),
+            knownIn: inStack ? target : null,
             hintOn: !!d.hint,
             createdAt: now,
-          })),
-        );
+          };
+        });
+        await db.insert(aiDrafts).values(rows);
         return {
           batchId,
           received: p.drafts.length,
+          // What is in the stack stays private until the assistant may read it.
+          duplicates:
+            grant.rights.library === 'allow' ? rows.filter((r) => r.off).map((r) => r.front) : undefined,
           reviewUrl: ctx.config.origin + '/drafts/' + encodeURIComponent(batchId),
         };
       },

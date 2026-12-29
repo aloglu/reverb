@@ -163,7 +163,7 @@ async function setup(t: test.TestContext, doc: Record<string, unknown> = { ...ch
 }
 
 test('discovery and consent, stateless HTTP, refresh rotation and revocation', async (t) => {
-  const { app, rpc, tool, token, auth, headers } = await setup(t);
+  const { app, rpc, tool, token, auth, headers, handle } = await setup(t);
   const discovery = await app.request('/.well-known/oauth-protected-resource/mcp');
   assert.equal(((await discovery.json()) as any).resource, resource);
   assert.ok((await rpc('server/discover')).result);
@@ -189,6 +189,15 @@ test('discovery and consent, stateless HTTP, refresh rotation and revocation', a
   const refresh = { grant_type: 'refresh_token', refresh_token: auth.refresh_token };
   const next = await token(refresh);
   assert.notEqual(next.refresh_token, auth.refresh_token);
+  // A reply that got lost: the same token works again for 30 seconds, and the retry does not extend that.
+  const usedAt = () =>
+    handle.sqlite.prepare("SELECT json_extract(value,'$.usedAt') t FROM mcp_records WHERE kind='used'").get()!.t;
+  const first = usedAt();
+  const again = await token(refresh);
+  assert.equal(usedAt(), first);
+  for (const access of [next.access_token, again.access_token])
+    assert.equal((await app.request('/mcp', { headers: { ...headers, authorization: 'Bearer ' + access } })).status, 405);
+  handle.sqlite.exec("UPDATE mcp_records SET value=json_set(value,'$.usedAt',json_extract(value,'$.usedAt')-30000) WHERE kind='used'");
   await token(refresh, 400);
   assert.equal((await app.request('/mcp', { headers })).status, 401);
 });
@@ -534,6 +543,11 @@ test('round trip CSV and JSON including the import preview, suspension and skipp
     assert.deepEqual(await tool('import_cards', req), result);
     assert.equal(result.imported, 1);
     assert.equal(result.skipped, format === 'json' ? 1 : 0);
+    assert.equal(result.duplicates, 0);
+    const twice = await tool('preview_import', file);
+    assert.equal(twice.duplicates, 1);
+    const again = await tool('import_cards', { ...file, requestId: randomUUID(), previewId: twice.previewId });
+    assert.equal(again.imported, 0);
     const exported = await tool('export_stack', { stackId, format });
     assert.ok(exported.content.includes('Question'));
   }
@@ -1004,7 +1018,8 @@ test('stack counts and filtered totals agree across full, partial and empty page
   const stacks = await tool('list_stacks', { limit: 1 });
   assert.equal(stacks.total, 2);
   assert.equal(stacks.nextOffset, 1);
-  assert.deepEqual(stacks.stacks, [await tool('get_stack', { stackId })]);
+  const { study, ...listed } = await tool('get_stack', { stackId });
+  assert.deepEqual(stacks.stacks, [listed]);
   assert.equal(stacks.stacks[0].count, 32);
   const last = await tool('list_stacks', { limit: 1, offset: stacks.nextOffset });
   assert.equal(last.stacks[0].id, hidden);
@@ -1424,4 +1439,141 @@ test('appending to a newStackName batch resolves to the real stack if created me
   assert.equal(afterSecondAppend.newStackName, null);
   assert.equal(afterSecondAppend.drafts.find((d: { front: string }) => d.front === 'fuego').off, true);
   assert.equal(afterSecondAppend.drafts.find((d: { front: string }) => d.front === 'sol').off, false);
+});
+
+test('an import says at the preview that direct saves are off', async (t) => {
+  const { tool, stackId, web } = await setup(t);
+  const { error } = await tool('preview_import', { stackId, format: 'csv', content: 'front,back\na,b' }, true);
+  assert.match(error, /Add cards directly/);
+  assert.equal((await web('GET', '/api/approvals')).pending.length, 0);
+});
+
+test('search ignores case in every alphabet and takes signs literally, as the app does', async (t) => {
+  const { tool, web, stackId } = await setup(t);
+  for (const front of ['Çay', '100% sure', 'İstanbul', 'Plain'])
+    await web('POST', '/api/cards', { stackId, front, back: 'x' }, 201);
+  for (const [query, found] of [
+    ['çay', ['Çay']],
+    ['istanbul', ['İstanbul']],
+    ['%', ['100% sure']],
+    ['_', []],
+    ['PLAIN', ['Plain']],
+  ] as const) {
+    const result = await tool('search_cards', { query });
+    assert.deepEqual(result.cards.map((c: any) => c.front), found, query);
+    assert.equal(result.total, found.length);
+    const app = await web('GET', '/api/cards?q=' + encodeURIComponent(query));
+    assert.deepEqual(app.cards.map((c: any) => c.front), found, query);
+  }
+  const page = await tool('search_cards', { query: 'x', limit: 3 });
+  assert.deepEqual([page.cards.length, page.total, page.nextOffset], [3, 4, 3]);
+});
+
+test('duplicates are named in drafts and left out of direct adds', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  await web('POST', '/api/cards', { stackId, front: '2 + 3', back: '5' }, 201);
+  const cards = [
+    { front: '2 + 3', back: '5' },
+    { front: '2 × 3', back: '6' },
+    { front: '2 x 3?', back: 'six' },
+    { front: '2 × 3', back: '6' },
+  ];
+  const drafts = await tool('submit_drafts', { stackId, drafts: cards, requestId: randomUUID() });
+  assert.equal(drafts.received, 4);
+  assert.deepEqual(drafts.duplicates, ['2 + 3', '2 × 3']);
+  const set = (revision: number, rights: object) =>
+    web('PATCH', '/api/connections/permissions', { revision, rights: { ...policy.rights, ...rights } });
+  const on = await set(policy.revision, { create: 'allow', undo: 'allow' });
+  const added = await tool('create_cards', { stackId, cards, requestId: randomUUID() });
+  assert.equal(added.ids.length, 2);
+  assert.deepEqual(added.duplicates, ['2 + 3', '2 × 3']);
+  const none = await tool('create_cards', { stackId, cards, requestId: randomUUID() });
+  assert.deepEqual([none.ids.length, none.duplicates.length], [0, 4]);
+  await tool('undo_action', { activityId: none.activityId, requestId: randomUUID() }, true);
+  const forced = await tool('create_cards', {
+    stackId,
+    cards: cards.slice(0, 1),
+    allowDuplicates: true,
+    requestId: randomUUID(),
+  });
+  assert.equal(forced.ids.length, 1);
+  assert.equal((await tool('get_stack', { stackId })).count, 4);
+  // Without permission to read the stack, the drafts reply must not reveal what is in it.
+  await set(on.revision, { library: 'off' });
+  const quiet = await tool('submit_drafts', { newStackName: 'Visible', drafts: cards, requestId: randomUUID() });
+  assert.equal('duplicates' in quiet, false);
+});
+
+test('study options can be read, and a stack can change color', async (t) => {
+  const { tool, web, stackId, hidden, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy,
+    rights: { ...policy.rights, presets: 'allow', organize: 'allow' },
+  });
+  const { id: presetId } = await tool('create_preset', { name: 'Exam', requestId: randomUUID() });
+  await tool('set_stack_options', {
+    stackId,
+    options: { presetId, newLimit: 7, reviewLimitToday: 12 },
+    requestId: randomUUID(),
+  });
+  const { study } = await tool('get_stack', { stackId });
+  assert.deepEqual(study, {
+    presetId,
+    presetName: 'Exam',
+    newPerDay: 7,
+    reviewsPerDay: 12,
+    newLimit: 7,
+    reviewLimit: null,
+    newLimitToday: null,
+    reviewLimitToday: 12,
+  });
+  assert.equal((await tool('get_stack', { stackId: hidden })).study.presetName, 'Default');
+  const { presets } = await tool('list_presets');
+  assert.deepEqual(presets.find((p: any) => p.id === presetId).stackIds, [stackId]);
+  await tool('set_stack_color', { stackId, tabColor: 'plum', requestId: randomUUID() });
+  assert.equal((await tool('get_stack', { stackId })).tabColor, 'plum');
+  await tool('set_stack_color', { stackId, tabColor: 'unknown', requestId: randomUUID() }, true);
+});
+
+test('an assistant can read Trash and restore from it, within its permissions', async (t) => {
+  const { tool, web, other, stackId, hidden, policy, handle } = await setup(t);
+  const ids: string[] = [];
+  for (const front of ['One', 'Two', 'Three'])
+    ids.push((await web('POST', '/api/cards', { stackId, front, back: 'x' }, 201)).id);
+  await web('POST', '/api/cards/batch', { cardIds: ids, action: 'delete' });
+  const foreign = (await other('POST', '/api/stacks', { name: 'Other' }, 201)).id;
+  await other('DELETE', '/api/stacks/' + foreign);
+  const { items, total } = await tool('list_trash');
+  assert.equal(total, 1);
+  assert.deepEqual([items[0].kind, items[0].count, items[0].deletedBy], ['cards', 3, 'You']);
+  const { trashId } = items[0];
+  const inside = await tool('get_trash_item', { trashId, limit: 2 });
+  assert.deepEqual([inside.cards.length, inside.total, inside.nextOffset], [2, 3, 2]);
+  const asked = await tool('restore_from_trash', { trashId, cardIds: [ids[0]], stackId: hidden, requestId: randomUUID() });
+  assert.equal(asked.status, 'pending');
+  await web('POST', '/api/approvals/' + asked.approvalId, { allow: true });
+  assert.equal((await tool('get_stack', { stackId: hidden })).count, 1);
+  const on = await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, undo: 'allow' } });
+  assert.equal((await tool('restore_from_trash', { trashId, requestId: randomUUID() })).restored, 2);
+  assert.equal((await tool('get_stack', { stackId })).count, 2);
+  await web('DELETE', '/api/stacks/' + stackId);
+  const [stack] = (await tool('list_trash')).items;
+  await tool('restore_from_trash', { trashId: stack.trashId, stackId: hidden, requestId: randomUUID() }, true);
+  assert.equal((await tool('restore_from_trash', { trashId: stack.trashId, requestId: randomUUID() })).name, 'Visible');
+  const discard = async (id: string) => {
+    const [{ revision }] = (await web('GET', '/api/library/drafts')).batches.filter((b: any) => b.id === id);
+    await web('DELETE', '/api/library/drafts/' + id, undefined, 200, { 'x-batch-revision': String(revision) });
+  };
+  // A discarded batch from another source stays out of sight until the user allows it.
+  const { batchId } = await tool('submit_drafts', { stackId, drafts: [{ front: 'Mine' }], requestId: randomUUID() });
+  await discard(batchId);
+  const [mine] = (await tool('list_trash')).items;
+  assert.equal(mine.kind, 'drafts');
+  const back = await tool('restore_from_trash', { trashId: mine.trashId, requestId: randomUUID() });
+  assert.equal(back.reviewUrl, config.origin + '/drafts/' + back.batchId);
+  handle.sqlite.exec("UPDATE ai_boards SET connection_id='someone'");
+  await discard(back.batchId);
+  assert.equal((await tool('list_trash')).total, 0);
+  await web('PATCH', '/api/connections/permissions', { revision: on.revision, rights: { ...on.rights, otherDrafts: 'allow' } });
+  assert.equal((await tool('list_trash')).total, 1);
 });
