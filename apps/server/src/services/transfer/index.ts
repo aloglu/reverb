@@ -28,6 +28,14 @@ export interface TransferAdapter {
 export const MAX_IMPORT_CARDS = 5000;
 
 export class TooManyCardsError extends Error {}
+export class ImportFieldError extends Error {}
+
+function importCard(front: string, back: string, hint: string, suspended: boolean): TransferCard {
+  if (front.length > 4000 || back.length > 4000 || hint.length > 500) {
+    throw new ImportFieldError('Use up to 4,000 characters per card side and 500 per hint.');
+  }
+  return { front, back, hint, cardType: cardTypeOf(front), suspended };
+}
 
 const jsonPayloadSchema = z.object({
   version: z.number().optional(),
@@ -70,13 +78,7 @@ export const jsonTransferAdapter: TransferAdapter = {
 
     const cards = parsed.cards
       .filter((c) => c.front.trim())
-      .map((c) => ({
-        front: c.front.trim().slice(0, 4000),
-        back: c.back.trim().slice(0, 4000),
-        hint: c.hint.trim().slice(0, 500),
-        cardType: cardTypeOf(c.front),
-        suspended: c.suspended,
-      }));
+      .map((c) => importCard(c.front.trim(), c.back.trim(), c.hint.trim(), c.suspended));
     return { cards, skipped: parsed.cards.length - cards.length };
   },
 };
@@ -116,7 +118,7 @@ function parseCsvRows(input: string): string[][] {
       } else {
         cell += ch;
       }
-    } else if (ch === '"') {
+    } else if (ch === '"' && !cell) {
       inQuotes = true;
     } else if (ch === ',') {
       row.push(cell);
@@ -137,6 +139,7 @@ function parseCsvRows(input: string): string[][] {
     }
   }
 
+  if (inQuotes) throw new ImportFieldError('A quoted CSV field has no closing quote.');
   if (cell.length > 0 || row.length > 0) {
     row.push(cell);
     rows.push(row);
@@ -169,6 +172,15 @@ export const csvTransferAdapter: TransferAdapter = {
 
     const first = rows[0].map((c) => c.trim().toLowerCase());
     const hasHeader = first[0] === 'front';
+    // Keep positional files working, but don't treat a paused flag or card type as text.
+    const column = (name: string, position: number) => {
+      if (!hasHeader) return position;
+      const named = first.indexOf(name);
+      if (named >= 0) return named;
+      return ['back', 'hint', 'paused', 'cardtype'].includes(first[position]) ? -1 : position;
+    };
+    const backCol = column('back', 1);
+    const hintCol = column('hint', 2);
     const dataRows = hasHeader ? rows.slice(1) : rows;
     // Only a file that reverb made has these columns. A file from elsewhere keeps its apostrophes.
     const cell = hasHeader && first.includes('cardtype') ? unguardCsvCell : (v: string) => v;
@@ -176,14 +188,13 @@ export const csvTransferAdapter: TransferAdapter = {
 
     const result: TransferCard[] = [];
     for (const cols of dataRows) {
-      const front = cell(cols[0] ?? '').trim().slice(0, 4000);
+      const front = cell(cols[0] ?? '').trim();
       if (!front) continue;
-      const back = cell(cols[1] ?? '').trim().slice(0, 4000);
-      const hint = cell(cols[2] ?? '').trim().slice(0, 500);
+      const back = cell(cols[backCol] ?? '').trim();
+      const hint = cell(cols[hintCol] ?? '').trim();
       const suspended = pausedCol >= 0 && (cols[pausedCol] ?? '').trim().toLowerCase() === 'yes';
-      const cardType: CardType = cardTypeOf(front);
-
-      result.push({ front, back, hint, cardType, suspended });
+      result.push(importCard(front, back, hint, suspended));
+      if (result.length > MAX_IMPORT_CARDS) throw new TooManyCardsError();
     }
     return { cards: result, skipped: dataRows.length - result.length };
   },

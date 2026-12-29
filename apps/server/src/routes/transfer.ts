@@ -7,7 +7,7 @@ import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { createInitialFsrsFields } from '../services/fsrs.js';
-import { getTransferAdapter, MAX_IMPORT_CARDS, TooManyCardsError } from '../services/transfer/index.js';
+import { getTransferAdapter, ImportFieldError, MAX_IMPORT_CARDS, TooManyCardsError } from '../services/transfer/index.js';
 
 const importBodySchema = z.object({
   format: z.enum(['json', 'csv']),
@@ -84,6 +84,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
     try {
       ({ cards: parsedCards, skipped } = adapter.parse(parsedBody.data.content));
     } catch (err) {
+      if (err instanceof ImportFieldError) return c.json({ error: err.message }, 400);
       if (err instanceof TooManyCardsError) {
         return c.json({ error: `Imports are limited to ${MAX_IMPORT_CARDS} cards per file.` }, 400);
       }

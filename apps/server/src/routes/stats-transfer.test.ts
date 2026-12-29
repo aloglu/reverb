@@ -149,6 +149,19 @@ test('JSON and CSV transfer adapters round-trip cards with commas and quotes', a
     });
     assert.equal(impJson.status, 201);
 
+    // Refuse the whole file before writing any rows, even when the first row is valid.
+    for (const [format, content] of [
+      ['csv', 'front,back\nGood,Answer\nBroken,"Answer\nNext,Answer'],
+      ['csv', 'front,back,hint\nGood,Answer,\nLong,Answer,' + 'x'.repeat(501)],
+      ['json', JSON.stringify([{ front: 'Good' }, { front: 'x'.repeat(4000) + '{{lost}}' }])],
+    ]) {
+      const bad = await app.request(`/api/transfer/stacks/${dst.id}/import`, {
+        method: 'POST', headers, body: JSON.stringify({ format, content }),
+      });
+      assert.equal(bad.status, 400);
+      assert.match((await bad.json()).error, /closing quote|characters/);
+    }
+
     const dstCards = (await (await app.request(`/api/cards?stackId=${dst.id}`, { headers })).json()) as {
       cards: { front: string; hint: string }[];
     };
@@ -308,4 +321,10 @@ test('a card file with too many entries is refused before validation, quickly an
   assert.ok(performance.now() - started < 2000);
   // The limit itself still works: 5000 cards are fine.
   assert.equal(jsonTransferAdapter.parse(JSON.stringify(new Array(MAX_IMPORT_CARDS).fill({ front: 'a' }))).cards.length, MAX_IMPORT_CARDS);
+});
+
+test('CSV uses the named columns and keeps quotes in unquoted text', async () => {
+  const { csvTransferAdapter } = await import('../services/transfer/index.js');
+  const { cards } = csvTransferAdapter.parse('front,back,paused\nSay "Hi",Hello,yes');
+  assert.deepEqual(cards, [{ front: 'Say "Hi"', back: 'Hello', hint: '', cardType: 'basic', suspended: true }]);
 });

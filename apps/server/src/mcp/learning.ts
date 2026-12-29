@@ -23,7 +23,7 @@ import { recordReview, undoReview } from '../routes/study.js';
 import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
 import { ensureDefaultPreset, schedulerForStack } from '../services/presets.js';
 import { previewIntervals } from '../services/fsrs.js';
-import { getTransferAdapter, MAX_IMPORT_CARDS } from '../services/transfer/index.js';
+import { getTransferAdapter, ImportFieldError, MAX_IMPORT_CARDS } from '../services/transfer/index.js';
 import { LibraryError, batchWhere, check, digest, makeCards } from '../services/library.js';
 import {
   allowed,
@@ -403,7 +403,8 @@ for (const name of ['preview_import', 'import_cards'])
       let parsed;
       try {
         parsed = getTransferAdapter(p.format)!.parse(p.content);
-      } catch {
+      } catch (err) {
+        if (err instanceof ImportFieldError) throw new LibraryError(err.message);
         throw new LibraryError('Choose a valid JSON or CSV file with up to 5,000 cards.');
       }
       const previewId = digest([ctx.grant.revision, st.id, p.format, p.content]);
