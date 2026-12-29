@@ -440,7 +440,7 @@ test('motion: renaming a passkey swaps its lines and the name field with motion,
   const row = '.item-list[aria-label="Your passkeys"] .item-row:first-child';
   const lines = `${row} .item-title`;
   const field = `${row} input`;
-  const open = await record(page, [lines, field], () => acct.locator(row).getByRole('button', { name: /^Rename / }).click(), 700);
+  const open = await record(page, [lines, field], () => acct.locator(row).getByRole('button', { name: /^Edit / }).click(), 700);
   expect(instantExits(open, lines), 'the name leaves with motion').toEqual([]);
   expect(instantEntries(open, field), 'the field comes in with motion').toEqual([]);
   const close = await record(page, [lines, field], () => acct.locator(row).getByRole('button', { name: 'Cancel' }).click(), 700);
@@ -487,7 +487,7 @@ test('motion: renaming a passkey, the field and its keys rise in on one path, an
   const ROW = '.item-list[aria-label="Your passkeys"] .item-row:first-child';
   const FIELD = `${ROW} .item-field`;
   const KEY = `${ROW} .item-keys .t-btn:first-child`;
-  const f = await record(page, [FIELD, KEY], () => row.getByRole('button', { name: /^Rename / }).click(), 700);
+  const f = await record(page, [FIELD, KEY], () => row.getByRole('button', { name: /^Edit / }).click(), 700);
   const both = f.filter((x) => x.s[FIELD] && x.s[KEY]);
   expect(both.length, 'the field and the keys are recorded').toBeGreaterThan(5);
   const last = both[both.length - 1];

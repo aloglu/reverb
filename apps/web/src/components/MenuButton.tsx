@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { dismissOutside } from '../lib/dismiss';
 import { usePresence } from '../lib/presence';
 const DEAL_EXIT_MS=320;
 
@@ -25,7 +26,7 @@ interface MenuButtonProps {
 /**
  * A button that opens a short list of actions. Keyboard: Enter or Space or
  * ArrowDown opens it, arrows move, Escape closes and returns focus. A click
- * outside closes it.
+ * outside only closes it.
  */
 export function MenuButton({ label, items, children, className = '', align = 'end', deal = false }: MenuButtonProps) {
   const [open, setOpen] = useState(false);
@@ -46,13 +47,10 @@ export function MenuButton({ label, items, children, className = '', align = 'en
   useEffect(() => {
     if (!open) return;
     const raf = window.requestAnimationFrame(() => focusItem(0));
-    const onDown = (e: PointerEvent) => {
-      if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
-    };
-    document.addEventListener('pointerdown', onDown);
+    const release = dismissOutside((t) => !!rootRef.current?.contains(t), () => setOpen(false));
     return () => {
       window.cancelAnimationFrame(raf);
-      document.removeEventListener('pointerdown', onDown);
+      release();
     };
     // focusItem reads the current items; opening is the only trigger.
   }, [open]);

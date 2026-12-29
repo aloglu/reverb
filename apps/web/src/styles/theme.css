@@ -357,12 +357,10 @@
   --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.54);
 }
 
-/* ---------- FRUIT PUNCH and AYSHE ----------
-   Loud themes: a printed desk (--desk-art, in --desk and --desk-2), and cards that stand on a solid slab of colour. */
+/* ---------- FRUIT PUNCH ----------
+   A bright theme: a coloured desk, and cards that stand on a solid slab of colour. */
 [data-surface="punch"][data-theme="light"] {
   --desk: #FFBB45;
-  --desk-2: #FFC75F;
-  --desk-art: repeating-conic-gradient(from 0deg at 50% var(--ray-y, -12vh), var(--desk) 0deg 7.5deg, var(--desk-2) 7.5deg 15deg);
   --well: #F59E33;
   /* Empty parts in Stats: the well is too strong there, it looks like a value. */
   --meter: #FFDFA8;
@@ -389,8 +387,6 @@
 }
 [data-surface="punch"][data-theme="dark"] {
   --desk: #3B0430;
-  --desk-2: #470739;
-  --desk-art: repeating-conic-gradient(from 0deg at 50% var(--ray-y, -12vh), var(--desk) 0deg 7.5deg, var(--desk-2) 7.5deg 15deg);
   --well: #2A0222;
   --surface: #650A53;
   --surface-2: #780C62;
@@ -411,63 +407,6 @@
   --key-edge: #EC3C5C;
   --card-shadow: 0 5px 0 #37AE9A;
   --card-shadow-air: 0 14px 0 -3px #37AE9A;
-  --well-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
-}
-[data-surface="ayshe"][data-theme="light"] {
-  --desk: #A6E6C1;
-  --desk-2: #97DDB4;
-  --desk-art: radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) 0 0 / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px)),
-    radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) var(--scale, 28px) var(--scale, 28px) / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px));
-  --well: #8AD6AA;
-  --meter: #D3EEDF;
-  /* A green track would look like a switch that is on. */
-  --switch-off: #C6BEE6;
-  --surface: #FBFAFF;
-  --surface-2: #ECE8FD;
-  --folder-body: #F4F1FF;
-  --ink: #23104F;
-  --ink-2: #43307A;
-  --ink-3: #4F3F86;
-  --line: rgba(84, 38, 178, 0.15);
-  --line-strong: rgba(84, 38, 178, 0.3);
-  --accent: #6223C4;
-  --accent-soft: rgba(98, 35, 196, 0.12);
-  --accent-ink: #FFFFFF;
-  --c-again: #AE1440;
-  --c-hard: #7A4300;
-  --c-good: #0A5C3D;
-  --c-easy: #1B4DB8;
-  --key-face: #FBFAFF;
-  --key-edge: #6FA3FF;
-  --card-shadow: 0 5px 0 #2E6BE6;
-  --card-shadow-air: 0 14px 0 -3px #2E6BE6;
-  --well-shadow: inset 0 2px 0 rgba(35, 16, 79, 0.16);
-}
-[data-surface="ayshe"][data-theme="dark"] {
-  --desk: #0C1F57;
-  --desk-2: #112766;
-  --desk-art: radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) 0 0 / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px)),
-    radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) var(--scale, 28px) var(--scale, 28px) / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px));
-  --well: #081540;
-  --surface: #391B75;
-  --surface-2: #46258B;
-  --folder-body: #3E1F7D;
-  --ink: #F2F0FF;
-  --ink-2: #D2C6FA;
-  --ink-3: #C6BAF4;
-  --line: rgba(242, 240, 255, 0.14);
-  --line-strong: rgba(242, 240, 255, 0.28);
-  --accent: #62E3A2;
-  --accent-soft: rgba(98, 227, 162, 0.17);
-  --accent-ink: #0A2A3A;
-  --c-again: #FFA9BD;
-  --c-hard: #FFC163;
-  --c-good: #62E3A2;
-  --c-easy: #9CC6FF;
-  --key-face: #46258B;
-  --key-edge: #5C93FF;
-  --card-shadow: 0 5px 0 #2FB57C;
-  --card-shadow-air: 0 14px 0 -3px #2FB57C;
   --well-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
 }
 
@@ -546,10 +485,6 @@ body {
   .status-shield { display: none; }
 }
 
-/* The desk's print stays in place while the page scrolls. */
-:is([data-surface="punch"], [data-surface="ayshe"]) body { background: transparent; }
-:is([data-surface="punch"], [data-surface="ayshe"]) body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: var(--desk-art); pointer-events: none; }
-:is([data-surface="punch"], [data-surface="ayshe"]) .status-shield { background: var(--desk-art), var(--desk); }
 
 /* Universal Zero-Blur Tactile Button */
 .t-btn {
@@ -1796,7 +1731,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   width: 44px;
   height: 26px;
   border-radius: 99px;
-  background: var(--switch-off, var(--well));
+  background: var(--well);
   box-shadow: var(--well-shadow);
   border: 1px solid var(--line);
   position: relative;
@@ -1990,7 +1925,6 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   overflow: hidden;
   transition: transform 0.32s var(--spring-pop), outline-color 0.2s ease;
 }
-.theme-swatch-desk:is([data-surface="punch"], [data-surface="ayshe"]) { --ray-y: -12%; --scale: 8px; background: var(--desk-art), var(--desk); }
 .theme-swatch-card {
   position: absolute;
   left: 18%;
@@ -3147,8 +3081,6 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 
 /* The main key: at the bottom of the screen on phones, right under the content on wide screens. */
 .ac-dock { position: sticky; bottom: 0; z-index: 4; margin-top: auto; padding: 16px 0 18px; background: linear-gradient(to bottom, transparent, var(--desk) 30%); }
-/* A plain strip would cover the printed desk. */
-:is([data-surface="punch"], [data-surface="ayshe"]) .ac-dock { background: none; }
 @container (min-width: 560px) { .ac-dock { margin-top: 22px; padding-bottom: 24px; } }
 .t-btn.ac-main { width: 100%; height: 48px; font-size: 15px; border-radius: 13px; box-shadow: 0 3px 0 var(--btn-lip); }
 .t-btn.ac-main:active { box-shadow: 0 0 0 var(--btn-lip); transform: translateY(3px); }

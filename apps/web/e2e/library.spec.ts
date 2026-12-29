@@ -318,19 +318,19 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByText(manual, { exact: true })).toHaveCount(0);
   await page.setViewportSize({ width: 320, height: 640 });
-  const rename = button(page, 'Rename ' + title);
-  const position = await rename.evaluate((el) =>
+  const edit = button(page, 'Edit ' + title);
+  const position = await edit.evaluate((el) =>
     Array.from(el.closest('.draft-inbox')!.children).indexOf(el.closest('.ix-rw')!),
   );
-  await rename.click();
+  await edit.click();
   const field = page.getByLabel('Batch title');
   await expect(field).toBeFocused();
   await field.press('Escape');
-  await rename.click();
+  await edit.click();
   const long = title.padEnd(80, 'a');
   await field.fill(long);
   await button(page, 'Confirm rename').click();
-  await expect(button(page, 'Rename ' + long)).toBeInViewport();
+  await expect(button(page, 'Edit ' + long)).toBeInViewport();
   await expect(page.locator('.draft-inbox > .ix-rw').nth(position)).toContainText(long);
   await expect(button(page, 'Discard ' + long)).toBeInViewport();
   await button(page, 'Discard ' + long).click();
@@ -341,7 +341,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(discard).toHaveCount(0);
   await button(page, 'Discard ' + long).click();
   await discard.getByRole('button', { name: 'Discard' }).click();
-  await expect(button(page, 'Rename ' + long)).toHaveCount(0);
+  await expect(button(page, 'Edit ' + long)).toHaveCount(0);
   await nav.getByRole('button', { name: 'Settings' }).click();
   await page.locator('button[aria-haspopup="dialog"]').filter({ hasText: 'Trash' }).click();
   await checkSheet(page);

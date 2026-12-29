@@ -332,11 +332,8 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
         <div className="min-w-0 flex flex-col gap-1">
           <div className="flex items-center gap-2 min-w-0">
             <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate m-0">{stack.name}</h1>
-            <button className="t-btn icon-only shrink-0" onClick={openRenameModal} title="Edit stack" aria-label="Edit stack">
-              <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M12 20h9" />
-                <path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z" />
-              </svg>
+            <button className="t-btn shrink-0" onClick={openRenameModal} aria-label="Edit stack">
+              Edit
             </button>
           </div>
           <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>

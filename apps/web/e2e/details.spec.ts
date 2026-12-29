@@ -121,7 +121,7 @@ test('Stats: Stack Health says what the bar is, and "N due" stays on one line', 
 test('Settings: the theme picker shows swatches and works with arrows', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const group = page.getByRole('radiogroup', { name: 'Theme' });
-  await expect(group.getByRole('radio')).toHaveCount(7);
+  await expect(group.getByRole('radio')).toHaveCount(6);
   await expect(group.getByRole('radio', { name: 'Warm Paper' })).toHaveAttribute('aria-checked', 'true');
   // Each swatch is drawn with its own theme's colours.
   const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -410,20 +410,20 @@ test('Settings: a passkey has a name and its dates, and can be renamed', { tag: 
   const first = list.locator('.item-row').first();
   const before = (await first.locator('.item-title').textContent())!.trim();
   await expect(first.locator('.item-detail')).toContainText(/^Added .+ · Used /);
-  await first.getByRole('button', { name: `Rename ${before}` }).click();
+  await first.getByRole('button', { name: `Edit ${before}` }).click();
   const field = acct.getByLabel('Passkey name');
   await expect(field).toHaveValue(before);
   await field.fill('Work laptop');
   await field.press('Enter');
   await expect(first.locator('.item-title')).toHaveText('Work laptop');
   // Escape leaves the name as it is.
-  await first.getByRole('button', { name: 'Rename Work laptop' }).click();
+  await first.getByRole('button', { name: 'Edit Work laptop' }).click();
   await acct.getByLabel('Passkey name').fill('Not saved');
   await acct.getByLabel('Passkey name').press('Escape');
   await expect(acct, 'Escape ends the rename, not the popup').toBeVisible();
   await expect(first.locator('.item-title')).toHaveText('Work laptop');
   // Put the name back for the other tests.
-  await first.getByRole('button', { name: 'Rename Work laptop' }).click();
+  await first.getByRole('button', { name: 'Edit Work laptop' }).click();
   await acct.getByLabel('Passkey name').fill(before);
   await acct.getByRole('button', { name: 'Save' }).click();
   await expect(first.locator('.item-title')).toHaveText(before);
@@ -478,15 +478,15 @@ test('Settings: dropdowns share one width, number fields fit their value, and a 
 
 test('Settings: the theme row scrolls sideways and opens with the chosen theme in view', { tag: '@once' }, async ({ page }) => {
   const prefs = async (theme: string) => expect((await page.request.patch('/api/me/preferences', { data: { theme } })).ok()).toBe(true);
-  await prefs('ayshe');
+  await prefs('punch');
   try {
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto('/settings');
-    const chosen = page.getByRole('radio', { name: 'Ayshe' });
+    const chosen = page.getByRole('radio', { name: 'Fruit Punch' });
     await expect(chosen).toBeChecked();
     await expect(chosen).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'ayshe');
-    await expect(page.getByRole('radio', { name: 'Warm Paper' })).not.toBeInViewport();
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'punch');
+    await expect(page.getByRole('radio', { name: 'Warm Paper' })).not.toBeInViewport({ ratio: 1 });
     // The arrow keys go round, and bring the next theme into view.
     await chosen.press('ArrowRight');
     await expect(page.getByRole('radio', { name: 'Warm Paper' })).toBeInViewport({ ratio: 1 });
@@ -494,4 +494,42 @@ test('Settings: the theme row scrolls sideways and opens with the chosen theme i
   } finally {
     await prefs('paper');
   }
+});
+
+test('a tap outside an open dropdown or menu only closes it', async ({ page }, info) => {
+  const press = (l: import('@playwright/test').Locator) => (isPhone(info) ? l.tap({ force: true }) : l.click({ force: true }));
+  await page.goto('/settings');
+  const intervals = page.getByRole('button', { name: 'Toggle next interval labels' });
+  const ahead = page.getByRole('spinbutton', { name: 'Learn Ahead' });
+  const recall = page.getByRole('combobox', { name: 'Recall Mode' });
+  const open = page.locator('select:open');
+  await expect(intervals).toBeVisible();
+  const was = (await intervals.getAttribute('class'))!;
+  for (const target of [intervals, ahead, page.getByRole('combobox', { name: 'Reduce Motion' }), page.getByRole('radio', { name: 'Ocean Blue' })]) {
+    await press(recall);
+    await expect(open).toHaveCount(1);
+    await press(target);
+    await expect(open).toHaveCount(0);
+    await page.waitForTimeout(150);
+    await expect(open, 'no other dropdown opened').toHaveCount(0);
+  }
+  await expect(recall).toHaveValue('flip');
+  await expect(intervals).toHaveClass(was);
+  await expect(ahead).not.toBeFocused();
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'paper');
+  // The next tap acts as usual.
+  await press(ahead);
+  await expect(ahead).toBeFocused();
+
+  const st = await makeStack(page, [{ front: 'Dismiss card', back: 'Dismiss back' }]);
+  await page.goto(`/study/${st.slug}`);
+  await expect(cardFront(page)).toBeVisible();
+  await press(page.getByRole('button', { name: /^More for / }));
+  await expect(page.getByRole('menu')).toBeVisible();
+  await page.waitForTimeout(400);
+  await press(page.getByRole('button', { name: 'Show Answer' }));
+  await expect(page.getByRole('menu')).toHaveCount(0);
+  await expect(page.locator('.card-flipper.flipped')).toHaveCount(0);
+  await press(page.getByRole('button', { name: 'Show Answer' }));
+  await expect(page.locator('.card-flipper.flipped')).toBeVisible();
 });

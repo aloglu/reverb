@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref 
 import { createPortal } from 'react-dom';
 import { attachScrollBar } from '../lib/scrollBar';
 import { canAutoFocus, usePresence } from '../lib/presence';
+import { dismissOutside, guardNativeSelects } from '../lib/dismiss';
 import { LABEL, Swap } from './Swap';
 
 /**
@@ -17,6 +18,7 @@ const isWebKit =
 
 export const RICH_SELECT =
   typeof CSS !== 'undefined' && !isWebKit && CSS.supports('appearance', 'base-select');
+if (RICH_SELECT) guardNativeSelects();
 
 export interface SelectOption {
   value: string;
@@ -141,11 +143,10 @@ function CustomSelect({
 
   useEffect(() => {
     if (!open) return;
-    const onPointerDown = (e: PointerEvent) => {
-      const t = e.target as Node | null;
-      if (btnRef.current?.contains(t) || popRef.current?.contains(t)) return;
-      setOpen(false);
-    };
+    const release = dismissOutside(
+      (t) => !!btnRef.current?.contains(t) || !!popRef.current?.contains(t),
+      () => setOpen(false),
+    );
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
@@ -156,12 +157,11 @@ function CustomSelect({
     const onViewportChange = () => {
       if (btnRef.current) setPos(computePopPosition(btnRef.current, kind));
     };
-    document.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKey);
     window.addEventListener('resize', onViewportChange);
     window.addEventListener('scroll', onViewportChange, true);
     return () => {
-      document.removeEventListener('pointerdown', onPointerDown, true);
+      release();
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('resize', onViewportChange);
       window.removeEventListener('scroll', onViewportChange, true);

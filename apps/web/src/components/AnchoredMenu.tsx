@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { dismissOutside } from '../lib/dismiss';
 import { useHeld, usePresence } from '../lib/presence';
 
 export interface AnchoredMenuItem {
@@ -17,7 +18,7 @@ export interface AnchoredMenuItem {
  *
  * `anchor`: the element to open under; null closes the menu.
  * Keys: arrows move, Escape closes and gives the focus back to the anchor.
- * A tap outside closes it.
+ * A tap outside only closes it.
  */
 export function AnchoredMenu({
   anchor,
@@ -64,15 +65,10 @@ export function AnchoredMenu({
     const raf = requestAnimationFrame(() => {
       if (focusFirst) menu.current?.querySelector<HTMLButtonElement>('.menu-item')?.focus({ preventScroll: true });
     });
-    const onDown = (e: PointerEvent) => {
-      const t = e.target as Node;
-      if (menu.current?.contains(t) || anchor?.contains(t)) return;
-      onClose();
-    };
-    document.addEventListener('pointerdown', onDown, true);
+    const release = dismissOutside((t) => !!menu.current?.contains(t) || !!anchor?.contains(t), onClose);
     return () => {
       cancelAnimationFrame(raf);
-      document.removeEventListener('pointerdown', onDown, true);
+      release();
     };
   }, [open, anchor, onClose, focusFirst]);
 

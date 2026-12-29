@@ -5,7 +5,7 @@ import { transitionsEnd } from '../lib/motion';
 import { playClick } from '../lib/sound';
 import { SheetModal } from './ModalPortal';
 import { useScreenReady } from './ScreenStage';
-import { ListItem, ItemLines, ListIcons } from './ItemList';
+import { ListItem, ItemLines } from './ItemList';
 import { NumberSetting } from './StudyPresetsSection';
 import { settingsData, rememberLibrary, type LibraryLimits } from '../lib/settingsData';
 import { Select } from './Select';
@@ -261,15 +261,15 @@ export function DraftsScreen({
                                 ) : (
                                   <>
                                     <button
-                                      className="t-btn icon-only"
-                                      aria-label={'Rename ' + b.title}
+                                      className="t-btn"
+                                      aria-label={'Edit ' + b.title}
                                       disabled={busy}
                                       onClick={() => {
                                         rename(b.id);
                                         title(b.title);
                                       }}
                                     >
-                                      {ListIcons.pencil}
+                                      Edit
                                     </button>
                                     <button
                                       className="t-btn icon-only ix-del"

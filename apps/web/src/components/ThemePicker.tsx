@@ -9,7 +9,6 @@ const THEMES: { id: ThemeId; name: string }[] = [
   { id: 'ocean', name: 'Ocean Blue' },
   { id: 'plum', name: 'Soft Plum' },
   { id: 'punch', name: 'Fruit Punch' },
-  { id: 'ayshe', name: 'Ayshe' },
 ];
 
 interface ThemePickerProps {

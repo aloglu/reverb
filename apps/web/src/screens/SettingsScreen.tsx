@@ -842,12 +842,11 @@ function SettingsContent({
                       ) : (
                         <div className="flex items-center gap-1.5">
                           <button
-                            className="t-btn icon-only small-key"
-                            aria-label={`Rename ${pk.deviceLabel}`}
-                            title="Rename"
+                            className="t-btn small-key"
+                            aria-label={`Edit ${pk.deviceLabel}`}
                             onClick={() => setRenaming({ id: pk.id, value: pk.deviceLabel })}
                           >
-                            {ListIcons.pencil}
+                            Edit
                           </button>
                           {passkeys.length > 1 && (
                             <button className="t-btn small-key" onClick={() => handleDeletePasskey(pk.id)}>

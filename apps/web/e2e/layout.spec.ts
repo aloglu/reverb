@@ -360,7 +360,7 @@ test('phone: the bar stays visible when using fields and dropdowns', async ({ pa
 
   // Closing an inline rename input keeps the bar visible.
   const passkeys = await openList(page, 'Passkeys');
-  await passkeys.getByRole('button', { name: /Rename/i }).first().click();
+  await passkeys.getByRole('button', { name: /^Edit / }).first().click();
   await passkeys.getByLabel('Passkey name').tap();
   await page.keyboard.press('Escape');
   await passkeys.getByRole('button', { name: 'Close' }).click();

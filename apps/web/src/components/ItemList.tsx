@@ -99,9 +99,4 @@ export const ListIcons = {
       <path d="m15.5 7.5 3 3L22 7l-3-3" />
     </svg>
   ),
-  pencil: (
-    <svg {...stroke}>
-      <path d="M17 3a2.8 2.8 0 0 1 4 4L7.5 20.5 2 22l1.5-5.5Z" />
-    </svg>
-  ),
 };
