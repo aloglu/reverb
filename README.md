@@ -21,6 +21,8 @@ Your agent can also help you study, identify difficult cards, organize stacks an
 - **Spaced repetition** — FSRS scheduling, daily study limits and Free Practice.
 - **Flashcards** — Front and back, fill-in-the-blank, images and hints.
 - **Recall modes** — Flip cards or type your answers.
+- **Text to speech** — Listen to cards at normal or slow speed, with the device's voice or an AI voice through OpenRouter. Off by default.
+- **Notifications** — Daily reminders, alerts for new drafts and approvals, and a due count on the app icon. Each device chooses its own.
 - **Connected agents** — A built-in MCP server with OAuth authorization and configurable permissions.
 - **Drafts and Trash** — Review proposed cards and recover deleted items.
 - **Learning statistics** — Retention, streaks, activity and review forecasts.
