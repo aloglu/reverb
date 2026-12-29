@@ -1200,3 +1200,333 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     if (created) await page.request.delete(`/api/admin/users/${created.id}`);
   }
 });
+
+const TINY_PNG = Buffer.from(
+  '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082',
+  'hex',
+);
+
+async function uploadTinyPng(page: Page) {
+  const res = await page.request.post('/api/media', {
+    multipart: { file: { name: 'dot.png', mimeType: 'image/png', buffer: TINY_PNG } },
+  });
+  expect(res.ok(), await res.text()).toBe(true);
+  return ((await res.json()) as { id: string }).id;
+}
+
+test('moving an image between front and back keeps the image in Stack Index', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, []);
+  const mediaId = await uploadTinyPng(page);
+  const created = await page.request.post('/api/cards', {
+    data: { stackId: stack.id, front: 'Pic front', back: 'Pic back', frontImageId: mediaId },
+  });
+  expect(created.ok(), await created.text()).toBe(true);
+  const { id: cardId } = (await created.json()) as { id: string };
+
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  const row = page.locator(`[data-card="${cardId}"]`);
+  const frontPic = row.locator('.ac-pw[data-side="0"] img');
+  const backPic = row.locator('.ac-pw[data-side="1"] img');
+  await expect(frontPic).toBeVisible();
+
+  const movedToBack = page.waitForResponse(
+    (r) => r.url().includes(`/api/cards/${cardId}`) && r.request().method() === 'PATCH' && r.ok(),
+  );
+  await frontPic.click();
+  await page.getByRole('menuitem', { name: 'Move to Back' }).click();
+  await movedToBack;
+  await expect(backPic).toBeVisible();
+  await expect(frontPic).toBeHidden();
+
+  await page.reload();
+  await expect(backPic).toBeVisible();
+  await expect(frontPic).toHaveCount(0);
+  expect((await page.request.get(`/api/media/${mediaId}`)).status()).toBe(200);
+  const afterBack = (await (await page.request.get(`/api/cards?stackId=${stack.id}`)).json()).cards.find(
+    (c: { id: string }) => c.id === cardId,
+  );
+  expect([afterBack.frontImageId, afterBack.backImageId]).toEqual([null, mediaId]);
+
+  const movedToFront = page.waitForResponse(
+    (r) => r.url().includes(`/api/cards/${cardId}`) && r.request().method() === 'PATCH' && r.ok(),
+  );
+  await backPic.click();
+  await page.getByRole('menuitem', { name: 'Move to Front' }).click();
+  await movedToFront;
+  await expect(frontPic).toBeVisible();
+  await expect(backPic).toBeHidden();
+
+  await page.reload();
+  await expect(frontPic).toBeVisible();
+  await expect(backPic).toHaveCount(0);
+  expect((await page.request.get(`/api/media/${mediaId}`)).status()).toBe(200);
+  const afterFront = (await (await page.request.get(`/api/cards?stackId=${stack.id}`)).json()).cards.find(
+    (c: { id: string }) => c.id === cardId,
+  );
+  expect([afterFront.frontImageId, afterFront.backImageId]).toEqual([mediaId, null]);
+});
+
+test('moving an image between front and back keeps the image in Drafts', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, []);
+  const mediaId = await uploadTinyPng(page);
+  const copyRes = await page.request.post('/api/library/drafts/copy', {
+    data: {
+      requestId: randomUUID(),
+      notes: '',
+      style: 'mixed',
+      stackId: stack.id,
+      newStackName: null,
+      drafts: [
+        {
+          front: 'Draft pic front',
+          back: 'Draft pic back',
+          hint: '',
+          hintOn: false,
+          frontImageId: mediaId,
+          backImageId: null,
+          off: false,
+          later: false,
+        },
+      ],
+    },
+  });
+  expect(copyRes.ok(), await copyRes.text()).toBe(true);
+  const { id: batchId } = (await copyRes.json()) as { id: string };
+
+  await page.goto(`/drafts/${batchId}`);
+  const row = page.locator('.ac-d').first();
+  const frontPic = row.locator('.ac-pw[data-side="0"] img');
+  const backPic = row.locator('.ac-pw[data-side="1"] img');
+  await expect(frontPic).toBeVisible();
+
+  const savedBack = page.waitForResponse(
+    (r) => r.url().includes(`/api/library/drafts/${batchId}/items/`) && r.request().method() === 'PATCH' && r.ok(),
+  );
+  await frontPic.click();
+  await page.getByRole('menuitem', { name: 'Move to Back' }).click();
+  // Trigger a save immediately via visibilitychange/pagehide while the animation may still be running.
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await savedBack;
+  await expect(backPic).toBeVisible();
+
+  await page.reload();
+  await expect(backPic).toBeVisible();
+  expect((await page.request.get(`/api/media/${mediaId}`)).status()).toBe(200);
+  const boardAfterBack = await (await page.request.get(`/api/library/drafts/${batchId}`)).json();
+  expect([boardAfterBack.drafts[0].frontImageId, boardAfterBack.drafts[0].backImageId]).toEqual([null, mediaId]);
+
+  const savedFront = page.waitForResponse(
+    (r) => r.url().includes(`/api/library/drafts/${batchId}/items/`) && r.request().method() === 'PATCH' && r.ok(),
+  );
+  await backPic.click();
+  await page.getByRole('menuitem', { name: 'Move to Front' }).click();
+  await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+  await savedFront;
+  await expect(frontPic).toBeVisible();
+
+  await page.reload();
+  await expect(frontPic).toBeVisible();
+  expect((await page.request.get(`/api/media/${mediaId}`)).status()).toBe(200);
+  const boardAfterFront = await (await page.request.get(`/api/library/drafts/${batchId}`)).json();
+  expect([boardAfterFront.drafts[0].frontImageId, boardAfterFront.drafts[0].backImageId]).toEqual([mediaId, null]);
+});
+
+test('approval page handles a 0-card duplicate direct add and returns duplicates on approve', { tag: '@once' }, async ({ page, baseURL }) => {
+  const stack = await makeStack(page, [{ front: 'Already here', back: 'Answer' }]);
+  const before = await (await page.request.get('/api/connections')).json();
+  try {
+    if (!before.enabled) await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+    const registration = await registerAssistant(page, baseURL!);
+    await page.goto(registration.url);
+    const { sendTool, headers } = await finishConnection(page, registration);
+
+    const { policy } = await (await page.request.get('/api/connections')).json();
+    await page.request.patch('/api/connections/permissions', {
+      data: { revision: policy.revision, rights: { ...policy.rights, create: 'allow', library: 'ask' } },
+    });
+
+    const pending = await sendTool('create_cards', {
+      stackId: stack.id,
+      cards: [{ front: 'Already here', back: 'Answer' }],
+    });
+    expect(pending.status).toBe('pending');
+
+    const errors: string[] = [];
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.goto(pending.url);
+    await expect(page.getByRole('heading', { name: 'Review request' })).toBeVisible();
+    await expect(page.locator('.approval-count')).toHaveText('0');
+    await button(page, 'Approve').click();
+    await expect(page.getByRole('heading', { name: 'Request approved' })).toBeVisible();
+    expect(errors).toEqual([]);
+
+    const statusRes = await page.request.post('/mcp', {
+      headers: { ...headers, 'mcp-name': 'get_request_status' },
+      data: {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: {
+          _meta: {
+            'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1' },
+            'io.modelcontextprotocol/protocolVersion': '2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities': {},
+          },
+          name: 'get_request_status',
+          arguments: { approvalId: pending.approvalId },
+        },
+      },
+    });
+    const finalResult = (await statusRes.json()).result.structuredContent;
+    expect(finalResult.ids).toEqual([]);
+    expect(finalResult.duplicates).toEqual(['Already here']);
+  } finally {
+    const cur = await (await page.request.get('/api/connections')).json();
+    const prior = new Set((before.connections ?? []).map((c: { id: string }) => c.id));
+    for (const c of (cur.connections ?? []) as { id: string }[]) {
+      if (!prior.has(c.id)) await page.request.delete(`/api/connections/${c.id}`);
+    }
+    if (cur.policy && before.policy) {
+      await page.request.patch('/api/connections/permissions', {
+        data: { revision: cur.policy.revision, rights: before.policy.rights },
+      });
+    }
+    await page.request.patch('/api/connections/admin', { data: { enabled: before.enabled } });
+  }
+});
+
+test('Stack Index batch actions and counts apply only to visible search results', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, [
+    { front: 'Alpha keep', back: 'One' },
+    { front: 'Beta delete', back: 'Two' },
+  ]);
+  await page.goto(`/stacks/${stack.slug}/edit`);
+  await page.getByLabel('Select Alpha keep').check();
+  await page.getByLabel('Select Beta delete').check();
+  await expect(page.getByText('2 of 2 selected')).toBeVisible();
+
+  await page.getByPlaceholder(`Search ${stack.name}…`).fill('Beta');
+  await expect(page.getByText('1 of 1 selected')).toBeVisible();
+
+  const dock = page.getByRole('toolbar', { name: 'Selected cards' });
+  await dock.getByRole('button', { name: 'Delete' }).click();
+  await expect(dock).toContainText('Delete 1 card?');
+  await dock.getByRole('button', { name: 'Delete' }).click();
+  await expect(page.getByText('Moved 1 card to Trash')).toBeVisible();
+
+  await page.getByPlaceholder(`Search ${stack.name}…`).fill('');
+  await expect(page.getByLabel('Select Alpha keep')).toBeChecked();
+  expect((await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Alpha keep']);
+});
+
+test('Stack Index rows show outside edits without clobbering focused edits or reverting on late list responses', { tag: '@once' }, async ({ page, baseURL }) => {
+  const stack = await makeStack(page, [
+    { front: 'Idle card', back: 'Idle back' },
+    { front: 'Busy card', back: 'Busy back' },
+    { front: 'Watched card', back: 'Watched back' },
+  ]);
+  const [busyCard, idleCard, watchedCard] = (await serverCards(page, stack.id)).sort((a, b) =>
+    a.front.localeCompare(b.front),
+  );
+  const before = await (await page.request.get('/api/connections')).json();
+  try {
+    if (!before.enabled) await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+    const registration = await registerAssistant(page, baseURL!);
+    await page.goto(registration.url);
+    const { sendTool } = await finishConnection(page, registration);
+
+    const { policy } = await (await page.request.get('/api/connections')).json();
+    await page.request.patch('/api/connections/permissions', {
+      data: { revision: policy.revision, rights: { ...policy.rights, library: 'allow', edit: 'allow' } },
+    });
+
+    await page.goto(`/stacks/${stack.slug}/edit`);
+    const idleRow = page.locator(`[data-card="${idleCard.id}"]`);
+    const busyRow = page.locator(`[data-card="${busyCard.id}"]`);
+    const watchedRow = page.locator(`[data-card="${watchedCard.id}"]`);
+    await expect(idleRow.locator('.ac-f')).toHaveText('Idle card');
+
+    // 1. Outside edit to an idle row while another row is being typed in.
+    await busyRow.locator('.ac-f').click();
+    await page.keyboard.type(' local');
+    await sendTool('edit_cards', {
+      cards: [
+        { id: idleCard.id, front: 'Idle edited outside' },
+        { id: busyCard.id, front: 'Busy edited outside' },
+      ],
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await expect(idleRow.locator('.ac-f')).toHaveText('Idle edited outside');
+    await expect(busyRow.locator('.ac-f')).toHaveText('Busy card local');
+
+    // Save the busy row by blurring, then test focusing a row with no local edit while an outside edit arrives.
+    const busySaved = page.waitForResponse(
+      (r) => r.url().includes(`/api/cards/${busyCard.id}`) && r.request().method() === 'PATCH' && r.ok(),
+    );
+    await page.getByPlaceholder(`Search ${stack.name}…`).click();
+    await busySaved;
+
+    await watchedRow.locator('.ac-f').click();
+    await sendTool('edit_cards', {
+      cards: [{ id: watchedCard.id, front: 'Watched edited outside' }],
+    });
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    // Still focused: must not replace text mid-focus.
+    await expect(watchedRow.locator('.ac-f')).toHaveText('Watched card');
+    // Leaving without a local change now shows the newer text.
+    await page.getByPlaceholder(`Search ${stack.name}…`).click();
+    await expect(watchedRow.locator('.ac-f')).toHaveText('Watched edited outside');
+
+    // 2. Late list response that started before a row's save must not revert the saved row.
+    let releaseList!: () => void;
+    let listHeld = false;
+    const heldList = new Promise<void>((r) => (releaseList = r));
+    await page.route(`**/api/cards?stackId=${stack.id}*`, async (route) => {
+      if (!listHeld) {
+        listHeld = true;
+        const response = await route.fetch();
+        await heldList;
+        await route.fulfill({ response });
+        return;
+      }
+      await route.continue();
+    });
+
+    // Trigger an external revision so a list fetch starts with the old text.
+    await sendTool('edit_cards', { cards: [{ id: watchedCard.id, back: 'Updated back' }] });
+    const startedList = page.waitForRequest((req) => req.url().includes(`/api/cards?stackId=${stack.id}`));
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+    await startedList;
+
+    // Now edit idleRow locally and finish saving BEFORE the earlier list response returns.
+    const localSave = page.waitForResponse(
+      (r) => r.url().includes(`/api/cards/${idleCard.id}`) && r.request().method() === 'PATCH' && r.ok(),
+    );
+    await idleRow.locator('.ac-f').click();
+    await page.keyboard.type(' saved');
+    await page.getByPlaceholder(`Search ${stack.name}…`).click();
+    await localSave;
+
+    // Release the stale list response and wait for the fresh refetch to settle.
+    const freshList = page.waitForResponse(
+      (r) => r.url().includes(`/api/cards?stackId=${stack.id}`) && r.request().method() === 'GET' && r.ok(),
+    );
+    releaseList();
+    await freshList;
+    await page.waitForTimeout(300);
+    await expect(idleRow.locator('.ac-f')).toHaveText('Idle edited outside saved');
+    await page.unroute(`**/api/cards?stackId=${stack.id}*`);
+  } finally {
+    const cur = await (await page.request.get('/api/connections')).json();
+    const prior = new Set((before.connections ?? []).map((c: { id: string }) => c.id));
+    for (const c of (cur.connections ?? []) as { id: string }[]) {
+      if (!prior.has(c.id)) await page.request.delete(`/api/connections/${c.id}`);
+    }
+    if (cur.policy && before.policy) {
+      await page.request.patch('/api/connections/permissions', {
+        data: { revision: cur.policy.revision, rights: before.policy.rights },
+      });
+    }
+    await page.request.patch('/api/connections/admin', { data: { enabled: before.enabled } });
+  }
+});

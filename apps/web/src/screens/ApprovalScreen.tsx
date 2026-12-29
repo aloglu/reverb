@@ -13,7 +13,7 @@ function CardList({ preview }: { preview: ApprovalPreview }) {
   const stack =
     preview.kind === 'stack'
       ? preview.stack
-      : preview.cards.every((c) => c.stack === preview.cards[0].stack)
+      : preview.cards.length > 0 && preview.cards.every((c) => c.stack === preview.cards[0].stack)
         ? preview.cards[0].stack
         : null;
   const count = preview.kind === 'stack' ? preview.fronts.length : preview.cards.length;

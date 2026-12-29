@@ -32,6 +32,24 @@ const toRow = (c: CardItem): RowCard => ({
   backImageId: c.backImageId,
 });
 const frontOk = (r: RowCard) => r.front.trim() !== '' || r.frontImageId !== null;
+function sameRow(a: RowCard, b: RowCard): boolean {
+  return (
+    a.front.trim() === b.front.trim() &&
+    a.back.trim() === b.back.trim() &&
+    (a.hintOn ? a.hint.trim() : '') === (b.hintOn ? b.hint.trim() : '') &&
+    a.frontImageId === b.frontImageId &&
+    a.backImageId === b.backImageId
+  );
+}
+function sameCardData(a: RowCard, b: RowCard): boolean {
+  return (
+    a.front === b.front &&
+    a.back === b.back &&
+    a.hint === b.hint &&
+    a.frontImageId === b.frontImageId &&
+    a.backImageId === b.backImageId
+  );
+}
 /** How long a change waits for more typing before it saves. Leaving the row saves at once. */
 const SAVE_AFTER_MS = 700;
 
@@ -74,6 +92,8 @@ function CardRow({
   // What the server has: only the differences are sent.
   const saved = useRef(toRow(card));
   const [fillKey, setFillKey] = useState(0);
+  const [savingCount, setSavingCount] = useState(0);
+  const mounted = useRef(true);
 
   const [flash, setFlash] = useState(false);
   const timer = useRef<number | null>(null);
@@ -98,8 +118,11 @@ function CardRow({
     if (Object.keys(body).length === 0) return;
     try {
       await apiFetch(`/api/cards/${encodeURIComponent(card.id)}`, { method: 'PATCH', body: JSON.stringify(body) });
-      saved.current = { ...s, ...body, hintOn: s.hintOn } as RowCard;
+      const nextSaved = { ...s, ...body } as RowCard;
+      nextSaved.hintOn = nextSaved.hint !== '';
+      saved.current = nextSaved;
       onSaved(body);
+      if (!mounted.current) return;
       setFlash(true);
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
       flashTimer.current = window.setTimeout(() => setFlash(false), 1400);
@@ -110,9 +133,13 @@ function CardRow({
   const saveNow = () => {
     if (timer.current) window.clearTimeout(timer.current);
     timer.current = null;
+    setSavingCount((n) => n + 1);
     const p = (queue.current = queue.current.then(send));
     pendingSaves.add(p);
-    void p.finally(() => pendingSaves.delete(p));
+    void p.finally(() => {
+      pendingSaves.delete(p);
+      if (mounted.current) setSavingCount((n) => n - 1);
+    });
   };
   const saveSoon = () => {
     if (timer.current) window.clearTimeout(timer.current);
@@ -131,16 +158,30 @@ function CardRow({
   const saveRef = useRef(saveNow);
   saveRef.current = saveNow;
   useEffect(() => {
+    mounted.current = true;
     const flush = () => {
       if (timer.current) saveRef.current();
     };
     flushers.add(flush);
     return () => {
+      mounted.current = false;
       flushers.delete(flush);
       flush();
       if (flashTimer.current) window.clearTimeout(flashTimer.current);
     };
   }, []);
+
+  // Show outside edits once this row is idle and has no unsaved or failed local edit.
+  useEffect(() => {
+    if (focused || menuOpen || savingCount > 0 || timer.current !== null) return;
+    if (!sameRow(editRef.current, saved.current)) return;
+    const incoming = toRow(card);
+    if (sameCardData(incoming, saved.current)) return;
+    saved.current = incoming;
+    editRef.current = incoming;
+    setEdit(incoming);
+    setFillKey((k) => k + 1);
+  }, [card.front, card.back, card.hint, card.frontImageId, card.backImageId, focused, menuOpen, savingCount]);
 
   const leave = () => {
 

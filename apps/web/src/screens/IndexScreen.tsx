@@ -54,6 +54,7 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
   const importInputRef = useRef<HTMLInputElement>(null);
   const tailRef = useRef<HTMLDivElement>(null);
   const reqSeqRef = useRef(0);
+  const saveVersionRef = useRef(0);
   // False until the first list arrives: the page then comes in with its cards, and never says "No cards" by mistake.
   const [loaded, setLoaded] = useState(false);
   useScreenReady(loaded);
@@ -63,16 +64,18 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
     return () => window.clearTimeout(timer);
   }, [query]);
 
-  const loadCards = useCallback(async () => {
+  const loadCards = useCallback(async (): Promise<void> => {
     const seq = ++reqSeqRef.current;
+    const saveVersion = saveVersionRef.current;
     const params = new URLSearchParams({ stackId: stack.id });
     if (debouncedQuery) params.set('q', debouncedQuery);
     try {
       const data = await apiFetch<{ cards: CardItem[] }>(`/api/cards?${params.toString()}`);
-      if (seq === reqSeqRef.current) {
-        setCards(data.cards);
-        setLoaded(true);
-      }
+      if (seq !== reqSeqRef.current) return;
+      // A row save completed while this list was in flight, so the response may hold older text.
+      if (saveVersion !== saveVersionRef.current) return await loadCards();
+      setCards(data.cards);
+      setLoaded(true);
     } catch (err) {
       if (seq === reqSeqRef.current) {
         setLoaded(true);
@@ -87,6 +90,7 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
 
   /** A row saved a change: the list keeps the new words (the row itself already shows them). */
   function cardSaved(id: string, patch: CardPatch) {
+    saveVersionRef.current += 1;
     setCards((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)));
   }
 
@@ -242,11 +246,9 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
   }
 
 
-  const selectedIds = Object.entries(selected)
-    .filter(([, v]) => v)
-    .map(([k]) => k);
   const selectedCards = cards.filter((c) => selected[c.id]);
-  const allSelected = cards.length > 0 && cards.every((c) => Boolean(selected[c.id]));
+  const selectedIds = selectedCards.map((c) => c.id);
+  const allSelected = cards.length > 0 && selectedCards.length === cards.length;
   const anySelectedSuspended = selectedCards.some((c) => c.suspended);
   const otherStacks = allStacks.filter((s) => s.id !== stack.id);
   const dockOpen = selectedIds.length > 0;
@@ -277,7 +279,11 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
       await rowSavesDone();
       await apiFetch('/api/cards/batch', { method: 'POST', body: JSON.stringify(body) });
       playClick(action === 'delete' ? 260 : 460);
-      setSelected({});
+      setSelected((prev) => {
+        const next = { ...prev };
+        for (const id of ids) delete next[id];
+        return next;
+      });
       setConfirmBatchDelete(false);
       if (action === 'delete' || action === 'move') await foldOut(ids);
       else await loadCards();
@@ -408,9 +414,14 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
                   aria-label="Select all cards"
                   onChange={() => {
                     playClick(360, 0.02);
-                    const next: Record<string, boolean> = {};
-                    if (!allSelected) cards.forEach((c) => (next[c.id] = true));
-                    setSelected(next);
+                    setSelected((prev) => {
+                      const next = { ...prev };
+                      for (const c of cards) {
+                        if (allSelected) delete next[c.id];
+                        else next[c.id] = true;
+                      }
+                      return next;
+                    });
                   }}
                 />
                 <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
@@ -489,7 +500,19 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
                       Delete
                     </button>
                     <span className="ac-sp" />
-                    <button type="button" className="t-btn icon-only" aria-label="Clear selection" title="Clear selection" onClick={() => setSelected({})}>
+                    <button
+                      type="button"
+                      className="t-btn icon-only"
+                      aria-label="Clear selection"
+                      title="Clear selection"
+                      onClick={() =>
+                        setSelected((prev) => {
+                          const next = { ...prev };
+                          for (const id of selectedIds) delete next[id];
+                          return next;
+                        })
+                      }
+                    >
                       <Icon name="x" />
                     </button>
                   </>

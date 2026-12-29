@@ -106,6 +106,9 @@ export function EditRow({
   const b = useRef<HTMLDivElement>(null);
   const h = useRef<HTMLDivElement>(null);
   const [loading, setLoading] = useState<[boolean, boolean]>([false, false]);
+  // While an image moves to the other face, keep the destination visually closed
+  // until the old slot finishes collapsing; both sides are saved in one update.
+  const [movingTo, setMovingTo] = useState<Side | null>(null);
   // A first tap on a row only opens it; a tap on a hidden word then shows the word.
   const ready = useRef(false);
   const d = useRef(card);
@@ -130,7 +133,10 @@ export function EditRow({
       hint: h.current ? readField(h.current) : card.hint,
     });
 
-  const setPic = (side: Side, id: string | null) => update({ [imageKey(side)]: id } as Partial<RowCard>);
+  const setPic = (side: Side, id: string | null) => {
+    setMovingTo((cur) => (cur === side ? null : cur));
+    update({ [imageKey(side)]: id } as Partial<RowCard>);
+  };
   const addPic = async (side: Side) => {
     const file = await pickImageFile();
     if (!file) return;
@@ -145,12 +151,16 @@ export function EditRow({
       setLoading((l) => (side === 0 ? [false, l[1]] : [l[0], false]));
     }
   };
-  // Moving: the picture leaves its face first, then comes in on the other face.
+  // Moving: save both sides in one update so the image is never orphaned on the server,
+  // while visually letting the picture leave its face first and then enter the other.
   const movePic = async (side: Side) => {
     const id = d.current[imageKey(side)];
-    setPic(side, null);
+    const other: Side = side === 0 ? 1 : 0;
+    if (!id) return;
+    setMovingTo(other);
+    update({ [imageKey(side)]: null, [imageKey(other)]: id } as Partial<RowCard>);
     await transitionsEnd(row.current?.querySelector(`.ac-pw[data-side="${side}"] .reveal-box`) ?? null);
-    update({ [imageKey(side === 0 ? 1 : 0)]: id } as Partial<RowCard>);
+    setMovingTo((cur) => (cur === other ? null : cur));
   };
 
   const imageKeyMenu = (anchor: HTMLElement, byKeyboard: boolean) => {
@@ -241,9 +251,9 @@ export function EditRow({
     >
       {lead}
       <div className="ac-txt">
-        <PicRoom id={card.frontImageId} loading={loading[0]} side={0} onTap={pictureMenu} />
+        <PicRoom id={movingTo === 0 ? null : card.frontImageId} loading={loading[0]} side={0} onTap={pictureMenu} />
         <div ref={f} className="ac-f ac-fld" contentEditable={editable ?? 'true'} suppressContentEditableWarning data-ph="Front" spellCheck={false} role="textbox" aria-label="Front" />
-        <PicRoom id={card.backImageId} loading={loading[1]} side={1} onTap={pictureMenu} />
+        <PicRoom id={movingTo === 1 ? null : card.backImageId} loading={loading[1]} side={1} onTap={pictureMenu} />
         <Reveal open={focused || card.back.trim() !== ''} className="reveal-even">
           <div ref={b} className="ac-b ac-fld" contentEditable={editable ?? 'plaintext-only'} suppressContentEditableWarning data-ph="Back" spellCheck={false} role="textbox" aria-label="Back" />
         </Reveal>
