@@ -43,7 +43,7 @@ Try asking the assistant to “Make three draft cards about photosynthesis and l
 | Ask | Edit submitted drafts. Edit, move, pause and resume cards. Rename, recolor or reorder stacks. Change study options. Submit scheduled ratings. Attach images, transfer files, move items to Trash, undo changes and restore from Trash. |
 | Off | Add cards directly, access drafts from other sources or grade automatically. |
 
-**Add cards directly** is a switch. Leave it off to send new cards to Drafts. The **Submit drafts** permission still applies. Turn it on to let all connected assistants save cards to stacks immediately. Asking for drafts still works. File imports through MCP require both direct saves and import permission. An assistant that adds cards directly leaves out the ones that are already in the stack and tells you which. In Drafts, such cards start switched off.
+**Add cards directly** is a switch. Leave it off to send new cards to Drafts. The **Submit drafts** permission still applies. Turn it on to let all connected assistants save cards to stacks immediately. Asking for drafts still works. File imports through MCP require direct saves and import permission. Checking for duplicates in imports and direct adds also requires **Read stacks and cards**. An assistant that adds cards directly leaves out the ones that are already in the stack and tells you which. In Drafts, such cards start switched off.
 
 **Off** blocks the action. **Allow** lets it run without another permission prompt. **Ask** uses a form inside assistants that advertise form support. An assistant can answer its own forms. Only give Ask access to an app you trust with that action. Initial consent and permanent permission changes take place in reverb.
 

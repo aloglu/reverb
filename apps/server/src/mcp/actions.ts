@@ -30,7 +30,7 @@ import {
   trashBatch,
   trashCards,
 } from '../services/library.js';
-import { createDuplicateFilter, foldCase } from '../services/duplicates.js';
+import { createDuplicateFilter, createExactFilter, foldCase } from '../services/duplicates.js';
 import { loadStudyOptions } from '../services/presets.js';
 import { learningStats, withinScope } from '../routes/stats.js';
 import { answerStackId, studyDayKey } from '../services/studyPlan.js';
@@ -440,7 +440,7 @@ define(
   },
 );
 export const stackCards = (ctx: Context, stackId: string) =>
-  ctx.db.select({ front: cards.front, back: cards.back }).from(cards).where(eq(cards.stackId, stackId));
+  ctx.db.select({ front: cards.front, back: cards.back }).from(cards).where(and(eq(cards.stackId, stackId), eq(cards.userId, ctx.userId)));
 define(
   'create_cards',
   'Add cards to a stack. With direct saves enabled this saves immediately. For review use submit_drafts. Cards already in the stack are left out and returned in duplicates: tell the user about them.',
@@ -453,8 +453,7 @@ define(
   },
   async (ctx, p) => {
     const s = await stack(ctx, p.stackId);
-    const isNew = createDuplicateFilter(p.allowDuplicates ? [] : await stackCards(ctx, s.id));
-    const fresh = p.allowDuplicates ? p.cards : p.cards.filter(isNew);
+    const fresh = p.allowDuplicates ? p.cards : p.cards.filter(createExactFilter(await stackCards(ctx, s.id)));
     return {
       summary: 'Add ' + (fresh.length ? cardCount(fresh.length) : 'no new cards') + ' directly to ' + s.name,
       preview: {
@@ -463,7 +462,8 @@ define(
         cards: fresh.map(({ front, back, hint }) => ({ stack: s.name, front, back, hint })),
       },
       stacks: [s.id],
-      state: s,
+      state: [s, fresh],
+      needs: p.allowDuplicates ? [] : ['library'],
       run: async () => {
         const ids = await makeCards(ctx.db, ctx.userId, s.id, fresh);
         if (ids.length) await rememberCards(ctx, ids);

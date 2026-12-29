@@ -1600,3 +1600,40 @@ test('a client can still revoke with its last token after losing the refresh rep
   });
   assert.equal((await app.request('/mcp', { headers })).status, 401);
 });
+
+test('direct saves and import previews need permission to compare against saved cards', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  const card = { front: 'Secret', back: 'answer' };
+  await web('POST', '/api/cards', { stackId, ...card }, 201);
+  const file = { stackId, format: 'csv', content: 'front,back\nSecret,answer' };
+  const direct = { stackId, cards: [card], requestId: randomUUID() };
+  const rights = { ...policy.rights, create: 'allow', import: 'allow', library: 'off' };
+  const off = await web('PATCH', '/api/connections/permissions', { revision: policy.revision, rights });
+  await tool('create_cards', direct, true);
+  await tool('preview_import', file, true);
+  await web('PATCH', '/api/connections/permissions', { revision: off.revision, rights: { ...rights, library: 'ask' } });
+  assert.equal((await tool('create_cards', direct)).status, 'pending');
+  assert.equal((await tool('preview_import', file)).status, 'pending');
+});
+
+test('a direct add keeps different answers, and imports keep different hidden words and negative numbers', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, create: 'allow', import: 'allow' } });
+  const cards = [{ front: 'Bank', back: 'Ufer' }, { front: 'Bank', back: 'Geldinstitut' }];
+  const added = await tool('create_cards', { stackId, cards, requestId: randomUUID() });
+  assert.equal(added.ids.length, 2);
+  const file = { stackId, format: 'csv', content: 'front,back\n{{A}} is B,\nA is {{B}},\nRoot,5\nRoot,-5' };
+  assert.equal((await tool('preview_import', file)).duplicates, 0);
+});
+
+test('an import cannot save a different selection after the preview', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, create: 'allow', import: 'allow' } });
+  const card = { front: 'First', back: '1' };
+  const { id } = await web('POST', '/api/cards', { stackId, ...card }, 201);
+  const file = { stackId, format: 'csv', content: 'front,back\nFirst,1\nSecond,2' };
+  const { previewId } = await tool('preview_import', file);
+  await web('POST', '/api/cards/batch', { cardIds: [id], action: 'delete' });
+  await web('POST', '/api/cards', { stackId, front: 'Second', back: '2' }, 201);
+  await tool('import_cards', { ...file, previewId, requestId: randomUUID() }, true);
+});

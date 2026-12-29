@@ -418,17 +418,18 @@ for (const name of ['preview_import', 'import_cards'])
         if (err instanceof ImportFieldError) throw new LibraryError(err.message);
         throw new LibraryError('Choose a valid JSON or CSV file with up to 5,000 cards.');
       }
-      const previewId = digest([ctx.grant.revision, st.id, p.format, p.content]);
+
       check(
         parsed.cards.length && parsed.cards.length <= MAX_IMPORT_CARDS,
         'Choose a valid stack file with up to 5,000 cards.',
       );
+      const fresh = parsed.cards.filter(createExactFilter(await stackCards(ctx, st.id)));
+      const previewId = digest([ctx.grant.revision, st.id, p.format, p.content, fresh]);
       if (name === 'import_cards')
         check(
           p.previewId === previewId && (await get(ctx.db, 'result', 'preview:' + ctx.grant.id + previewId)),
           'Preview this file before importing.',
         );
-      const fresh = parsed.cards.filter(createExactFilter(await stackCards(ctx, st.id)));
       const duplicates = parsed.cards.length - fresh.length;
       const summary =
         cardCount(fresh.length) +
@@ -440,9 +441,9 @@ for (const name of ['preview_import', 'import_cards'])
         (duplicates ? ', ' + duplicates + ' already there' : '');
       return {
         summary: name === 'import_cards' ? 'Import ' + summary : 'Preview ' + summary,
-        state: st,
+        state: [st, previewId],
         stacks: [st.id],
-        needs: name === 'import_cards' ? ['create'] : [],
+        needs: name === 'import_cards' ? ['create', 'library'] : ['library'],
         run: async () => {
           if (name === 'preview_import') {
             await put(

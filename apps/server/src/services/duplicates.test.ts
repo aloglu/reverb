@@ -47,3 +47,8 @@ test('an import leaves out only the same front with the same back', () => {
   ];
   assert.deepEqual(file.map(isNew), [false, true, true, true, false]);
 });
+
+test('similar words do not cancel out different signs in drafts', () => {
+  const fresh = createDuplicateFilter([{ front: 'Is this program written in C++?', back: 'Yes' }]);
+  assert.ok(fresh({ front: 'Is this program written in C#?', back: 'Yes' }));
+});

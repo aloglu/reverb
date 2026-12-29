@@ -56,7 +56,9 @@ function highWordOverlap(a: Set<string>, b: Set<string>): boolean {
  * and the same back. A file is the user's own data, so cards that only look alike stay.
  */
 export function createExactFilter(existing: CardWords[]) {
-  const key = (c: CardWords) => JSON.stringify([c.front, c.back ?? ''].map((s) => normalizeCardKey(s) || s.trim()));
+  // Keep the blanks and signs, including a leading minus. Only ignore ordinary end punctuation.
+  const part = (s: string) => foldCase(s.trim()).replace(/([\p{L}\p{N}])[.!?]+$/u, '$1');
+  const key = (c: CardWords) => JSON.stringify([part(c.front), part(c.back ?? '')]);
   const seen = new Set(existing.map(key));
   return (card: CardWords): boolean => {
     const k = key(card);
@@ -76,6 +78,12 @@ type CardWords = { front: string; back?: string };
 export function createDuplicateFilter(existingCards: (string | CardWords)[], { remembers = true } = {}) {
   const seenFronts = new Set<string>();
   const seenFull = new Set<string>();
+  // The overlap check ignores short words, including the signs that distinguish two questions.
+  const group = (card: CardWords) => {
+    const answer = normalizedAnswerKey(card);
+    const signs = normalizeCardKey(card.front).match(/[+−×÷=<>±√♯]/g);
+    return answer && JSON.stringify([answer, signs]);
+  };
   const byAnswer = new Map<string, Set<string>[]>();
 
   const remember = (card: CardWords) => {
@@ -83,7 +91,7 @@ export function createDuplicateFilter(existingCards: (string | CardWords)[], { r
     if (frontKey) seenFronts.add(frontKey);
     const backKey = card.back ? normalizeCardKey(card.back) : '';
     if (frontKey && backKey) seenFull.add(`${frontKey} ${backKey}`);
-    const ansKey = normalizedAnswerKey(card);
+    const ansKey = group(card);
     if (ansKey) {
       const words = significantWords(`${card.front} ${card.back ?? ''}`);
       if (words.size >= 3) {
@@ -101,7 +109,7 @@ export function createDuplicateFilter(existingCards: (string | CardWords)[], { r
     const backKey = card.back ? normalizeCardKey(card.back) : '';
     if ((frontKey && seenFronts.has(frontKey)) || (frontKey && backKey && seenFull.has(`${frontKey} ${backKey}`)))
       return false;
-    const ansKey = normalizedAnswerKey(card);
+    const ansKey = group(card);
     if (ansKey) {
       const words = significantWords(`${card.front} ${card.back ?? ''}`);
       if (byAnswer.get(ansKey)?.some((prev) => highWordOverlap(prev, words))) return false;
