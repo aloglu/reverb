@@ -2,7 +2,7 @@
 // Cards and answers are never here: they come from /api/, which this file leaves alone.
 // The app keeps card recordings in a store of its own (src/lib/speech.ts).
 const CACHE_NAME = 'reverb-shell-v4';
-const FIXED_URLS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
+const FIXED_URLS = ['/manifest.webmanifest', '/icon.svg?v=2', '/icon-192.png?v=2', '/apple-touch-icon.png?v=2'];
 
 /** The /assets/ files that a page or a stylesheet names. */
 const assetsIn = (text, base) =>
@@ -109,7 +109,7 @@ self.addEventListener('fetch', (event) => {
 self.addEventListener('push', (event) => {
   const { body, path, tag, badge } = event.data.json();
   const tasks = [self.registration.showNotification('reverb', {
-    body, tag, data: { path }, icon: '/icon-192.png',
+    body, tag, data: { path }, icon: '/icon-192.png?v=2',
   })];
   if (Number.isSafeInteger(badge) && badge >= 0 && self.navigator.setAppBadge) {
     tasks.push(badge ? self.navigator.setAppBadge(badge) : self.navigator.clearAppBadge());
