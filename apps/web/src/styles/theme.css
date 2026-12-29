@@ -2513,30 +2513,32 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   min-width: 0;
   max-width: 100%;
   padding: 0;
-  gap: 4px;
+  gap: 6px;
   border: 0;
   background: none;
   box-shadow: none;
   color: var(--ink);
-  font-size: 14px;
+  font-size: 21px;
   font-weight: 700;
-  line-height: 20px;
+  letter-spacing: -0.015em;
+  line-height: 27px;
   flex-shrink: 1;
 }
+.title-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .menu-root:has(> .title-key) { min-width: 0; max-width: 100%; display: flex; }
 /* The name and the progress line under it are one tap area. */
-.t-btn.title-key::after { content: ''; position: absolute; inset: -11px -10px -20px -6px; width: auto; height: auto; transform: none; }
+.t-btn.title-key::after { content: ''; position: absolute; inset: -8px -10px -20px -6px; width: auto; height: auto; transform: none; }
 .t-btn.title-key:active { transform: none; box-shadow: none; opacity: 0.6; }
 .t-btn.title-key.active { background: none; color: var(--ink); }
 .title-chev {
-  width: 15px; height: 15px; flex-shrink: 0; background: var(--ink-3);
+  width: 18px; height: 18px; flex-shrink: 0; background: var(--ink-3);
   -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
   mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
   transition: rotate 0.28s var(--spring);
 }
 .title-key[aria-expanded="true"] .title-chev { rotate: 180deg; }
-.title-key + .add-stack[data-placement="down"] { top: calc(100% + 28px); }
-.practice-badge { transform-origin: 0% 50%; animation: practiceIn 0.3s var(--spring-pop) both; }
+.title-key + .add-stack[data-placement="down"] { top: calc(100% + 12px); }
+.practice-badge { flex-shrink: 0; padding: 3px 9px; border-radius: 8px; font-size: 12.5px; font-weight: 600; white-space: nowrap; background: var(--accent-soft); color: var(--accent); transform-origin: 0% 50%; animation: practiceIn 0.3s var(--spring-pop) both; }
 .practice-badge-out { animation: practiceOut 0.22s var(--pop-back) both; }
 @keyframes practiceIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
 @keyframes practiceOut { from { opacity: 1; transform: none; } to { opacity: 0; transform: scale(0.6); } }
@@ -3230,58 +3232,48 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 }
 
 /* ---------- Study header & movable speaker (components/SpeakerButton.tsx) ---------- */
-.study-keys {
-  --key-gap: 8px;
-  display: flex;
-  align-items: center;
-  gap: var(--key-gap);
-  flex-shrink: 0;
+.study-head { position: relative; z-index: 5; display: flex; flex-direction: column; gap: 14px; }
+.study-head-row { display: flex; align-items: center; gap: 14px; }
+.study-back svg { width: 20px; height: 20px; }
+.study-progress { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
+.study-bar { flex: 1; height: 7px; border-radius: 9px; overflow: hidden; background: var(--well); box-shadow: var(--well-shadow); }
+.study-bar i { display: block; height: 100%; border-radius: 9px; background: var(--accent); transition: width 0.32s var(--spring); }
+.study-count { flex-shrink: 0; font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: pre; color: var(--ink-2); }
+/* Undo, Hint and Listen: three equal keys, as large as Back. Listen has a fixed place at the right. */
+.study-keys { --gap: 10px; --third: calc((100% - 2 * var(--gap)) / 3); position: relative; }
+.study-pair { display: grid; grid-template-columns: 1fr 1fr; gap: var(--gap); transition: margin-right 0.34s var(--spring); }
+.study-keys.with-listen .study-pair { margin-right: calc(var(--third) + var(--gap)); }
+.t-btn.study-key {
+  width: 100%;
+  height: 44px;
+  padding: 0;
+  gap: 7px;
+  justify-content: center;
+  border-radius: 12px;
+  font-size: 15px;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.14s ease, color 0.14s ease, opacity 0.2s ease;
 }
-@media (pointer: coarse) {
-  .study-keys { --key-gap: 14px; }
-}
-.study-beside {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--key-gap);
-  transition: transform 0.32s var(--spring);
-}
-.study-beside:empty { display: none; }
-.study-keys.speaker-free .study-beside {
-  transform: translateX(calc(30px + var(--key-gap)));
-}
-.t-btn.study-hint-btn { height: 30px; font-size: 12px; padding: 0 9px; gap: 5px; }
-@media (max-width: 380px) {
-  .t-btn.study-hint-btn { padding: 0 7px; gap: 4px; }
-}
-.speaker-home {
-  position: relative;
-  width: 30px;
-  height: 30px;
-  flex-shrink: 0;
-  pointer-events: none;
-}
+.study-key svg { width: 20px; height: 20px; flex-shrink: 0; }
+.t-btn.study-key:disabled { opacity: 0.4; cursor: default; }
+.speaker-home { position: absolute; right: 0; top: 0; width: var(--third); height: 44px; pointer-events: none; }
 .speaker-home .speech-key {
   position: absolute;
   left: 0;
   top: 0;
-  width: 30px;
-  min-width: 30px;
-  height: 30px;
+  overflow: hidden;
   pointer-events: auto;
-  animation: none;
   touch-action: none;
   -webkit-touch-callout: none;
   user-select: none;
   -webkit-user-select: none;
-  transition: color 0.14s ease, box-shadow 0.08s ease, translate 0.08s ease, width 0.2s var(--spring), height 0.2s var(--spring), border-radius 0.2s var(--spring);
+  transition: color 0.14s ease, box-shadow 0.08s ease, translate 0.08s ease, width 0.2s var(--spring);
 }
 .speech-key:active { transform: none; }
 .speech-key.down { translate: 0 2px; box-shadow: 0 0 0 var(--btn-lip); }
-.speech-key:disabled { opacity: 0.4; cursor: default; translate: none; box-shadow: 0 2px 0 var(--btn-lip); }
-.speech-key.out { width: 44px; min-width: 44px; height: 44px; border-radius: 12px; }
-.speech-key svg { width: 14px; height: 14px; overflow: visible; }
-.speech-key.out svg { width: 18px; height: 18px; }
+.speech-key:disabled { translate: none; box-shadow: 0 2px 0 var(--btn-lip); }
+.t-btn.speech-key.out { width: 44px; min-width: 44px; }
+.speech-key.out .speech-word { display: none; }
+.speech-key svg { overflow: visible; }
 .speech-key.lift {
   box-shadow: 0 10px 22px -6px rgba(29, 26, 22, 0.35), 0 2px 0 var(--btn-lip);
   cursor: grabbing;

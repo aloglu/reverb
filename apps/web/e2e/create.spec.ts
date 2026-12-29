@@ -255,11 +255,11 @@ test('New Stack: Esc brings the key back with the stack it had', async ({ page }
 
 test('dropdown: a new choice changes the key in sequence (old words out, then new words in), never a cut', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
-  const select = page.getByRole('combobox', { name: 'Sound Pack' });
+  const select = page.getByRole('combobox', { name: 'Sound Effects' });
   await expect(select).toBeVisible();
   const before = await select.inputValue();
   const target = before === 'chime' ? 'wood' : 'chime';
-  const val = 'select[aria-label="Sound Pack"] .dd-val';
+  const val = 'select[aria-label="Sound Effects"] .dd-val';
   try {
     const f = await record(page, [val], () => select.selectOption(target), 700);
     test.skip(!f.some((x) => x.s[val]), 'This browser shows the plain dropdown');
@@ -385,7 +385,7 @@ test('dropdown: the keyboard reaches the dropdown itself (one Tab stop), opens i
   const before = await select.inputValue();
   try {
     // From the dropdown before it, one Tab reaches this one: the key inside is not a stop of its own.
-    await page.getByRole('combobox', { name: 'Sound Pack' }).focus();
+    await page.getByRole('combobox', { name: 'Sound Effects' }).focus();
     await page.keyboard.press('Tab');
     await expect(select).toBeFocused();
     await page.keyboard.press('Enter');

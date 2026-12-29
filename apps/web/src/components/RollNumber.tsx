@@ -7,11 +7,11 @@ const SPRING = EASE.spring;
 
 /**
  * A number that rolls when it changes: up when it grows, down when it
- * shrinks. Only this number moves. It has room for two digits, so for 0 to
- * 99 nothing beside it moves; a third digit widens the room smoothly.
+ * shrinks. Only this number moves. It has room for `digits` digits, so up to
+ * that nothing beside it moves; one more digit widens the room smoothly.
  * `align`: the side the digits keep to inside the room.
  */
-export function RollNumber({ value, align = 'start' }: { value: number; align?: 'start' | 'end' }) {
+export function RollNumber({ value, align = 'start', digits = 2 }: { value: number; align?: 'start' | 'end'; digits?: number }) {
   const box = useRef<HTMLSpanElement>(null);
   const last = useRef(value);
 
@@ -54,7 +54,7 @@ export function RollNumber({ value, align = 'start' }: { value: number; align?: 
       ref={box}
       className="roll-number"
       data-align={align}
-      style={{ width: `${Math.max(2, String(value).length)}ch` }}
+      style={{ width: `${Math.max(digits, String(value).length)}ch` }}
     />
   );
 }

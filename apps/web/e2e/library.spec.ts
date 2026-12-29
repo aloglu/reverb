@@ -7,6 +7,8 @@ const button = (page: Page, name: string) =>
 async function checkSheet(page: Page) {
   const panel = page.getByRole('dialog');
   await expect(panel).toBeVisible();
+  // A click during the slide can miss its button.
+  await expect.poll(() => panel.evaluate((el) => el.getAnimations().length)).toBe(0);
   await expect.poll(() => panel.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
   await expect.poll(() => panel.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 }

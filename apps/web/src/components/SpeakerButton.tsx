@@ -119,7 +119,7 @@ export function SpeakerButton({
     const cx = k.left + k.width / 2;
     const cy = k.top + k.height / 2;
     const [top] = getRange();
-    return cy < top - 4 || Math.hypot(cx - (h.left + 15), cy - (h.top + 15)) < 56;
+    return cy < top - 4 || Math.hypot(cx - (h.left + h.width / 2), cy - (h.top + h.height / 2)) < 56;
   }, [getRange]);
 
   const rest = useCallback(() => {
@@ -280,12 +280,12 @@ export function SpeakerButton({
       <button
         ref={btnRef}
         type="button"
-        className={`t-btn icon-only study-action speech-key${isPressed ? ' down' : ''}${isPlaying ? ' on' : ''}${out ? ' out' : ''}${lifted ? ' lift' : ''}`}
+        className={`t-btn study-key speech-key${isPressed ? ' down' : ''}${isPlaying ? ' on' : ''}${out ? ' out' : ''}${lifted ? ' lift' : ''}`}
         style={{ '--beat': beatSec } as React.CSSProperties}
         disabled={disabled}
-        aria-label={`Read aloud. Hold to read slowly${movable ? ', drag to move' : ''}.`}
+        aria-label={`Listen. Hold to listen slowly${movable ? ', drag to move' : ''}.`}
         aria-pressed={isPlaying}
-        title={`Read aloud (R). Hold to read slowly${movable ? ', drag to move' : ''}.`}
+        title={`Listen (R). Hold to listen slowly${movable ? ', drag to move' : ''}.`}
         onContextMenu={(e) => e.preventDefault()}
         onMouseDown={(e) => e.preventDefault()}
         onBlur={() => {
@@ -333,6 +333,7 @@ export function SpeakerButton({
           <path className="speech-w" d="M15.5 8.5a5 5 0 0 1 0 7" />
           <path className="speech-w speech-w2" d="M19 5a10 10 0 0 1 0 14" />
         </svg>
+        <span className="speech-word">Listen</span>
       </button>
     </div>
   );

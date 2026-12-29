@@ -82,7 +82,7 @@ test('undo with Z brings the card back and removes the answer on the server', { 
   await expect(cardFront(page)).toContainText(front);
   await expect(page.locator('.card-flipper.flipped')).toBeVisible();
   await expect.poll(async () => (await serverCard(page, stack.id, front)).isDue).toBe(true);
-  await expect(page.getByRole('button', { name: 'Undo last rating' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Undo last rating' })).toBeDisabled();
 });
 
 test('Typed recall: a wrong answer shows a diff, a right one shows Matched; the user still rates', { tag: '@once' }, async ({ page }) => {
@@ -151,7 +151,7 @@ test('cloze card hides the word on the front and shows it on the back; hints ope
 
   await page.keyboard.press('Space');
   await expect(cardBack(page)).toContainText('powerhouse');
-  await expect(page.getByRole('button', { name: 'Hint' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Hint' })).toBeDisabled();
 });
 
 test('edit a card during review: the Manual card, saved on its own, and the change shows at once', { tag: '@once' }, async ({ page }) => {

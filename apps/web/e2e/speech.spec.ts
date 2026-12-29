@@ -112,7 +112,7 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   });
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toBeVisible();
-  await expect(page.getByRole('button', { name: /Read aloud/ })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: /^Listen/ })).toHaveCount(0);
   release();
   await page.unroute(slowRoute);
 
@@ -266,7 +266,7 @@ test('member sees Text to Speech section without admin controls, picks their own
     });
     await gp.goto(`/study/${stack.slug}`);
     await expect(cardFront(gp)).toContainText('Hello member');
-    await gp.getByRole('button', { name: /Read aloud/ }).click();
+    await gp.getByRole('button', { name: /^Listen/ }).click();
     await expect.poll(() => cardUrls.length).toBeGreaterThan(0);
     const firstCardUrl = cardUrls[0];
 
@@ -276,7 +276,7 @@ test('member sees Text to Speech section without admin controls, picks their own
 
     await gp.goto(`/study/${stack.slug}`);
     await expect(cardFront(gp)).toContainText('Hello member');
-    await gp.getByRole('button', { name: /Read aloud/ }).click();
+    await gp.getByRole('button', { name: /^Listen/ }).click();
     await expect.poll(() => cardUrls.length).toBeGreaterThan(1);
     expect(cardUrls.at(-1)).not.toBe(firstCardUrl);
 
@@ -307,7 +307,7 @@ test('speaker taps for normal speed, holds for 1/4 speed, stops on flip, and fal
     await page.goto(`/study/${stack.slug}`);
     await expect(cardFront(page)).toContainText('FAIL_ONCE test phrase');
 
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     await expect(speaker).toBeVisible();
 
     // First tap: fake OpenRouter returns 402 once -> falls back to device voice for this tap.
@@ -371,7 +371,7 @@ test('desktop: the speaker stays in the header', async ({ page }, info) => {
     await page.evaluate(() => localStorage.setItem('reverb.speakerSpot', '{"side":"left","y":0.5}'));
     await page.reload();
     await expect(cardFront(page)).toBeVisible();
-    const speaker = page.getByRole('button', { name: 'Read aloud. Hold to read slowly.', exact: true });
+    const speaker = page.getByRole('button', { name: 'Listen. Hold to listen slowly.', exact: true });
     const home = (await speaker.boundingBox())!;
     const stage = (await page.locator('.card-stage').boundingBox())!;
     expect(home.y + home.height).toBeLessThanOrEqual(stage.y);
@@ -403,9 +403,21 @@ test('speaker drags to an edge, remembers its spot across reload, and returns ho
     await page.reload();
     await expect(cardFront(page)).toBeVisible();
 
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     const homeBox = (await speaker.boundingBox())!;
-    expect(Math.round(homeBox.width)).toBe(30);
+    const undo = page.getByRole('button', { name: 'Undo last rating' });
+    const hint = page.getByRole('button', { name: 'Hint' });
+    const widths = async () => {
+      const [u, h] = [(await undo.boundingBox())!, (await hint.boundingBox())!];
+      return [Math.round(u.width), Math.round(h.width), Math.round(h.x + h.width)];
+    };
+    const rowBox = (await page.locator('.study-keys').boundingBox())!;
+    const rowEnd = Math.round(rowBox.x + rowBox.width);
+    // At home: three equal keys, 44px high, and Listen ends the row.
+    expect(Math.round(homeBox.height)).toBe(44);
+    expect(Math.abs(homeBox.width - (await undo.boundingBox())!.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(homeBox.x + homeBox.width - rowEnd)).toBeLessThanOrEqual(1);
+    const homeWidths = await widths();
 
     // Drag to left edge of the card stage.
     const stageBox = (await page.locator('.card-stage').boundingBox())!;
@@ -414,9 +426,13 @@ test('speaker drags to an edge, remembers its spot across reload, and returns ho
     await page.mouse.move(stageBox.x + 12, stageBox.y + stageBox.height / 2, { steps: 10 });
     await page.mouse.up();
 
-    // Becomes 44px, docked near left edge, and Hint slides into its place (.speaker-free).
+    // Becomes 44px, docked near left edge, and Undo and Hint open up over its place.
     await expect(speaker).toHaveClass(/\bout\b/);
-    await expect(page.locator('.study-keys')).toHaveClass(/\bspeaker-free\b/);
+    await expect(page.locator('.study-keys')).not.toHaveClass(/\bwith-listen\b/);
+    await expect.poll(async () => (await widths())[2]).toBe(rowEnd);
+    const wide = await widths();
+    expect(wide[0]).toBeGreaterThan(homeWidths[0]! + 30);
+    expect(Math.abs(wide[0]! - wide[1]!)).toBeLessThanOrEqual(1);
     await expect.poll(async () => Math.round((await speaker.boundingBox())!.width)).toBe(44);
     // Wait for the drop spring animation to finish before measuring the resting position.
     await expect.poll(() => speaker.evaluate((el) => el.getAnimations().length)).toBe(0);
@@ -439,8 +455,9 @@ test('speaker drags to an edge, remembers its spot across reload, and returns ho
     await page.mouse.up();
 
     await expect(speaker).not.toHaveClass(/\bout\b/);
-    await expect(page.locator('.study-keys')).not.toHaveClass(/\bspeaker-free\b/);
-    await expect.poll(async () => Math.round((await speaker.boundingBox())!.width)).toBe(30);
+    await expect(page.locator('.study-keys')).toHaveClass(/\bwith-listen\b/);
+    await expect.poll(async () => Math.round((await speaker.boundingBox())!.width)).toBe(Math.round(homeBox.width));
+    await expect.poll(widths).toEqual(homeWidths);
   } finally {
     await page.evaluate(() => localStorage.removeItem('reverb.speakerSpot'));
     await setTtsPref(page, false);
@@ -458,14 +475,14 @@ test('360px phone: More fits with Undo, Hint and speaker all visible', { tag: '@
     ]);
     await page.goto(`/study/${stack.slug}`);
     await expect(cardFront(page)).toBeVisible();
-    // Rate first card so Undo appears on the second card alongside Hint, speaker, and More.
+    // Rate the first card so Undo has something to do on the second.
     await page.getByRole('button', { name: 'Show Answer' }).click();
     await page.locator('.r-key', { hasText: 'Good' }).click();
     await expect(cardFront(page)).toContainText('Second card');
 
     const undo = page.getByRole('button', { name: 'Undo last rating' });
     const hint = page.getByRole('button', { name: 'Hint' });
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     const more = page.getByRole('button', { name: /^More for / });
     for (const el of [undo, hint, speaker, more]) await expect(el).toBeVisible();
 
@@ -493,7 +510,7 @@ test('moving the speaker to an edge leaves Hint and Undo clickable without force
     await page.reload();
     await expect(cardFront(page)).toBeVisible();
 
-    // Rate the first card with Easy so Undo and Hint are both visible on the second card.
+    // Rate the first card with Easy so Undo and Hint both have something to do on the second card.
     const firstFront = (await cardFront(page).innerText()).trim();
     const expectedHint = firstFront === 'Card one' ? 'Hint two' : 'Hint one';
     const expectedUndoBack = firstFront === 'Card one' ? 'Back one' : 'Back two';
@@ -501,20 +518,20 @@ test('moving the speaker to an edge leaves Hint and Undo clickable without force
     await page.locator('.r-key', { hasText: 'Easy' }).click();
     await expect(cardFront(page)).toContainText(firstFront === 'Card one' ? 'Card two' : 'Card one');
 
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     const hint = page.getByRole('button', { name: 'Hint' });
     const undo = page.getByRole('button', { name: 'Undo last rating' });
-    await expect(hint).toBeVisible();
-    await expect(undo).toBeVisible();
+    await expect(hint).toBeEnabled();
+    await expect(undo).toBeEnabled();
 
-    // Drag the speaker down to the left edge so Hint slides over .speaker-home.
+    // Drag the speaker down to the left edge so Hint opens up over its place.
     const homeBox = (await speaker.boundingBox())!;
     const stageBox = (await page.locator('.card-stage').boundingBox())!;
     await page.mouse.move(homeBox.x + homeBox.width / 2, homeBox.y + homeBox.height / 2);
     await page.mouse.down();
     await page.mouse.move(stageBox.x + 12, stageBox.y + stageBox.height / 2, { steps: 10 });
     await page.mouse.up();
-    await expect(page.locator('.study-keys')).toHaveClass(/\bspeaker-free\b/);
+    await expect(page.locator('.study-keys')).not.toHaveClass(/\bwith-listen\b/);
     await page.waitForTimeout(380);
 
     // Real click on Hint (no force) opens the hint box.
@@ -540,7 +557,7 @@ test('clicking the speaker with a mouse does not trap Space; keyboard focus stil
     await page.goto(`/study/${stack.slug}`);
     await expect(cardFront(page)).toContainText('Mouse focus card');
 
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     await speaker.click();
     await expect.poll(() =>
       page.evaluate(() => (window as unknown as { __ttsLog: { spoken: unknown[] } }).__ttsLog.spoken.length),
@@ -597,7 +614,7 @@ test('quick voice changes finish in order while Study opens without waiting for 
       dispatchEvent(new PopStateEvent('popstate'));
     }, stack.slug);
     await expect(cardFront(page)).toContainText('Quick voice');
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     await speaker.click();
     expect(writes).toEqual(['Aoede']);
     expect(cards).toHaveLength(0);
@@ -632,7 +649,7 @@ test('a voice changed on another device costs one tap at most, then the AI voice
     await first;
     await page.request.patch('/api/me/preferences', { data: { speechVoice: 'Puck' } });
 
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     const fresh = page.waitForResponse((r) => r.url().endsWith('/api/speech/status') && r.ok());
     await speaker.click();
     await expect.poll(log).toEqual([1, 0]);
@@ -664,7 +681,7 @@ test('a recording stays on the device after the app closes, and leaves it at sig
       await expect(cardFront(page)).toContainText('Kept recording');
       await status;
     };
-    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const speaker = page.getByRole('button', { name: /^Listen/ });
     await open();
     await speaker.click();
     await expect.poll(played).toBe(1);

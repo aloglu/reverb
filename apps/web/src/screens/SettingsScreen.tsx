@@ -466,9 +466,9 @@ function SettingsContent({
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="text-sm font-semibold">Sound Pack</div>
+            <div className="text-sm font-semibold">Sound Effects</div>
             <Select
-              ariaLabel="Sound Pack"
+              ariaLabel="Sound Effects"
               value={preferences.soundPack}
               onChange={(v) => {
                 const pack = v as SoundPack;
@@ -476,12 +476,12 @@ function SettingsContent({
                 onUpdatePreferences({ soundPack: pack, sound: pack !== 'off' });
               }}
               options={[
+                { value: 'off', label: 'Off' },
                 { value: 'paper', label: 'Paper' },
                 { value: 'chime', label: 'Chime' },
                 { value: 'droplet', label: 'Droplet' },
                 { value: 'mechanical', label: 'Mechanical' },
                 { value: 'wood', label: 'Wood' },
-                { value: 'off', label: 'Off' },
               ]}
             />
           </div>

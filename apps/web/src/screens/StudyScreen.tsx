@@ -655,8 +655,7 @@ export function StudyScreen({
       ? `translate3d(${Math.round(exitingDir * exitDistance)}px, -24px, 0) rotate(${exitingDir * 16}deg)`
       : 'translate3d(0, 0, 0)';
 
-  const undoBtn = usePresence(undoStack.length > 0, 180);
-  const hintBtn = usePresence(Boolean(current && !flipped && current.hint), 180);
+  const hasHint = Boolean(current && !flipped && current.hint);
 
   if (loadError) {
     return (
@@ -672,6 +671,9 @@ export function StudyScreen({
   }
 
   const title = current?.stackName ?? stackName ?? 'Study Desk';
+  const answered = results.filter((r) => r !== null).length;
+  const total = queue.length + waitingCount;
+  const listening = textToSpeech && Boolean(current);
 
   // Nothing shows while the cards load, unless it is slow: then a note fades in.
   // The note and the study view swap without a gap.
@@ -683,122 +685,94 @@ export function StudyScreen({
       </div>
     ) : (
     <section className="w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
-      {/* Study Header (meta lives cleanly OFF the card) */}
-      <div className="flex items-center justify-between gap-2 relative z-[5]">
-        {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
-        <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Today" aria-label="Back to Today">
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </button>
-        <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-sm font-bold min-w-0">
-            <MenuButton
-              label={`More for ${title}`}
-              className="title-key"
-              align="start"
-              deal
-              items={[
-                ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
-                {
-                  label: 'Study Options',
-                  onSelect: () => {
-                    playClick(380);
-                    setOptionsOpen(true);
+      {/* Study header: the name and the progress, and the keys under them (off the card). */}
+      <div className="study-head">
+        <div className="study-head-row">
+          {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
+          <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Today" aria-label="Back to Today">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
+          </button>
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-2 min-w-0">
+              <MenuButton
+                label={`More for ${title}`}
+                className="title-key"
+                align="start"
+                deal
+                items={[
+                  ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
+                  {
+                    label: 'Study Options',
+                    onSelect: () => {
+                      playClick(380);
+                      setOptionsOpen(true);
+                    },
                   },
-                },
-              ]}
-            >
-              <span className="truncate">{title}</span>
-              <span className="title-chev" aria-hidden="true" />
-            </MenuButton>
-            {practiceBadge.mounted && (
-              <span
-                className={`practice-badge text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${practiceBadge.leaving ? 'practice-badge-out' : ''}`}
-                style={{ background: 'var(--accent-soft)', color: 'var(--accent)' }}
+                ]}
               >
-                Free Practice
-              </span>
+                <span className="title-name">{title}</span>
+                <span className="title-chev" aria-hidden="true" />
+              </MenuButton>
+              {practiceBadge.mounted && (
+                <span className={`practice-badge ${practiceBadge.leaving ? 'practice-badge-out' : ''}`}>Free Practice</span>
+              )}
+            </div>
+            {queue.length > 0 && (
+              <div className="study-progress">
+                {/* Accent: progress is "where you are", not a status (see the colour rules in theme.css). */}
+                <span className="study-bar">
+                  <i style={{ width: `${Math.round((answered / total) * 100)}%` }} />
+                </span>
+                <span className="study-count">
+                  {/* Both numbers have room for the total's digits, so nothing moves while they roll. */}
+                  <RollNumber value={answered} align="end" digits={String(total).length} /> / <RollNumber value={total} digits={1} />
+                </span>
+              </div>
             )}
           </div>
-          {queue.length > 0 && (
-            <div className="flex items-center gap-2 min-w-0">
-              <div
-                className="flex-1 max-w-28 min-w-[20px] sm:flex-none sm:w-36 h-1.5 rounded-full overflow-hidden"
-                style={{ background: 'var(--well)', boxShadow: 'var(--well-shadow)' }}
-              >
-                {(() => {
-                  const completed = results.filter((r) => r !== null).length;
-                  const pct = Math.round((completed / (queue.length + waitingCount)) * 100);
-                  return (
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${pct}%`,
-                        // Accent: progress is "where you are", not a status (see the colour rules in theme.css).
-                        background: 'var(--accent)',
-                        transition: 'width 0.32s var(--spring)',
-                      }}
-                    />
-                  );
-                })()}
-              </div>
-              <span className="study-count text-[11px] font-semibold tabular-nums whitespace-pre shrink-0" style={{ color: 'var(--ink-3)' }}>
-                {/* Each number has room for two digits, so nothing moves while it rolls. */}
-                <RollNumber value={results.filter((r) => r !== null).length} align="end" /> / <RollNumber value={queue.length + waitingCount} />
-              </span>
-            </div>
-          )}
         </div>
 
-        {/* Header actions: Undo, Hint, speaker (when enabled), More. */}
-        <div className={`study-keys${textToSpeech && current && speakerFree ? ' speaker-free' : ''}`}>
-          <span className="study-beside">
-            {undoBtn.mounted && (
-              <button
-                className={`t-btn icon-only study-action ${undoBtn.leaving ? 'study-action-out' : ''}`}
-                style={{ height: 30, width: 30, minWidth: 30 }}
-                onClick={handleUndo}
-                disabled={undoing || undoBtn.leaving}
-                aria-hidden={undoBtn.leaving || undefined}
-                title="Undo last rating (Z)"
-                aria-label="Undo last rating"
-              >
-                <svg className="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+        {/* The keys keep their places. Undo and Hint go pale while they have nothing to do;
+            when Listen leaves the row, they open up over its place. */}
+        {queue.length > 0 && (
+          <div className={`study-keys${listening && !speakerFree ? ' with-listen' : ''}`}>
+            <div className="study-pair">
+              <button className="t-btn study-key" onClick={handleUndo} disabled={undoStack.length === 0} title="Undo last rating (Z)" aria-label="Undo last rating">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                   <path d="M9 14 4 9l5-5" />
                   <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
                 </svg>
+                Undo
               </button>
-            )}
-            {hintBtn.mounted && (
               <button
-                className={`t-btn study-action study-hint-btn ${hintShown ? 'active' : ''} ${hintBtn.leaving ? 'study-action-out' : ''}`}
+                className={`t-btn study-key ${hasHint && hintShown ? 'active' : ''}`}
                 onClick={() => {
                   playClick(420);
                   setHintShown((h) => !h);
                 }}
-                disabled={hintBtn.leaving}
-                aria-hidden={hintBtn.leaving || undefined}
-                title="Toggle hint"
+                disabled={!hasHint}
+                aria-expanded={hasHint && hintShown}
               >
-                <Icon name="hint" className="w-3.5 h-3.5" />
+                <Icon name="hint" />
                 Hint
               </button>
+            </div>
+            {listening && (
+              <SpeakerButton
+                disabled={!spokenText}
+                speechState={speechState}
+                rate={speechRate}
+                stageRef={stageRef}
+                dockRef={dockRef}
+                onSpeak={handleSpeak}
+                onStop={stopSpeech}
+                onFreeChange={setSpeakerFree}
+              />
             )}
-          </span>
-          {textToSpeech && current && (
-            <SpeakerButton
-              disabled={!spokenText}
-              speechState={speechState}
-              rate={speechRate}
-              stageRef={stageRef}
-              dockRef={dockRef}
-              onSpeak={handleSpeak}
-              onStop={stopSpeech}
-              onFreeChange={setSpeakerFree}
-            />
-          )}
-        </div>
+          </div>
+        )}
       </div>
 
       {/* Main Card Stage. The end panel and the cards swap without a gap (Keep Going, last card). */}
@@ -821,7 +795,6 @@ export function StudyScreen({
         >
           <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
           {(() => {
-            const answered = results.filter((r) => r !== null).length;
             if (answered === 0) return null;
             const minutes = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60_000));
             return (
@@ -871,7 +844,7 @@ export function StudyScreen({
       ) : (
         <>
           <div className="flex flex-col">
-            <div ref={stageRef} className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[420px] select-none">
+            <div ref={stageRef} className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[clamp(340px,calc(100dvh-332px),420px)] select-none">
             {/* A new deal with a different first card: the old card goes back into the stack, then the new one is dealt (.card-deal-wrap). */}
             <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full" motion={() => ({ exit: UNDEAL, enter: PLAIN })}>
             <div key={`${dealEpoch}:${current.entryKey ?? current.id}`} className="card-deal-wrap">
@@ -1011,7 +984,7 @@ export function StudyScreen({
               </div>
             </div>
             <div className="hidden sm:block text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
-              Space to flip · 1–4 to rate · Z to undo{textToSpeech ? ' · R to read' : ''}
+              Space to flip · 1–4 to rate · Z to undo{textToSpeech ? ' · R to listen' : ''}
             </div>
           </div>
         </>
