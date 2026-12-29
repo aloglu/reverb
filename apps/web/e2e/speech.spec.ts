@@ -124,7 +124,7 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await expect(section).toBeVisible();
   const ttsSwitch = section.getByRole('switch', { name: 'Text to Speech' });
   await expect(ttsSwitch).not.toBeChecked();
-  await expect(section.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
+  await expect(section.getByText('Card text is sent to OpenRouter.')).not.toBeVisible();
   // While it is off, only the switch shows.
   await expect(section.getByLabel('OpenRouter Key')).toBeHidden();
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeHidden();
@@ -198,11 +198,32 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await expect(ask).toHaveCount(0);
   await expect(section.getByText('••••4f2a')).toBeVisible();
   await section.getByRole('button', { name: 'Remove…' }).click();
-  await ask.getByRole('button', { name: 'Remove Key' }).click();
+  // The page behind the popup stays as it is until the popup is gone. Then it closes with the words it had.
+  const frames = await page.evaluate(async () => {
+    const out: { popup: boolean; height: number; voice: string; dim: string; seen: boolean }[] = [];
+    const box = document.querySelector('#settings-speech')!;
+    const voice = box.querySelector('select, [role="combobox"]')!;
+    const remove = Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"] button')).find((b) => b.textContent === 'Remove Key')!;
+    remove.click();
+    for (const end = performance.now() + 1500; performance.now() < end; ) {
+      await new Promise(requestAnimationFrame);
+      out.push({
+        popup: Boolean(document.querySelector('[role="dialog"]')),
+        height: Math.round(box.getBoundingClientRect().height),
+        voice: voice.querySelector('.dd-val')!.textContent!,
+        dim: getComputedStyle(voice).opacity,
+        seen: getComputedStyle(voice).visibility === 'visible',
+      });
+    }
+    return out;
+  });
+  expect(new Set(frames.filter((f) => f.popup).map((f) => f.height)).size).toBe(1);
+  expect(new Set(frames.filter((f) => f.seen).map((f) => f.voice + f.dim)).size).toBe(1);
+  expect(new Set(frames.map((f) => f.height)).size, 'the rows close with motion').toBeGreaterThan(4);
   await expect(ask).toHaveCount(0);
   await expect(section.getByLabel('OpenRouter Key')).toBeVisible();
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
-  await expect(section.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
+  await expect(section.getByText('Card text is sent to OpenRouter.')).not.toBeVisible();
   await expect(voiceSelect).toBeHidden();
   await setTtsPref(page, false);
 });

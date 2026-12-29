@@ -253,6 +253,25 @@ test('New Stack: Esc brings the key back with the stack it had', async ({ page }
 
 // ---------- The dropdowns ----------
 
+test('dropdown: a busy moment after the pick does not leave the key empty', { tag: '@once' }, async ({ page }) => {
+  await page.goto('/settings');
+  const select = page.getByRole('combobox', { name: 'Sound Effects' });
+  const before = await select.inputValue();
+  try {
+    await select.selectOption(before === 'chime' ? 'wood' : 'chime');
+    // Both halves are with the browser at once, so no script has to start the new words.
+    const waiting = await select.evaluate((el) =>
+      Array.from(el.querySelectorAll('.dd-val')).map((v) => v.getAnimations().map((a) => a.effect!.getTiming().delay)),
+    );
+    test.skip(waiting.length === 0, 'This browser shows the plain dropdown');
+    expect(waiting).toEqual([[0], [110]]);
+    await expect(select.locator('.dd-val')).toHaveCount(1);
+  } finally {
+    await page.waitForLoadState('networkidle');
+    expect((await page.request.patch('/api/me/preferences', { data: { soundPack: before } })).ok()).toBe(true);
+  }
+});
+
 test('dropdown: a new choice changes the key in sequence (old words out, then new words in), never a cut', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const select = page.getByRole('combobox', { name: 'Sound Effects' });

@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useHeld, usePresence } from '../lib/presence';
 
 /**
  * A number field with its unit inside the border ("$" before, "min" after).
@@ -118,12 +119,15 @@ export function formatGrouped(n: number): string {
 /**
  * Opens and closes its content with the app's one reveal motion (.reveal-box).
  * Closed content stays in the page for the motion, but the keyboard and
- * screen readers skip it.
+ * screen readers skip it. While it closes it keeps the words it had, so
+ * nothing changes or goes empty in the middle of the motion.
  */
 export function Reveal({ open, children, className = '' }: { open: boolean; children: ReactNode; className?: string }) {
+  const { leaving } = usePresence(open, 440);
+  const shown = useHeld(children, !leaving);
   return (
     <div className={`reveal-box ${className}`} data-open={open} inert={!open} aria-hidden={!open}>
-      <div className="reveal-box-inner">{children}</div>
+      <div className="reveal-box-inner">{shown}</div>
     </div>
   );
 }

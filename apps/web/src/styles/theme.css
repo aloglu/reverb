@@ -2599,7 +2599,8 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   select.dd:disabled { opacity: 0.55; cursor: default; }
   /* The key fills the whole dropdown, so every tap on it opens the list. */
   select.dd > .dd-key { all: unset; display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; align-self: stretch; }
-  .dd-val-box { display: inline-flex; min-width: 0; flex: 1; }
+  .dd-val-box { position: relative; display: inline-flex; min-width: 0; flex: 1; }
+  .dd-val-old { position: absolute; left: 0; top: 0; }
   .dd-val { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
   .dd-val .dd-nm { overflow: hidden; text-overflow: ellipsis; }
   select.dd::picker-icon {
@@ -2763,7 +2764,8 @@ button.dd-custom {
 }
 button.dd-custom:disabled { opacity: 0.55; cursor: default; }
 button.dd-custom > .dd-key { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; align-self: stretch; }
-button.dd-custom .dd-val-box { display: inline-flex; min-width: 0; flex: 1; }
+button.dd-custom .dd-val-box { position: relative; display: inline-flex; min-width: 0; flex: 1; }
+button.dd-custom .dd-val-old { position: absolute; left: 0; top: 0; }
 button.dd-custom .dd-val { display: flex; align-items: center; gap: 7px; min-width: 0; overflow: hidden; white-space: nowrap; }
 button.dd-custom .dd-val .dd-nm { overflow: hidden; text-overflow: ellipsis; }
 button.dd-custom .dd-chev {

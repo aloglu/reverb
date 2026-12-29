@@ -122,6 +122,8 @@ interface SheetModalProps {
   variant?: 'sheet' | 'dialog';
   /** The dialog's name for screen readers, for example "Edit Card". */
   ariaLabel: string;
+  /** Runs when the dialog is off the screen, for a change on the page that the person should see. */
+  onClosed?: () => void;
 }
 
 export function SheetModal({
@@ -132,10 +134,13 @@ export function SheetModal({
   panelClassName = '',
   variant = 'sheet',
   ariaLabel,
+  onClosed,
 }: SheetModalProps) {
   const [mounted, setMounted] = useState(open);
   if (open && !mounted) setMounted(true);
   const [visible, setVisible] = useState(false);
+  const closed = useRef(onClosed);
+  closed.current = onClosed;
   const [vp, setVp] = useState<{ top: number; height: number } | null>(() => {
     if (typeof window === 'undefined' || !window.visualViewport) return null;
     return { top: window.visualViewport.offsetTop, height: window.visualViewport.height };
@@ -190,6 +195,8 @@ export function SheetModal({
     setVisible(false);
     const timer = window.setTimeout(() => {
       setMounted(false);
+      // In a frame of its own: taking the dialog off the page already fills this one.
+      afterPaint(() => closed.current?.());
     }, motionReduced() ? 0 : SHEET_EXIT_MS);
     return () => window.clearTimeout(timer);
   }, [open, mounted]);

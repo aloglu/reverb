@@ -17,6 +17,7 @@ import {
 import { Reveal } from './Field';
 import { SheetModal } from './ModalPortal';
 import { Select } from './Select';
+import { LABEL, Swap } from './Swap';
 
 interface SpeechSettingsProps {
   refresh: boolean;
@@ -61,6 +62,8 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
   const [savingKey, setSavingKey] = useState(false);
   const [removingKey, setRemovingKey] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
+  // The result of Remove Key. The page changes when the popup is gone, not behind it.
+  const afterRemove = useRef<(() => void) | null>(null);
 
   const [modelInput, setModelInput] = useState(() => cachedAdmin?.model ?? DEFAULT_MODEL);
   const [modelError, setModelError] = useState('');
@@ -71,12 +74,14 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const lastSavedKeyRef = useRef('');
+  const hasKeyRef = useRef(adminState.hasKey);
   const pasteTimerRef = useRef<number | null>(null);
   const sampleReqRef = useRef(0);
   const adminReqRef = useRef(0);
   const mountedRef = useRef(true);
 
   function applyAdminSettings(next: SpeechAdminSettings, syncModelInput = true) {
+    hasKeyRef.current = next.hasKey;
     setAdminState(next);
     if (syncModelInput) setModelInput(next.model);
     rememberSpeechAdmin(next);
@@ -112,7 +117,8 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
 
   async function saveKey(rawValue?: string) {
     const candidate = (rawValue ?? keyInputRef.current?.value ?? keyInput).trim();
-    if (!candidate || savingKey) return;
+    // With a key saved, the field is only on its way out.
+    if (!candidate || savingKey || hasKeyRef.current) return;
     if (candidate === lastSavedKeyRef.current) return;
     lastSavedKeyRef.current = candidate;
     const req = ++adminReqRef.current;
@@ -145,20 +151,25 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
     stopSpeech();
     const req = ++adminReqRef.current;
     setRemovingKey(true);
-    setKeyError('');
-    setModelError('');
-    setSampleError('');
     try {
       const next = await trackSpeechSave(apiFetch<SpeechAdminSettings>('/api/speech/key', {
         method: 'DELETE',
       }));
       if (!mountedRef.current || req !== adminReqRef.current) return;
-      setKeyInput('');
-      lastSavedKeyRef.current = '';
-      applyAdminSettings(next);
+      rememberSpeechAdmin(next);
+      afterRemove.current = () => {
+        if (req !== adminReqRef.current) return;
+        setKeyInput('');
+        setKeyError('');
+        setModelError('');
+        setSampleError('');
+        lastSavedKeyRef.current = '';
+        applyAdminSettings(next);
+      };
     } catch (err) {
       if (mountedRef.current && req === adminReqRef.current) {
-        setKeyError(err instanceof Error ? err.message : 'Could not remove the key.');
+        const message = err instanceof Error ? err.message : 'Could not remove the key.';
+        afterRemove.current = () => setKeyError(message);
       }
     } finally {
       if (mountedRef.current) {
@@ -266,11 +277,11 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
             <label htmlFor="pref-tts" className="cursor-pointer">
               Text to Speech
             </label>
-            {hasKey && (
+            <Reveal open={hasKey}>
               <p className="draft-status mt-0.5 font-normal" id="pref-tts-detail">
                 Card text is sent to OpenRouter.
               </p>
-            )}
+            </Reveal>
           </div>
           <button
             id="pref-tts"
@@ -293,24 +304,20 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
           {isAdmin && (
             <>
               <div className="notification-row speech-key-row">
-                {adminState.hasKey ? (
-                  <>
-                    <span>OpenRouter Key</span>
+                <span id="speech-key-name">OpenRouter Key</span>
+                <Swap id={adminState.hasKey ? 'saved' : 'field'} motion={() => LABEL}>
+                  {adminState.hasKey ? (
                     <span className="speech-key-saved">
                       <b>••••{adminState.keyTail ?? ''}</b>
                       <button
                         type="button"
                         className="t-btn"
-                        disabled={removingKey}
                         onClick={() => setConfirmRemove(true)}
                       >
                         Remove…
                       </button>
                     </span>
-                  </>
-                ) : (
-                  <>
-                    <span id="speech-key-name">OpenRouter Key</span>
+                  ) : (
                     <input
                       ref={keyInputRef}
                       id="speech-key"
@@ -347,8 +354,8 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
                         }
                       }}
                     />
-                  </>
-                )}
+                  )}
+                </Swap>
               </div>
 
               <Reveal open={Boolean(keyError)}>
@@ -415,7 +422,7 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
                 ariaLabel="Voice"
                 value={selectedVoice}
                 options={voiceOptions}
-                disabled={!hasVoices || savingModel || removingKey}
+                disabled={!hasVoices || savingModel}
                 onChange={(v) => void handleVoiceChange(v)}
               />
             </div>
@@ -429,14 +436,25 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
         </Reveal>
       </div>
 
-      <SheetModal open={confirmRemove} ariaLabel="Remove OpenRouter Key" onClose={() => setConfirmRemove(false)} maxWidthClass="max-w-sm">
+      <SheetModal
+        open={confirmRemove}
+        ariaLabel="Remove OpenRouter Key"
+        onClose={() => {
+          if (!removingKey) setConfirmRemove(false);
+        }}
+        onClosed={() => {
+          afterRemove.current?.();
+          afterRemove.current = null;
+        }}
+        maxWidthClass="max-w-sm"
+      >
         <div className="flex flex-col gap-4">
           <div className="text-base font-bold">Remove the OpenRouter key?</div>
           <p className="text-sm leading-relaxed m-0" style={{ color: 'var(--ink-2)' }}>
             Every member goes back to the voice of their device. To use these voices again, you paste the key again.
           </p>
           <div className="flex justify-end gap-2">
-            <button type="button" className="t-btn" onClick={() => setConfirmRemove(false)}>
+            <button type="button" className="t-btn" disabled={removingKey} onClick={() => setConfirmRemove(false)}>
               Cancel
             </button>
             <button type="button" className="t-btn primary danger-fill" disabled={removingKey} onClick={() => void handleRemoveKey()}>

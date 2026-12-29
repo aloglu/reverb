@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { attachScrollBar } from '../lib/scrollBar';
 import { canAutoFocus, usePresence } from '../lib/presence';
 import { dismissOutside, guardNativeSelects } from '../lib/dismiss';
-import { LABEL, Swap } from './Swap';
+import { KeyWords } from './KeyWords';
 
 /**
  * True when the browser can restyle native <select> ("customizable select",
@@ -119,7 +119,8 @@ function CustomSelect({
 }: SelectProps) {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<PopPos | null>(null);
-  const pop = usePresence(open, 200);
+  // Longer than its exit: taking the list off the page costs a frame, so that waits until the key's words are at rest.
+  const pop = usePresence(open, 420);
   const btnRef = useRef<HTMLButtonElement | null>(null);
   const popRef = useRef<HTMLDivElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
@@ -197,9 +198,9 @@ function CustomSelect({
       >
         <span className="dd-key">
           {leading}
-          <Swap as="span" id={chosen ? chosen.value : ''} motion={() => LABEL} size="width" className="dd-val-box" layerClassName="dd-val">
+          <KeyWords id={chosen ? chosen.value : ''}>
             {chosen ? (renderValue ? renderValue(chosen) : <span className="dd-nm">{chosen.label}</span>) : null}
-          </Swap>
+          </KeyWords>
         </span>
         <span className="dd-chev" aria-hidden="true" />
       </button>
@@ -333,9 +334,9 @@ function NativeRichSelect({
     <select ref={setRef} id={id} aria-label={ariaLabel} className={classes} value={value} disabled={disabled} onChange={handle}>
       <button type="button" className="dd-key" tabIndex={-1}>
         {leading}
-        <Swap as="span" id={chosen ? chosen.value : ''} motion={() => LABEL} size="width" className="dd-val-box" layerClassName="dd-val">
+        <KeyWords id={chosen ? chosen.value : ''}>
           {chosen ? (renderValue ? renderValue(chosen) : <span className="dd-nm">{chosen.label}</span>) : null}
-        </Swap>
+        </KeyWords>
       </button>
       <div className="dd-scr">
         <div className="dd-opts">
