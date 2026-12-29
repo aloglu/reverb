@@ -98,7 +98,8 @@ async function clearServerKey(page: Page) {
 
 test('Text to Speech is off by default, lives in its own section, stays one line at 360px, and admin manages key, model, voice and Remove', { tag: '@once' }, async ({ page }) => {
   await stubSpeechAPIs(page);
-  await setTtsPref(page, false);
+  const status = await page.request.get('/api/auth/status');
+  expect((await status.json()).user.preferences.textToSpeech).toBe(false);
   await clearServerKey(page);
 
   // The voice list can need a call to OpenRouter. Study must open without it.
@@ -231,7 +232,8 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
   await expect(section.getByText('Card text is sent to OpenRouter.')).not.toBeVisible();
   await expect(voiceSelect).toBeHidden();
-  await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
+  const reset = await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
+  expect(reset.ok()).toBe(true);
 });
 
 test('member sees Text to Speech section without admin controls, picks their own voice with sample, and card URL updates', { tag: '@once' }, async ({ page, browser }) => {
@@ -269,6 +271,7 @@ test('member sees Text to Speech section without admin controls, picks their own
 
     // Member turns Text to Speech on and picks Aoede -> plays sample.
     const ttsSwitch = section.getByRole('switch', { name: 'Text to Speech' });
+    await expect(ttsSwitch).not.toBeChecked();
     await expect(section.getByText('Card text is sent to OpenRouter.')).toBeVisible();
     await expect(section.getByLabel('Voice')).toBeHidden();
     await ttsSwitch.click();
