@@ -1637,3 +1637,35 @@ test('an import cannot save a different selection after the preview', async (t) 
   await web('POST', '/api/cards', { stackId, front: 'Second', back: '2' }, 201);
   await tool('import_cards', { ...file, previewId, requestId: randomUUID() }, true);
 });
+
+test('restoring to another stack respects Move and identifies the destination for approval', async (t) => {
+  const { tool, web, stackId, hidden, policy } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Move me' }, 201);
+  await web('POST', '/api/cards/batch', { cardIds: [id], action: 'delete' });
+  const [{ trashId }] = (await tool('list_trash')).items;
+  const rights = { ...policy.rights, move: 'off', undo: 'allow' };
+  const off = await web('PATCH', '/api/connections/permissions', { revision: policy.revision, rights });
+  const args = { trashId, stackId: hidden, requestId: randomUUID() };
+  await tool('restore_from_trash', args, true);
+  await web('PATCH', '/api/connections/permissions', { revision: off.revision, rights: { ...rights, move: 'ask' } });
+  assert.equal((await tool('restore_from_trash', args)).status, 'pending');
+  const [approval] = (await web('GET', '/api/approvals')).pending;
+  assert.ok(approval.summary.includes((await tool('get_stack', { stackId: hidden })).name));
+});
+
+test('Trash asks before showing or restoring another assistant’s drafts', async (t) => {
+  const { tool, web, stackId, handle, policy } = await setup(t);
+  const { batchId } = await tool('submit_drafts', { stackId, drafts: [{ front: 'Private' }], requestId: randomUUID() });
+  handle.sqlite.exec("UPDATE ai_boards SET connection_id='someone'");
+  const [{ revision }] = (await web('GET', '/api/library/drafts')).batches;
+  await web('DELETE', '/api/library/drafts/' + batchId, undefined, 200, { 'x-batch-revision': String(revision) });
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy, rights: { ...policy.rights, otherDrafts: 'ask', undo: 'allow' },
+  });
+  const list = await tool('list_trash');
+  assert.equal(list.status, 'pending');
+  await web('POST', '/api/approvals/' + list.approvalId, { allow: true });
+  const [{ trashId }] = (await tool('get_request_status', { approvalId: list.approvalId })).items;
+  assert.equal((await tool('get_trash_item', { trashId })).status, 'pending');
+  assert.equal((await tool('restore_from_trash', { trashId, requestId: randomUUID() })).status, 'pending');
+});

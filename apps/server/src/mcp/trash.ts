@@ -2,7 +2,7 @@ import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { trash } from '../db/schema.js';
 import { check, restoreEvent } from '../services/library.js';
-import { cardCount, define, id, page, pagination, type Context } from './actions.js';
+import { cardCount, define, id, page, pagination, stack, type Context } from './actions.js';
 
 type Item = { id?: string; stackId?: string; front: string; back: string; hint: string };
 type Payload = { stack?: { id: string }; cards: Item[]; drafts?: Item[]; board?: { connectionId: string | null } };
@@ -23,12 +23,10 @@ async function readTrash(ctx: Context, trashId?: string) {
   return rows
     .map((row) => {
       const data: Payload = JSON.parse(row.payload);
-      return { row, data, items: data.drafts ?? data.cards };
+      const other = !!data.board && data.board.connectionId !== ctx.grant.id;
+      return { row, data, items: data.drafts ?? data.cards, other };
     })
-    .filter(
-      ({ data }) =>
-        !data.board || data.board.connectionId === ctx.grant.id || ctx.grant.rights.otherDrafts === 'allow',
-    );
+    .filter(({ other }) => !other || ctx.grant.rights.otherDrafts !== 'off');
 }
 async function readItem(ctx: Context, trashId: string) {
   const [item] = await readTrash(ctx, trashId);
@@ -42,22 +40,26 @@ define(
   'library',
   false,
   page,
-  async (ctx, p) => ({
-    summary: 'List items in Trash',
-    run: async () => {
-      const all = await readTrash(ctx);
-      const items = all.slice(p.offset, p.offset + p.limit).map(({ row, items }) => ({
-        trashId: row.id,
-        kind: row.kind,
-        label: row.label,
-        count: items.length,
-        deletedBy: row.actor,
-        deletedAt: row.createdAt,
-        expiresAt: row.expiresAt,
-      }));
-      return { items, ...pagination(p.offset, items.length, all.length) };
-    },
-  }),
+  async (ctx, p) => {
+    const all = await readTrash(ctx);
+    const others = all.some((item) => item.other);
+    return {
+      summary: others ? 'List items in Trash including drafts from other sources' : 'List items in Trash',
+      needs: others ? ['otherDrafts'] : [],
+      run: async () => {
+        const items = all.slice(p.offset, p.offset + p.limit).map(({ row, items }) => ({
+          trashId: row.id,
+          kind: row.kind,
+          label: row.label,
+          count: items.length,
+          deletedBy: row.actor,
+          deletedAt: row.createdAt,
+          expiresAt: row.expiresAt,
+        }));
+        return { items, ...pagination(p.offset, items.length, all.length) };
+      },
+    };
+  },
 );
 define(
   'get_trash_item',
@@ -66,9 +68,10 @@ define(
   false,
   { trashId: id, ...page },
   async (ctx, p) => {
-    const { row, items } = await readItem(ctx, p.trashId);
+    const { row, items, other } = await readItem(ctx, p.trashId);
     return {
       summary: 'Read ' + row.label + ' in Trash',
+      needs: other ? ['otherDrafts'] : [],
       state: row,
       run: async () => {
         const cards = items
@@ -86,16 +89,19 @@ define(
   true,
   { trashId: id, cardIds: z.array(id).min(1).max(300).optional(), stackId: id.optional() },
   async (ctx, p) => {
-    const { row, data, items } = await readItem(ctx, p.trashId);
+    const { row, data, items, other } = await readItem(ctx, p.trashId);
     const whole = data.board ? 'drafts' : data.stack && !p.cardIds ? 'stack' : null;
     check(!data.board || (!p.cardIds && !p.stackId), 'A draft batch returns as a whole. Supply only trashId.');
     check(whole !== 'stack' || !p.stackId, 'A stack returns as a whole. Supply cardIds to restore its cards elsewhere.');
     const chosen = p.cardIds ? items.filter((c) => p.cardIds!.includes(c.id!)) : items;
+    const dest = p.stackId ? await stack(ctx, p.stackId) : null;
+    const move = dest && chosen.some((c) => c.stackId !== dest.id);
     return {
-      summary: 'Restore ' + (whole ? row.label : cardCount(chosen.length)) + ' from Trash',
+      summary: 'Restore ' + (whole ? row.label : cardCount(chosen.length)) + ' from Trash' + (dest ? ' to ' + dest.name : ''),
       details: chosen.map((c) => c.front || 'Picture card').join('\n'),
-      state: row,
-      needs: ['library'],
+      state: [row, dest],
+      needs: other ? ['library', 'otherDrafts'] : move ? ['library', 'move'] : ['library'],
+      temporaryScope: whole ? row.id : dest?.id,
       stacks: [...new Set([...chosen.flatMap((c) => c.stackId ?? []), ...(p.stackId ? [p.stackId] : [])])],
       run: async () => {
         const result = await restoreEvent(ctx.db, ctx.userId, row.id, { ids: p.cardIds, stackId: p.stackId });
