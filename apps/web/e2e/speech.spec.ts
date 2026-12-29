@@ -761,3 +761,37 @@ test('returning to sign-in after the session expires removes recordings', { tag:
   await expect(page.getByRole('heading', { name: 'Sign In' })).toBeVisible();
   await expect.poll(() => page.evaluate(() => caches.has('reverb-speech-v1'))).toBe(false);
 });
+
+test('every control in Settings ends at the right edge of its row, with and without a key', { tag: '@once' }, async ({ page }) => {
+  let hasKey = false;
+  const short = () =>
+    page.evaluate(() => {
+      const out: string[] = [];
+      for (const row of Array.from(document.querySelectorAll<HTMLElement>('.notification-row'))) {
+        const right = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+        const ends = Array.from(row.querySelectorAll('button, input, select, .t-field')).map((el) => el.getBoundingClientRect()).filter((r) => r.width > 0);
+        if (!ends.length || row.getBoundingClientRect().height === 0) continue;
+        const gap = right - Math.max(...ends.map((r) => r.right));
+        if (Math.abs(gap) > 1.5) out.push(`${row.textContent?.trim().slice(0, 30)}: ${Math.round(gap)}px`);
+      }
+      return out;
+    });
+  await page.route('**/api/speech/settings', async (route) => {
+    const res = await route.fetch();
+    await route.fulfill({ response: res, json: { ...(await res.json()), hasKey, keyTail: hasKey ? '1234' : '' } });
+  });
+  await page.request.patch('/api/me/preferences', { data: { textToSpeech: true } });
+  try {
+    for (const width of [320, 393, 1280]) {
+      for (hasKey of [false, true]) {
+        await page.setViewportSize({ width, height: 852 });
+        await page.goto('/settings');
+        await expect(page.locator(hasKey ? '.speech-key-saved' : '#speech-key')).toBeVisible();
+        await page.waitForTimeout(600);
+        expect(await short(), `${width}px, key saved: ${hasKey}`).toEqual([]);
+      }
+    }
+  } finally {
+    await page.request.patch('/api/me/preferences', { data: { textToSpeech: false } });
+  }
+});

@@ -3239,7 +3239,9 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 
 /* ---------- Text to Speech settings (components/SpeechSettings.tsx) ---------- */
 .speech-key-row, .model-line { min-height: 58px; padding-block: 0; }
-.speech-key-row input { cursor: text; }
+/* The field fills its box, which ends at the right like every other control: its usual 58% would be 58% of the box. */
+.speech-key-row > .swap-box:has(input) { min-width: 0; }
+.speech-key-row input { cursor: text; max-width: 100%; }
 .lib-settings .model-line .t-input {
   flex: 1;
   min-width: 0;

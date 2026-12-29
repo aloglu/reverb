@@ -652,6 +652,14 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 18,
+    up(db) {
+      // Keys that were saved for writing cards with AI (removed in 0.4.0). Text to Speech took one of
+      // them for its own, with a model that cannot speak. A key is used only for what it was given for.
+      db.exec("DELETE FROM ai_keys WHERE id <> 'tts_openrouter'");
+    },
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

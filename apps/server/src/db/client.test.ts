@@ -319,3 +319,22 @@ test('migration 17 switches one-time creation to drafts and preserves explicit c
     ['edit_cards'],
   );
 });
+
+test('migration 18 deletes the keys of the old AI drafting and keeps the speech key', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-old-keys-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'reverb.db');
+  const before = openDatabase(file);
+  before.sqlite.exec("INSERT INTO users(id,display_name,role,preferences_json,created_at) VALUES ('u','A','admin','{}',1); PRAGMA user_version=17;");
+  const insert = before.sqlite.prepare(
+    "INSERT INTO ai_keys(id,scope,user_id,provider,model,encrypted_key,iv,auth_tag,updated_at) VALUES (?,?,?,?,'m','k','i','t',1)",
+  );
+  insert.run('aik_1', 'server', null, 'openrouter');
+  insert.run('aik_2', 'user', 'u', 'openrouter');
+  insert.run('aik_3', 'server', null, 'openai');
+  insert.run('tts_openrouter', 'server', null, 'openrouter');
+  before.close();
+  const after = openDatabase(file);
+  t.after(() => after.close());
+  assert.deepEqual(after.sqlite.prepare('SELECT id FROM ai_keys').all().map((r) => r.id), ['tts_openrouter']);
+});
