@@ -379,3 +379,118 @@ test('Markdown renders bold, italic, code, lists, and safe links without flippin
   await expect(back.locator('pre.md-pre .md-tok-keyword')).toHaveText('const');
   await expect(back.locator('pre.md-pre .md-tok-number')).toHaveText('42');
 });
+
+test.describe('Study queue changes', () => {
+  test.use({ serviceWorkers: 'block' });
+
+  test('Retry after a failed first load brings back a working header and card', { tag: '@once' }, async ({ page }) => {
+    const stack = await makeStack(page, [{ front: 'Retry me', back: 'Yes', hint: 'A clue' }]);
+    await page.route('**/api/study/queue**', (route) => route.fulfill({ status: 500, json: { error: 'Queue failed' } }));
+    await page.goto(`/study/${stack.slug}`);
+    await expect(page.getByText('Queue failed')).toBeVisible();
+    await page.unroute('**/api/study/queue**');
+    await page.getByRole('button', { name: 'Retry' }).click();
+    await page.getByRole('button', { name: 'Hint' }).click();
+    await expect(page.getByText('A clue')).toBeVisible();
+    await page.keyboard.press('Space');
+    await expect(cardBack(page)).toContainText('Yes');
+  });
+
+  test('the last scheduled answer cannot add a repeat to Free Practice', { tag: '@once' }, async ({ page }) => {
+    const stack = await makeStack(page, [{ front: 'One card', back: 'One answer' }]);
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/study/review', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await page.goto(`/study/${stack.slug}`);
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    await page.keyboard.press('1');
+    await page.getByRole('button', { name: 'Free Practice' }).click();
+    const order: string[] = [];
+    page.on('response', (res) => {
+      if (res.url().includes('/api/study/review')) order.push('review');
+      if (res.url().includes('/api/study/queue?mode=free')) order.push('practice');
+    });
+    release();
+    await expect(page.locator('.practice-badge')).toBeVisible();
+    await expect(page.getByText('0 / 1')).toBeVisible();
+    expect(order).toEqual(['review', 'practice']);
+  });
+
+  test('a slow change to Free Practice never rates the scheduled card underneath', { tag: '@once' }, async ({ page }) => {
+    const stack = await makeStack(page, [{ front: 'Still scheduled', back: 'Yes' }]);
+    await page.goto(`/study/${stack.slug}`);
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/study/queue**', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await openOptions(page);
+    await page.getByRole('button', { name: 'Free Practice' }).click();
+    await closeOptions(page);
+    await page.keyboard.press('4');
+    release();
+    await expect(page.locator('.practice-badge')).toBeVisible();
+    expect((await serverCard(page, stack.id, 'Still scheduled')).isDue).toBe(true);
+  });
+
+  test('changing back before practice loads keeps progress and Undo with reduced motion', { tag: '@once' }, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const stack = await makeStack(page, [{ front: 'Keep my answer', back: 'Yes' }]);
+    await page.goto(`/study/${stack.slug}`);
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    await page.keyboard.press('4');
+    await expect(page.getByText('Session complete')).toBeVisible();
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**/api/study/queue?mode=free**', async (route) => {
+      await gate;
+      await route.continue();
+    });
+    await openOptions(page);
+    const dialog = page.getByRole('dialog');
+    const pending = page.waitForRequest('**/api/study/queue?mode=free**');
+    await dialog.getByRole('button', { name: 'Free Practice' }).click();
+    await pending;
+    await dialog.getByRole('button', { name: 'Scheduled' }).click();
+    const late = page.waitForResponse('**/api/study/queue?mode=free**');
+    release();
+    await late;
+    await closeOptions(page);
+    await page.getByRole('button', { name: 'Undo last rating' }).click();
+    await expect(cardFront(page)).toContainText('Keep my answer');
+    await expect(page.locator('.practice-badge')).toHaveCount(0);
+  });
+
+  test('a failed Undo during the last card flight does not leave an invisible card', { tag: '@once' }, async ({ page }) => {
+    const stack = await makeStack(page, [{ front: 'Still done', back: 'Yes' }]);
+    await page.route('**/api/study/undo', (route) => route.fulfill({ status: 500, json: { error: 'Undo failed' } }));
+    await page.goto(`/study/${stack.slug}`);
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    await page.keyboard.press('4');
+    await page.keyboard.press('z');
+    await expect(page.getByText('Undo failed')).toBeVisible();
+    await expect(page.getByText('Session complete')).toBeVisible();
+  });
+
+  test('Keep Going in all stacks keeps the panel for another try if loading fails', { tag: '@once' }, async ({ page }) => {
+    const stack = await makeStack(page, [{ front: 'Finished here', back: 'Yes' }]);
+    await makeStack(page, [{ front: 'More to learn', back: 'Yes' }]);
+    await page.goto(`/study/${stack.slug}`);
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    await page.keyboard.press('4');
+    const more = page.getByRole('button', { name: /due in all stacks/ });
+    await page.route('**/api/study/queue**', (route) => route.fulfill({ status: 500, json: { error: 'Try again' } }));
+    await more.click();
+    await expect(page.getByText('Try again')).toBeVisible();
+    await page.unroute('**/api/study/queue**');
+    await expect(page.getByText('Session complete')).toBeVisible();
+    await more.click();
+    await expect(cardFront(page)).toBeVisible();
+    await expect(page.locator('.study-head')).not.toHaveAttribute('inert');
+  });
+});

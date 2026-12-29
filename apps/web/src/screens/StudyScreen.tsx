@@ -178,6 +178,8 @@ export function StudyScreen({
 
   const cardShownAtRef = useRef<number>(Date.now());
   const reqSeqRef = useRef(0);
+  const [loadingQueue, setLoadingQueue] = useState(true);
+  const writes = useRef(new Set<Promise<void>>());
   const advanceTimerRef = useRef<number | null>(null);
   // The last card of the session flies off: the rating keys leave with it, and
   // the session end then needs no exit of its own (see the Swap below).
@@ -205,10 +207,15 @@ export function StudyScreen({
   const loadQueue = useCallback(async (mode: StudyMode, { keepWaiting = false, stay = false } = {}) => {
     const seq = ++reqSeqRef.current;
     loadStartRef.current = Date.now();
+    setLoadingQueue(true);
     setWantedMode(mode);
     setLoadError(null);
     try {
+      // Finish the old answers and Undo before asking for the next queue.
+      await Promise.all(writes.current);
+      if (seq !== reqSeqRef.current) return;
       await flushPendingReviews(userId);
+      if (seq !== reqSeqRef.current) return;
       const params = new URLSearchParams({ mode });
       if (stackId) params.set('stackId', stackId);
       const data = await apiFetch<{ queue: StudyCardItem[] }>(`/api/study/queue?${params.toString()}`);
@@ -248,17 +255,29 @@ export function StudyScreen({
       }
       clearTimers();
       setLoadError(message);
+    } finally {
+      if (seq === reqSeqRef.current) setLoadingQueue(false);
     }
   }, [clearTimers, onToast, stackId, userId]);
   const loadQueueRef = useRef(loadQueue);
   loadQueueRef.current = loadQueue;
 
-  useEffect(() => {
-    void loadQueueRef.current(wantedModeRef.current);
+  useLayoutEffect(() => {
+    const all = stackId === null && loadedFor != null && wantedModeRef.current === 'fsrs';
+    void loadQueueRef.current(wantedModeRef.current, { keepWaiting: all, stay: all });
+    return () => { reqSeqRef.current++; };
   }, [stackId, userId]);
 
   function chooseMode(mode: StudyMode) {
-    if (mode !== wantedMode) void loadQueue(mode, { stay: true });
+    if (mode === wantedMode) return;
+    if (mode === studyMode && stackId === loadedFor) {
+      // Changed back before the new cards arrived. Keep progress and Undo.
+      reqSeqRef.current++;
+      setWantedMode(mode);
+      setLoadingQueue(false);
+      return;
+    }
+    void loadQueue(mode, { stay: true });
   }
 
   useEffect(() => {
@@ -318,11 +337,11 @@ export function StudyScreen({
   const currentKey = current ? (current.entryKey ?? current.id) : null;
   useEffect(() => {
     stopSpeech();
-    if (keySpeakRef.current?.timer !== null && keySpeakRef.current?.timer !== undefined) {
-      window.clearTimeout(keySpeakRef.current.timer);
-    }
-    keySpeakRef.current = null;
-  }, [currentKey, flipped, editing, optionsOpen]);
+    return () => {
+      if (keySpeakRef.current?.timer != null) window.clearTimeout(keySpeakRef.current.timer);
+      keySpeakRef.current = null;
+    };
+  }, [currentKey, flipped, editing, optionsOpen, loadingQueue]);
 
   const currentId = current?.id;
   useEffect(() => {
@@ -412,7 +431,7 @@ export function StudyScreen({
 
   // At the end of the queue, a waiting card comes back when it is within the learn ahead limit.
   useEffect(() => {
-    if (current || queue.length === 0 || waitingCount === 0 || exitingDir !== null) return;
+    if (current || loadingQueue || waitingCount === 0 || exitingDir !== null) return;
     const wait = msUntilShowable(waitingRef.current, Date.now(), learnAheadMs);
     if (wait === null) return;
     if (wait === 0) {
@@ -425,7 +444,7 @@ export function StudyScreen({
     // Wake up when the card may be shown, and every 30 s to keep "comes back in …" current.
     const timer = window.setTimeout(() => setWaitTick((n) => n + 1), Math.min(wait + 50, 30_000));
     return () => window.clearTimeout(timer);
-  }, [current, exitingDir, idx, insertWaitingAt, learnAheadMs, queue.length, waitTick, waitingCount]);
+  }, [current, exitingDir, idx, insertWaitingAt, learnAheadMs, loadingQueue, queue.length, waitTick, waitingCount]);
 
   /** Compare what was typed with the answer. Nothing typed: nothing to compare. */
   const checkTyped = useCallback((): TypedRecallResult | null => {
@@ -558,17 +577,18 @@ export function StudyScreen({
       })();
 
       setUndoStack((prev) => [...prev.slice(-19), entry]);
+      writes.current.add(entry.pendingPromise);
       await entry.pendingPromise;
+      writes.current.delete(entry.pendingPromise);
     },
     [current, exitingDir, idx, insertWaitingAt, learnAheadMs, onReviewed, onSignedOut, onToast, recallMode, reducedMotion, studyMode, undoing, userId],
   );
 
-  const handleUndo = useCallback(async () => {
+  const undo = useCallback(async () => {
     if (undoing || undoStack.length === 0) return;
     stopSpeech();
     const entry = undoStack[undoStack.length - 1];
     setUndoing(true);
-    clearTimers();
     try {
       await entry.pendingPromise;
       const removedFromOffline = removePendingReview(entry.clientReviewId);
@@ -584,6 +604,7 @@ export function StudyScreen({
         restoredIntervals = res.intervals;
       }
 
+      clearTimers();
       // The undone answer no longer sends the card back: drop its repeat, waiting or already in the queue.
       // A repeat is always after entry.idx, and nothing after entry.idx is answered yet.
       waitingRef.current = waitingRef.current.filter((w) => w.fromIdx !== entry.idx);
@@ -616,9 +637,17 @@ export function StudyScreen({
     }
   }, [clearTimers, onReviewed, onToast, undoStack, undoing]);
 
+  const handleUndo = useCallback(async () => {
+    const pending = undo();
+    writes.current.add(pending);
+    await pending;
+    writes.current.delete(pending);
+  }, [undo]);
+
   useEffect(() => {
+    if (loadingQueue || headWaits || loadError || !screenShown) return;
     const onKey = (e: KeyboardEvent) => {
-      if (editing || optionsOpen) return;
+      if (editing || optionsOpen || !headRef.current || headRef.current.closest('[inert]')) return;
       const active = document.activeElement as HTMLElement | null;
       const tag = (active?.tagName || '').toUpperCase();
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || active?.isContentEditable) return;
@@ -686,7 +715,7 @@ export function StudyScreen({
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onWindowBlur);
     };
-  }, [commitRating, current, editing, flipCard, flipped, handleSpeak, handleUndo, optionsOpen, reducedMotion, spokenText, textToSpeech, undoStack.length, undoing]);
+  }, [headWaits, loadError, loadingQueue, screenShown, commitRating, current, editing, flipCard, flipped, handleSpeak, handleUndo, optionsOpen, reducedMotion, spokenText, textToSpeech, undoStack.length, undoing]);
 
   function handleCheckTyped(e: React.FormEvent) {
     e.preventDefault();
@@ -762,7 +791,7 @@ export function StudyScreen({
               align="start"
               deal
               items={[
-                ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
+                ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit, disabled: loadingQueue || undoing || exitingDir !== null }] : []),
                 {
                   label: 'Study Options',
                   onSelect: () => {
@@ -797,7 +826,7 @@ export function StudyScreen({
       {/* The keys keep their places. Undo and Hint go pale while they have nothing to do;
           when Listen leaves the row, they open up over its place. */}
       {queue.length > 0 && (
-        <div className={`study-keys${listening && !speakerFree ? ' with-listen' : ''}`}>
+        <div inert={loadingQueue || undefined} className={`study-keys${listening && !speakerFree ? ' with-listen' : ''}`}>
           <div className="study-pair">
             <button className="t-btn study-key" onClick={handleUndo} disabled={undoStack.length === 0} title="Undo last rating (Z)" aria-label="Undo last rating">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
@@ -911,7 +940,7 @@ export function StudyScreen({
               }
               if (scope.stackId && scope.totalDue > 0) {
                 return (
-                  <button className="t-btn primary" onClick={onStudyAll}>
+                  <button className="t-btn primary" onClick={stackId ? onStudyAll : () => loadQueue('fsrs', { keepWaiting: true, stay: true })}>
                     Keep Going · {scope.totalDue} due in all stacks
                   </button>
                 );
@@ -930,7 +959,7 @@ export function StudyScreen({
         </div>
       ) : (
         <>
-          <div className="flex flex-col">
+          <div className="flex flex-col" inert={loadingQueue || undefined}>
             <div ref={stageRef} className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[clamp(340px,calc(100dvh-332px),420px)] select-none">
             {/* A new deal with a different first card: the old card goes back into the stack, then the new one is dealt (.card-deal-wrap). */}
             <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full" motion={() => ({ exit: UNDEAL, enter: PLAIN })}>
@@ -1041,7 +1070,7 @@ export function StudyScreen({
 
           {/* Rating Keys (equal 56px height, symmetrical dock transition) */}
           <div className="study-dock-deal flex flex-col items-center gap-2">
-            <div ref={dockRef} className="study-dock" data-flipped={flipped ? 'true' : 'false'} data-away={exitingDir !== null && lastOutRef.current ? 'true' : undefined}>
+            <div ref={dockRef} inert={loadingQueue || undefined} className="study-dock" data-flipped={flipped ? 'true' : 'false'} data-away={exitingDir !== null && lastOutRef.current ? 'true' : undefined}>
               <div className="study-dock-flip" aria-hidden={flipped}>
                 <button className="flip-key" tabIndex={flipped ? -1 : 0} onClick={flipCard}>
                   Show Answer
