@@ -50,6 +50,9 @@ export function dismissOutside(inside: (target: Node | null) => boolean, close: 
   const onDown = (e: PointerEvent) => {
     if (inside(e.target as Node | null)) return;
     swallowTap(e);
+    // Enter can still reach a focused item before the browser applies inert.
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && inside(active) && active.closest('[role="menu"], [role="listbox"]')) active.blur();
     close();
   };
   window.addEventListener('pointerdown', onDown, true);
