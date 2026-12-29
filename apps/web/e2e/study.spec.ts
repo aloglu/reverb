@@ -494,3 +494,13 @@ test.describe('Study queue changes', () => {
     await expect(page.locator('.study-head')).not.toHaveAttribute('inert');
   });
 });
+
+test('a long hint leaves Show Answer in reach on a small phone', { tag: '@once' }, async ({ page }) => {
+  await page.setViewportSize({ width: 320, height: 568 });
+  const stack = await makeStack(page, [{ front: 'Small phone', back: 'Yes', hint: 'Try a different word. '.repeat(22) }]);
+  await page.goto(`/study/${stack.slug}`);
+  await page.getByRole('button', { name: 'Hint' }).click();
+  await page.waitForTimeout(500);
+  await expect(page.getByRole('button', { name: 'Show Answer' })).toBeInViewport({ ratio: 1 });
+  await expect(page.getByText(/^Try a different/)).toBeInViewport();
+});

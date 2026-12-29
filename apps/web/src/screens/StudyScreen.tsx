@@ -959,7 +959,7 @@ export function StudyScreen({
         </div>
       ) : (
         <>
-          <div className="flex flex-col" inert={loadingQueue || undefined}>
+          <div className="study-card-area flex flex-col" inert={loadingQueue || undefined}>
             <div ref={stageRef} className="card-stage relative w-full h-[clamp(340px,54dvh,440px)] sm:h-[clamp(340px,calc(100dvh-332px),420px)] select-none">
             {/* A new deal with a different first card: the old card goes back into the stack, then the new one is dealt (.card-deal-wrap). */}
             <Swap id={String(dealEpoch)} className="card-swap" layerClassName="h-full" motion={() => ({ exit: UNDEAL, enter: PLAIN })}>
@@ -1058,7 +1058,7 @@ export function StudyScreen({
               <div className="reveal-box-inner">
                 {current.hint && (
                   <div
-                    className="rounded-xl px-3.5 py-2.5 text-sm leading-snug text-center mt-3.5"
+                    className="study-hint rounded-xl px-3.5 py-2.5 text-sm leading-snug text-center mt-3.5"
                     style={{ background: 'var(--surface-2)', border: '1px solid var(--line)', color: 'var(--ink-2)' }}
                   >
                     {current.hint}

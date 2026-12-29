@@ -429,6 +429,11 @@ body {
 
 /* On phones, Study stays locked to the screen height; long cards scroll inside the card face. */
 @media (max-width: 639px) {
+  /* Leave room for the header, keys and gaps when a hint would push Show Answer off the screen. */
+  .study-card-area { max-height: calc(100dvh - 16.25rem - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+  .study-card-area .card-stage { min-height: 0; }
+  .study-card-area > .reveal-box { flex-shrink: 0; }
+  .study-hint { max-height: min(22dvh, 10rem); overflow-y: auto; overflow-wrap: anywhere; }
   html.study-locked,
   body.study-locked {
     height: 100dvh;
