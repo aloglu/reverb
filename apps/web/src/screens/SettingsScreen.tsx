@@ -332,7 +332,7 @@ function SettingsContent({
         method: 'PATCH',
         body: JSON.stringify({ deviceLabel: renaming.value.trim() }),
       });
-      setRenaming(null);
+      setRenaming((current) => current === renaming ? null : current);
       onToast('Passkey renamed');
       await onRefreshAccount();
     } catch (err) {

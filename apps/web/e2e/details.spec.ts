@@ -619,3 +619,30 @@ test('Escape closes a custom dropdown in a sheet before the sheet itself', { tag
   await expect(field).toBeFocused();
   await expect(sheet).toBeVisible();
 });
+
+test('a late passkey rename leaves the next edit alone', { tag: '@once' }, async ({ page }) => {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/auth/passkeys/*', async (route) => {
+    await gate;
+    await route.fulfill({ json: { ok: true } });
+  });
+  await page.goto('/settings');
+  const dialog = await openList(page, 'Passkeys');
+  const edit = dialog.getByRole('button', { name: /^Edit / }).first();
+  const name = dialog.getByLabel('Passkey name');
+  await edit.click();
+  await name.fill('First');
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await dialog.getByRole('button', { name: 'Close' }).click();
+  await expect(dialog).toHaveCount(0);
+  await openList(page, 'Passkeys');
+  await edit.click();
+  await name.fill('Second');
+  const refreshed = page.waitForResponse('**/api/auth/passkeys');
+  release();
+  await refreshed;
+  await expect(dialog.locator('[data-leaving]')).toHaveCount(0);
+  await expect(name).toBeEditable();
+  await expect(name).toHaveValue('Second');
+});
