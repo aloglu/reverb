@@ -422,9 +422,8 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   // Cloze front NEVER sends the hidden word to OpenRouter.
   const clozeFrontRes = await app.request('/api/speech/card/c_cloze/front', { headers: memberCookie });
   assert.equal(clozeFrontRes.status, 200);
-  assert.match(clozeFrontRes.headers.get('vary') ?? '', /cookie/i);
   assert.equal(clozeFrontRes.headers.get('content-type'), 'audio/mpeg');
-  assert.match(clozeFrontRes.headers.get('cache-control') ?? '', /private, max-age=\d+, immutable/);
+  assert.equal(clozeFrontRes.headers.get('cache-control'), 'private, no-store');
   const lastReq = fake.requests.at(-1)!;
   assert.equal(lastReq.auth, `Bearer ${secretKey}`);
   assert.equal(String(lastReq.body.input).includes('looking forward to'), false, 'hidden word must never be sent');

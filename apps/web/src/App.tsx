@@ -20,7 +20,7 @@ import {
 } from './lib/api';
 import { clearPendingReviews, flushPendingReviews, getPendingReviewCount } from './lib/offlineQueue';
 import { playClick, setSoundPack } from './lib/sound';
-import { unlockSpeechAudio } from './lib/speech';
+import { forgetClips, unlockSpeechAudio } from './lib/speech';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
@@ -488,6 +488,7 @@ export function App() {
     preferenceSave.current = null;
     forgetSettings();
     forgetStats();
+    forgetClips();
     forgetBoard();
     setUnreachable(false);
     setStatus({ initialized: true, user: null });
@@ -581,6 +582,7 @@ export function App() {
     preferenceSave.current = null;
     forgetSettings();
     forgetStats();
+    forgetClips();
     clearPendingReviews(userId);
     forgetBoard();
     stackRequest.current++;

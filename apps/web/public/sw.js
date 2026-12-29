@@ -1,5 +1,6 @@
 // The app shell for opening reverb without a connection: the page and every file it needs.
 // Cards and answers are never here: they come from /api/, which this file leaves alone.
+// The app keeps card recordings in a store of its own (src/lib/speech.ts).
 const CACHE_NAME = 'reverb-shell-v3';
 const FIXED_URLS = ['/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'];
 
@@ -65,7 +66,7 @@ self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('reverb-shell-') && k !== CACHE_NAME).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

@@ -7,6 +7,7 @@ import { speechTextTag } from '@reverb/shared';
  * iOS Safari allows audio to start during a press-and-hold gesture.
  * Audio bytes are loaded with fetch() and played from an in-memory object URL
  * (avoiding Safari range-request double billing and enabling instant replays).
+ * Card recordings also stay on this device, so they play at once after the app closes.
  */
 
 export type SpeechState = 'idle' | 'loading' | 'playing';
@@ -39,6 +40,8 @@ const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAI
 const AI_FALLBACK_MS = 4000;
 const DEVICE_START_TIMEOUT_MS = 4000;
 const MAX_CACHED_CLIPS = 60;
+const CLIP_STORE = 'reverb-speech-v1';
+const MAX_STORED_CLIPS = 300;
 
 type PitchAudio = HTMLAudioElement & { webkitPreservesPitch?: boolean };
 
@@ -77,6 +80,42 @@ function cacheClip(url: string, objectUrl: string) {
     blobCache.delete(oldestKey);
     URL.revokeObjectURL(oldUrl);
   }
+}
+
+/** A new number after each sign-out: a recording that was asked for before it is not kept. */
+let clipOwner = 0;
+
+async function storedClip(url: string): Promise<Blob | null> {
+  try {
+    const kept = await (await caches.open(CLIP_STORE)).match(url);
+    return kept ? await kept.blob() : null;
+  } catch {
+    // Private browsing or no storage: ask the server.
+    return null;
+  }
+}
+
+async function storeClip(url: string, blob: Blob, owner: number) {
+  try {
+    const store = await caches.open(CLIP_STORE);
+    if (owner !== clipOwner) return;
+    await store.put(url, new Response(blob, { headers: { 'Content-Type': blob.type } }));
+    // The oldest come first.
+    const kept = await store.keys();
+    for (const old of kept.slice(0, Math.max(0, kept.length - MAX_STORED_CLIPS))) await store.delete(old);
+  } catch {
+    // No room or no storage: the recording still plays.
+  }
+}
+
+/** Sign-out: recordings of this person's cards leave the device. */
+export function forgetClips() {
+  clipOwner++;
+  stopSpeech();
+  for (const objectUrl of blobCache.values()) URL.revokeObjectURL(objectUrl);
+  blobCache.clear();
+  inflightFetches.clear();
+  if ('caches' in window) void caches.delete(CLIP_STORE).catch(() => {});
 }
 
 function clearActiveTimer() {
@@ -238,21 +277,27 @@ async function fetchAudioClip(url: string): Promise<string | null> {
   const inflight = inflightFetches.get(url);
   if (inflight) return inflight;
 
+  const owner = clipOwner;
   const task = (async (): Promise<string | null> => {
     try {
-      const res = await fetch(url, { credentials: 'same-origin' });
-      if (!res.ok) return null;
-      const ct = res.headers.get('content-type') ?? '';
-      if (!ct.toLowerCase().startsWith('audio/')) return null;
-      const blob = await res.blob();
-      if (blob.size === 0) return null;
+      let blob = await storedClip(url);
+      if (!blob) {
+        const res = await fetch(url, { credentials: 'same-origin' });
+        if (!res.ok) return null;
+        const ct = res.headers.get('content-type') ?? '';
+        if (!ct.toLowerCase().startsWith('audio/')) return null;
+        blob = await res.blob();
+        if (blob.size === 0) return null;
+        void storeClip(url, blob, owner);
+      }
+      if (owner !== clipOwner) return null;
       const objectUrl = URL.createObjectURL(blob);
       cacheClip(url, objectUrl);
       return objectUrl;
     } catch {
       return null;
     } finally {
-      inflightFetches.delete(url);
+      if (owner === clipOwner) inflightFetches.delete(url);
     }
   })();
 

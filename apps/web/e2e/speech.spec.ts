@@ -596,3 +596,54 @@ test('a voice changed on another device costs one tap at most, then the AI voice
     await clearServerKey(page);
   }
 });
+
+test('a recording stays on the device after the app closes, and leaves it at sign-out', { tag: '@once' }, async ({ page }) => {
+  await stubSpeechAPIs(page);
+  await page.request.put('/api/speech/key', { data: { apiKey: 'sk-or-e2e-valid-4f2a' } });
+  await page.request.patch('/api/me/preferences', { data: { textToSpeech: true, speechVoice: 'Kore' } });
+  let asked = 0;
+  page.on('request', (r) => {
+    if (r.url().includes('/api/speech/card/')) asked++;
+  });
+  const played = () =>
+    page.evaluate(() => (window as unknown as { __ttsLog: { played: unknown[] } }).__ttsLog.played.length);
+  const kept = () => page.evaluate(async () => (await (await caches.open('reverb-speech-v1')).keys()).length);
+  try {
+    const stack = await makeStack(page, [{ front: 'Kept recording', back: 'Answer' }]);
+    const open = async () => {
+      const status = page.waitForResponse((r) => r.url().endsWith('/api/speech/status') && r.ok());
+      await page.goto('/study/' + stack.slug);
+      await expect(cardFront(page)).toContainText('Kept recording');
+      await status;
+    };
+    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    await open();
+    await speaker.click();
+    await expect.poll(played).toBe(1);
+    await expect.poll(kept).toBe(1);
+
+    // A fresh page has nothing in memory, as after a force quit.
+    await open();
+    await speaker.click();
+    await expect.poll(played).toBe(1);
+    expect(asked).toBe(1);
+
+    // The oldest recordings make room for new ones.
+    await page.evaluate(async () => {
+      const store = await caches.open('reverb-speech-v1');
+      for (let i = 0; i < 300; i++) await store.put('/old-' + i, new Response('x'));
+    });
+    await page.getByRole('button', { name: 'Show Answer' }).click();
+    await speaker.click();
+    await expect.poll(() => asked).toBe(2);
+    await expect.poll(kept).toBe(300);
+
+    // The server ends the session: the recordings go.
+    await page.route('**/api/study/review', (route) => route.fulfill({ status: 401, json: { error: 'Not signed in.' } }));
+    await page.getByRole('button', { name: /^Good/ }).click();
+    await expect.poll(kept).toBe(0);
+  } finally {
+    await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
+    await clearServerKey(page);
+  }
+});

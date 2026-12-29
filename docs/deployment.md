@@ -131,7 +131,7 @@ Members can turn on **Text to Speech** in **Settings → Text to Speech**. Witho
 
 An administrator can add an OpenRouter API key and choose a speech model in **Settings → Text to Speech** to provide AI voices for everyone on the server. Each person picks their own voice in **Settings → Text to Speech**:
 
-- **What is sent:** When a member plays a card, reverb sends only the visible plain text of that side (with Markdown removed and Cloze blanks omitted on the front) to `openrouter.ai`. Audio is cached in the member's browser and is not stored on the server.
+- **What is sent:** When a member plays a card, reverb sends only the visible plain text of that side (with Markdown removed and Cloze blanks omitted on the front) to `openrouter.ai`. The newest 300 recordings stay on the member's device until they sign out. The server does not store audio.
 - **Spending limits:** Set a monthly or total spending limit on the key in OpenRouter before saving it in reverb.
 - **Security:** reverb encrypts the key with a subkey derived from `REVERB_SECRET`. Only the admin can see its last four characters. Backups exclude the key, and a restore keeps the server’s current key. If you restrict outbound traffic, allow HTTPS to `openrouter.ai`.
 

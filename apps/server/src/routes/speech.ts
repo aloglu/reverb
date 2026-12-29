@@ -155,8 +155,8 @@ export function createSpeechRoutes(
         headers: {
           'Content-Type': contentType,
           'Content-Length': String(audio.length),
-          'Cache-Control': 'private, max-age=604800, immutable',
-          'Vary': 'Cookie',
+          // The app keeps recordings itself, and removes them at sign-out.
+          'Cache-Control': 'private, no-store',
           'X-Content-Type-Options': 'nosniff',
         },
       });
