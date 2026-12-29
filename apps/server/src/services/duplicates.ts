@@ -11,7 +11,7 @@ export function normalizeCardKey(text: string): string {
     .toLowerCase()
     .replace(/\u0307/g, '')
     // Signs that change the meaning stay: 2 + 3 is not 2 × 3, and C++ is not C#.
-    .replace(/(?<=\d\s*)-(?=\s*\d)/g, '−')
+    .replace(/-(?=\s*\d)/g, '−')
     .replace(/(?<=\d\s*)\*(?=\s*\d)/g, '×')
     .replace(/(?<=\d\s*)\/(?=\s*\d)/g, '÷')
     .replace(/(?<=\p{L})#/gu, '♯')

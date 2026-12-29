@@ -546,8 +546,10 @@ test('round trip CSV and JSON including the import preview, suspension and skipp
     assert.equal(result.duplicates, 0);
     const twice = await tool('preview_import', file);
     assert.equal(twice.duplicates, 1);
+    assert.deepEqual(twice.duplicateFronts, [format === 'json' ? 'Question' : 'Capital']);
     const again = await tool('import_cards', { ...file, requestId: randomUUID(), previewId: twice.previewId });
     assert.equal(again.imported, 0);
+    assert.deepEqual(again.duplicateFronts, twice.duplicateFronts);
     const exported = await tool('export_stack', { stackId, format });
     assert.ok(exported.content.includes('Question'));
   }

@@ -399,7 +399,7 @@ for (const name of ['preview_import', 'import_cards'])
   define(
     name,
     name === 'preview_import'
-      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards. duplicates counts the cards that the import leaves out because the stack or file already has them.'
+      ? 'Check a JSON or CSV import and return a sample and previewId without saving cards. duplicateFronts lists the cards left out because the stack or file already has them.'
       : 'Save cards from preview_import. Supply the same stackId, format and content with the returned previewId within 30 minutes.',
     'import',
     name === 'import_cards',
@@ -423,14 +423,20 @@ for (const name of ['preview_import', 'import_cards'])
         parsed.cards.length && parsed.cards.length <= MAX_IMPORT_CARDS,
         'Choose a valid stack file with up to 5,000 cards.',
       );
-      const fresh = parsed.cards.filter(createExactFilter(await stackCards(ctx, st.id)));
+      const isNew = createExactFilter(await stackCards(ctx, st.id));
+      const duplicateFronts: string[] = [];
+      const fresh = parsed.cards.filter((card) => {
+        if (isNew(card)) return true;
+        duplicateFronts.push(card.front);
+        return false;
+      });
       const previewId = digest([ctx.grant.revision, st.id, p.format, p.content, fresh]);
       if (name === 'import_cards')
         check(
           p.previewId === previewId && (await get(ctx.db, 'result', 'preview:' + ctx.grant.id + previewId)),
           'Preview this file before importing.',
         );
-      const duplicates = parsed.cards.length - fresh.length;
+      const duplicates = duplicateFronts.length;
       const summary =
         cardCount(fresh.length) +
         ' to ' +
@@ -455,13 +461,13 @@ for (const name of ['preview_import', 'import_cards'])
               ctx.grant.id,
               Date.now() + 1800000,
             );
-            return { previewId, summary, duplicates, sample: fresh.slice(0, 5) };
+            return { previewId, summary, duplicates, duplicateFronts, sample: fresh.slice(0, 5) };
           }
           const ids = await makeCards(ctx.db, ctx.userId, st.id, fresh);
           const paused = ids.filter((_, i) => fresh[i].suspended);
           if (paused.length) await ctx.db.update(cards).set({ suspended: true }).where(inArray(cards.id, paused));
           if (ids.length) await rememberCards(ctx, ids);
-          return { imported: ids.length, skipped: parsed.skipped, duplicates };
+          return { imported: ids.length, skipped: parsed.skipped, duplicates, duplicateFronts };
         },
       };
     },

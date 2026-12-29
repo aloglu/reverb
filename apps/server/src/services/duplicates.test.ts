@@ -30,7 +30,7 @@ test('the duplicate filter drops stack duplicates, rephrased same-answer duplica
 });
 
 test('signs that change the meaning make a different card, and other punctuation does not', () => {
-  const different = [['2 + 3', '2 × 3'], ['5-3', '5+3'], ['6/3', '6*3'], ['C++', 'C#'], ['C', 'C#'], ['x < 2', 'x > 2']];
+  const different = [['2 + 3', '2 × 3'], ['5-3', '5+3'], ['6/3', '6*3'], ['C++', 'C#'], ['C', 'C#'], ['x < 2', 'x > 2'], ['-5', '5']];
   for (const [a, b] of different) assert.notEqual(normalizeCardKey(a), normalizeCardKey(b), a + ' and ' + b);
   const same = [['2+3', '2 + 3 ?'], ['5 - 3', '5−3'], ['**well-known**', 'Well known!'], ['# Title', 'title'], ['and/or', 'and or']];
   for (const [a, b] of same) assert.equal(normalizeCardKey(a), normalizeCardKey(b), a + ' and ' + b);
