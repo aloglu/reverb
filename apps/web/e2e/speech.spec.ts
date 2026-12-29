@@ -96,16 +96,21 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await setTtsPref(page, false);
   await clearServerKey(page);
 
-  const settingsRequests: string[] = [];
-  page.on('request', (req) => {
-    if (/\/api\/speech\/(settings|voices)$/.test(req.url())) settingsRequests.push(req.url());
-  });
+  // The voice list can need a call to OpenRouter. Study must open without it.
   const stack = await makeStack(page, [{ front: 'Default off card', back: 'Back text' }]);
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  const slowRoute = /\/api\/speech\/(settings|voices)$/;
+  await page.route(slowRoute, async (route) => {
+    await wait;
+    await route.continue().catch(() => {});
+  });
   await page.goto(`/study/${stack.slug}`);
   await expect(cardFront(page)).toBeVisible();
   await expect(page.getByRole('button', { name: /Read aloud/ })).toHaveCount(0);
+  release();
+  await page.unroute(slowRoute);
 
-  expect(settingsRequests).toHaveLength(0);
   await page.goto('/settings');
   // Nothing about Text to Speech stays in Preferences.
   await expect(page.locator('#settings-preferences').getByText('Text to Speech')).toHaveCount(0);
@@ -557,6 +562,36 @@ test('quick voice changes finish in order while Study opens without waiting for 
     await expect.poll(() => cards[0]).toContain('?v=' + status.tag + '-');
   } finally {
     release();
+    await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
+    await clearServerKey(page);
+  }
+});
+
+test('a voice changed on another device costs one tap at most, then the AI voice is back', { tag: '@once' }, async ({ page }) => {
+  await stubSpeechAPIs(page);
+  await page.request.put('/api/speech/key', { data: { apiKey: 'sk-or-e2e-valid-4f2a' } });
+  await page.request.patch('/api/me/preferences', { data: { textToSpeech: true, speechVoice: 'Kore' } });
+  const log = () =>
+    page.evaluate(() => {
+      const l = (window as unknown as { __ttsLog: { spoken: unknown[]; played: unknown[] } }).__ttsLog;
+      return [l.spoken.length, l.played.length];
+    });
+  try {
+    const stack = await makeStack(page, [{ front: 'Changed elsewhere', back: 'Answer' }]);
+    const first = page.waitForResponse((r) => r.url().endsWith('/api/speech/status') && r.ok());
+    await page.goto('/study/' + stack.slug);
+    await expect(cardFront(page)).toContainText('Changed elsewhere');
+    await first;
+    await page.request.patch('/api/me/preferences', { data: { speechVoice: 'Puck' } });
+
+    const speaker = page.getByRole('button', { name: /Read aloud/ });
+    const fresh = page.waitForResponse((r) => r.url().endsWith('/api/speech/status') && r.ok());
+    await speaker.click();
+    await expect.poll(log).toEqual([1, 0]);
+    await fresh;
+    await speaker.click();
+    await expect.poll(log).toEqual([1, 1]);
+  } finally {
     await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
     await clearServerKey(page);
   }

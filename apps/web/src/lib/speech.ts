@@ -310,6 +310,8 @@ export function speakCard(opts: {
   tag: string;
   onState: (state: SpeechState) => void;
   onNoVoice: () => void;
+  /** The AI voice gave no audio. The voice or the model may have changed since the session began. */
+  onAiFailed: () => void;
 }): void {
   stopSpeech();
   const text = opts.text.trim();
@@ -347,6 +349,7 @@ export function speakCard(opts: {
   }, AI_FALLBACK_MS);
 
   void fetchAudioClip(url).then((objectUrl) => {
+    if (!objectUrl) opts.onAiFailed();
     // Late arrival stays cached in blobCache for the next tap, but never plays now.
     if (fellBack || token !== activeToken) return;
     clearActiveTimer();

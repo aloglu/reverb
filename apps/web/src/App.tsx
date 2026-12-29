@@ -25,7 +25,7 @@ import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
-import { forgetSettings, prefetchSettings, settingsData } from './lib/settingsData';
+import { forgetSettings, loadSpeechSettings, prefetchSettings, settingsData } from './lib/settingsData';
 import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
 import {draftsChanged, forgetBoard, saveBoard, hasDraftEdits} from './lib/draftBoard';
 
@@ -439,6 +439,7 @@ export function App() {
       await sendKeptAnswers(data.user.id);
       // Settings data loads now, so Settings later opens complete.
       void prefetchSettings(data.user.role === 'admin');
+      void loadSpeechSettings(data.user.role === 'admin').catch(() => {});
       await loadStacks();
       const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
       setPasskeys(pk.passkeys);

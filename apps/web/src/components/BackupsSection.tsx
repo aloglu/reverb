@@ -80,8 +80,6 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   const [checked, setChecked] = useState<Checked | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
-  const [backupsError, setBackupsError] = useState('');
-  const backupsHeading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -90,11 +88,6 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
       mounted.current = false;
     };
   }, []);
-  useEffect(() => {
-    if (!backupsError) return;
-    const panel = backupsHeading.current?.closest<HTMLElement>('[role="dialog"]');
-    if (panel) panel.scrollTop = 0;
-  }, [backupsError]);
 
   const load = async () => {
     const id = ++listRequest.current;
@@ -110,20 +103,17 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
 
   const downloadBackup = async (name: string, createdNow = false) => {
     setDownloading(name);
-    if (!createdNow) setBackupsError('');
     try {
       const outcome = await downloadBackupFile(name);
       if (outcome === 'gesture-expired') {
-        if (createdNow) {
-          onToast('Backup saved. Open Saved Backups to share it.');
-        } else {
-          setBackupsError('Tap Download again to open the share sheet.');
-        }
+        onToast(
+          createdNow
+            ? 'Backup saved. Open Saved Backups to share it.'
+            : 'Tap Download again to open the share sheet.',
+        );
       }
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'The backup download failed.';
-      if (createdNow) onToast(msg);
-      else setBackupsError(msg);
+      onToast(err instanceof Error ? err.message : 'The backup download failed.');
     } finally {
       setDownloading((cur) => (cur === name ? null : cur));
     }
@@ -278,10 +268,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
             type="button"
             className="t-btn shrink-0"
             aria-haspopup="dialog"
-            onClick={() => {
-              setBackupsError('');
-              setBackupsOpen(true);
-            }}
+            onClick={() => setBackupsOpen(true)}
           >
             Open
           </button>
@@ -348,33 +335,20 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
       <SheetModal
         open={backupsOpen}
         ariaLabel="Saved Backups"
-        onClose={() => {
-          setBackupsOpen(false);
-          setBackupsError('');
-        }}
+        onClose={() => setBackupsOpen(false)}
         maxWidthClass="max-w-lg"
       >
         <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-          <h2 ref={backupsHeading} className="text-lg font-bold">
-            Saved Backups
-          </h2>
+          <h2 className="text-lg font-bold">Saved Backups</h2>
           <button
             type="button"
             className="t-btn icon-only"
             aria-label="Close"
-            onClick={() => {
-              setBackupsOpen(false);
-              setBackupsError('');
-            }}
+            onClick={() => setBackupsOpen(false)}
           >
             <Icon name="x" />
           </button>
         </div>
-        <Reveal open={!!backupsError}>
-          <p className="lib-note" role="alert">
-            {backupsError}
-          </p>
-        </Reveal>
         {list && list.backups.length > 0 && (
           <div className="pop-list">
             <ItemList label="Saved backups">

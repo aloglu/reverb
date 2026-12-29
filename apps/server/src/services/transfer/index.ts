@@ -118,7 +118,9 @@ function parseCsvRows(input: string): string[][] {
       } else {
         cell += ch;
       }
-    } else if (ch === '"' && !cell) {
+    } else if (ch === '"' && !cell.trim()) {
+      // Spaces before the opening quote are not part of the field.
+      cell = '';
       inQuotes = true;
     } else if (ch === ',') {
       row.push(cell);

@@ -121,7 +121,10 @@ export function StudyScreen({
   const [dealEpoch, setDealEpoch] = useState(0);
   /** The card on screen, for loadQueue: the same card stays when a new deal starts with it. */
   const currentKeyRef = useRef<string | null>(null);
-  const [speechStatus, setSpeechStatus] = useState<SpeechStatus>({ configured: false, tag: '' });
+  const [speechStatus, setSpeechStatus] = useState<SpeechStatus>(
+    () => settingsData().speechStatus ?? { configured: false, tag: '' },
+  );
+  const [speechCheck, setSpeechCheck] = useState(0);
   useScreenReady(!initialLoading);
   // Phones: lock the outer Study screen to the viewport height only once Study is on screen,
   // so a scrolled previous page (like Today) does not jump to the top while playing its exit.
@@ -243,7 +246,7 @@ export function StudyScreen({
     return () => {
       live = false;
     };
-  }, [textToSpeech]);
+  }, [textToSpeech, speechCheck]);
 
   // Unlock the shared Audio element on the first tap in Study so a later hold can start sound on iOS.
   useEffect(() => {
@@ -298,6 +301,7 @@ export function StudyScreen({
         tag: speechStatus.tag,
         onState: setSpeechState,
         onNoVoice: () => onToast('No voice is available on this device.', 'info'),
+        onAiFailed: () => setSpeechCheck((n) => n + 1),
       });
     },
     [current, onToast, speechStatus.configured, speechStatus.tag, spokenText, textToSpeech, visibleSide],

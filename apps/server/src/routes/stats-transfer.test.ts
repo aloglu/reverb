@@ -169,6 +169,19 @@ test('JSON and CSV transfer adapters round-trip cards with commas and quotes', a
     assert.equal(dstCards.cards[0].front, 'What is "WAL", and why use it?');
     assert.equal(dstCards.cards[0].hint, 'SQLite journal mode');
 
+    // Some programs put a space before a quoted field. Its comma is still part of the text.
+    const spaced = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Spaced' }) })
+    ).json()) as { id: string };
+    const spacedImport = await app.request(`/api/transfer/stacks/${spaced.id}/import`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ format: 'csv', content: 'front,back\n"hello, there", "a, b"' }),
+    });
+    assert.equal(spacedImport.status, 201);
+    const spacedRows = await handle.db.select().from(cards).where(eq(cards.stackId, spaced.id));
+    assert.deepEqual(spacedRows.map((r) => [r.front, r.back]), [['hello, there', 'a, b']]);
+
     // Cards have no tags: an export has no tags field, and a file with tags still imports.
     const plain = JSON.parse(jsonText).cards[0];
     assert.equal('tags' in plain, false);
