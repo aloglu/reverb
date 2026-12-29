@@ -45,7 +45,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   },
   {
     title: 'Listening to cards (Text to Speech)',
-    body: 'Turn on Text to Speech in Settings to show a speaker button while studying. Tap it to hear the visible side at normal speed, or hold it to listen slowly. Drag the button to the left or right edge to keep it within thumb reach, or drop it back above the card to return it to the header.',
+    body: 'Turn on Text to Speech in Settings under Text to Speech to show a speaker button while studying (and pick your own voice when AI voices are enabled). Tap the speaker to hear the visible side at normal speed, or hold it to listen slowly. Drag the button to the left or right edge to keep it within thumb reach, or drop it back above the card to return it to the header.',
   },
   {
     id: 'formatting',
@@ -67,10 +67,10 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   {
     title: 'Connecting an assistant',
     body: [
-      'An administrator can enable the MCP server in Settings under Connections. Choose Edit beside Permissions, then copy the server URL to your assistant. Check its return address before connecting.',
+      'An administrator can enable MCP Server in Settings under Connections. Choose Edit beside Permissions, then copy the server URL to your assistant. Check its return address before connecting.',
       'Permissions apply to all your stacks and assistants. Off blocks an action. Ask requests approval in your assistant or in reverb. An assistant can answer its own forms. Allow skips approval.',
       'Turn on Add cards directly to let assistants skip Drafts. You can still ask them to send drafts for review.',
-      'Use Recent activity to check changes and undo eligible actions. Disconnect an assistant to revoke its access.'
+      'Open Recent Activity to check changes and undo eligible actions. Open Assistants to disconnect an assistant and revoke its access.'
     ].join('\n\n'),
   },
   {
@@ -78,7 +78,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     title: 'Backups and stack files',
     body: [
       'A backup is one zip file with all members, stacks, cards, study history and images. It includes drafts and Trash. Assistant connections are excluded. Only the admin can make and restore backups, in Settings under Data.',
-      'Automatic backups are saved on this server at 3\u00A0AM, each day or each week. Keep sets how many backups stay; older ones are deleted. Export a backup from time to time, and keep it on another device.',
+      'Automatic backups are saved at 3\u00A0AM, each day or each week. Keep sets how many backups stay; older ones are deleted. Open Saved Backups to download a saved backup, or export one from time to time and keep it on another device.',
       'Restore replaces all data on this server with a backup. reverb saves a backup of the current data first. After a restore, everyone signs in again.',
       'To copy one stack, open it and use the menu beside Add Card. You can export the stack as a JSON or CSV file, and import cards from these files. Every member can do this. A stack file holds the words of the cards and which cards are paused. Images and the study schedule are not in it, so imported cards start as new cards.',
     ].join('\n\n'),

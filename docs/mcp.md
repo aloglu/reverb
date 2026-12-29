@@ -27,7 +27,7 @@ The default recovery period is 30 days. An administrator can choose 1 to 365 day
 
 Use an assistant that supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) and an OAuth Client ID Metadata Document (CIMD). This document tells reverb which app is connecting and where to send you after sign-in. When you upgrade from 0.4.2 or earlier, reconnect each assistant. Your permissions and drafts stay in place.
 
-1. As an administrator, open **Settings → Connections** and turn on **MCP server**. Use **Member access** to restrict individual members.
+1. As an administrator, open **Settings → Connections** and turn on **MCP Server**. To restrict an individual member, open **Settings → Members**, select **Edit** next to their name and turn off **MCP Access**.
 2. As the account you want to share, go to **Settings → Connections** and copy the server URL. Select **Edit** beside **Permissions** to set access before connecting. For example, use `https://reverb.example.com/mcp`.
 3. Add that URL as a remote MCP server in your assistant. Choose Streamable HTTP and OAuth if asked. For client registration, choose **CIMD**. In Claude, this is **Claude's OAuth client (CIMD)**. The assistant must be able to reach reverb. A hosted service cannot use your computer's localhost address.
 4. Sign in to reverb with your passkey if prompted. On the connection page, check the signed-in account, the client domain and any separate return address. The app supplies its own name. Only proceed if you recognize the app and address.
@@ -51,7 +51,7 @@ Review the request in reverb if the assistant lacks forms, the request is large 
 
 Manual grading asks you to choose the rating. Assisted grading suggests a rating that you can correct. Automatic grading requires separate permission and can change the schedule. Free Practice keeps the schedule intact.
 
-**Recent activity** shows up to 100 changes from the last 30 days. Undo is available for eligible changes while the affected items are unchanged. Undoing a card addition moves it to Trash. To disconnect, choose **Disconnect** next to its name and confirm with **Revoke**. Disabling a member or the service revokes affected connections. Submitted drafts remain yours. Revocation cannot recall data already sent to an assistant.
+**Recent Activity** (select **Open** in **Settings → Connections**) shows up to 100 changes from the last 30 days. Undo is available for eligible changes while the affected items are unchanged. Undoing a card addition moves it to Trash. To disconnect an assistant, open **Assistants** in **Settings → Connections**, choose **Disconnect** next to its name and confirm with **Revoke**. Disabling a member or the service revokes affected connections. Submitted drafts remain yours. Revocation cannot recall data already sent to an assistant.
 
 An assistant cannot access account controls, passkeys, backups, history clearing or permanent removal from Trash. Review the assistant's own data retention and cost terms before sharing cards.
 

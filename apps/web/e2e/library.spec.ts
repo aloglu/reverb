@@ -145,12 +145,12 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   test.setTimeout(60_000);
   const stack = await makeStack(page, []);
   await page.goto('/settings');
-  const server = page.getByRole('switch', { name: 'MCP server' });
+  const server = page.getByRole('switch', { name: 'MCP Server' });
   if (!(await server.isChecked())) await server.click();
   await expect(page.getByRole('dialog')).toHaveCount(0);
   const permissions = async () => (await (await page.request.get('/api/connections')).json()).policy.rights;
   await button(page, 'Edit').click();
-  const permissionsSheet = page.getByRole('dialog', { name: 'MCP permissions' });
+  const permissionsSheet = page.getByRole('dialog', { name: 'MCP Permissions' });
   await checkSheet(page);
   await expect(
     permissionsSheet.getByRole('radiogroup', { name: 'Submit drafts' }).getByRole('radio', { name: 'Allow' }),
@@ -226,24 +226,29 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(page.getByRole('heading', { name: 'Review request' })).toBeInViewport();
   const nav = page.getByRole('navigation', { name: 'Main' });
   const folder = page.locator('.folder-words').filter({ hasText: stack.name });
-  const activity = page.getByRole('button', { name: /Recent activity/ });
+  const activityRow = page.locator('#settings-connections .lib-line').filter({ hasText: 'Recent Activity' });
+  const activityOpen = activityRow.getByRole('button', { name: 'Open' });
   const refresh = () => page.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
   await expect(nav).toHaveCount(0);
   await expect(page.locator('pre.connection-details')).toContainText('Approved');
   await button(page, 'Approve').click();
   await expect(page.getByRole('heading', { name: 'Request approved' })).toBeVisible();
   await page.goto('/settings');
-  await expect(activity).toBeVisible();
+  await expect(activityOpen).toBeVisible();
   await nav.getByRole('button', { name: /Today/ }).click();
   await expect(folder).toContainText('1 card');
   await nav.getByRole('button', { name: 'Settings' }).click();
-  await activity.click();
-  const undo = page
-    .locator('#settings-connections .lib-line')
+  await activityOpen.click();
+  const activityDialog = page.getByRole('dialog', { name: 'Recent Activity' });
+  await checkSheet(page);
+  const undo = activityDialog
+    .locator('.lib-line')
     .filter({ hasText: stack.name })
     .getByRole('button', { name: 'Undo' });
   await Promise.all([refresh(), undo.click()]);
   await expect.poll(() => serverCards(page, stack.id)).toEqual([]);
+  await activityDialog.getByRole('button', { name: 'Close' }).click();
+  await expect(activityDialog).toHaveCount(0);
   await nav.getByRole('button', { name: /Today/ }).click();
   await expect(folder).toContainText('0 cards');
 
@@ -278,9 +283,21 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await direct.click();
   await expect.poll(permissions).toMatchObject({ create: 'off' });
   await permissionsSheet.getByRole('button', { name: 'Close' }).click();
-  await button(page, 'Disconnect Test assistant').click();
-  await button(page, 'Revoke').click();
-  await expect(page.getByRole('button', { name: /Test assistant/ })).toHaveCount(0);
+  await expect(permissionsSheet).toHaveCount(0);
+  const assistantsRow = page.locator('#settings-connections .lib-line').filter({ hasText: 'Assistants' });
+  await expect(assistantsRow).toBeVisible();
+  await assistantsRow.getByRole('button', { name: 'Open' }).click();
+  const assistantsDialog = page.getByRole('dialog', { name: 'Assistants' });
+  await checkSheet(page);
+  await assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' }).click();
+  await assistantsDialog.getByRole('button', { name: 'Cancel' }).click();
+  await expect(assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' })).toBeVisible();
+  await assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' }).click();
+  await assistantsDialog.getByRole('button', { name: 'Revoke' }).click();
+  await expect(assistantsDialog.getByText('No assistants connected.')).toBeVisible();
+  await assistantsDialog.getByRole('button', { name: 'Close' }).click();
+  await expect(assistantsDialog).toHaveCount(0);
+  await expect(assistantsRow).toHaveCount(0);
   expect((await page.request.get('/mcp', { headers })).status()).toBe(401);
   await server.click();
   await button(page, 'Disable and revoke').click();
@@ -592,19 +609,19 @@ test('a long card front can be restored without sending it as a stack name', asy
   await expect.poll(async () => (await serverCards(page, stack.id)).map((c) => c.front)).toEqual([front]);
 });
 
-test('Trash and MCP permissions keep Settings in position and use one sheet entrance', async ({ page }, info) => {
+test('Trash and MCP Permissions keep Settings in position and use one sheet entrance', async ({ page }, info) => {
   test.setTimeout(45_000);
   const desktop = info.project.name === 'desktop';
   if (!desktop) await page.setViewportSize({ width: 320, height: 680 });
   await page.goto('/settings');
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  const server = page.getByRole('switch', { name: 'MCP server' });
+  const server = page.getByRole('switch', { name: 'MCP Server' });
   const enabled = await server.isChecked();
   if (!enabled) await server.click();
   await expect(button(page, 'Edit')).toBeVisible();
   for (const [section, trigger, title] of [
     ['Trash', 'Open Trash', 'Trash'],
-    ['Connections', 'Edit', 'MCP permissions'],
+    ['Connections', 'Edit', 'MCP Permissions'],
   ]) {
     const link = nav.getByRole('link', { name: section, exact: true });
     if (desktop) {
@@ -681,7 +698,7 @@ test('Trash and MCP permissions keep Settings in position and use one sheet entr
   }
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await button(page, 'Edit').click();
-  const panel = page.getByRole('dialog', { name: 'MCP permissions' });
+  const panel = page.getByRole('dialog', { name: 'MCP Permissions' });
   await expect(panel).toHaveAttribute('data-state', 'open');
   await expect(panel).toHaveCSS('transform', 'none');
   expect(
@@ -777,7 +794,7 @@ test.describe('Popup text at fractional display scaling', () => {
   test.use({ deviceScaleFactor: 1.25 });
   test('the last frame and the resting permissions panel render identical text', async ({ page }) => {
     await page.goto('/settings');
-    const server = page.getByRole('switch', { name: 'MCP server' });
+    const server = page.getByRole('switch', { name: 'MCP Server' });
     const enabled = await server.isChecked();
     if (!enabled) await server.click();
     // Geometry alone misses the browser repainting glyphs as a transform ends.
@@ -796,7 +813,7 @@ test.describe('Popup text at fractional display scaling', () => {
       document.addEventListener('transitionrun', pause);
     });
     await button(page, 'Edit').click();
-    const sheet = page.getByRole('dialog', { name: 'MCP permissions' });
+    const sheet = page.getByRole('dialog', { name: 'MCP Permissions' });
     await expect
       .poll(() => sheet.evaluate((el) => el.getAnimations().some((a) => a.playState === 'paused')))
       .toBe(true);
@@ -895,9 +912,11 @@ test('standalone approval shows a card and reveals all cards in a stack before t
     expect.objectContaining({ id: stack.id }),
   );
   await page.goto('/settings');
-  await button(page, 'Disconnect Test assistant').click();
-  await button(page, 'Revoke').click();
-  await expect(page.getByRole('button', { name: /Test assistant/ })).toHaveCount(0);
+  await page.locator('#settings-connections .lib-line').filter({ hasText: 'Assistants' }).getByRole('button', { name: 'Open' }).click();
+  const assistants = page.getByRole('dialog', { name: 'Assistants' });
+  await assistants.getByRole('button', { name: 'Disconnect Test assistant' }).click();
+  await assistants.getByRole('button', { name: 'Revoke' }).click();
+  await expect(assistants.getByText('No assistants connected.')).toBeVisible();
 });
 
 test('assistant newStackName shows in Drafts and review, can be changed, and merges matching batches into one stack', { tag: '@once' }, async ({ page, baseURL }) => {
@@ -971,6 +990,192 @@ test('assistant newStackName shows in Drafts and review, can be changed, and mer
   expect(finalStacks.find((s) => s.id === matching[0].id)?.totalCards).toBe(3);
 
   await page.goto('/settings');
-  await button(page, 'Disconnect Test assistant').click();
-  await button(page, 'Revoke').click();
+  await page.locator('#settings-connections .lib-line').filter({ hasText: 'Assistants' }).getByRole('button', { name: 'Open' }).click();
+  const assistants = page.getByRole('dialog', { name: 'Assistants' });
+  await assistants.getByRole('button', { name: 'Disconnect Test assistant' }).click();
+  await assistants.getByRole('button', { name: 'Revoke' }).click();
+});
+
+test('Assistants and Recent Activity popups scroll under a sticky heading and keep action buttons compact on small phones', { tag: '@once' }, async ({ page }) => {
+  const now = Date.now();
+  const connections = Array.from({ length: 14 }, (_, i) => ({
+    id: `conn_${i}`,
+    name: `Assistant ${i + 1}`,
+    domain: `assistant-${i + 1}.example.com`,
+    createdAt: now - i * 86_400_000,
+    clientId: `https://assistant-${i + 1}.example.com/client.json`,
+  }));
+  const activity = Array.from({ length: 16 }, (_, i) => ({
+    id: `act_${i}`,
+    name: i % 2 === 0 ? 'Claude' : 'ChatGPT',
+    summary: `Edited ${i + 1} cards in Stack ${i + 1}`,
+    time: now - i * 3_600_000,
+    outcome: i < 4 ? 'Done' : 'Undone',
+    undoable: i < 4,
+  }));
+  await page.route('**/api/connections', (route) =>
+    route.fulfill({
+      json: {
+        enabled: true,
+        allowed: true,
+        url: 'https://reverb.example.com/mcp',
+        connections,
+        policy: {
+          revision: 1,
+          rights: {
+            library: 'allow',
+            progress: 'allow',
+            submit: 'allow',
+            edit_drafts: 'ask',
+            other_drafts: 'off',
+            create: 'off',
+            edit_cards: 'ask',
+            move: 'ask',
+            suspend: 'ask',
+            create_stack: 'ask',
+            manage_stack: 'ask',
+            study_options: 'ask',
+            trash: 'ask',
+            undo: 'ask',
+            media: 'ask',
+            transfer: 'ask',
+            free_study: 'allow',
+            rate: 'ask',
+            auto_grade: 'off',
+          },
+        },
+        blocked: [],
+      },
+    }),
+  );
+  await page.route('**/api/approvals', (route) => route.fulfill({ json: { pending: [], activity } }));
+
+  await page.setViewportSize({ width: 360, height: 640 });
+  await page.goto('/settings');
+  const conn = page.locator('#settings-connections');
+  await expect(conn.getByText('Member access')).toHaveCount(0);
+
+  for (const [label, title, btnName] of [
+    ['Assistants', 'Assistants', 'Disconnect Assistant 1'],
+    ['Recent Activity', 'Recent Activity', 'Undo'],
+  ]) {
+    const openBtn = conn.locator('.lib-line').filter({ hasText: label }).getByRole('button', { name: 'Open' });
+    await openBtn.click();
+    const dialog = page.getByRole('dialog', { name: title });
+    await checkSheet(page);
+    const actionBtn = dialog.getByRole('button', { name: btnName }).first();
+    const [rowBox, btnBox] = await Promise.all([
+      actionBtn.locator('xpath=ancestor::div[contains(@class,"lib-line")]').boundingBox(),
+      actionBtn.boundingBox(),
+    ]);
+    // Compact button at the right, not full-width.
+    expect(btnBox!.width).toBeLessThan(rowBox!.width * 0.5);
+    expect(btnBox!.x + btnBox!.width).toBeGreaterThan(rowBox!.x + rowBox!.width - 16);
+
+    // Long list scrolls inside popup while heading stays sticky.
+    const metrics = await dialog.evaluate((panel) => {
+      const heading = panel.querySelector('.sheet-heading')!;
+      const scrollable = panel.scrollHeight > panel.clientHeight;
+      panel.scrollTop = 100;
+      const midTop = heading.getBoundingClientRect().top;
+      panel.scrollTop = 240;
+      const afterTop = heading.getBoundingClientRect().top;
+      const panelTop = panel.getBoundingClientRect().top;
+      return { scrollable, scrollTop: panel.scrollTop, midTop, afterTop, panelTop };
+    });
+    expect(metrics.scrollable).toBe(true);
+    expect(metrics.scrollTop).toBeGreaterThan(100);
+    expect(Math.abs(metrics.afterTop - metrics.midTop)).toBeLessThan(2);
+    expect(metrics.afterTop).toBeGreaterThanOrEqual(metrics.panelTop - 2);
+
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+  }
+});
+
+test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with MCP Server', { tag: '@once' }, async ({ page, browser }) => {
+  // Invite a member and join with a virtual passkey.
+  const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  const gp = await guest.newPage();
+  const cdp = await guest.newCDPSession(gp);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const memberName = `McpMember ${Date.now().toString(36)}`;
+  await gp.goto(url);
+  await gp.getByLabel('Display Name').fill(memberName);
+  const joined = gp.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
+  await gp.getByRole('button', { name: 'Register Passkey' }).click();
+  await joined;
+  await guest.close();
+
+  const initialMcp = (await (await page.request.get('/api/connections')).json()).enabled as boolean;
+  try {
+    await page.request.patch('/api/connections/admin', { data: { enabled: false } });
+    await page.goto('/settings');
+
+    const memberRow = page
+      .locator('#settings-members div')
+      .filter({ hasText: memberName })
+      .filter({ has: page.getByRole('button', { name: 'Edit' }) })
+      .last();
+
+    // When MCP Server is off, Edit Member hides MCP Access.
+    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    const dialog = page.getByRole('dialog', { name: 'Edit Member' });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByRole('switch', { name: 'MCP Access' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // Turn MCP Server on in Connections -> Edit Member shows MCP Access (enabled by default).
+    const mcpServerSwitch = page.getByRole('switch', { name: 'MCP Server' });
+    await mcpServerSwitch.click();
+    await expect(mcpServerSwitch).toBeChecked();
+
+    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await expect(dialog).toBeVisible();
+    const mcpAccess = dialog.getByRole('switch', { name: 'MCP Access' });
+    await expect(mcpAccess).toBeChecked();
+
+    // Turning off asks with "Disconnects assistants.", Cancel, Turn Off.
+    await mcpAccess.click();
+    await expect(dialog.getByText('Disconnects assistants.')).toBeVisible();
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await expect(mcpAccess).toBeChecked();
+
+    // Turning off -> Turn Off saves immediately without clicking Save Changes.
+    await mcpAccess.click();
+    await dialog.getByRole('button', { name: 'Turn Off' }).click();
+    await expect(mcpAccess).not.toBeChecked();
+
+    // Closing and reopening Edit Member still agrees with the server (off).
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toHaveCount(0);
+    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await expect(dialog.getByRole('switch', { name: 'MCP Access' })).not.toBeChecked();
+
+    // Turning on works immediately without confirmation.
+    await dialog.getByRole('switch', { name: 'MCP Access' }).click();
+    await expect(dialog.getByRole('switch', { name: 'MCP Access' })).toBeChecked();
+    await expect(dialog.getByRole('button', { name: 'Turn Off' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+    await expect(dialog).toHaveCount(0);
+
+    // Turning MCP Server off hides MCP Access again.
+    await mcpServerSwitch.click();
+    await button(page, 'Disable and revoke').click();
+    await expect(mcpServerSwitch).not.toBeChecked();
+    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await expect(dialog.getByRole('switch', { name: 'MCP Access' })).toHaveCount(0);
+    await dialog.getByRole('button', { name: 'Close' }).click();
+  } finally {
+    await page.request.patch('/api/connections/admin', { data: { enabled: initialMcp } });
+    // Clean up test member.
+    const usersRes = (await (await page.request.get('/api/admin/users')).json()) as { users: { id: string; displayName: string }[] };
+    const created = usersRes.users.find((u) => u.displayName === memberName);
+    if (created) await page.request.delete(`/api/admin/users/${created.id}`);
+  }
 });

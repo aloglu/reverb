@@ -74,7 +74,7 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
     ['stats', '/stats'],
     ['settings', '/settings'],
     ['permissions', '/settings', async () => {
-      const server = page.getByRole('switch', { name: 'MCP server' });
+      const server = page.getByRole('switch', { name: 'MCP Server' });
       if (!(await server.isChecked())) await server.click();
       await page.locator('#settings-connections').getByRole('button', { name: 'Edit', exact: true }).click();
     }],
@@ -97,9 +97,9 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
     if (name === 'permissions' && !enabled) {
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
-      await page.getByRole('switch', { name: 'MCP server' }).click();
+      await page.getByRole('switch', { name: 'MCP Server' }).click();
       await page.getByRole('button', { name: 'Disable and revoke' }).click();
-      await expect(page.getByRole('switch', { name: 'MCP server' })).not.toBeChecked();
+      await expect(page.getByRole('switch', { name: 'MCP Server' })).not.toBeChecked();
     }
   }
   expect(failures).toEqual([]);

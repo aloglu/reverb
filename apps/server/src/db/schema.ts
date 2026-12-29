@@ -196,7 +196,6 @@ export const aiKeys = sqliteTable(
     userId: text('user_id').references(() => users.id, { onDelete: 'cascade' }),
     provider: text('provider', { enum: ['openai', 'anthropic', 'google', 'openrouter'] }).notNull(),
     model: text('model').notNull(),
-    voice: text('voice').notNull().default(''),
     encryptedKey: text('encrypted_key').notNull(),
     iv: text('iv').notNull(),
     authTag: text('auth_tag').notNull(),

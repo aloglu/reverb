@@ -25,7 +25,7 @@ import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
-import { forgetSettings, prefetchSettings } from './lib/settingsData';
+import { forgetSettings, prefetchSettings, rememberSpeechStatus } from './lib/settingsData';
 import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
 import {draftsChanged, forgetBoard, saveBoard, hasDraftEdits} from './lib/draftBoard';
 
@@ -200,6 +200,7 @@ export function App() {
   const navRef = useRef<{ back: boolean; instant: boolean; scrollY: number }>({ back: false, instant: false, scrollY: 0 });
   const lastDeskColorRef = useRef<string | null>(null);
   const [newStackOpen, setNewStackOpen] = useState(false);
+  const [speechStatusRev, setSpeechStatusRev] = useState(0);
   const totalCards = stacks.reduce((sum, s) => sum + s.totalCards, 0);
 
   const stackRequest = useRef(0);
@@ -532,8 +533,11 @@ export function App() {
     if (patch.soundPack !== undefined) {
       setSoundPack(patch.soundPack);
     }
+    if (patch.speechVoice !== undefined) {
+      rememberSpeechStatus(null);
+    }
     setPreferences(optimistic);
-    if (patch.soundPack === undefined) {
+    if (patch.soundPack === undefined && patch.speechVoice === undefined) {
       playClick(380, 0.024);
     }
     try {
@@ -542,6 +546,9 @@ export function App() {
         body: JSON.stringify(patch),
       });
       setPreferences(res.preferences);
+      if (patch.speechVoice !== undefined) {
+        setSpeechStatusRev((n) => n + 1);
+      }
     } catch {
       setPreferences(previous);
       setSoundPack(previous.soundPack);
@@ -649,6 +656,7 @@ export function App() {
             defaultRecall={preferences.defaultRecall}
             showIntervals={preferences.showIntervals}
             textToSpeech={preferences.textToSpeech}
+            speechStatusRev={speechStatusRev}
             reducedMotion={reducedMotionActive}
             learnAheadMinutes={preferences.learnAheadMinutes}
             startInPractice={practiceStart}

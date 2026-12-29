@@ -2264,6 +2264,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   padding: 8px 0;
   border-top: 1px solid var(--line);
 }
+.member-mcp-row { min-height: 60px; }
 .member-sub { padding: 4px 0 16px; display: flex; flex-direction: column; gap: 14px; }
 
 /* What a member has: three figures in a row, with hairlines between them. */
@@ -2498,7 +2499,6 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .item-row + .item-row .item-body { border-top: 1px solid var(--line); }
 .item-title { font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item-detail { font-size: 12px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.item-list-more { display: block; padding: 2px 0 10px 60px; }
 /* The two parts of an item keep the row's full height, and what is in them sits in the middle.
    So when one content swaps for another (a name for a field to rename it), no box changes
    height, and the new field and the new keys rise in on the same path. */
@@ -3084,10 +3084,16 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .connections { padding-inline: 16px; }
 .connections .lib-content { overflow: clip; }
 .connections .lib-line { padding-block: 12px; }
-.connections .lib-line:last-child { border-bottom: 0; }
-.connection-main > .lib-row { border-top: 1px solid var(--line); }
+.connections .lib-line:last-child,
+.connection-main > .lib-row:last-child { border-bottom: 0; }
+.connection-main > .lib-row { border-bottom: 1px solid var(--line); }
 .connection-main .lib-note { padding-block: 12px; }
-.connection-main > .lib-note + .lib-line { border-top: 1px solid var(--line); }
+.connection-main > .lib-note + .lib-line,
+.connection-main > .lib-note + .lib-row { border-top: 1px solid var(--line); }
+.pop-list { padding-top: 6px; }
+.pop-list .item-list { padding: 0; }
+.pop-lines .lib-line { padding-block: 12px; }
+.pop-lines .lib-line:last-child { border-bottom: 0; }
 .connection-list { max-height: 28dvh; overflow-y: auto; }
 .connection-details { margin-top: 12px; padding: 12px; background: var(--well); border-radius: 12px; max-height: 35dvh; overflow: auto; white-space: pre-wrap; font-size: 13px; }
 
@@ -3135,16 +3141,25 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
   font-weight: 600;
   line-height: 20px;
 }
-.lib-settings > .notification-row { border-top: none; }
+.lib-settings > .notification-row:first-child { border-top: none; }
 .notification-row p { line-height: 18px; }
 .notification-row input { min-width: 0; cursor: pointer; font-weight: 600; }
 .notification-row input::-webkit-date-and-time-value { text-align: left; }
 
 /* ---------- Text to Speech settings (components/SpeechSettings.tsx) ---------- */
-.speech-key-row { min-height: 58px; padding-top: 0; padding-bottom: 0; }
+.speech-key-row, .model-line { min-height: 58px; padding-block: 0; }
 .speech-key-row input { cursor: text; }
+.lib-settings .model-line .t-input {
+  flex: 1;
+  min-width: 0;
+  max-width: 340px;
+  padding-inline: 8px;
+  font-weight: 500;
+  text-overflow: ellipsis;
+  cursor: text;
+}
 @media (max-width: 639px), (hover: none) and (pointer: coarse) {
-  .speech-key-row { min-height: 68px; }
+  .speech-key-row, .model-line { min-height: 68px; }
 }
 .speech-key-saved { display: flex; align-items: center; gap: 12px; }
 .speech-key-saved b {
@@ -3154,21 +3169,8 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
 }
-.speech-model-row {
-  border-top: 1px solid var(--line);
-  padding: 12px 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  font-size: 14px;
-  font-weight: 600;
-  line-height: 20px;
-}
-.speech-model-row .t-input { width: 100%; min-width: 0; font-weight: 600; }
-.speech-model-error { padding-top: 8px; font-weight: 400; line-height: 18px; }
 .speech-problem {
-  border-top: 1px solid var(--line);
-  padding: 10px 16px;
+  padding: 0 16px 12px;
   line-height: 18px;
 }
 

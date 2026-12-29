@@ -1,5 +1,5 @@
 /**
- * Text to speech playback for study cards and admin voice samples.
+ * Text to speech playback for study cards and voice samples.
  *
  * Uses one shared Audio element unlocked on the first user tap so that
  * iOS Safari allows audio to start during a press-and-hold gesture.
@@ -14,6 +14,14 @@ export interface SpeechStatus {
   tag: string;
 }
 
+export interface SpeechVoices {
+  configured: boolean;
+  voice: string;
+  voices: string[];
+  tag: string;
+  sampleTag: string;
+}
+
 export interface SpeechAdminSettings {
   hasKey: boolean;
   keyTail: string | null;
@@ -22,6 +30,7 @@ export interface SpeechAdminSettings {
   voices: string[];
   problem: string | null;
   tag: string;
+  sampleTag: string;
 }
 
 const SILENT_WAV = 'data:audio/wav;base64,UklGRigAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YQQAAAAAAAAA';
@@ -361,11 +370,11 @@ export function speakCard(opts: {
   });
 }
 
-/** Play an admin voice sample for the chosen model/voice. Returns any error message. */
-export async function playVoiceSample(voice: string, tag: string): Promise<string | null> {
+/** Play a voice sample for the current model and chosen voice. Returns any error message. */
+export async function playVoiceSample(voice: string, sampleTag: string): Promise<string | null> {
   stopSpeech();
   const token = ++activeToken;
-  const url = `/api/speech/sample?voice=${encodeURIComponent(voice)}&v=${encodeURIComponent(tag)}`;
+  const url = `/api/speech/sample?voice=${encodeURIComponent(voice)}&v=${encodeURIComponent(sampleTag)}`;
 
   const cached = blobCache.get(url);
   if (cached) {

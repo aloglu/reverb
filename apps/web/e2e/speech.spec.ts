@@ -91,7 +91,7 @@ async function clearServerKey(page: Page) {
   await page.request.delete('/api/speech/key');
 }
 
-test('Text to Speech is off by default, toggles in Settings, and admin manages key, model, voice and Remove', { tag: '@once' }, async ({ page }) => {
+test('Text to Speech is off by default, lives in its own section, stays one line at 360px, and admin manages key, model, voice and Remove', { tag: '@once' }, async ({ page }) => {
   await stubSpeechAPIs(page);
   await setTtsPref(page, false);
   await clearServerKey(page);
@@ -102,14 +102,17 @@ test('Text to Speech is off by default, toggles in Settings, and admin manages k
   await expect(page.getByRole('button', { name: /Read aloud/ })).toHaveCount(0);
 
   await page.goto('/settings');
-  const ttsSwitch = page.getByRole('switch', { name: 'Text to Speech' });
-  await expect(ttsSwitch).not.toBeChecked();
-  await expect(page.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
+  // Nothing about Text to Speech stays in Preferences.
+  await expect(page.locator('#settings-preferences').getByText('Text to Speech')).toHaveCount(0);
 
   const section = page.locator('#settings-speech');
   await expect(section).toBeVisible();
+  const ttsSwitch = section.getByRole('switch', { name: 'Text to Speech' });
+  await expect(ttsSwitch).not.toBeChecked();
+  await expect(section.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
   await expect(section.getByLabel('Model')).toBeHidden();
+  await expect(section.getByLabel('Voice')).toBeHidden();
 
   // Bad key is rejected and not saved.
   const keyInput = section.getByLabel('OpenRouter Key');
@@ -118,14 +121,29 @@ test('Text to Speech is off by default, toggles in Settings, and admin manages k
   await expect(section.getByRole('status')).toContainText('did not accept');
   await expect(section.getByLabel('Model')).toBeHidden();
 
-  // Valid key saves, shows masked tail, reveals Model and Voice, and shows Preferences notice.
+  // Valid key saves, shows masked tail, reveals Model and OpenRouter notice; Voice stays hidden while switch is off.
   await keyInput.fill('sk-or-e2e-valid-4f2a');
   await keyInput.press('Enter');
   await expect(section.getByText('••••4f2a')).toBeVisible();
-  await expect(page.getByText('Card text is sent to OpenRouter.')).toBeVisible();
+  await expect(section.getByText('Card text is sent to OpenRouter.')).toBeVisible();
   const modelInput = section.getByLabel('Model');
   await expect(modelInput).toBeVisible();
   await expect(modelInput).toHaveValue('google/gemini-3.8-flash-lite-tts');
+  await expect(section.getByLabel('Voice')).toBeHidden();
+
+  // Model label and input stay on one line at 360px with no overflow.
+  await page.setViewportSize({ width: 360, height: 640 });
+  const [labelBox, inputBox] = await Promise.all([
+    section.locator('label[for="speech-model"]').boundingBox(),
+    modelInput.boundingBox(),
+  ]);
+  expect(Math.abs(labelBox!.y + labelBox!.height / 2 - (inputBox!.y + inputBox!.height / 2))).toBeLessThan(6);
+  expect(inputBox!.x).toBeGreaterThan(labelBox!.x + labelBox!.width);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(360);
+
+  // Turning Text to Speech on reveals Voice.
+  await ttsSwitch.click();
+  await expect(ttsSwitch).toBeChecked();
   const voiceSelect = section.getByLabel('Voice');
   await expect(voiceSelect).toBeVisible();
   await expect(voiceSelect).toHaveValue('Kore');
@@ -135,25 +153,110 @@ test('Text to Speech is off by default, toggles in Settings, and admin manages k
   await modelInput.press('Enter');
   await expect(section.locator('#speech-model-error')).toContainText('no speech model with this name');
 
-  // Model without voices shows disabled "Default".
-  await modelInput.fill('fish-audio/s3-pro');
-  await modelInput.press('Enter');
-  await expect(voiceSelect).toBeDisabled();
-
-  // Switch back to Google model and pick a voice: triggers sample playback.
-  await modelInput.fill('google/gemini-3.8-flash-lite-tts');
-  await modelInput.press('Enter');
-  await expect(voiceSelect).toBeEnabled();
+  // Picking a voice plays a sample.
   await voiceSelect.selectOption('Puck');
   await expect.poll(() =>
     page.evaluate(() => ((window as unknown as { __ttsLog: { played: unknown[] } }).__ttsLog.played.length)),
   ).toBeGreaterThan(0);
 
-  // Remove key hides Model/Voice and removes Preferences notice.
+  // Model without voices shows disabled "Default"; switching back restores the person's chosen voice ("Puck").
+  await modelInput.fill('fish-audio/s3-pro');
+  await modelInput.press('Enter');
+  await expect(voiceSelect).toBeDisabled();
+
+  await modelInput.fill('google/gemini-3.8-flash-lite-tts');
+  await modelInput.press('Enter');
+  await expect(voiceSelect).toBeEnabled();
+  await expect(voiceSelect).toHaveValue('Puck');
+
+  // Remove key hides Model/Voice and removes OpenRouter notice.
   await section.getByRole('button', { name: 'Remove' }).click();
   await expect(section.getByLabel('OpenRouter Key')).toBeVisible();
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
-  await expect(page.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
+  await expect(section.getByText('Card text is sent to OpenRouter.')).toHaveCount(0);
+  await expect(voiceSelect).toBeHidden();
+  await setTtsPref(page, false);
+});
+
+test('member sees Text to Speech section without admin controls, picks their own voice with sample, and card URL updates', { tag: '@once' }, async ({ page, browser }) => {
+  await page.request.put('/api/speech/key', { data: { apiKey: 'sk-or-e2e-valid-4f2a' } });
+
+  const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
+  const guest = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 1280, height: 800 } });
+  const gp = await guest.newPage();
+  await stubSpeechAPIs(gp);
+  const cdp = await guest.newCDPSession(gp);
+  await cdp.send('WebAuthn.enable');
+  await cdp.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  });
+  const memberName = `VoiceMember ${Date.now().toString(36)}`;
+  try {
+    await gp.goto(url);
+    await gp.getByLabel('Display Name').fill(memberName);
+    const joined = gp.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
+    await gp.getByRole('button', { name: 'Register Passkey' }).click();
+    await joined;
+
+    // Create a card for the member so we can verify card audio URL updates after changing voice.
+    const stack = await makeStack(gp, [{ front: 'Hello member', back: 'World' }], 'Member Speech Stack');
+
+    await gp.goto('/settings');
+    const section = gp.locator('#settings-speech');
+    await expect(section).toBeVisible();
+    await expect(gp.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Text to Speech' })).toBeVisible();
+
+    // Member never sees key, key tail, or Model field.
+    await expect(section.getByLabel('OpenRouter Key')).toHaveCount(0);
+    await expect(section.getByLabel('Model')).toHaveCount(0);
+    await expect(section.getByText('4f2a')).toHaveCount(0);
+
+    // Member turns Text to Speech on and picks Aoede -> plays sample.
+    const ttsSwitch = section.getByRole('switch', { name: 'Text to Speech' });
+    await expect(section.getByText('Card text is sent to OpenRouter.')).toBeVisible();
+    await expect(section.getByLabel('Voice')).toBeHidden();
+    await ttsSwitch.click();
+    const voiceSelect = section.getByLabel('Voice');
+    await expect(voiceSelect).toBeVisible();
+    await expect(voiceSelect).toHaveValue('Kore');
+
+    const sampleUrls: string[] = [];
+    gp.on('request', (req) => {
+      if (req.url().includes('/api/speech/sample')) sampleUrls.push(req.url());
+    });
+    await voiceSelect.selectOption('Aoede');
+    await expect.poll(() =>
+      gp.evaluate(() => ((window as unknown as { __ttsLog: { played: unknown[] } }).__ttsLog.played.length)),
+    ).toBeGreaterThan(0);
+    expect(sampleUrls.some((u) => u.includes('voice=Aoede') && u.includes('v='))).toBe(true);
+
+    // Go to study, tap speaker, capture card audio URL; change voice to Puck, go back to study -> URL changes.
+    const cardUrls: string[] = [];
+    gp.on('request', (req) => {
+      if (req.url().includes('/api/speech/card/')) cardUrls.push(req.url());
+    });
+    await gp.goto(`/study/${stack.slug}`);
+    await expect(cardFront(gp)).toContainText('Hello member');
+    await gp.getByRole('button', { name: /Read aloud/ }).click();
+    await expect.poll(() => cardUrls.length).toBeGreaterThan(0);
+    const firstCardUrl = cardUrls[0];
+
+    await gp.goto('/settings');
+    await gp.locator('#settings-speech').getByLabel('Voice').selectOption('Puck');
+    await expect.poll(() => sampleUrls.some((u) => u.includes('voice=Puck'))).toBe(true);
+
+    await gp.goto(`/study/${stack.slug}`);
+    await expect(cardFront(gp)).toContainText('Hello member');
+    await gp.getByRole('button', { name: /Read aloud/ }).click();
+    await expect.poll(() => cardUrls.length).toBeGreaterThan(1);
+    expect(cardUrls.at(-1)).not.toBe(firstCardUrl);
+  } finally {
+    await guest.close();
+    await clearServerKey(page);
+    const usersRes = (await (await page.request.get('/api/admin/users')).json()) as { users: { id: string; displayName: string }[] };
+    const created = usersRes.users.find((u) => u.displayName === memberName);
+    if (created) await page.request.delete(`/api/admin/users/${created.id}`);
+  }
 });
 
 test('speaker taps for normal speed, holds for 1/4 speed, stops on flip, and falls back for one tap then retries AI', { tag: '@once' }, async ({ page }) => {

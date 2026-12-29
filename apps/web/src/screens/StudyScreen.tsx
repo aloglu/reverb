@@ -42,6 +42,7 @@ interface StudyScreenProps {
   defaultRecall: RecallMode;
   showIntervals: boolean;
   textToSpeech: boolean;
+  speechStatusRev: number;
   reducedMotion: boolean;
   /** The learn ahead limit, in minutes. */
   learnAheadMinutes: number;
@@ -92,6 +93,7 @@ export function StudyScreen({
   defaultRecall,
   showIntervals,
   textToSpeech,
+  speechStatusRev,
   reducedMotion,
   learnAheadMinutes,
   startInPractice = false,
@@ -245,7 +247,7 @@ export function StudyScreen({
     return () => {
       live = false;
     };
-  }, [textToSpeech]);
+  }, [textToSpeech, speechStatusRev]);
 
   // Unlock the shared Audio element on the first tap in Study so a later hold can start sound on iOS.
   useEffect(() => {

@@ -127,9 +127,9 @@ Use HTTPS for `APP_URL`. The server uses `REVERB_SECRET` to sign push requests a
 
 ## Text to Speech
 
-Members can turn on **Text to Speech** in **Settings → Preferences**. Without a server key, each device reads cards aloud with its own built-in English voice.
+Members can turn on **Text to Speech** in **Settings → Text to Speech**. Without a server key, each device reads cards aloud with its own built-in English voice.
 
-An administrator can add an OpenRouter API key in **Settings → Text to Speech** to provide AI voices for everyone on the server:
+An administrator can add an OpenRouter API key and choose a speech model in **Settings → Text to Speech** to provide AI voices for everyone on the server. Each person picks their own voice in **Settings → Text to Speech**:
 
 - **What is sent:** When a member plays a card, reverb sends only the visible plain text of that side (with Markdown removed and Cloze blanks omitted on the front) to `openrouter.ai`. Audio is cached in the member's browser and is not stored on the server.
 - **Spending limits:** Set a monthly or total spending limit on the key in OpenRouter before saving it in reverb.
@@ -151,10 +151,10 @@ reverb makes a backup while it runs. It copies the database as it is at one mome
 
 The admin finds backups in **Settings → Data**:
 
-- **Export Backup:** makes a backup now, and your browser downloads it.
-- **Automatic Backups:** Daily (the default), Weekly or Off. reverb makes the backup at 3 AM in the server's time zone (`TZ`, UTC by default). If the server was off at that time, reverb makes it soon after it starts, and the next one again at 3 AM.
+- **Auto Backups:** Daily (the default), Weekly or Off. reverb makes the backup at 3 AM in the server's time zone (`TZ`, UTC by default). If the server was off at that time, reverb makes it soon after it starts, and the next one again at 3 AM.
 - **Keep:** how many backups stay (3, 7, 14 or 30): automatic backups and the backups you download together. reverb removes older ones. The newest automatic backup always stays. The backups that reverb makes before a restore do not count: the 3 newest of those always stay.
-- The list shows the saved backups and their kind (Automatic, Manual or Before restore). Each one has a **Download** key.
+- **Saved Backups:** opens the list of saved backups and their kind (Automatic, Made by hand or Before a restore). Each one has a **Download** key.
+- **Export:** makes a backup now, and your browser downloads it.
 - **Restore:** see [Restore a Backup](#restore-a-backup).
 
 ### Keep Backups on Another Disk

@@ -8,19 +8,18 @@ import {
   type Policy,
   type Permission,
 } from '@reverb/shared';
-import { apiFetch, type PublicUser, type AdminUserItem } from '../lib/api';
+import { apiFetch, type PublicUser } from '../lib/api';
 import { playClick } from '../lib/sound';
 import { draftsChanged } from '../lib/draftBoard';
-import { useScreenSettled } from './ScreenStage';
 import { rememberConnections, settingsData, type ConnectionRequests } from '../lib/settingsData';
 import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
 import { Segmented, type SegmentedOption } from './Segmented';
 import { Icon } from '../screens/create/icons';
-import { Swap, SIDE } from './Swap';
+import { Swap } from './Swap';
 import { Reveal } from './Field';
 
-type State = {
+export type ConnectionState = {
   enabled: boolean;
   allowed: boolean;
   url: string;
@@ -28,7 +27,11 @@ type State = {
   policy: AccountPolicy | null;
   blocked: string[];
 };
-type Props = { user: PublicUser; members: AdminUserItem[]; toast: (message: string) => void };
+type Props = {
+  user: PublicUser;
+  toast: (message: string) => void;
+  onMcpChange?: (mcp: { enabled: boolean; blocked: string[] }) => void;
+};
 const base = '/api/connections';
 const approvals = '/api/approvals';
 const choices: SegmentedOption<Policy['rights'][Permission]>[] = [
@@ -38,6 +41,13 @@ const choices: SegmentedOption<Policy['rights'][Permission]>[] = [
 ];
 const send = (url: string, method: string, body?: object) =>
   apiFetch<unknown>(url, { method, body: body && JSON.stringify(body) });
+
+function focusDialogPanel(el: HTMLElement | null) {
+  const panel = el?.closest<HTMLElement>('[role="dialog"]');
+  if (panel && !panel.contains(document.activeElement)) {
+    panel.focus({ preventScroll: true });
+  }
+}
 
 function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Policy['rights']) => void }) {
   return (
@@ -51,71 +61,74 @@ function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Po
           <span>{permissions[k]}</span>
           {k === 'create' ? (
             <button
+              type="button"
               className={policy.rights.create === 'allow' ? 'switch on' : 'switch'}
               role="switch"
               aria-label={permissions.create}
               aria-checked={policy.rights.create === 'allow'}
               onClick={() => update({ ...policy.rights, create: policy.rights.create === 'allow' ? 'off' : 'allow' })}
             />
-          ) : <Segmented
-            ariaLabel={permissions[k]}
-            options={choices}
-            value={policy.rights[k]}
-            onChange={(v) => update({ ...policy.rights, [k]: v })}
-          />}
+          ) : (
+            <Segmented
+              ariaLabel={permissions[k]}
+              options={choices}
+              value={policy.rights[k]}
+              onChange={(v) => update({ ...policy.rights, [k]: v })}
+            />
+          )}
         </div>
       ))}
     </>
   );
 }
-export function Connections({ user, members, toast }: Props) {
-  const settled = useScreenSettled();
-  const [state, set] = useState<State | null>(() => settingsData().connections as State | null);
+
+export function Connections({ user, toast, onMcpChange }: Props) {
+  const [state, set] = useState<ConnectionState | null>(() => settingsData().connections as ConnectionState | null);
   const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
   const [permissionsOpen, showPermissions] = useState(false);
+  const [assistantsOpen, setAssistantsOpen] = useState(false);
+  const [activityOpen, setActivityOpen] = useState(false);
   const [busy, block] = useState(false);
   const [error, warn] = useState('');
-  const [ask, confirm] = useState('');
-  const [activity, historyOpen] = useState(false);
-  const [admin, manage] = useState(false);
+  const [permissionsError, setPermissionsError] = useState('');
+  const [assistantsError, setAssistantsError] = useState('');
+  const [activityError, setActivityError] = useState('');
+  const [askDisableServer, setAskDisableServer] = useState(false);
+  const [askDisconnect, setAskDisconnect] = useState('');
   const lock = useRef(false);
-  const top = useRef<HTMLHeadingElement>(null);
   const body = useRef<HTMLDivElement>(null);
+  const assistantsHeading = useRef<HTMLHeadingElement>(null);
+  const activityHeading = useRef<HTMLHeadingElement>(null);
   useHeightChange(body, state?.enabled);
-  const page = activity ? 'history' : state ? 'main' : 'loading';
-  function back() {
-    showPermissions(false);
-    warn('');
-    confirm('');
-    historyOpen(false);
-    manage(false);
-    playClick(320);
-  }
-  async function run(fn: () => Promise<void>) {
+
+  async function run(onError: (msg: string) => void, fn: () => Promise<void>) {
     if (lock.current) return;
-    warn('');
+    onError('');
     block(true);
     lock.current = true;
     try {
       await fn();
       playClick(420);
     } catch (err) {
-      warn((err as Error).message);
+      onError((err as Error).message);
     } finally {
       block(false);
       lock.current = false;
     }
   }
+
   const fetchId = useRef(0);
   async function refresh() {
     const id = ++fetchId.current;
     const cache = settingsData();
-    const [data, items] = await Promise.all([apiFetch<State>(base), apiFetch<ConnectionRequests>(approvals)]);
+    const [data, items] = await Promise.all([apiFetch<ConnectionState>(base), apiFetch<ConnectionRequests>(approvals)]);
     if (id !== fetchId.current || cache !== settingsData()) return;
     set(data);
     rememberConnections(data, items);
     load(items);
+    onMcpChange?.({ enabled: data.enabled, blocked: data.blocked });
   }
+
   useEffect(() => {
     const reload = () => void refresh().catch((e) => warn(e.message));
     reload();
@@ -123,19 +136,14 @@ export function Connections({ user, members, toast }: Props) {
     window.addEventListener('pageshow', reload);
     return () => window.removeEventListener('pageshow', reload);
   }, []);
-  const previous = useRef('main');
-  useEffect(() => {
-    if (!settled || page === 'loading' || (page === previous.current && !error)) return;
-    previous.current = page;
-    top.current?.focus({ preventScroll: true });
-    top.current?.scrollIntoView({ block: 'start', behavior: 'instant' });
-  }, [page, settled, error]);
+
   // The thumb moves immediately. Serialize writes so quick changes share the
   // revision returned by the server, even when the sheet has already closed.
   const pendingRights = useRef<Policy['rights'] | null>(null);
   function update(rights: Policy['rights']) {
     if (!state?.policy) return;
     playClick(420);
+    setPermissionsError('');
     set({ ...state, policy: { ...state.policy, rights } });
     if (pendingRights.current) {
       pendingRights.current = rights;
@@ -146,7 +154,7 @@ export function Connections({ user, members, toast }: Props) {
     fetchId.current++;
     void savePermissions(state, state.policy);
   }
-  async function savePermissions(initial: State, policy: AccountPolicy) {
+  async function savePermissions(initial: ConnectionState, policy: AccountPolicy) {
     lock.current = true;
     block(true);
     try {
@@ -164,221 +172,160 @@ export function Connections({ user, members, toast }: Props) {
     } catch (e) {
       pendingRights.current = null;
       set({ ...initial, policy });
-      toast((e as Error).message);
+      const msg = (e as Error).message;
+      setPermissionsError(msg);
+      toast(msg);
       await refresh().catch(() => {});
     } finally {
       block(false);
       lock.current = false;
     }
   }
-  function enable(enabled: boolean, userId?: string) {
-    void run(async () => {
-      await send(base + '/admin', 'PATCH', { enabled, userId });
+
+  function setServerEnabled(enabled: boolean) {
+    void run(warn, async () => {
+      await send(base + '/admin', 'PATCH', { enabled });
       await refresh();
-      confirm('');
+      setAskDisableServer(false);
       showPermissions(false);
     });
   }
-  function toggle(enabled: boolean, id?: string) {
-    const key = id ?? 'instance';
-    return (
-      <>
-        <button
-          className={enabled ? 'switch on' : 'switch'}
-          role="switch"
-          aria-checked={enabled}
-          aria-label={id ? 'MCP access for ' + members.find((m) => m.id === id)?.displayName : 'MCP server'}
-          disabled={busy}
-          onClick={() => (enabled ? confirm(key) : enable(true, id))}
-        />
-        {ask === key && (
-          <div className="lib-actions w-full">
-            <b>Revoke {id ? 'this member’s' : 'all'} connections?</b>
-            <button className="t-btn" onClick={() => confirm('')}>
-              Cancel
-            </button>
-            <button className="t-btn danger-fill primary" disabled={busy} onClick={() => enable(false, id)}>
-              Disable and revoke
-            </button>
-          </div>
-        )}
-      </>
-    );
-  }
+
   return (
     <div id="settings-connections" className="settings-section">
       <h2
         className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2 scroll-mt-6 outline-none"
         style={{ color: 'var(--ink-3)' }}
-        ref={top}
-        tabIndex={-1}
       >
-        {activity ? 'Recent activity' : 'Connections'}
+        Connections
       </h2>
       <div className="lib-settings connections">
         <div className="lib-content" ref={body}>
-          <Swap id={page} motion={() => SIDE(page === 'main' ? -1 : 1)}>
-            {activity ? (
-              <div>
-                <p className="lib-note">
-                  Changes in the last 30 days. Undo is available for unchanged cards, recent ratings and items still in
-                  Trash.
-                </p>
-                {requests.activity.map((a) => (
-                  <div key={a.id} className="lib-line">
-                    <div className="flex-1">
-                      {a.summary}
-                      <div className="draft-status">
-                        {a.name} · {new Date(a.time).toLocaleString()} · {a.outcome}
-                      </div>
-                    </div>
-                    {a.undoable && (
-                      <button
-                        className="t-btn"
-                        disabled={busy}
-                        onClick={() =>
-                          void run(async () => {
-                            await send(approvals + '/' + a.id + '/undo', 'POST');
-                            draftsChanged();
-                            await refresh();
-                            toast('Change undone');
-                          })
-                        }
-                      >
-                        Undo
+          {state ? (
+            <div className="connection-main">
+              {user.role === 'admin' && (
+                <div className="lib-line flex-wrap justify-between">
+                  <b>MCP Server</b>
+                  <button
+                    type="button"
+                    className={state.enabled ? 'switch on' : 'switch'}
+                    role="switch"
+                    aria-checked={state.enabled}
+                    aria-label="MCP Server"
+                    disabled={busy}
+                    onClick={() => (state.enabled ? setAskDisableServer(true) : setServerEnabled(true))}
+                  />
+                  {askDisableServer && (
+                    <div className="lib-actions w-full">
+                      <b>Revoke all connections?</b>
+                      <button type="button" className="t-btn" onClick={() => setAskDisableServer(false)}>
+                        Cancel
                       </button>
-                    )}
+                      <button
+                        type="button"
+                        className="t-btn danger-fill primary"
+                        disabled={busy}
+                        onClick={() => setServerEnabled(false)}
+                      >
+                        Disable and revoke
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+              {!state.allowed ? (
+                <p className="lib-note">
+                  {user.role === 'admin'
+                    ? 'Enable MCP to let members connect assistants. Each member chooses what to share.'
+                    : 'The administrator has disabled MCP access.'}
+                </p>
+              ) : (
+                <>
+                  <div className="lib-line">
+                    <div className="min-w-0 flex-1">
+                      <b>Server URL</b>
+                      <div className="draft-status">{state.url}</div>
+                    </div>
+                    <button
+                      type="button"
+                      className="t-btn shrink-0"
+                      onClick={() =>
+                        void run(warn, async () => {
+                          await navigator.clipboard.writeText(state.url);
+                          toast('Server URL copied');
+                        })
+                      }
+                    >
+                      Copy
+                    </button>
                   </div>
-                ))}
-                <div className="lib-actions">
-                  <button className="t-btn" onClick={back}>
-                    Back
+                  {state.policy && (
+                    <div className="lib-line justify-between">
+                      <b>Permissions</b>
+                      <button
+                        type="button"
+                        className="t-btn shrink-0"
+                        aria-haspopup="dialog"
+                        aria-disabled={busy}
+                        onClick={() => {
+                          if (!busy) {
+                            setPermissionsError('');
+                            showPermissions(true);
+                          }
+                        }}
+                      >
+                        Edit
+                      </button>
+                    </div>
+                  )}
+                  {requests.pending.map((a) => (
+                    <a key={a.id} className="lib-row" href={approvalPath(a.id)}>
+                      <b>Review · {a.name}</b>
+                      <span>{a.summary}</span>
+                    </a>
+                  ))}
+                  {state.connections.length > 0 && (
+                    <div className="lib-line justify-between">
+                      <b>
+                        Assistants
+                        <span className="row-count tabular-nums">{state.connections.length}</span>
+                      </b>
+                      <button
+                        type="button"
+                        className="t-btn shrink-0"
+                        aria-haspopup="dialog"
+                        onClick={() => {
+                          setAskDisconnect('');
+                          setAssistantsError('');
+                          setAssistantsOpen(true);
+                        }}
+                      >
+                        Open
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+              {requests.activity.length > 0 && (
+                <div className="lib-line justify-between">
+                  <b>Recent Activity</b>
+                  <button
+                    type="button"
+                    className="t-btn shrink-0"
+                    aria-haspopup="dialog"
+                    onClick={() => {
+                      setActivityError('');
+                      setActivityOpen(true);
+                    }}
+                  >
+                    Open
                   </button>
                 </div>
-              </div>
-            ) : state ? (
-              <div className="connection-main">
-                {user.role === 'admin' && (
-                  <div className="lib-line flex-wrap justify-between">
-                    <b>MCP server</b>
-                    {toggle(state.enabled)}
-                  </div>
-                )}
-                {!state.allowed ? (
-                  <p className="lib-note">
-                    {user.role === 'admin'
-                      ? 'Enable MCP to let members connect assistants. Each member chooses what to share.'
-                      : 'The administrator has disabled MCP access.'}
-                  </p>
-                ) : (
-                  <>
-                    <div className="lib-line">
-                      <div className="min-w-0 flex-1">
-                        <b>Server URL</b>
-                        <div className="draft-status">{state.url}</div>
-                      </div>
-                      <button
-                        className="t-btn"
-                        onClick={() =>
-                          void run(async () => {
-                            await navigator.clipboard.writeText(state.url);
-                            toast('Server URL copied');
-                          })
-                        }
-                      >
-                        Copy
-                      </button>
-                    </div>
-                    {state.policy && (
-                      <div className="lib-line justify-between">
-                        <b>Permissions</b>
-                        <button
-                          className="t-btn"
-                          aria-haspopup="dialog"
-                          aria-disabled={busy}
-                          onClick={() => {
-                            if (!busy) showPermissions(true);
-                          }}
-                        >
-                          Edit
-                        </button>
-                      </div>
-                    )}
-                    {requests.pending.map((a) => (
-                      <a key={a.id} className="lib-row" href={approvalPath(a.id)}>
-                        <b>Review · {a.name}</b>
-                        <span>{a.summary}</span>
-                      </a>
-                    ))}
-                    {state.connections.map((c) => (
-                      <div key={c.id}>
-                        <div className="lib-line">
-                          <div className="min-w-0 flex-1">
-                            <b>{c.name}</b>
-                            <div className="draft-status">{c.domain}</div>
-                          </div>
-                          <button
-                            className="t-btn ix-del"
-                            aria-label={'Disconnect ' + c.name}
-                            onClick={() => confirm(c.id)}
-                          >
-                            Disconnect
-                          </button>
-                        </div>
-                        <Reveal open={ask === c.id} className="reveal-even">
-                          <div className="lib-actions">
-                            <b>Revoke access?</b>
-                            <button className="t-btn" onClick={() => confirm('')}>
-                              Cancel
-                            </button>
-                            <button
-                              className="t-btn danger-fill primary"
-                              disabled={busy}
-                              onClick={() =>
-                                void run(async () => {
-                                  await send(base + '/' + c.id, 'DELETE');
-                                  await refresh();
-                                  confirm('');
-                                  toast('Access revoked');
-                                })
-                              }
-                            >
-                              Revoke
-                            </button>
-                          </div>
-                        </Reveal>
-                      </div>
-                    ))}
-                  </>
-                )}
-                {!!requests.activity.length && (
-                  <button className="lib-row" onClick={() => historyOpen(true)}>
-                    <b>Recent activity</b>
-                    <span>Review changes and undo</span>
-                  </button>
-                )}
-                {user.role === 'admin' && state.enabled && members.some((m) => m.role === 'member') && (
-                  <>
-                    <button className="lib-row" aria-expanded={admin} onClick={() => manage(!admin)}>
-                      <b>Member access</b>
-                    </button>
-                    <Reveal open={admin}>
-                      {members
-                        .filter((m) => m.role === 'member')
-                        .map((m) => (
-                          <div key={m.id} className="lib-line flex-wrap justify-between">
-                            {m.displayName}
-                            {toggle(!state.blocked.includes(m.id), m.id)}
-                          </div>
-                        ))}
-                    </Reveal>
-                  </>
-                )}
-              </div>
-            ) : !error ? (
-              <p className="lib-note">Loading…</p>
-            ) : null}
-          </Swap>
+              )}
+            </div>
+          ) : !error ? (
+            <p className="lib-note">Loading…</p>
+          ) : null}
           <Reveal open={!!error}>
             <p className="lib-note" role="alert">
               {error}
@@ -386,23 +333,203 @@ export function Connections({ user, members, toast }: Props) {
           </Reveal>
         </div>
       </div>
+
       {state?.policy && (
         <SheetModal
           open={permissionsOpen}
-          ariaLabel="MCP permissions"
-          onClose={() => showPermissions(false)}
+          ariaLabel="MCP Permissions"
+          onClose={() => {
+            showPermissions(false);
+            setPermissionsError('');
+          }}
           maxWidthClass="max-w-lg"
           panelClassName="permission-sheet"
         >
           <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-            <h2 className="text-lg font-bold">MCP permissions</h2>
-            <button type="button" className="t-btn icon-only" aria-label="Close" onClick={() => showPermissions(false)}>
+            <h2 className="text-lg font-bold">MCP Permissions</h2>
+            <button
+              type="button"
+              className="t-btn icon-only"
+              aria-label="Close"
+              onClick={() => {
+                showPermissions(false);
+                setPermissionsError('');
+              }}
+            >
               <Icon name="x" />
             </button>
           </div>
+          <Reveal open={!!permissionsError}>
+            <p className="lib-note" role="alert">
+              {permissionsError}
+            </p>
+          </Reveal>
           <Access policy={state.policy} update={update} />
         </SheetModal>
       )}
+
+      <SheetModal
+        open={assistantsOpen}
+        ariaLabel="Assistants"
+        onClose={() => {
+          setAssistantsOpen(false);
+          setAskDisconnect('');
+          setAssistantsError('');
+        }}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+          <h2 ref={assistantsHeading} className="text-lg font-bold">
+            Assistants
+          </h2>
+          <button
+            type="button"
+            className="t-btn icon-only"
+            aria-label="Close"
+            onClick={() => {
+              setAssistantsOpen(false);
+              setAskDisconnect('');
+              setAssistantsError('');
+            }}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="lib-content pop-lines">
+          <Reveal open={!!assistantsError}>
+            <p className="lib-note" role="alert">
+              {assistantsError}
+            </p>
+          </Reveal>
+          {state && state.connections.length > 0 ? (
+            state.connections.map((c) => {
+              const asking = askDisconnect === c.id;
+              return (
+                <div key={c.id} className="lib-line">
+                  <div className="min-w-0 flex-1">
+                    <b>{c.name}</b>
+                    <div className="draft-status">{c.domain}</div>
+                  </div>
+                  <Swap id={asking ? 'confirm' : 'idle'} size="width" className="shrink-0">
+                    {asking ? (
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          className="t-btn"
+                          disabled={busy}
+                          onClick={() => {
+                            setAskDisconnect('');
+                            focusDialogPanel(assistantsHeading.current);
+                          }}
+                        >
+                          Cancel
+                        </button>
+                        <button
+                          type="button"
+                          className="t-btn danger-fill primary"
+                          disabled={busy}
+                          onClick={() =>
+                            void run(setAssistantsError, async () => {
+                              await send(base + '/' + c.id, 'DELETE');
+                              await refresh();
+                              setAskDisconnect('');
+                              focusDialogPanel(assistantsHeading.current);
+                              toast('Access revoked');
+                            })
+                          }
+                        >
+                          Revoke
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="t-btn ix-del"
+                        aria-label={'Disconnect ' + c.name}
+                        disabled={busy}
+                        onClick={() => {
+                          setAssistantsError('');
+                          setAskDisconnect(c.id);
+                          focusDialogPanel(assistantsHeading.current);
+                        }}
+                      >
+                        Disconnect
+                      </button>
+                    )}
+                  </Swap>
+                </div>
+              );
+            })
+          ) : (
+            <p className="lib-note">No assistants connected.</p>
+          )}
+        </div>
+      </SheetModal>
+
+      <SheetModal
+        open={activityOpen}
+        ariaLabel="Recent Activity"
+        onClose={() => {
+          setActivityOpen(false);
+          setActivityError('');
+        }}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+          <h2 ref={activityHeading} className="text-lg font-bold">
+            Recent Activity
+          </h2>
+          <button
+            type="button"
+            className="t-btn icon-only"
+            aria-label="Close"
+            onClick={() => {
+              setActivityOpen(false);
+              setActivityError('');
+            }}
+          >
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="lib-content pop-lines">
+          <Reveal open={!!activityError}>
+            <p className="lib-note" role="alert">
+              {activityError}
+            </p>
+          </Reveal>
+          <p className="lib-note">
+            Changes in the last 30 days. Undo is available for unchanged cards, recent ratings and items still in Trash.
+          </p>
+          {requests.activity.map((a) => (
+            <div key={a.id} className="lib-line">
+              <div className="flex-1 min-w-0">
+                {a.summary}
+                <div className="draft-status">
+                  {a.name} · {new Date(a.time).toLocaleString()} · {a.outcome}
+                </div>
+              </div>
+              {a.undoable && (
+                <button
+                  type="button"
+                  className="t-btn shrink-0"
+                  disabled={busy}
+                  onClick={() =>
+                    void run(setActivityError, async () => {
+                      await send(approvals + '/' + a.id + '/undo', 'POST');
+                      draftsChanged();
+                      await refresh();
+                      focusDialogPanel(activityHeading.current);
+                      toast('Change undone');
+                    })
+                  }
+                >
+                  Undo
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      </SheetModal>
     </div>
   );
 }

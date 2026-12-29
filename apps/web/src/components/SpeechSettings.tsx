@@ -1,21 +1,39 @@
 import { useEffect, useRef, useState } from 'react';
+import type { UserPreferences } from '@reverb/shared';
 import { apiFetch } from '../lib/api';
-import { playVoiceSample, stopSpeech, unlockSpeechAudio, type SpeechAdminSettings, type SpeechStatus } from '../lib/speech';
-import { rememberSpeechAdmin, rememberSpeechStatus, settingsData } from '../lib/settingsData';
+import {
+  playVoiceSample,
+  stopSpeech,
+  unlockSpeechAudio,
+  type SpeechAdminSettings,
+  type SpeechStatus,
+  type SpeechVoices,
+} from '../lib/speech';
+import {
+  rememberSpeechAdmin,
+  rememberSpeechStatus,
+  rememberSpeechVoices,
+  settingsData,
+} from '../lib/settingsData';
 import { Reveal } from './Field';
 import { Select } from './Select';
 
 interface SpeechSettingsProps {
-  onStatusChange: (status: SpeechStatus) => void;
+  isAdmin: boolean;
+  enabled: boolean;
+  speechVoice: string;
+  onUpdatePreferences: (patch: Partial<UserPreferences>) => Promise<void>;
 }
 
 const DEFAULT_MODEL = 'google/gemini-3.8-flash-lite-tts';
 
-export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
-  const cached = settingsData().speechAdmin;
-  const [state, setState] = useState<SpeechAdminSettings>(
+export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferences }: SpeechSettingsProps) {
+  const cachedAdmin = settingsData().speechAdmin;
+  const cachedVoices = settingsData().speechVoices;
+
+  const [adminState, setAdminState] = useState<SpeechAdminSettings>(
     () =>
-      cached ?? {
+      cachedAdmin ?? {
         hasKey: false,
         keyTail: null,
         model: DEFAULT_MODEL,
@@ -23,49 +41,72 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
         voices: [],
         problem: null,
         tag: '',
+        sampleTag: '',
       },
   );
+  const [voiceState, setVoiceState] = useState<SpeechVoices>(
+    () =>
+      cachedVoices ?? {
+        configured: false,
+        voice: '',
+        voices: [],
+        tag: '',
+        sampleTag: '',
+      },
+  );
+
   const [keyInput, setKeyInput] = useState('');
   const [keyError, setKeyError] = useState('');
   const [savingKey, setSavingKey] = useState(false);
   const [removingKey, setRemovingKey] = useState(false);
 
-  const [modelInput, setModelInput] = useState(() => cached?.model ?? DEFAULT_MODEL);
+  const [modelInput, setModelInput] = useState(() => cachedAdmin?.model ?? DEFAULT_MODEL);
   const [modelError, setModelError] = useState('');
   const [savingModel, setSavingModel] = useState(false);
+
+  const [sampleError, setSampleError] = useState('');
 
   const keyInputRef = useRef<HTMLInputElement>(null);
   const lastSavedKeyRef = useRef('');
   const pasteTimerRef = useRef<number | null>(null);
+  const sampleReqRef = useRef(0);
 
-  function applySettings(next: SpeechAdminSettings) {
-    setState(next);
+  function applyAdminSettings(next: SpeechAdminSettings) {
+    setAdminState(next);
     setModelInput(next.model);
     rememberSpeechAdmin(next);
-    const nextStatus = { configured: next.hasKey, tag: next.tag };
-    rememberSpeechStatus(nextStatus);
-    onStatusChange(nextStatus);
+  }
+
+  function applyVoiceState(next: SpeechVoices) {
+    setVoiceState(next);
+    rememberSpeechVoices(next);
   }
 
   useEffect(() => {
     let live = true;
-    apiFetch<SpeechAdminSettings>('/api/speech/settings')
-      .then((next) => {
-        if (!live) return;
-        setState(next);
-        setModelInput((prev) => (modelError ? prev : next.model));
-        rememberSpeechAdmin(next);
-        const nextStatus = { configured: next.hasKey, tag: next.tag };
-        rememberSpeechStatus(nextStatus);
-        onStatusChange(nextStatus);
-      })
-      .catch(() => {});
+    if (isAdmin) {
+      apiFetch<SpeechAdminSettings>('/api/speech/settings')
+        .then((next) => {
+          if (!live) return;
+          setAdminState(next);
+          setModelInput((prev) => (modelError ? prev : next.model));
+          rememberSpeechAdmin(next);
+        })
+        .catch(() => {});
+    } else {
+      apiFetch<SpeechVoices>('/api/speech/voices')
+        .then((next) => {
+          if (!live) return;
+          applyVoiceState(next);
+        })
+        .catch(() => {});
+    }
     return () => {
       live = false;
       if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
       stopSpeech();
     };
-  }, []);
+  }, [isAdmin]);
 
   async function saveKey(rawValue?: string) {
     const candidate = (rawValue ?? keyInputRef.current?.value ?? keyInput).trim();
@@ -81,8 +122,9 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
       });
       setKeyInput('');
       setModelError('');
+      setSampleError('');
       lastSavedKeyRef.current = '';
-      applySettings(next);
+      applyAdminSettings(next);
     } catch (err) {
       lastSavedKeyRef.current = '';
       setKeyError(err instanceof Error ? err.message : 'OpenRouter did not accept this key.');
@@ -97,13 +139,14 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
     setRemovingKey(true);
     setKeyError('');
     setModelError('');
+    setSampleError('');
     try {
       const next = await apiFetch<SpeechAdminSettings>('/api/speech/key', {
         method: 'DELETE',
       });
       setKeyInput('');
       lastSavedKeyRef.current = '';
-      applySettings(next);
+      applyAdminSettings(next);
     } catch (err) {
       setKeyError(err instanceof Error ? err.message : 'Could not remove the key.');
     } finally {
@@ -114,9 +157,9 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
   async function saveModel() {
     const trimmed = modelInput.trim();
     setModelInput(trimmed);
-    if (!trimmed || trimmed === state.model) {
+    if (!trimmed || trimmed === adminState.model) {
       setModelError('');
-      if (!trimmed) setModelInput(state.model);
+      if (!trimmed) setModelInput(adminState.model);
       return;
     }
     if (savingModel) return;
@@ -127,8 +170,9 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
         body: JSON.stringify({ model: trimmed }),
       });
       setModelError('');
+      setSampleError('');
       stopSpeech();
-      applySettings(next);
+      applyAdminSettings(next);
     } catch (err) {
       setModelError(
         err instanceof Error ? err.message : 'OpenRouter has no speech model with this name. Still using the last one.',
@@ -138,34 +182,55 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
     }
   }
 
+  const hasKey = isAdmin ? adminState.hasKey : voiceState.configured;
+  const voices = isAdmin ? adminState.voices : voiceState.voices;
+  const serverVoice = isAdmin ? adminState.voice : voiceState.voice;
+  const sampleTag = isAdmin ? adminState.sampleTag : voiceState.sampleTag;
+  const hasVoices = voices.length > 0;
+  const selectedVoice = hasVoices
+    ? speechVoice && voices.includes(speechVoice)
+      ? speechVoice
+      : serverVoice || voices[0]
+    : 'default';
+
   async function handleVoiceChange(nextVoice: string) {
-    if (!state.hasKey || state.voices.length === 0) return;
+    if (!hasKey || !hasVoices) return;
+    // Unlock audio synchronously inside the user gesture for iPhone Safari.
     unlockSpeechAudio();
-    setState((prev) => ({ ...prev, voice: nextVoice }));
-    try {
-      const next = await apiFetch<SpeechAdminSettings>('/api/speech/settings', {
-        method: 'PATCH',
-        body: JSON.stringify({ voice: nextVoice }),
-      });
-      applySettings(next);
-      const sampleErr = await playVoiceSample(next.voice, next.tag);
-      if (sampleErr) {
-        // Refresh problem line from server after a sample failure.
+    setSampleError('');
+    const seq = ++sampleReqRef.current;
+
+    const prefTask = onUpdatePreferences({ speechVoice: nextVoice }).then(() =>
+      apiFetch<SpeechStatus>('/api/speech/status')
+        .then((s) => rememberSpeechStatus(s))
+        .catch(() => {}),
+    );
+    const sampleTask = playVoiceSample(nextVoice, sampleTag);
+    const [, sampleErr] = await Promise.all([prefTask, sampleTask]);
+
+    if (seq !== sampleReqRef.current) return;
+    if (sampleErr) {
+      if (isAdmin) {
         apiFetch<SpeechAdminSettings>('/api/speech/settings')
-          .then((fresh) => applySettings(fresh))
-          .catch(() => {});
+          .then((fresh) => {
+            applyAdminSettings(fresh);
+            if (!fresh.problem && seq === sampleReqRef.current) setSampleError(sampleErr);
+          })
+          .catch(() => {
+            if (seq === sampleReqRef.current) setSampleError(sampleErr);
+          });
+      } else {
+        setSampleError(sampleErr);
       }
-    } catch {
-      // Reload saved state if voice update failed.
+    } else if (isAdmin && adminState.problem) {
       apiFetch<SpeechAdminSettings>('/api/speech/settings')
-        .then((fresh) => applySettings(fresh))
+        .then((fresh) => applyAdminSettings(fresh))
         .catch(() => {});
     }
   }
 
-  const hasVoices = state.voices.length > 0;
   const voiceOptions = hasVoices
-    ? state.voices.map((v) => ({ value: v, label: v }))
+    ? voices.map((v) => ({ value: v, label: v }))
     : [{ value: 'default', label: 'Default' }];
 
   return (
@@ -174,121 +239,161 @@ export function SpeechSettings({ onStatusChange }: SpeechSettingsProps) {
         Text to Speech
       </h2>
       <div className="lib-settings overflow-hidden">
-        <div className="notification-row speech-key-row">
-          {state.hasKey ? (
-            <>
-              <span>OpenRouter Key</span>
-              <span className="speech-key-saved">
-                <b>••••{state.keyTail ?? ''}</b>
-                <button
-                  type="button"
-                  className="t-btn"
-                  disabled={removingKey}
-                  onClick={() => void handleRemoveKey()}
-                >
-                  Remove
-                </button>
-              </span>
-            </>
-          ) : (
-            <>
-              <label htmlFor="speech-key">OpenRouter Key</label>
-              <input
-                ref={keyInputRef}
-                id="speech-key"
-                className="t-input setting-control key-mask"
-                type="text"
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                placeholder="Paste key"
-                data-1p-ignore=""
-                data-lpignore="true"
-                value={keyInput}
-                disabled={savingKey}
-                aria-invalid={Boolean(keyError)}
-                aria-describedby={keyError ? 'speech-key-error' : undefined}
-                onChange={(e) => {
-                  setKeyInput(e.target.value);
-                  if (keyError) setKeyError('');
-                }}
-                onPaste={() => {
-                  if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
-                  pasteTimerRef.current = window.setTimeout(() => {
-                    pasteTimerRef.current = null;
-                    void saveKey();
-                  }, 0);
-                }}
-                onBlur={() => void saveKey()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                  }
-                }}
-              />
-            </>
-          )}
-        </div>
+        {isAdmin && (
+          <>
+            <div className="notification-row speech-key-row">
+              {adminState.hasKey ? (
+                <>
+                  <span>OpenRouter Key</span>
+                  <span className="speech-key-saved">
+                    <b>••••{adminState.keyTail ?? ''}</b>
+                    <button
+                      type="button"
+                      className="t-btn"
+                      disabled={removingKey}
+                      onClick={() => void handleRemoveKey()}
+                    >
+                      Remove
+                    </button>
+                  </span>
+                </>
+              ) : (
+                <>
+                  <label htmlFor="speech-key">OpenRouter Key</label>
+                  <input
+                    ref={keyInputRef}
+                    id="speech-key"
+                    className="t-input setting-control key-mask"
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="off"
+                    autoCorrect="off"
+                    spellCheck={false}
+                    placeholder="Paste key"
+                    data-1p-ignore=""
+                    data-lpignore="true"
+                    value={keyInput}
+                    disabled={savingKey}
+                    aria-invalid={Boolean(keyError)}
+                    aria-describedby={keyError ? 'speech-key-error' : undefined}
+                    onChange={(e) => {
+                      setKeyInput(e.target.value);
+                      if (keyError) setKeyError('');
+                    }}
+                    onPaste={() => {
+                      if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
+                      pasteTimerRef.current = window.setTimeout(() => {
+                        pasteTimerRef.current = null;
+                        void saveKey();
+                      }, 0);
+                    }}
+                    onBlur={() => void saveKey()}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.currentTarget.blur();
+                      }
+                    }}
+                  />
+                </>
+              )}
+            </div>
 
-        <Reveal open={Boolean(keyError)}>
-          <p id="speech-key-error" className="draft-status px-4 pb-3" role="status">
-            {keyError}
-          </p>
-        </Reveal>
+            <Reveal open={Boolean(keyError)}>
+              <p id="speech-key-error" className="draft-status px-4 pb-3" role="status">
+                {keyError}
+              </p>
+            </Reveal>
 
-        <Reveal open={!state.hasKey}>
-          <p className="draft-status px-4 pb-3">Without a key, each device uses its own voice.</p>
-        </Reveal>
+            <Reveal open={!adminState.hasKey}>
+              <p className="draft-status px-4 pb-3">Without a key, each device uses its own voice.</p>
+            </Reveal>
 
-        <Reveal open={state.hasKey}>
-          <div className="speech-model-row">
-            <label htmlFor="speech-model">Model</label>
-            <div>
-              <input
-                id="speech-model"
-                className="t-input"
-                type="text"
-                autoComplete="off"
-                autoCapitalize="off"
-                autoCorrect="off"
-                spellCheck={false}
-                value={modelInput}
-                disabled={savingModel}
-                aria-invalid={Boolean(modelError)}
-                aria-describedby={modelError ? 'speech-model-error' : undefined}
-                onChange={(e) => setModelInput(e.target.value)}
-                onBlur={() => void saveModel()}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    e.currentTarget.blur();
-                  }
-                }}
-              />
+            <Reveal open={adminState.hasKey}>
+              <div className="notification-row model-line">
+                <label htmlFor="speech-model">Model</label>
+                <input
+                  id="speech-model"
+                  className="t-input"
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  value={modelInput}
+                  disabled={savingModel}
+                  aria-invalid={Boolean(modelError)}
+                  aria-describedby={modelError ? 'speech-model-error' : undefined}
+                  onChange={(e) => setModelInput(e.target.value)}
+                  onBlur={(e) => {
+                    e.currentTarget.scrollLeft = 0;
+                    void saveModel();
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      e.currentTarget.blur();
+                    }
+                  }}
+                />
+              </div>
+
               <Reveal open={Boolean(modelError)}>
-                <p id="speech-model-error" className="draft-status speech-model-error" role="status">
+                <p id="speech-model-error" className="draft-status px-4 pb-3" role="status">
                   {modelError}
                 </p>
               </Reveal>
-            </div>
-          </div>
 
+              <Reveal open={Boolean(adminState.problem)}>
+                <p className="draft-status speech-problem" role="status">
+                  {adminState.problem}
+                </p>
+              </Reveal>
+            </Reveal>
+          </>
+        )}
+
+        <div className="notification-row">
+          <div>
+            <label htmlFor="pref-tts" className="cursor-pointer">
+              Text to Speech
+            </label>
+            {hasKey && (
+              <p className="draft-status mt-0.5 font-normal" id="pref-tts-detail">
+                Card text is sent to OpenRouter.
+              </p>
+            )}
+          </div>
+          <button
+            id="pref-tts"
+            type="button"
+            role="switch"
+            aria-checked={enabled}
+            aria-describedby={hasKey ? 'pref-tts-detail' : undefined}
+            className={`switch ${enabled ? 'on' : ''}`}
+            onClick={() => {
+              if (enabled) stopSpeech();
+              setSampleError('');
+              void onUpdatePreferences({ textToSpeech: !enabled });
+            }}
+          />
+        </div>
+
+        <Reveal open={enabled && hasKey}>
           <div className="notification-row">
             <span>Voice</span>
             <Select
               ariaLabel="Voice"
-              value={hasVoices ? state.voice : 'default'}
+              value={selectedVoice}
               options={voiceOptions}
               disabled={!hasVoices}
               onChange={(v) => void handleVoiceChange(v)}
             />
           </div>
 
-          <Reveal open={Boolean(state.problem)}>
-            <p className="draft-status speech-problem" role="status">
-              {state.problem}
+          <Reveal open={Boolean(sampleError)}>
+            <p className="draft-status px-4 pb-3" role="status">
+              {sampleError}
             </p>
           </Reveal>
         </Reveal>

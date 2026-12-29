@@ -7,7 +7,7 @@ import { decryptSecret, encryptSecret } from './crypto.js';
 
 export const DEFAULT_SPEECH_MODEL = 'google/gemini-3.8-flash-lite-tts';
 export const DEFAULT_OPENROUTER_URL = 'https://openrouter.ai/api/v1';
-export const SAMPLE_SPEECH_TEXT = 'The weather is lovely today.';
+export const SAMPLE_SPEECH_TEXT = 'Hi! Ready to learn?';
 
 const MODELS_CACHE_MS = 10 * 60 * 1000;
 const META_TIMEOUT_MS = 8_000;
@@ -26,7 +26,6 @@ export interface StoredSpeechConfig {
   apiKey: string;
   keyTail: string;
   model: string;
-  voice: string;
 }
 
 export type AudioFormat = 'mp3' | 'wav' | 'pcm';
@@ -92,6 +91,11 @@ export function pcmToWav(pcm: Buffer, sampleRate = 24000): Buffer {
 /** Short opaque cache tag that changes whenever model or voice changes (never reveals the key). */
 export function speechConfigTag(model: string, voice: string): string {
   return crypto.createHash('sha256').update(`${model}\0${voice}`).digest('hex').slice(0, 12);
+}
+
+/** Cache tag for voice samples: changes with the model and the sample sentence. */
+export function speechSampleTag(model: string, sentence = SAMPLE_SPEECH_TEXT): string {
+  return crypto.createHash('sha256').update(`${model}\0${sentence}`).digest('hex').slice(0, 12);
 }
 
 /** Read a fetch response body with a strict byte cap so an oversized answer cannot exhaust memory. */
@@ -196,23 +200,26 @@ export class SpeechService {
         apiKey,
         keyTail: apiKey.slice(-4),
         model: row.model || DEFAULT_SPEECH_MODEL,
-        voice: row.voice ?? '',
       };
     } catch {
       return null;
     }
   }
 
-  async hasConfiguredKey(db: ReverbDb, config: ServerConfig): Promise<{ configured: boolean; tag: string }> {
+  async hasConfiguredKey(
+    db: ReverbDb,
+    config: ServerConfig,
+    userVoice = '',
+  ): Promise<{ configured: boolean; tag: string }> {
     const stored = await this.loadConfig(db, config);
     if (!stored) return { configured: false, tag: '' };
     return {
       configured: true,
-      tag: speechConfigTag(stored.model, stored.voice),
+      tag: speechConfigTag(stored.model, userVoice),
     };
   }
 
-  async saveKey(db: ReverbDb, config: ServerConfig, apiKey: string, model: string, voice: string): Promise<void> {
+  async saveKey(db: ReverbDb, config: ServerConfig, apiKey: string, model: string): Promise<void> {
     const enc = encryptSecret(apiKey, config.keys.encryptionKey);
     const now = Date.now();
     const existing = await db
@@ -225,7 +232,6 @@ export class SpeechService {
         .update(aiKeys)
         .set({
           model,
-          voice,
           encryptedKey: enc.ciphertext,
           iv: enc.iv,
           authTag: enc.authTag,
@@ -239,7 +245,6 @@ export class SpeechService {
         userId: null,
         provider: 'openrouter',
         model,
-        voice,
         encryptedKey: enc.ciphertext,
         iv: enc.iv,
         authTag: enc.authTag,
@@ -249,10 +254,10 @@ export class SpeechService {
     this.lastProblem = null;
   }
 
-  async updateModelVoice(db: ReverbDb, id: string, model: string, voice: string, clearProblem: boolean): Promise<void> {
+  async updateModel(db: ReverbDb, id: string, model: string, clearProblem: boolean): Promise<void> {
     await db
       .update(aiKeys)
-      .set({ model, voice, updatedAt: Date.now() })
+      .set({ model, updatedAt: Date.now() })
       .where(eq(aiKeys.id, id));
     if (clearProblem) this.lastProblem = null;
   }
@@ -341,7 +346,11 @@ export class SpeechService {
     const models = await this.getModels();
     const info = models?.get(opts.model);
     const format = chooseFormat(info?.formats ?? []);
-    const voice = info ? (info.voices.length > 0 ? pickVoice(info.voices, opts.voice) : '') : opts.voice;
+    const voice = info
+      ? info.voices.length > 0
+        ? pickVoice(info.voices, opts.voice)
+        : ''
+      : opts.voice || (opts.model === DEFAULT_SPEECH_MODEL ? 'Kore' : '');
     const payload: Record<string, string> = {
       model: opts.model,
       input: opts.input,

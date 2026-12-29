@@ -1,6 +1,6 @@
 import { Notifications, type DeviceNotifications } from '../components/Notifications';
 import {hasDraftEdits} from '../lib/draftBoard';
-import { Connections } from '../components/Connections';
+import { Connections, type ConnectionState } from '../components/Connections';
 import { LibrarySettings, TrashSection } from '../components/Library';
 import { useEffect, useRef, useState } from 'react';
 import { useScreenReady } from '../components/ScreenStage';
@@ -27,7 +27,8 @@ import { BackupsSection } from '../components/BackupsSection';
 import { ClearHistoryRow } from '../components/ClearHistoryRow';
 import { SpeechSettings } from '../components/SpeechSettings';
 import { ItemLines, ItemList, ListIcons, ListItem } from '../components/ItemList';
-import { prefetchSettings, rememberSpeechStatus, settingsData, settingsReady } from '../lib/settingsData';
+import { prefetchSettings, rememberConnections, settingsData, settingsReady } from '../lib/settingsData';
+import { Icon } from './create/icons';
 import type { ShowToast } from '../lib/toast';
 import { canAutoFocus } from '../lib/presence';
 
@@ -130,21 +131,14 @@ function SettingsContent({
   }>(() => settingsData().version ?? { currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
-  const [speechConfigured, setSpeechConfigured] = useState(() => Boolean(settingsData().speechStatus?.configured));
-
-  useEffect(() => {
-    let live = true;
-    apiFetch<{ configured: boolean; tag: string }>('/api/speech/status')
-      .then((s) => {
-        if (!live) return;
-        rememberSpeechStatus(s);
-        setSpeechConfigured(s.configured);
-      })
-      .catch(() => {});
-    return () => {
-      live = false;
-    };
-  }, []);
+  const [mcpState, setMcpState] = useState<{ enabled: boolean; blocked: string[] }>(() => {
+    const conn = settingsData().connections as ConnectionState | null;
+    return { enabled: Boolean(conn?.enabled), blocked: conn?.blocked ?? [] };
+  });
+  const [confirmMcpOff, setConfirmMcpOff] = useState(false);
+  const [memberModalError, setMemberModalError] = useState('');
+  const mcpSeqRef = useRef(0);
+  const memberHeadingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
     setMembers(adminUsers);
@@ -183,8 +177,56 @@ function SettingsContent({
     setMemberModalOpen(true);
     setEditName(member.displayName);
     setConfirmDeleteMember(false);
+    setConfirmMcpOff(false);
+    setMemberModalError('');
     setMemberResetLink(null);
     setResetCopied(false);
+    const seq = ++mcpSeqRef.current;
+    apiFetch<ConnectionState>('/api/connections')
+      .then((data) => {
+        if (seq !== mcpSeqRef.current) return;
+        setMcpState({ enabled: data.enabled, blocked: data.blocked });
+        rememberConnections(data);
+      })
+      .catch(() => {});
+  }
+
+  async function handleMemberMcpAccess(memberId: string, nextEnabled: boolean) {
+    if (busyAction) return;
+    const seq = ++mcpSeqRef.current;
+    setBusyAction('mcpAccess');
+    setMemberModalError('');
+    try {
+      await apiFetch('/api/connections/admin', {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: nextEnabled, userId: memberId }),
+      });
+      setMcpState((prev) => {
+        const blocked = nextEnabled
+          ? prev.blocked.filter((id) => id !== memberId)
+          : prev.blocked.includes(memberId)
+            ? prev.blocked
+            : [...prev.blocked, memberId];
+        const cached = settingsData().connections as ConnectionState | null;
+        if (cached) rememberConnections({ ...cached, blocked });
+        return { ...prev, blocked };
+      });
+      setConfirmMcpOff(false);
+      playClick(420);
+      const panel = memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]');
+      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+    } catch (err) {
+      setMemberModalError(err instanceof Error ? err.message : 'Could not update MCP access');
+      apiFetch<ConnectionState>('/api/connections')
+        .then((data) => {
+          if (seq !== mcpSeqRef.current) return;
+          setMcpState({ enabled: data.enabled, blocked: data.blocked });
+          rememberConnections(data);
+        })
+        .catch(() => {});
+    } finally {
+      setBusyAction(null);
+    }
   }
 
   async function handleSaveMemberModal(e: React.FormEvent) {
@@ -197,6 +239,7 @@ function SettingsContent({
       return;
     }
     setBusyAction('saveMember');
+    setMemberModalError('');
     try {
       if (nextName !== target.displayName) {
         await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
@@ -219,7 +262,7 @@ function SettingsContent({
       onToast('Member updated');
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not update member');
+      setMemberModalError(err instanceof Error ? err.message : 'Could not update member');
     } finally {
       setBusyAction(null);
     }
@@ -228,6 +271,7 @@ function SettingsContent({
   async function handleDeleteMember(target: AdminUserItem) {
     if (busyAction) return;
     setBusyAction('deleteMember');
+    setMemberModalError('');
     try {
       await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
       setMembers((prev) => prev.filter((m) => m.id !== target.id));
@@ -236,7 +280,7 @@ function SettingsContent({
       onToast(`Deleted ${target.displayName}`);
       onRefreshAccount().catch(() => {});
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not delete member');
+      setMemberModalError(err instanceof Error ? err.message : 'Could not delete member');
     } finally {
       setBusyAction(null);
     }
@@ -330,6 +374,7 @@ function SettingsContent({
   async function handleMintRecovery(userId: string) {
     if (busyAction) return;
     setBusyAction(`recover:${userId}`);
+    setMemberModalError('');
     try {
       const res = await apiFetch<{ url: string; expiresAt: number }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
         method: 'POST',
@@ -338,7 +383,7 @@ function SettingsContent({
       playClick(480);
       await copyResetLink(res.url);
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not create reset link');
+      setMemberModalError(err instanceof Error ? err.message : 'Could not create reset link');
     } finally {
       setBusyAction(null);
     }
@@ -357,9 +402,9 @@ function SettingsContent({
       ? [
           { id: 'settings-data', label: 'Data' },
           { id: 'settings-library', label: 'Drafts and Trash' },
-          { id: 'settings-speech', label: 'Text to Speech' },
         ]
       : []),
+    { id: 'settings-speech', label: 'Text to Speech' },
     { id: 'settings-connections', label: 'Connections' },
     { id: 'settings-account', label: 'Account' },
     ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
@@ -433,28 +478,6 @@ function SettingsContent({
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div>
-              <label htmlFor="pref-tts" className="text-sm font-semibold cursor-pointer">
-                Text to Speech
-              </label>
-              {speechConfigured && (
-                <p className="draft-status mt-0.5 font-normal" id="pref-tts-detail">
-                  Card text is sent to OpenRouter.
-                </p>
-              )}
-            </div>
-            <button
-              id="pref-tts"
-              type="button"
-              role="switch"
-              aria-checked={preferences.textToSpeech}
-              aria-describedby={speechConfigured ? 'pref-tts-detail' : undefined}
-              className={`switch ${preferences.textToSpeech ? 'on' : ''}`}
-              onClick={() => onUpdatePreferences({ textToSpeech: !preferences.textToSpeech })}
-            />
-          </div>
-
-          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Recall Mode</div>
             <Select
               ariaLabel="Recall Mode"
@@ -524,8 +547,21 @@ function SettingsContent({
       )}
 
       {user.role === 'admin' && <LibrarySettings toast={onToast} />}
-      {user.role === 'admin' && <SpeechSettings onStatusChange={(s) => setSpeechConfigured(s.configured)} />}
-      <Connections user={user} members={members} toast={onToast}/>
+      <SpeechSettings
+        isAdmin={user.role === 'admin'}
+        enabled={preferences.textToSpeech}
+        speechVoice={preferences.speechVoice}
+        onUpdatePreferences={onUpdatePreferences}
+      />
+      <Connections
+        user={user}
+        toast={onToast}
+        onMcpChange={(next) => {
+          mcpSeqRef.current++;
+          setMcpState(next);
+          if (!next.enabled) setConfirmMcpOff(false);
+        }}
+      />
       {/* 4. Account */}
       <div id="settings-account" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
@@ -842,12 +878,19 @@ function SettingsContent({
                 {busyAction === 'deleteMember' ? 'Deleting…' : 'Delete Member'}
               </button>
             </div>
+            <Reveal open={!!memberModalError}>
+              <p className="draft-status" role="alert">
+                {memberModalError}
+              </p>
+            </Reveal>
           </div>
           ) : (
           <form className="flex flex-col" onSubmit={handleSaveMemberModal}>
-            <div className="flex items-start justify-between gap-2">
+            <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
               <div className="min-w-0">
-                <div className="text-base font-bold">Edit Member</div>
+                <h2 ref={memberHeadingRef} className="text-lg font-bold">
+                  Edit Member
+                </h2>
                 <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
                   {editingMember.role === 'admin' ? 'Admin' : 'Member'} since{' '}
                   {new Date(editingMember.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
@@ -856,15 +899,11 @@ function SettingsContent({
               <button
                 type="button"
                 className="t-btn icon-only"
-                style={{ height: 30, width: 30, minWidth: 30 }}
                 onClick={() => setMemberModalOpen(false)}
                 title="Close"
                 aria-label="Close"
               >
-                <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M18 6 6 18" />
-                  <path d="m6 6 12 12" />
-                </svg>
+                <Icon name="x" />
               </button>
             </div>
 
@@ -936,6 +975,68 @@ function SettingsContent({
                 </Reveal>
               </>
             )}
+
+            {mcpState.enabled && editingMember.role === 'member' && (
+              <div className="member-row member-mcp-row">
+                <div className="min-w-0">
+                  <span className="text-sm font-semibold">MCP Access</span>
+                  <Reveal open={confirmMcpOff} className="reveal-even">
+                    <div className="draft-status">Disconnects assistants.</div>
+                  </Reveal>
+                </div>
+                <Swap id={confirmMcpOff ? 'confirm' : 'switch'} size="width" className="shrink-0">
+                  {confirmMcpOff ? (
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        className="t-btn"
+                        disabled={busyAction === 'mcpAccess'}
+                        onClick={() => {
+                          setConfirmMcpOff(false);
+                          const panel = memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]');
+                          if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+                        }}
+                      >
+                        Cancel
+                      </button>
+                      <button
+                        type="button"
+                        className="t-btn danger-fill primary"
+                        disabled={busyAction === 'mcpAccess'}
+                        onClick={() => void handleMemberMcpAccess(editingMember.id, false)}
+                      >
+                        Turn Off
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      className={`switch ${!mcpState.blocked.includes(editingMember.id) ? 'on' : ''}`}
+                      role="switch"
+                      aria-checked={!mcpState.blocked.includes(editingMember.id)}
+                      aria-label="MCP Access"
+                      disabled={busyAction !== null}
+                      onClick={() => {
+                        setMemberModalError('');
+                        if (!mcpState.blocked.includes(editingMember.id)) {
+                          setConfirmMcpOff(true);
+                          const panel = memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]');
+                          if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
+                        } else {
+                          void handleMemberMcpAccess(editingMember.id, true);
+                        }
+                      }}
+                    />
+                  )}
+                </Swap>
+              </div>
+            )}
+
+            <Reveal open={!!memberModalError}>
+              <p className="draft-status pb-3" role="alert">
+                {memberModalError}
+              </p>
+            </Reveal>
 
             <div
               className="flex items-center justify-between gap-2 pt-4 border-t"

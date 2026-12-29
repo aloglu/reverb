@@ -18,6 +18,7 @@ interface RecordedSpeechRequest {
 
 async function startFakeOpenRouter() {
   const requests: RecordedSpeechRequest[] = [];
+  let totalHttpRequests = 0;
   let validKey = 'sk-or-test-secret-9f2a';
   let nextSpeechResponse:
     | { status: number; contentType?: string; body?: Buffer | string; hang?: boolean }
@@ -63,6 +64,7 @@ async function startFakeOpenRouter() {
   let modelsStatus = 200;
 
   const server = http.createServer((req, res) => {
+    totalHttpRequests++;
     const url = req.url ?? '/';
     if (req.method === 'GET' && url === '/api/v1/key') {
       if (req.headers.authorization === `Bearer ${validKey}`) {
@@ -130,6 +132,9 @@ async function startFakeOpenRouter() {
   return {
     baseUrl,
     requests,
+    getTotalHttpRequests() {
+      return totalHttpRequests;
+    },
     setNextSpeech(resp: typeof nextSpeechResponse) {
       nextSpeechResponse = resp;
     },
@@ -172,10 +177,19 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
       aiAccessMode: 'off',
       createdAt: now,
     },
+    {
+      id: 'u_member2',
+      displayName: 'Member Two',
+      role: 'member',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: now,
+    },
   ]);
   await handle.db.insert(stacks).values([
     { id: 'st_admin', userId: 'u_admin', name: 'Admin Stack', slug: 'admin-stack', createdAt: now, updatedAt: now },
     { id: 'st_member', userId: 'u_member', name: 'Member Stack', slug: 'member-stack', createdAt: now, updatedAt: now },
+    { id: 'st_member2', userId: 'u_member2', name: 'Member2 Stack', slug: 'member2-stack', createdAt: now, updatedAt: now },
   ]);
   await handle.db.insert(cards).values([
     {
@@ -223,6 +237,17 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
       createdAt: now,
       updatedAt: now,
     },
+    {
+      id: 'c_member2',
+      stackId: 'st_member2',
+      userId: 'u_member2',
+      cardType: 'basic',
+      front: 'Second member card',
+      back: 'Back',
+      ...createInitialFsrsFields(now),
+      createdAt: now,
+      updatedAt: now,
+    },
   ]);
   // Legacy row of another provider must not interfere.
   await handle.db.insert(aiKeys).values({
@@ -231,7 +256,6 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
     userId: null,
     provider: 'openai',
     model: 'gpt-4o-mini',
-    voice: '',
     encryptedKey: 'x',
     iv: 'y',
     authTag: 'z',
@@ -240,10 +264,17 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
 
   const admin = await createSession(handle.db, cfg, 'u_admin');
   const member = await createSession(handle.db, cfg, 'u_member');
+  const member2 = await createSession(handle.db, cfg, 'u_member2');
   const app = createApp(cfg, handle, { openRouterUrl, speechLimit });
 
   const cookie = (rawToken: string) => ({ cookie: `${SESSION_COOKIE_NAME}=${rawToken}` });
-  return { handle, app, adminCookie: cookie(admin.rawToken), memberCookie: cookie(member.rawToken) };
+  return {
+    handle,
+    app,
+    adminCookie: cookie(admin.rawToken),
+    memberCookie: cookie(member.rawToken),
+    member2Cookie: cookie(member2.rawToken),
+  };
 }
 
 test('format choice, voice picking, sample rate parsing, and WAV header', () => {
@@ -292,14 +323,19 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
 
   // Unauthenticated access is refused everywhere.
   assert.equal((await app.request('/api/speech/status')).status, 401);
+  assert.equal((await app.request('/api/speech/voices')).status, 401);
   assert.equal((await app.request('/api/speech/settings')).status, 401);
   assert.equal((await app.request('/api/speech/card/c_basic/front')).status, 401);
   assert.equal((await app.request('/api/speech/sample')).status, 401);
 
-  // Member sees only status (false), cannot access admin endpoints or samples.
+  // Member sees status (false) and empty voices, cannot access admin endpoints.
   const initStatus = await app.request('/api/speech/status', { headers: memberCookie });
   assert.equal(initStatus.status, 200);
   assert.deepEqual(await initStatus.json(), { configured: false, tag: '' });
+
+  const initVoices = await app.request('/api/speech/voices', { headers: memberCookie });
+  assert.equal(initVoices.status, 200);
+  assert.deepEqual(await initVoices.json(), { configured: false, voice: '', voices: [], tag: '', sampleTag: '' });
 
   assert.equal((await app.request('/api/speech/settings', { headers: memberCookie })).status, 403);
   assert.equal(
@@ -312,7 +348,7 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
     ).status,
     403,
   );
-  assert.equal((await app.request('/api/speech/sample', { headers: memberCookie })).status, 403);
+  assert.equal((await app.request('/api/speech/sample', { headers: memberCookie })).status, 400);
 
   // Wrong key is rejected and not saved.
   const badKeyRes = await app.request('/api/speech/key', {
@@ -339,6 +375,7 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
     voice: string;
     voices: string[];
     problem: string | null;
+    sampleTag: string;
   };
   assert.equal(saved.hasKey, true);
   assert.equal(saved.keyTail, '9f2a');
@@ -346,13 +383,31 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   assert.equal(saved.voice, 'Kore');
   assert.deepEqual(saved.voices, ['Aoede', 'Kore', 'Puck']);
   assert.equal(saved.problem, null);
+  assert.ok(saved.sampleTag.length > 0);
 
-  // Member sees configured: true, never keyTail or key.
+  // Member sees configured: true and voices list, never keyTail, key, or problem.
   const memberStatusRes = await app.request('/api/speech/status', { headers: memberCookie });
   const memberStatusText = await memberStatusRes.text();
   assert.equal(memberStatusText.includes('9f2a'), false);
   assert.equal(memberStatusText.includes(secretKey), false);
   assert.equal(JSON.parse(memberStatusText).configured, true);
+
+  const memberVoicesRes = await app.request('/api/speech/voices', { headers: memberCookie });
+  assert.equal(memberVoicesRes.status, 200);
+  const memberVoicesText = await memberVoicesRes.text();
+  assert.equal(memberVoicesText.includes('9f2a'), false);
+  assert.equal(memberVoicesText.includes(secretKey), false);
+  assert.equal(memberVoicesText.includes('problem'), false);
+  const memberVoices = JSON.parse(memberVoicesText) as {
+    configured: boolean;
+    voice: string;
+    voices: string[];
+    sampleTag: string;
+  };
+  assert.equal(memberVoices.configured, true);
+  assert.equal(memberVoices.voice, 'Kore');
+  assert.deepEqual(memberVoices.voices, ['Aoede', 'Kore', 'Puck']);
+  assert.ok(memberVoices.sampleTag.length > 0);
 
   // Ownership: member cannot read admin's card.
   const otherCardRes = await app.request('/api/speech/card/c_admin_only/front', { headers: memberCookie });
@@ -397,7 +452,7 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   assert.equal(badModelRes.status, 400);
   assert.match((await badModelRes.json()).error, /no speech model with this name/i);
 
-  // Switch to wav model: picks first en-US voice and asks for wav.
+  // Switch to wav model: picks first en-US voice automatically and asks for wav.
   const wavModelRes = await app.request('/api/speech/settings', {
     method: 'PATCH',
     headers: { ...adminCookie, 'content-type': 'application/json' },
@@ -406,6 +461,7 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   assert.equal(wavModelRes.status, 200);
   const wavModel = await wavModelRes.json();
   assert.equal(wavModel.voice, 'en-US-Aria');
+  assert.notEqual(wavModel.sampleTag, saved.sampleTag, 'sampleTag changes when model changes');
   const wavAudioRes = await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
   assert.equal(wavAudioRes.status, 200);
   assert.equal(wavAudioRes.headers.get('content-type'), 'audio/wav');
@@ -431,12 +487,22 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   assert.equal(wavBuf.readUInt32LE(24), 16000);
   assert.equal(wavBuf.readUInt32LE(40), 6);
 
-  // Admin sample works and sends the fixed sample phrase.
-  const sampleRes = await app.request('/api/speech/sample', { headers: adminCookie });
-  assert.equal(sampleRes.status, 200);
-  assert.equal(fake.requests.at(-1)!.body.input, 'The weather is lovely today.');
+  // Sample works for both admin and member with the fixed sample sentence.
+  const adminSampleRes = await app.request('/api/speech/sample', { headers: adminCookie });
+  assert.equal(adminSampleRes.status, 200);
+  assert.equal(fake.requests.at(-1)!.body.input, 'Hi! Ready to learn?');
 
-  // Failures are not cached, never leak the key, and set the problem line until next success or model change.
+  const memberSampleRes = await app.request('/api/speech/sample', { headers: memberCookie });
+  assert.equal(memberSampleRes.status, 200);
+  assert.equal(fake.requests.at(-1)!.body.input, 'Hi! Ready to learn?');
+
+  // Unknown voice on sample is refused.
+  assert.equal(
+    (await app.request('/api/speech/sample?voice=NoSuchVoice', { headers: memberCookie })).status,
+    400,
+  );
+
+  // Failures are not cached, never leak the key, and set the problem line for admin only.
   fake.setNextSpeech({ status: 402, body: JSON.stringify({ error: { message: 'Insufficient credits' } }) });
   const failRes = await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
   assert.equal(failRes.status, 502);
@@ -445,6 +511,22 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
 
   const afterFail = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
   assert.match(afterFail.problem, /out of credit/i);
+
+  // Member sample failure returns a short plain message and never reveals admin's problem text or key.
+  fake.setNextSpeech({ status: 402, body: JSON.stringify({ error: { message: 'Insufficient credits' } }) });
+  const memberSampleFail = await app.request('/api/speech/sample', { headers: memberCookie });
+  assert.equal(memberSampleFail.status, 502);
+  const memberSampleFailText = await memberSampleFail.text();
+  assert.equal(memberSampleFailText.includes('credit'), false);
+  assert.equal(memberSampleFailText.includes('OpenRouter'), false);
+  assert.equal(memberSampleFailText.includes(secretKey), false);
+  assert.equal(JSON.parse(memberSampleFailText).error, 'Could not play sample.');
+
+  // Member voices list never includes the admin problem text either.
+  const memberVoicesAfterFail = await (await app.request('/api/speech/voices', { headers: memberCookie })).text();
+  assert.equal(memberVoicesAfterFail.includes('credit'), false);
+  assert.equal(memberVoicesAfterFail.includes('OpenRouter'), false);
+  assert.equal(memberVoicesAfterFail.includes('9f2a'), false);
 
   // Next success clears the problem line.
   const okAgain = await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
@@ -464,6 +546,12 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   });
   assert.equal((await (await app.request('/api/speech/settings', { headers: adminCookie })).json()).problem, null);
 
+  // Unknown voice on a model with voices is refused.
+  assert.equal(
+    (await app.request('/api/speech/sample?voice=UnknownVoice', { headers: memberCookie })).status,
+    400,
+  );
+
   // Removing key deletes only the OpenRouter server key and leaves legacy rows untouched.
   const delRes = await app.request('/api/speech/key', { method: 'DELETE', headers: adminCookie });
   assert.equal(delRes.status, 200);
@@ -472,7 +560,114 @@ test('speech permissions, key secrecy, ownership, cloze hiding, formats, caching
   assert.deepEqual(remaining.map((r) => r.id), ['legacy_openai']);
 });
 
-test('speech card endpoint enforces per-user rate limit without caching', async (t) => {
+test('each person has their own voice, choice survives model changes, card tag changes with voice, and status makes no OpenRouter call', async (t) => {
+  const fake = await startFakeOpenRouter();
+  t.after(() => fake.close());
+  const { handle, app, adminCookie, memberCookie, member2Cookie } = await createTestFixture(fake.baseUrl);
+  t.after(() => handle.close());
+
+  await app.request('/api/speech/key', {
+    method: 'PUT',
+    headers: { ...adminCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ apiKey: 'sk-or-test-secret-9f2a' }),
+  });
+
+  // Admin picks Puck, member picks Aoede, member2 leaves it unset (automatic Kore).
+  const adminStatusBefore = await (await app.request('/api/speech/status', { headers: adminCookie })).json();
+  const memberStatusBefore = await (await app.request('/api/speech/status', { headers: memberCookie })).json();
+
+  await app.request('/api/me/preferences', {
+    method: 'PATCH',
+    headers: { ...adminCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ speechVoice: 'Puck' }),
+  });
+  await app.request('/api/me/preferences', {
+    method: 'PATCH',
+    headers: { ...memberCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ speechVoice: 'Aoede' }),
+  });
+
+  // Card status tag changes when the person's voice changes, and differs between voices.
+  const adminStatusAfter = await (await app.request('/api/speech/status', { headers: adminCookie })).json();
+  const memberStatusAfter = await (await app.request('/api/speech/status', { headers: memberCookie })).json();
+  const member2Status = await (await app.request('/api/speech/status', { headers: member2Cookie })).json();
+  assert.notEqual(adminStatusAfter.tag, adminStatusBefore.tag);
+  assert.notEqual(memberStatusAfter.tag, memberStatusBefore.tag);
+  assert.notEqual(adminStatusAfter.tag, memberStatusAfter.tag);
+  assert.equal(member2Status.tag, memberStatusBefore.tag);
+
+  // Each person's card audio uses their own voice (or automatic voice when unset).
+  await app.request('/api/speech/card/c_admin_only/front', { headers: adminCookie });
+  assert.equal(fake.requests.at(-1)!.body.voice, 'Puck');
+  await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
+  assert.equal(fake.requests.at(-1)!.body.voice, 'Aoede');
+  await app.request('/api/speech/card/c_member2/front', { headers: member2Cookie });
+  assert.equal(fake.requests.at(-1)!.body.voice, 'Kore');
+
+  // Member sample uses the requested voice and the fixed sentence.
+  const memberSample = await app.request('/api/speech/sample?voice=Puck', { headers: memberCookie });
+  assert.equal(memberSample.status, 200);
+  assert.equal(fake.requests.at(-1)!.body.voice, 'Puck');
+  assert.equal(fake.requests.at(-1)!.body.input, 'Hi! Ready to learn?');
+
+  // Admin switches model to vendor/wav-model (which does not have Aoede or Puck).
+  await app.request('/api/speech/settings', {
+    method: 'PATCH',
+    headers: { ...adminCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'vendor/wav-model' }),
+  });
+  const memberWavVoices = await (await app.request('/api/speech/voices', { headers: memberCookie })).json();
+  assert.equal(memberWavVoices.voice, 'en-US-Aria');
+  await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
+  assert.equal(fake.requests.at(-1)!.body.voice, 'en-US-Aria');
+
+  // Admin switches back to google/gemini-3.8-flash-lite-tts: each person's saved choice returns!
+  await app.request('/api/speech/settings', {
+    method: 'PATCH',
+    headers: { ...adminCookie, 'content-type': 'application/json' },
+    body: JSON.stringify({ model: 'google/gemini-3.8-flash-lite-tts' }),
+  });
+  const adminBack = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
+  const memberBack = await (await app.request('/api/speech/voices', { headers: memberCookie })).json();
+  assert.equal(adminBack.voice, 'Puck');
+  assert.equal(memberBack.voice, 'Aoede');
+  await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
+  assert.equal(fake.requests.at(-1)!.body.voice, 'Aoede');
+});
+
+test('GET /api/speech/status makes zero requests to OpenRouter', async (t) => {
+  const fake = await startFakeOpenRouter();
+  t.after(() => fake.close());
+  const { handle, app, memberCookie } = await createTestFixture(fake.baseUrl);
+  t.after(() => handle.close());
+
+  // Seed key directly without priming models cache.
+  const cfg = loadConfig({
+    REVERB_SECRET: '0123456789abcdef0123456789abcdef',
+    APP_URL: 'http://localhost:3000',
+  });
+  const { encryptSecret } = await import('../services/crypto.js');
+  const enc = encryptSecret('sk-or-test-secret-9f2a', cfg.keys.encryptionKey);
+  await handle.db.insert(aiKeys).values({
+    id: 'tts_openrouter',
+    scope: 'server',
+    userId: null,
+    provider: 'openrouter',
+    model: 'google/gemini-3.8-flash-lite-tts',
+    encryptedKey: enc.ciphertext,
+    iv: enc.iv,
+    authTag: enc.authTag,
+    updatedAt: Date.now(),
+  });
+
+  const before = fake.getTotalHttpRequests();
+  const res = await app.request('/api/speech/status', { headers: memberCookie });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).configured, true);
+  assert.equal(fake.getTotalHttpRequests(), before, 'status must not make any request to OpenRouter');
+});
+
+test('speech card and sample endpoints share the per-user rate limit without caching', async (t) => {
   const fake = await startFakeOpenRouter();
   t.after(() => fake.close());
   const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl, new RateLimiter(2, 60_000));
@@ -485,8 +680,8 @@ test('speech card endpoint enforces per-user rate limit without caching', async 
   });
 
   assert.equal((await app.request('/api/speech/card/c_basic/front', { headers: memberCookie })).status, 200);
-  assert.equal((await app.request('/api/speech/card/c_basic/front', { headers: memberCookie })).status, 200);
-  const limited = await app.request('/api/speech/card/c_basic/front', { headers: memberCookie });
+  assert.equal((await app.request('/api/speech/sample?voice=Kore', { headers: memberCookie })).status, 200);
+  const limited = await app.request('/api/speech/sample?voice=Puck', { headers: memberCookie });
   assert.equal(limited.status, 429);
   assert.equal(limited.headers.get('cache-control'), 'no-store');
 });
@@ -547,10 +742,10 @@ test('speech error messages distinguish 401, 402/403 key limit, other 403, and 4
   );
 });
 
-test('GET /api/speech/settings times out quickly, keeps saved voice on load failure, and never caches empty lists', async (t) => {
+test('GET /api/speech/settings and /voices time out quickly, keep saved voice on load failure, and never cache empty lists', async (t) => {
   const fake = await startFakeOpenRouter();
   t.after(() => fake.close());
-  const { handle, app, adminCookie } = await createTestFixture(fake.baseUrl);
+  const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl);
   t.after(() => handle.close());
 
   // Save a key while models list returns empty (broken) -> must not be cached.
@@ -580,14 +775,19 @@ test('GET /api/speech/settings times out quickly, keeps saved voice on load fail
   assert.equal(saved.voice, 'Kore');
   assert.deepEqual(saved.voices, ['Kore']);
 
-  // Slow OpenRouter (> 2s) times out on GET /settings within ~2s and still shows the saved voice.
+  // Slow OpenRouter (> 2s) times out on GET /settings and GET /voices within ~2s and still shows the voice.
   fake.setModelsResponse({ status: 200, delayMs: 4000, payload: goodModels });
   const t0 = Date.now();
-  const slowRes = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
-  const elapsed = Date.now() - t0;
-  assert.ok(elapsed < 3200, `expected quick timeout (~2s), took ${elapsed}ms`);
-  assert.equal(slowRes.voice, 'Kore');
-  assert.deepEqual(slowRes.voices, ['Kore']);
+  const slowAdmin = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
+  assert.ok(Date.now() - t0 < 3200, 'expected quick timeout (~2s) on /settings');
+  assert.equal(slowAdmin.voice, 'Kore');
+  assert.deepEqual(slowAdmin.voices, ['Kore']);
+
+  const t1 = Date.now();
+  const slowMember = await (await app.request('/api/speech/voices', { headers: memberCookie })).json();
+  assert.ok(Date.now() - t1 < 3200, 'expected quick timeout (~2s) on /voices');
+  assert.equal(slowMember.voice, 'Kore');
+  assert.deepEqual(slowMember.voices, ['Kore']);
 
   // Once OpenRouter recovers, the real voice list loads (empty list was never cached).
   fake.setModelsResponse({ status: 200, delayMs: 0, payload: goodModels });
@@ -595,7 +795,7 @@ test('GET /api/speech/settings times out quickly, keeps saved voice on load fail
   assert.deepEqual(recovered.voices, ['Aoede', 'Kore', 'Puck']);
 });
 
-test('an undecryptable key makes /status and /settings agree there is no usable key', async (t) => {
+test('an undecryptable key makes /status, /voices and /settings agree there is no usable key', async (t) => {
   const fake = await startFakeOpenRouter();
   t.after(() => fake.close());
   const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl);
@@ -607,7 +807,6 @@ test('an undecryptable key makes /status and /settings agree there is no usable 
     userId: null,
     provider: 'openrouter',
     model: 'google/gemini-3.8-flash-lite-tts',
-    voice: 'Kore',
     encryptedKey: 'corrupted-ciphertext',
     iv: 'AAAAAAAAAAAAAAAA',
     authTag: 'AAAAAAAAAAAAAAAAAAAAAA==',
@@ -615,7 +814,9 @@ test('an undecryptable key makes /status and /settings agree there is no usable 
   });
 
   const status = await (await app.request('/api/speech/status', { headers: memberCookie })).json();
+  const voices = await (await app.request('/api/speech/voices', { headers: memberCookie })).json();
   const settings = await (await app.request('/api/speech/settings', { headers: adminCookie })).json();
   assert.deepEqual(status, { configured: false, tag: '' });
+  assert.deepEqual(voices, { configured: false, voice: '', voices: [], tag: '', sampleTag: '' });
   assert.equal(settings.hasKey, false);
 });

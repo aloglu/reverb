@@ -164,8 +164,8 @@ test('motion: Settings waits for saved backups and recent activity without pushi
   const f = await record(page, [account], () => nav(page).getByRole('button', { name: /Settings/ }).click(), 1900);
   // record() fails when the section is pushed down in one frame.
   expect(f.some((x) => x.s[account]), 'Settings opens').toBe(true);
-  await expect(page.getByRole('list', { name: 'Saved backups' })).toBeVisible();
-  await expect(page.getByRole('button', { name: /Recent activity/ })).toBeVisible();
+  await expect(page.locator('#settings-data').getByText('Saved Backups')).toBeVisible();
+  await expect(page.locator('#settings-connections').getByText('Recent Activity')).toBeVisible();
 });
 
 test('motion: the typed field opens and closes with its height, and Free Practice swaps the card', { tag: '@once' }, async ({ page }) => {
@@ -415,7 +415,7 @@ test('motion: the line under Automatic Backups closes when set to Off and opens 
   const line = '#settings-data .reveal-box-inner';
   const keep = '#settings-data select[aria-label="Keep"]';
   try {
-    await expect(data.getByText('Saved on this server')).toBeVisible();
+    await expect(data.getByText('Saved at 3\u00A0AM.')).toBeVisible();
     const off = await record(page, [line, keep], () => select.selectOption('off'), 700);
     const on = await record(page, [line, keep], () => select.selectOption('daily'), 700);
     for (const [name, f] of [['off', off], ['on', on]] as const) {
