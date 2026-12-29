@@ -456,8 +456,9 @@ test('a late reset link never appears in another member’s popup', { tag: '@onc
 
 test('Settings: dropdowns share one width, number fields fit their value, and a row name does not open its field', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
+  // The page fills in after it loads.
+  await expect.poll(() => page.locator('.dd-setting').count()).toBeGreaterThan(4);
   const widths = await page.locator('.dd-setting').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
-  expect(widths.length).toBeGreaterThan(4);
   expect(new Set(widths).size, `one width: ${widths}`).toBe(1);
   // The longest number each field takes is not cut off.
   for (const [name, value] of [['Learn Ahead', '1440'], ['Daily Reviews', '9999'], ['Max Interval', '36500']]) {

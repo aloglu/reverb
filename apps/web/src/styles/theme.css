@@ -358,7 +358,7 @@
 }
 
 /* ---------- FRUIT PUNCH ----------
-   A bright theme: a coloured desk, and cards that stand on a solid slab of colour. */
+   A bright theme. The depth is quiet, as in the others: soft shadows, and key edges in a darker shade of the key. */
 [data-surface="punch"][data-theme="light"] {
   --desk: #FFBB45;
   --well: #F59E33;
@@ -380,10 +380,10 @@
   --c-good: #0B5A4D;
   --c-easy: #3C3A9E;
   --key-face: #FFF7E6;
-  --key-edge: #FF8242;
-  --card-shadow: 0 5px 0 #EC3C5C;
-  --card-shadow-air: 0 14px 0 -3px #EC3C5C;
-  --well-shadow: inset 0 2px 0 rgba(127, 9, 103, 0.18);
+  --key-edge: #E2BE84;
+  --card-shadow: 0 1px 2px rgba(92, 34, 8, 0.1), 0 8px 20px -6px rgba(92, 34, 8, 0.16), 0 20px 36px -18px rgba(92, 34, 8, 0.2);
+  --card-shadow-air: 0 28px 54px -12px rgba(92, 34, 8, 0.3), 0 10px 20px -8px rgba(92, 34, 8, 0.17);
+  --well-shadow: inset 0 1.5px 4px rgba(92, 34, 8, 0.14);
 }
 [data-surface="punch"][data-theme="dark"] {
   --desk: #3B0430;
@@ -404,10 +404,10 @@
   --c-good: #62DCC6;
   --c-easy: #B7BEFF;
   --key-face: #780C62;
-  --key-edge: #EC3C5C;
-  --card-shadow: 0 5px 0 #37AE9A;
-  --card-shadow-air: 0 14px 0 -3px #37AE9A;
-  --well-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+  --key-edge: #22021B;
+  --card-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 26px -6px rgba(0, 0, 0, 0.5);
+  --card-shadow-air: 0 34px 66px -12px rgba(0, 0, 0, 0.75);
+  --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.45);
 }
 
 html {
