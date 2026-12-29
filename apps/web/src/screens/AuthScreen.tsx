@@ -1,3 +1,4 @@
+import { BrandMark } from '../components/BrandMark';
 import { useEffect, useState } from 'react';
 import { startAuthentication, startRegistration } from '@simplewebauthn/browser';
 import type {
@@ -24,19 +25,7 @@ interface TokenInfo {
 export function AuthBrand() {
   return (
     <div className="flex items-center gap-2 font-bold text-lg tracking-tight">
-      <svg
-        className="w-5 h-5"
-        style={{ color: 'var(--accent)' }}
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="2.2"
-        strokeLinecap="round"
-      >
-        <rect x="3" y="5" width="11" height="14" rx="2.5" fill="currentColor" fillOpacity="0.16" />
-        <path d="M17.5 7.5c1.6 1.5 1.6 7.5 0 9" />
-        <path d="M20.5 5.2c2.5 2.6 2.5 11 0 13.6" opacity="0.55" />
-      </svg>
+      <BrandMark />
       <span>reverb</span>
     </div>
   );

@@ -141,7 +141,7 @@ test('after one visit, the app opens without a connection', { tag: '@once' }, as
   await expect
     .poll(() =>
       page.evaluate(async () => {
-        const kept = (await (await caches.open('reverb-shell-v3')).keys()).map((r) => new URL(r.url).pathname);
+        const kept = (await (await caches.open('reverb-shell-v4')).keys()).map((r) => new URL(r.url).pathname);
         return ['.js', '.css', '.woff2'].every((end) => kept.some((p) => p.startsWith('/assets/') && p.endsWith(end))) && kept.includes('/');
       }),
     )

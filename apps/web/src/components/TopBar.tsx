@@ -1,3 +1,4 @@
+import { BrandMark } from './BrandMark';
 import { useHeld, usePresence } from '../lib/presence';
 
 export type ScreenName = 'drafts' | 'batch' | 'box' | 'study' | 'index' | 'stats' | 'create' | 'settings' | 'help';
@@ -41,20 +42,7 @@ export function TopBar({ activeScreen, dueCount, totalCards, onNavigate, draftCo
         onClick={() => onNavigate('box')}
         aria-label="reverb, Today"
       >
-        <svg
-          className="w-[21px] h-[21px]"
-          style={{ color: 'var(--accent)' }}
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.2"
-          strokeLinecap="round"
-          aria-hidden="true"
-        >
-          <rect x="3" y="5" width="11" height="14" rx="2.5" fill="currentColor" fillOpacity="0.16" />
-          <path d="M17.5 7.5c1.6 1.5 1.6 7.5 0 9" />
-          <path d="M20.5 5.2c2.5 2.6 2.5 11 0 13.6" opacity="0.55" />
-        </svg>
+        <BrandMark />
         <span className="hidden min-[420px]:inline">reverb</span>
       </button>
 

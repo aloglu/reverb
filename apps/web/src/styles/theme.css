@@ -67,6 +67,25 @@
  * --surface-2; e2e/contrast.spec.ts checks this on every screen.
  */
 
+/* The mark beside the name, in the colours of the app icon. */
+:root {
+  --rainbow-red: #D8392F;
+  --rainbow-orange: #EC7A2C;
+  --rainbow-yellow: #F0B52B;
+  --rainbow-green: #3D9A58;
+  --rainbow-blue: #2E66BC;
+  --rainbow-violet: #7B3F9B;
+}
+[data-theme="dark"] {
+  --rainbow-red: #E4483B;
+  --rainbow-orange: #F0852F;
+  --rainbow-yellow: #F5C033;
+  --rainbow-green: #4DAE68;
+  --rainbow-blue: #4A86DE;
+  --rainbow-violet: #A163C4;
+}
+.brand-mark { height: 17px; width: auto; flex: none; }
+
 /* ---------- WARM PAPER · LIGHT (DEFAULT) ---------- */
 [data-surface="paper"][data-theme="light"] {
   --desk: #ECE7DC;

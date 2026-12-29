@@ -1,8 +1,9 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" rx="112" fill="#ECE7DC"/>
-  <g transform="translate(64, 64) scale(16)" fill="none" stroke="#C4512C" stroke-width="2.2" stroke-linecap="round">
-    <rect x="3" y="5" width="11" height="14" rx="2.5" fill="#C4512C" fill-opacity="0.18"/>
-    <path d="M17.5 7.5c1.6 1.5 1.6 7.5 0 9"/>
-    <path d="M20.5 5.2c2.5 2.6 2.5 11 0 13.6" opacity="0.55"/>
-  </g>
+  <rect width="512" height="512" rx="112" fill="#F4EBDA"/>
+  <rect x="86" y="136" width="130" height="240" rx="32" fill="#D8392F"/>
+  <path d="M198 136H228a32 32 0 0 1 32 32v176a32 32 0 0 1-32 32H198a32 32 0 0 0 32-32v-176a32 32 0 0 0-32-32z" fill="#EC7A2C"/>
+  <path d="M245 136H271a32 32 0 0 1 32 32v176a32 32 0 0 1-32 32H245a32 32 0 0 0 32-32v-176a32 32 0 0 0-32-32z" fill="#F0B52B"/>
+  <path d="M291 136H313a32 32 0 0 1 32 32v176a32 32 0 0 1-32 32H291a32 32 0 0 0 32-32v-176a32 32 0 0 0-32-32z" fill="#3D9A58"/>
+  <path d="M336 136H354a32 32 0 0 1 32 32v176a32 32 0 0 1-32 32H336a32 32 0 0 0 32-32v-176a32 32 0 0 0-32-32z" fill="#2E66BC"/>
+  <path d="M380 136H394a32 32 0 0 1 32 32v176a32 32 0 0 1-32 32H380a32 32 0 0 0 32-32v-176a32 32 0 0 0-32-32z" fill="#7B3F9B"/>
 </svg>

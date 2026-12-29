@@ -55,6 +55,7 @@
 ## Design Principles (Settled)
 - **Modern tactile skeuomorphism:** Resemblance without literal imitation (e.g., stacked cards with flush tilting `due`/`clear` tags on the back-most card, zero-blur tactile key buttons with a crisp `2px`/`3px` physical edge, and neutral rating keycaps with colored legends).
 - **Themes & Sound:** Token-based theme system supporting Light, Dark, and System modes across 5 built-in themes (**Warm Paper** default, **Crisp Studio**, **Sage Desk**, **Ocean Blue**, **Soft Plum**), in a row that scrolls sideways, paired with optional tactile sounds, off by default (Paper, Chime, Droplet, Mechanical, or Wood).
+- **App icon:** "Echo", a card that repeats with a longer gap each time, in the six rainbow colors on warm paper (`#F4EBDA`). The same mark, without the background, stands beside the name.
 - **Zero AI-UI clichés:** Avoid hover-floating cards, subtle blurry elevation shadows on buttons, colored one-sided borders, redundant filler subtitles/descriptions, badge clutter, and sparkle-branded "AI Studio" screens.
 - **Card clarity:** Keep study cards serene and spacious—spread stack metadata, edit controls, and hints cleanly onto the surrounding page rather than cramming them onto the card face.
 - **Purposeful motion:** Smooth, responsive spring choreography and tactile micro-interactions (stack right-side fan, sliding toggles, 3D lift-and-flip arc, swipe physics) that spark joy without slowing reviews down.
