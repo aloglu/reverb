@@ -14,6 +14,7 @@ async function stubSpeechAPIs(page: Page) {
         return synthCanceled;
       },
       paused: 0,
+      silent: 0,
     };
 
     class MockUtterance {
@@ -34,7 +35,10 @@ async function stubSpeechAPIs(page: Page) {
       speaking: false,
       pending: false,
       speak(u: SpeechSynthesisUtterance) {
-        if (u.volume === 0 && u.text.trim() === '') return;
+        if (u.volume === 0 && u.text.trim() === '') {
+          log.silent++;
+          return;
+        }
         currentUtterance = u;
         this.speaking = true;
         spoken.push({ text: u.text, lang: u.lang, rate: u.rate });
@@ -57,6 +61,7 @@ async function stubSpeechAPIs(page: Page) {
     const log = (window as unknown as Record<string, unknown>).__ttsLog as {
       played: { src: string; rate: number; preservesPitch: boolean }[];
       paused: number;
+      silent: number;
     };
 
     HTMLMediaElement.prototype.play = function () {
@@ -624,8 +629,11 @@ test('a recording stays on the device after the app closes, and leaves it at sig
 
     // A fresh page has nothing in memory, as after a force quit.
     await open();
+    await page.waitForTimeout(300);
     await speaker.click();
     await expect.poll(played).toBe(1);
+    // Phones turn a recording down while the device voice runs, so that voice stays out of this tap.
+    expect(await page.evaluate(() => (window as unknown as { __ttsLog: { silent: number } }).__ttsLog.silent)).toBe(0);
     expect(asked).toBe(1);
 
     // The oldest recordings make room for new ones.

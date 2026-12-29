@@ -346,6 +346,14 @@ function playObjectUrl(
   }
 }
 
+/** Take a recording that this device keeps into memory before the tap. Never asks the server. */
+export async function readyClip(url: string): Promise<void> {
+  if (blobCache.has(url)) return;
+  const owner = clipOwner;
+  const blob = await storedClip(url);
+  if (blob && owner === clipOwner && !blobCache.has(url)) cacheClip(url, URL.createObjectURL(blob));
+}
+
 export function speakCard(opts: {
   cardId: string;
   side: 'front' | 'back';
@@ -375,7 +383,7 @@ export function speakCard(opts: {
   const url = cardSpeechUrl(opts.cardId, opts.side, opts.tag, text);
   const cached = blobCache.get(url);
   if (cached) {
-    unlockDeviceSynth();
+    // Not the device voice too: phones turn other sound down while it runs, even when it is silent.
     playObjectUrl(cached, opts.rate, token, opts.onState, () =>
       speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice),
     );

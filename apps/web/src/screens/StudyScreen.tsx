@@ -32,7 +32,7 @@ import { MenuButton } from '../components/MenuButton';
 import { SpeakerButton } from '../components/SpeakerButton';
 import { Icon } from './create/icons';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
-import { speakCard, stopSpeech, unlockSpeechAudio, type SpeechState, type SpeechStatus } from '../lib/speech';
+import { cardSpeechUrl, readyClip, speakCard, stopSpeech, unlockSpeechAudio, type SpeechState, type SpeechStatus } from '../lib/speech';
 import { settingsData } from '../lib/settingsData';
 
 interface StudyScreenProps {
@@ -287,6 +287,12 @@ export function StudyScreen({
     }
     keySpeakRef.current = null;
   }, [currentKey, flipped, editing, optionsOpen]);
+
+  const currentId = current?.id;
+  useEffect(() => {
+    if (!textToSpeech || !speechStatus.configured || !currentId || !spokenText) return;
+    void readyClip(cardSpeechUrl(currentId, visibleSide, speechStatus.tag, spokenText));
+  }, [currentId, speechStatus.configured, speechStatus.tag, spokenText, textToSpeech, visibleSide]);
 
   const handleSpeak = useCallback(
     (rate: number) => {
