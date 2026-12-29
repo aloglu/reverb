@@ -45,7 +45,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   },
   {
     title: 'Listening to cards (Text to Speech)',
-    body: 'Turn on Text to Speech in Settings under Text to Speech to show a speaker button while studying (and pick your own voice when AI voices are enabled). Tap the speaker to hear the visible side at normal speed, or hold it to listen slowly. Drag the button to the left or right edge to keep it within thumb reach, or drop it back above the card to return it to the header.',
+    body: 'Turn on Text to Speech in Settings under Text to Speech to show a speaker button while studying (and pick your own voice when AI voices are enabled). Tap the speaker to hear the visible side at normal speed, or hold it to listen slowly. On phones and tablets, drag the button to the left or right edge to keep it within thumb reach, or drop it back above the card to return it to the header.',
   },
   {
     id: 'formatting',
