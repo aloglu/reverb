@@ -112,6 +112,11 @@ export async function loadSpeechSettings(admin: boolean) {
   }
 }
 
+/** Known to have no AI voice: cards use the voice of the device. */
+export function deviceVoiceOnly(): boolean {
+  return (data.speechStatus ?? data.speechVoices)?.configured === false;
+}
+
 export function rememberSpeechVoices(voices: SpeechVoices) {
   data.speechVoices = voices;
 }

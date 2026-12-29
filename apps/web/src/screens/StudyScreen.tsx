@@ -33,7 +33,7 @@ import { SpeakerButton } from '../components/SpeakerButton';
 import { Icon } from './create/icons';
 import { CardBackContent, CardFrontContent } from '../components/CardFace';
 import { cardSpeechUrl, readyClip, speakCard, stopSpeech, unlockSpeechAudio, type SpeechState, type SpeechStatus } from '../lib/speech';
-import { settingsData } from '../lib/settingsData';
+import { deviceVoiceOnly, settingsData } from '../lib/settingsData';
 
 interface StudyScreenProps {
   userId: string;
@@ -253,7 +253,7 @@ export function StudyScreen({
     if (!textToSpeech) return;
     const onFirstTap = (e: MouseEvent) => {
       if ((e.target as HTMLElement | null)?.closest('.speech-key')) return;
-      unlockSpeechAudio();
+      unlockSpeechAudio(deviceVoiceOnly());
       window.removeEventListener('click', onFirstTap, true);
     };
     window.addEventListener('click', onFirstTap, true);

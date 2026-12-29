@@ -84,6 +84,8 @@ function cacheClip(url: string, objectUrl: string) {
 
 /** A new number after each sign-out: a recording that was asked for before it is not kept. */
 let clipOwner = 0;
+/** Recordings that this device does not have: a tap asks the server at once. */
+const notStored = new Set<string>();
 
 async function storedClip(url: string): Promise<Blob | null> {
   try {
@@ -99,6 +101,7 @@ async function storeClip(url: string, blob: Blob, owner: number) {
   try {
     const store = await caches.open(CLIP_STORE);
     if (owner !== clipOwner) return;
+    notStored.delete(url);
     await store.put(url, new Response(blob, { headers: { 'Content-Type': blob.type } }));
     // The oldest come first.
     const kept = await store.keys();
@@ -115,6 +118,7 @@ export function forgetClips() {
   for (const objectUrl of blobCache.values()) URL.revokeObjectURL(objectUrl);
   blobCache.clear();
   inflightFetches.clear();
+  notStored.clear();
   if ('caches' in window) void caches.delete(CLIP_STORE).catch(() => {});
 }
 
@@ -161,12 +165,13 @@ function unlockDeviceSynth(): void {
 }
 
 /**
- * Unlock both the shared Audio element and device speechSynthesis during a normal tap
- * so a later hold gesture, async fetch, or device-voice fallback can start sound on iOS Safari.
+ * Unlock the shared Audio element during a tap, so a later hold can start sound on iOS Safari.
+ * Start the device voice early only when it is the only voice: iPhones keep all other sound
+ * quiet while it runs and for a second or more after it (WebKit bug 278598), even at volume 0.
  */
-export function unlockSpeechAudio(): void {
+export function unlockSpeechAudio(deviceVoiceOnly = false): void {
   unlockAudioElement();
-  unlockDeviceSynth();
+  if (deviceVoiceOnly) unlockDeviceSynth();
 }
 
 /** Stop any active AI or device speech immediately and cancel pending playback. */
@@ -204,15 +209,22 @@ function speakWithDevice(
   onNoVoice: () => void,
 ): void {
   if (token !== activeToken) return;
+  if (startDeviceVoice(text, rate, token, onState, onNoVoice)) return;
+  activeStateCb = null;
+  onState('idle');
+  onNoVoice();
+}
+
+/** False when the phone does not let it start, because the last tap was too long ago. */
+function startDeviceVoice(
+  text: string,
+  rate: number,
+  token: number,
+  onState: (state: SpeechState) => void,
+  onNoVoice: () => void,
+): boolean {
   const synth = typeof window !== 'undefined' ? window.speechSynthesis : undefined;
-  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') {
-    if (token === activeToken) {
-      activeStateCb = null;
-      onState('idle');
-      onNoVoice();
-    }
-    return;
-  }
+  if (!synth || typeof SpeechSynthesisUtterance === 'undefined') return false;
   try {
     if (synth.speaking || synth.pending) synth.cancel();
   } catch {
@@ -262,13 +274,13 @@ function speakWithDevice(
   };
   try {
     synth.speak(utterance);
+    if (synth.speaking || synth.pending) return true;
   } catch {
-    clearActiveTimer();
-    if (currentUtterance === utterance) currentUtterance = null;
-    activeStateCb = null;
-    onState('idle');
-    onNoVoice();
+    // The same as a voice that does not start
   }
+  clearActiveTimer();
+  if (currentUtterance === utterance) currentUtterance = null;
+  return false;
 }
 
 async function fetchAudioClip(url: string): Promise<string | null> {
@@ -280,7 +292,7 @@ async function fetchAudioClip(url: string): Promise<string | null> {
   const owner = clipOwner;
   const task = (async (): Promise<string | null> => {
     try {
-      let blob = await storedClip(url);
+      let blob = notStored.has(url) ? null : await storedClip(url);
       if (!blob) {
         const res = await fetch(url, { credentials: 'same-origin' });
         if (!res.ok) return null;
@@ -351,6 +363,7 @@ export async function readyClip(url: string): Promise<void> {
   if (blobCache.has(url)) return;
   const owner = clipOwner;
   const blob = await storedClip(url);
+  if (!blob) notStored.add(url);
   if (blob && owner === clipOwner && !blobCache.has(url)) cacheClip(url, URL.createObjectURL(blob));
 }
 
@@ -390,15 +403,16 @@ export function speakCard(opts: {
     return;
   }
 
-  // Unlock both engines inside the tap before the async fetch starts.
+  // Inside the tap, before the async fetch starts. If the fetch fails, iOS still counts the tap for the device voice.
   unlockSpeechAudio();
 
   opts.onState('loading');
   let fellBack = false;
   activeTimer = window.setTimeout(() => {
     if (token !== activeToken) return;
-    fellBack = true;
-    speakWithDevice(text, opts.rate, token, opts.onState, opts.onNoVoice);
+    fellBack = startDeviceVoice(text, opts.rate, token, opts.onState, opts.onNoVoice);
+    // The recording can still come.
+    if (!fellBack) opts.onState('loading');
   }, AI_FALLBACK_MS);
 
   void fetchAudioClip(url).then((objectUrl) => {

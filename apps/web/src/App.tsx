@@ -25,7 +25,7 @@ import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
 import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
-import { forgetSettings, loadSpeechSettings, prefetchSettings, settingsData } from './lib/settingsData';
+import { deviceVoiceOnly, forgetSettings, loadSpeechSettings, prefetchSettings, settingsData } from './lib/settingsData';
 import { forgetStats, prefetchStats, prefetchStatsSoon } from './lib/statsData';
 import {draftsChanged, forgetBoard, saveBoard, hasDraftEdits} from './lib/draftBoard';
 
@@ -619,12 +619,12 @@ export function App() {
             totalDue={totalDue}
             today={today}
             onReviewAll={() => {
-              if (preferences.textToSpeech) unlockSpeechAudio();
+              if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
               handleNavigate('study');
             }}
             onPractice={() => {
               if (totalCards === 0) return;
-              if (preferences.textToSpeech) unlockSpeechAudio();
+              if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
               playClick(320, 0.024);
               setPracticeStart(true);
               navigateTo('study');
@@ -638,7 +638,7 @@ export function App() {
                 openCreateForStack(target.slug);
                 return;
               }
-              if (preferences.textToSpeech) unlockSpeechAudio();
+              if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
               navigateTo('study', target.slug);
             }}
             onOpenIndex={(stk) => {

@@ -627,8 +627,12 @@ test('a recording stays on the device after the app closes, and leaves it at sig
     await expect.poll(played).toBe(1);
     await expect.poll(kept).toBe(1);
 
-    // A fresh page has nothing in memory, as after a force quit.
-    await open();
+    // A fresh page has nothing in memory, as after a force quit. Start from Today, as a person does.
+    const status = page.waitForResponse((r) => r.url().endsWith('/api/speech/status') && r.ok());
+    await page.goto('/');
+    await page.getByRole('button', { name: `Study ${stack.name}` }).click();
+    await expect(cardFront(page)).toContainText('Kept recording');
+    await status;
     await page.waitForTimeout(300);
     await speaker.click();
     await expect.poll(played).toBe(1);
