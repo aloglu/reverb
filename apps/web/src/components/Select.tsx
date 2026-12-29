@@ -169,7 +169,7 @@ function CustomSelect({
   }, [open, kind]);
 
   const chosen = options.find((o) => o.value === value) ?? options[0];
-  const classes = `dd dd-custom dd-${kind} ${kind === 'setting' ? 'setting-select' : ''} ${className}`.trim();
+  const classes = `dd dd-custom dd-${kind} ${className}`.trim();
 
   const pickOption = (opt: SelectOption) => {
     if (opt.disabled) return;
@@ -310,7 +310,7 @@ function NativeRichSelect({
   }, []);
 
   const chosen = options.find((o) => o.value === value) ?? options[0];
-  const classes = `dd dd-${kind} ${kind === 'setting' ? 'setting-select' : ''} ${className}`;
+  const classes = `dd dd-${kind} ${className}`;
 
   useLayoutEffect(() => {
     if (own.current && own.current.value !== value) own.current.value = value;

@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { makeStack, studyMenu } from './helpers';
+import { makeStack, studyMenu, openList } from './helpers';
 import { cuts, instantEntries, instantExits, jumps, recordFromLoad, startRecording, stopRecording, type Frame, stalls } from './motion';
 
 // Motion rules, checked frame by frame (e2e/motion.ts records each animation frame):
@@ -108,7 +108,7 @@ test('motion: a confirmation swaps with its button in sequence, exit then entry'
   await expect(page.getByRole('button', { name: 'Sign Out Others' })).toBeVisible();
 });
 
-test('motion: Edit Member changes into the delete question and back in one sheet, with no jump', async ({ page }, info) => {
+test('motion: the member list changes into Edit Member, the delete question and back in one sheet, with no jump', async ({ page }, info) => {
   await wideScreen(page, info);
   // A second member, for this page only: nothing is made on the server.
   await page.route('**/api/admin/users', async (route) => {
@@ -119,10 +119,12 @@ test('motion: Edit Member changes into the delete question and back in one sheet
   });
   await page.goto('/settings');
   // The last row: other tests can leave members above it.
-  await page.locator('#settings-members').getByRole('button', { name: 'Edit' }).last().click();
+  const list = await openList(page, 'Members');
   await page.waitForTimeout(700);
   const layer = '.sheet-panel > .swap-box > .swap-layer';
-  let f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Delete Member…' }).click(), 700);
+  let f = await record(page, [layer, '.sheet-panel'], () => list.getByRole('button', { name: 'Edit Robin' }).click(), 700);
+  expect(sequenceFaults(f, layer, 'Members', 'Edit Member')).toEqual([]);
+  f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Delete Member…' }).click(), 700);
   expect(sequenceFaults(f, layer, 'Edit Member', 'Delete “Robin”?')).toEqual([]);
   expect(settleTime(f, '.sheet-panel'), 'the sheet takes its new height over time').toBeGreaterThan(100);
   await expect(page.getByRole('dialog')).toContainText(
@@ -432,9 +434,8 @@ test('motion: the line under Automatic Backups closes when set to Off and opens 
 
 test('motion: renaming a passkey swaps its lines and the name field with motion, both ways', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
-  // Scroll the page after the entry clip is gone, before recording the rename.
-  const acct = page.locator('.screen-layer:not(.screen-layer-pending):not(.screen-layer-clip) #settings-account');
-  await acct.scrollIntoViewIfNeeded();
+  const acct = await openList(page, 'Passkeys');
+  await page.waitForTimeout(500);
   // Follow the same row as its title fades, even when another passkey is fully visible.
   const row = '.item-list[aria-label="Your passkeys"] .item-row:first-child';
   const lines = `${row} .item-title`;
@@ -478,6 +479,7 @@ test('motion: a stack row opens and closes with no cut; a deleted row fades, the
 
 test('motion: renaming a passkey, the field and its keys rise in on one path, and the row keeps its height', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
+  await openList(page, 'Passkeys');
   const row = page.getByRole('list', { name: 'Your passkeys' }).locator('.item-row').first();
   await row.scrollIntoViewIfNeeded();
   await page.waitForTimeout(400);
@@ -627,7 +629,7 @@ test('the More menu of Study: deals its items out and folds them back in, and ke
   await listenForMotion(page);
   const s = await makeStack(page, [{ front: 'Menu card', back: 'Menu back', hint: 'A hint' }]);
   await page.goto(`/study/${s.slug}`);
-  const more = page.getByRole('button', { name: 'More', exact: true });
+  const more = page.getByRole('button', { name: /^More for / });
   await expect(page.getByRole('button', { name: 'Hint' }).locator('svg')).toBeVisible();
   await page.waitForTimeout(700);
   const menu = '.add-stack';

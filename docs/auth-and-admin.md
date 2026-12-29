@@ -21,7 +21,7 @@ A sign-in lasts 30 days, and each day you use reverb starts the 30 days again. Y
 ## Adding Another Device
 
 1. Sign in on an existing device.
-2. Open **Settings → Account**.
+2. Open **Settings → Account** and select **Open** next to **Passkeys**.
 3. Click **+ Add Passkey** and register the new Passkey.
 
 You can remove old Passkeys from the same list. reverb blocks deleting your last remaining Passkey so you cannot lock yourself out.
@@ -38,7 +38,7 @@ You can remove old Passkeys from the same list. reverb blocks deleting your last
 Using a recovery link signs out all devices, cancels other recovery links for that account and disconnects its assistants. Connect them again after recovery. Your permission settings stay in place.
 
 ### Recovering a Member
-Open **Settings → Members**, click **Edit** next to the member's name, and click **Reset Passkey**. Send them the one-time link (valid for 1 hour) to register a new Passkey.
+In **Settings → Members**, select **Open** next to **Members**, click **Edit** next to the member's name, and click **Make Reset Link**. Send them the one-time link (valid for 1 hour) to register a new Passkey.
 
 ### Recovering a Locked-Out Admin
 Run the built-in CLI command inside the container:
@@ -51,6 +51,6 @@ The command prints a one-time recovery URL (valid for 1 hour) for the admin acco
 
 ## Connected assistants
 
-MCP is off by default. In **Settings → Connections**, the administrator can enable **MCP Server**. When it is on, the administrator can turn off **MCP Access** for an individual member in **Settings → Members → Edit**. Each member signs in with a passkey and grants access to their own stacks. The assistant uses OAuth tokens. It never needs the member's passkey or an AI provider key.
+MCP is off by default. In **Settings → Connections**, the administrator can enable **MCP Server**. When it is on, the administrator can turn off **MCP Access** for an individual member in **Settings → Members → Open → Edit**. Each member signs in with a passkey and grants access to their own stacks. The assistant uses OAuth tokens. It never needs the member's passkey or an AI provider key.
 
 Disabling access revokes the affected connections. Members must connect again after access is enabled. See [permissions, approvals and revocation](mcp.md#permissions-and-approvals) before enabling the service.

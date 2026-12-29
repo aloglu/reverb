@@ -133,9 +133,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
       >
         <div className="flex items-center justify-between gap-3 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-          <label className="text-sm font-semibold shrink-0" htmlFor="preset-select">
-            Preset
-          </label>
+          <span className="text-sm font-semibold shrink-0">Preset</span>
           <div className="flex items-center gap-1.5 min-w-0">
             {/* The actions sit before the list: they act on the preset the list shows. */}
             <MenuButton
@@ -159,7 +157,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
             </MenuButton>
             <Select
               id="preset-select"
-              className="preset-select"
+              ariaLabel="Preset"
               value={selected.id}
               onChange={(v) => {
                 setSelectedId(v);
@@ -245,11 +243,10 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
           onSave={(v) => saveOption({ reviewsPerDay: v })}
         />
         <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-          <label className="text-sm font-semibold" htmlFor="preset-retention">
-            Retention
-          </label>
+          <span className="text-sm font-semibold">Retention</span>
           <Select
             id="preset-retention"
+            ariaLabel="Retention"
             value={String(selected.desiredRetention)}
             onChange={(v) => saveOption({ desiredRetention: Number(v) })}
             options={retentionChoices.map((r) => ({
@@ -321,6 +318,7 @@ export function NumberSetting({
         min={min}
         max={max}
         suffix={suffix}
+        digits={String(max).length}
         onChange={setDraft}
         onBlur={commit}
         onEnter={() => (document.activeElement as HTMLElement | null)?.blur()}

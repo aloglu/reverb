@@ -54,9 +54,9 @@
 
 ## Design Principles (Settled)
 - **Modern tactile skeuomorphism:** Resemblance without literal imitation (e.g., stacked cards with flush tilting `due`/`clear` tags on the back-most card, zero-blur tactile key buttons with a crisp `2px`/`3px` physical edge, and neutral rating keycaps with colored legends).
-- **Themes & Sound:** Token-based theme system supporting Light, Dark, and System modes across 5 built-in themes (**Warm Paper** default, **Crisp Studio**, **Sage Desk**, **Ocean Blue**, **Soft Plum**), paired with optional tactile sound packs (Paper, Chime, Droplet, Mechanical, Wood, or Off).
+- **Themes & Sound:** Token-based theme system supporting Light, Dark, and System modes across 7 built-in themes (**Warm Paper** default, **Crisp Studio**, **Sage Desk**, **Ocean Blue**, **Soft Plum**, and the colorful **Fruit Punch** and **Ayshe** with a printed desk), in a row that scrolls sideways, paired with optional tactile sound packs (Paper, Chime, Droplet, Mechanical, Wood, or Off).
 - **Zero AI-UI clichés:** Avoid hover-floating cards, subtle blurry elevation shadows on buttons, colored one-sided borders, redundant filler subtitles/descriptions, badge clutter, and sparkle-branded "AI Studio" screens.
 - **Card clarity:** Keep study cards serene and spacious—spread stack metadata, edit controls, and hints cleanly onto the surrounding page rather than cramming them onto the card face.
 - **Purposeful motion:** Smooth, responsive spring choreography and tactile micro-interactions (stack right-side fan, sliding toggles, 3D lift-and-flip arc, swipe physics) that spark joy without slowing reviews down.
-- **Clean separation:** Dedicated **Settings** page for preferences, passkeys, connections, the text to speech key, and server admin controls—never mixed into the card creation/drafting view.
+- **Clean separation:** Dedicated **Settings** page for preferences, passkeys, connections, the text to speech key, and server admin controls—never mixed into the card creation/drafting view. Long lists (saved backups, assistants, activity, passkeys, members) open in a popup. Dropdowns share one width, and number and time fields are as wide as their longest value.
 - **Intuitiveness everywhere:** Prioritize clarity across UI, installation, and documentation.

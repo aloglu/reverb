@@ -671,6 +671,8 @@ export function StudyScreen({
     );
   }
 
+  const title = current?.stackName ?? stackName ?? 'Study Desk';
+
   // Nothing shows while the cards load, unless it is slow: then a note fades in.
   // The note and the study view swap without a gap.
   return (
@@ -690,8 +692,26 @@ export function StudyScreen({
           </svg>
         </button>
         <div className="flex flex-col gap-1.5 min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-sm font-bold truncate">
-            <span className="truncate">{current?.stackName ?? stackName ?? 'Study Desk'}</span>
+          <div className="flex items-center gap-2 text-sm font-bold min-w-0">
+            <MenuButton
+              label={`More for ${title}`}
+              className="title-key"
+              align="start"
+              deal
+              items={[
+                ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
+                {
+                  label: 'Study Options',
+                  onSelect: () => {
+                    playClick(380);
+                    setOptionsOpen(true);
+                  },
+                },
+              ]}
+            >
+              <span className="truncate">{title}</span>
+              <span className="title-chev" aria-hidden="true" />
+            </MenuButton>
             {practiceBadge.mounted && (
               <span
                 className={`practice-badge text-[11px] font-semibold px-2 py-0.5 rounded-md shrink-0 ${practiceBadge.leaving ? 'practice-badge-out' : ''}`}
@@ -778,27 +798,6 @@ export function StudyScreen({
               onFreeChange={setSpeakerFree}
             />
           )}
-          <MenuButton
-            label="More"
-            className="icon-only study-more"
-            deal
-            items={[
-              ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
-              {
-                label: 'Study Options',
-                onSelect: () => {
-                  playClick(380);
-                  setOptionsOpen(true);
-                },
-              },
-            ]}
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <circle cx="5" cy="12" r="1.9" />
-              <circle cx="12" cy="12" r="1.9" />
-              <circle cx="19" cy="12" r="1.9" />
-            </svg>
-          </MenuButton>
         </div>
       </div>
 

@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 
 /**
  * A number field with its unit inside the border ("$" before, "min" after).
- * Every row control in Settings has the same width (.setting-control).
+ * In Settings, `digits` makes the box as wide as its longest value and its unit.
  */
 export function NumberField({
   id,
@@ -12,6 +12,7 @@ export function NumberField({
   onEnter,
   prefix,
   suffix,
+  digits,
   min,
   max,
   step,
@@ -19,7 +20,7 @@ export function NumberField({
   grouped = false,
   ariaLabel,
   placeholder,
-  className = 'setting-control',
+  className = '',
 }: {
   id?: string;
   value: string;
@@ -28,6 +29,8 @@ export function NumberField({
   onEnter?: () => void;
   prefix?: string;
   suffix?: string;
+  /** The box is as wide as this many digits and the unit, and no wider. */
+  digits?: number;
   min?: number;
   max?: number;
   step?: number | string;
@@ -55,8 +58,10 @@ export function NumberField({
   }, [prefix, suffix]);
 
   return (
-    // The value reads from the left, as in a dropdown; a unit after it sits at the right edge, where a dropdown has its arrow.
-    <span className={`t-field ${className}`}>
+    <span
+      className={`t-field ${digits ? 'fit' : ''} ${className}`}
+      style={digits ? ({ '--digits': digits, '--unit': `${pad.right ? pad.right - 11 : 0}px` } as CSSProperties) : undefined}
+    >
       <input
         id={id}
         className="no-spinner"

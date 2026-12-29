@@ -17,7 +17,7 @@
         var raw = localStorage.getItem('reverb.theme');
         if (raw) {
           var t = JSON.parse(raw);
-          var themes = ['paper', 'studio', 'sage', 'ocean', 'plum'];
+          var themes = ['paper', 'studio', 'sage', 'ocean', 'plum', 'punch', 'ayshe'];
           var apps = ['light', 'dark', 'system'];
           var desks = {
             paper: { light: '#ECE7DC', dark: '#151311' },
@@ -25,6 +25,8 @@
             sage: { light: '#DFE6DD', dark: '#111814' },
             ocean: { light: '#D2E0F2', dark: '#0A1526' },
             plum: { light: '#ECDCE1', dark: '#1B1117' },
+            punch: { light: '#FFBB45', dark: '#3B0430' },
+            ayshe: { light: '#A6E6C1', dark: '#0C1F57' },
           };
           var surf = t && themes.indexOf(t.theme) !== -1 ? t.theme : 'paper';
           document.documentElement.dataset.surface = surf;

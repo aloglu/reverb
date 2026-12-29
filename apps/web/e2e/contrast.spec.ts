@@ -1,14 +1,14 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardFront, makeStack } from './helpers';
+import { cardFront, makeStack, openList } from './helpers';
 
 /*
  * WCAG AA text contrast, measured in the browser: for every visible text, the
  * text colour against the real background under it (all see-through layers
  * mixed in). Small text needs 4.5:1, large text (24px, or 18.66px bold) 3:1.
- * Every screen below is checked in all 5 themes, light and dark.
+ * Every screen below is checked in every theme, light and dark.
  */
 
-const THEMES = ['paper', 'studio', 'sage', 'ocean', 'plum'] as const;
+const THEMES = ['paper', 'studio', 'sage', 'ocean', 'plum', 'punch', 'ayshe'] as const;
 const MODES = ['light', 'dark'] as const;
 
 interface Failure {
@@ -46,13 +46,16 @@ function auditInPage(): Failure[] {
     const [x, y] = [lum(a), lum(b)];
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   };
-  const background = (el: Element): RGBA | null => {
+  // A printed desk has two colours: text right on it must be readable on both.
+  const desk2 = getComputedStyle(document.documentElement).getPropertyValue('--desk-2').trim();
+  const hex = (c: string): RGBA => [1, 3, 5].map((i) => parseInt(c.slice(i, i + 2), 16)).concat(1) as RGBA;
+  const background = (el: Element, second = false): RGBA | null => {
     const layers: RGBA[] = [];
     for (let e: Element | null = el; e; e = e.parentElement) {
       const cs = getComputedStyle(e);
       // Text on a picture or a gradient: this check cannot measure it.
       if (cs.backgroundImage !== 'none' && !cs.backgroundImage.startsWith('linear-gradient(rgba(0, 0, 0, 0)')) return null;
-      const c = parse(cs.backgroundColor);
+      const c = second && e === document.documentElement ? hex(desk2) : parse(cs.backgroundColor);
       if (c[3] > 0) layers.push(c);
       if (c[3] >= 1) break;
     }
@@ -90,11 +93,11 @@ function auditInPage(): Failure[] {
     let opacity = 1;
     for (let e: Element | null = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
     fg = [fg[0], fg[1], fg[2], fg[3] * opacity];
-    const shown = over(fg, bg);
+    const under = desk2 ? [bg, background(el, true)!] : [bg];
     const size = parseFloat(cs.fontSize);
     const bold = Number(cs.fontWeight) >= 700;
     const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
-    const r = ratio(shown, bg);
+    const r = Math.min(...under.map((b) => ratio(over(fg, b), b)));
     if (r < need - 0.01) {
       out.push({
         text: n.textContent.trim().slice(0, 40),
@@ -184,6 +187,8 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
     }],
     ['stats', '/stats'],
     ['settings', '/settings'],
+    ['passkeys', '/settings', async (p) => void (await openList(p, 'Passkeys'))],
+    ['members', '/settings', async (p) => void (await openList(p, 'Members'))],
     ['permissions', '/settings', async () => {
       const server = page.getByRole('switch', { name: 'MCP Server' });
       if (!(await server.isChecked())) await server.click();

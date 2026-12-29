@@ -1,6 +1,6 @@
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { expect, test, type Page } from '@playwright/test';
-import { makeStack, serverCards } from './helpers';
+import { makeStack, serverCards, openList } from './helpers';
 
 const button = (page: Page, name: string) =>
   (name === 'Edit' ? page.locator('#settings-connections') : page).getByRole('button', { name, exact: true });
@@ -25,6 +25,7 @@ async function prepareSignIn(page: Page) {
     },
   });
   await page.goto('/settings');
+  await openList(page, 'Passkeys');
   await button(page, '+ Add Passkey').click();
   await expect(page.getByText('Passkey added', { exact: true })).toBeVisible();
   await page.context().clearCookies();
@@ -1120,14 +1121,11 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     await page.request.patch('/api/connections/admin', { data: { enabled: false } });
     await page.goto('/settings');
 
-    const memberRow = page
-      .locator('#settings-members div')
-      .filter({ hasText: memberName })
-      .filter({ has: page.getByRole('button', { name: 'Edit' }) })
-      .last();
+    const memberRow = page.getByRole('dialog', { name: 'Members' });
 
     // When MCP Server is off, Edit Member hides MCP Access.
-    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await openList(page, 'Members');
+    await memberRow.getByRole('button', { name: `Edit ${memberName}` }).click();
     const dialog = page.getByRole('dialog', { name: 'Edit Member' });
     await expect(dialog).toBeVisible();
     await expect(dialog.getByRole('switch', { name: 'MCP Access' })).toHaveCount(0);
@@ -1139,7 +1137,8 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     await mcpServerSwitch.click();
     await expect(mcpServerSwitch).toBeChecked();
 
-    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await openList(page, 'Members');
+    await memberRow.getByRole('button', { name: `Edit ${memberName}` }).click();
     await expect(dialog).toBeVisible();
     const mcpAccess = dialog.getByRole('switch', { name: 'MCP Access' });
     await expect(mcpAccess).toBeChecked();
@@ -1161,7 +1160,8 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     // Closing and reopening Edit Member still agrees with the server (off).
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toHaveCount(0);
-    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await openList(page, 'Members');
+    await memberRow.getByRole('button', { name: `Edit ${memberName}` }).click();
     await expect(dialog.getByRole('switch', { name: 'MCP Access' })).not.toBeChecked();
 
     // Turning on works immediately without confirmation.
@@ -1173,7 +1173,8 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
 
     // A second admin tab changes MCP. Opening Edit Member refreshes both views.
     await page.request.patch('/api/connections/admin', { data: { enabled: false } });
-    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await openList(page, 'Members');
+    await memberRow.getByRole('button', { name: `Edit ${memberName}` }).click();
     await expect(mcpAccess).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toHaveCount(0);
@@ -1185,7 +1186,8 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     await mcpServerSwitch.click();
     await button(page, 'Disable and revoke').click();
     await expect(mcpServerSwitch).not.toBeChecked();
-    await memberRow.getByRole('button', { name: 'Edit' }).click();
+    await openList(page, 'Members');
+    await memberRow.getByRole('button', { name: `Edit ${memberName}` }).click();
     await expect(dialog.getByRole('switch', { name: 'MCP Access' })).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
   } finally {

@@ -117,7 +117,9 @@ function SettingsContent({
   const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
   const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
   const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
-  const [memberModalOpen, setMemberModalOpen] = useState(false);
+  // One sheet for the members: the list, then the member that Edit opens.
+  const [membersOpen, setMembersOpen] = useState(false);
+  const [passkeysOpen, setPasskeysOpen] = useState(false);
   const [editName, setEditName] = useState('');
   const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
@@ -139,17 +141,26 @@ function SettingsContent({
   const [memberModalError, setMemberModalError] = useState('');
   // A response for a closed member must never reach the next member's form or clipboard.
   const memberVisit = useRef(0);
-  function closeMemberModal() {
+  function leaveMember() {
     memberVisit.current++;
-    setMemberModalOpen(false);
+    setEditingMember(null);
+    setConfirmDeleteMember(false);
+  }
+  function closeMembers() {
+    memberVisit.current++;
+    setMembersOpen(false);
+  }
+  function closePasskeys() {
+    setPasskeysOpen(false);
+    setRenaming(null);
   }
   useEffect(() => () => { memberVisit.current++; }, []);
   const memberPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!memberModalOpen) return;
+    if (!membersOpen) return;
     memberPanelRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
-  }, [memberModalOpen, confirmMcpOff, confirmDeleteMember]);
+  }, [membersOpen, editingMember, confirmMcpOff, confirmDeleteMember]);
 
   useEffect(() => {
     setMembers(adminUsers);
@@ -182,11 +193,10 @@ function SettingsContent({
     }
   }
 
-  function openMemberModal(member: AdminUserItem) {
+  function editMember(member: AdminUserItem) {
     playClick(340, 0.02);
     memberVisit.current++;
     setEditingMember(member);
-    setMemberModalOpen(true);
     setEditName(member.displayName);
     setConfirmDeleteMember(false);
     setConfirmMcpOff(false);
@@ -254,7 +264,7 @@ function SettingsContent({
         ),
       );
       playClick(500);
-      if (visit === memberVisit.current) closeMemberModal();
+      if (visit === memberVisit.current) leaveMember();
       onToast('Member updated');
       onRefreshAccount().catch(() => {});
     } catch (err) {
@@ -272,7 +282,7 @@ function SettingsContent({
     try {
       await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
       setMembers((prev) => prev.filter((m) => m.id !== target.id));
-      if (visit === memberVisit.current) closeMemberModal();
+      if (visit === memberVisit.current) leaveMember();
       playClick(260);
       onToast(`Deleted ${target.displayName}`);
       onRefreshAccount().catch(() => {});
@@ -612,77 +622,14 @@ function SettingsContent({
             </div>
           )}
 
-          <div className="border-b" style={{ borderColor: 'var(--line)' }}>
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
-              <span className="text-sm font-semibold">Passkeys</span>
-              <button className="t-btn" onClick={handleAddDevice}>
-                + Add Passkey
-              </button>
+          <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
+            <div className="text-sm font-semibold">
+              Passkeys
+              <span className="row-count tabular-nums">{passkeys.length}</span>
             </div>
-            <ItemList label="Your passkeys">
-              {passkeys.map((pk) => {
-                const editing = renaming?.id === pk.id;
-                return (
-                  <ListItem
-                    key={pk.id}
-                    accent
-                    icon={ListIcons.key}
-                    main={
-                      <Swap id={editing ? 'edit' : 'view'}>
-                        {editing ? (
-                          <label className="item-field-hit">
-                          <input
-                            className="t-input item-field w-full"
-                            aria-label="Passkey name"
-                            maxLength={60}
-                            autoFocus={canAutoFocus()}
-                            value={renaming.value}
-                            onChange={(e) => setRenaming({ id: pk.id, value: e.target.value })}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') void handleRenamePasskey();
-                              if (e.key === 'Escape') setRenaming(null);
-                            }}
-                          />
-                          </label>
-                        ) : (
-                          <ItemLines title={pk.deviceLabel} detail={passkeyDates(pk)} />
-                        )}
-                      </Swap>
-                    }
-                    actions={
-                      <Swap id={editing ? 'edit' : 'view'}>
-                        {editing ? (
-                          <div className="flex items-center gap-1.5">
-                            <button className="t-btn small-key" onClick={() => setRenaming(null)}>
-                              Cancel
-                            </button>
-                            <button className="t-btn small-key primary" onClick={() => void handleRenamePasskey()} disabled={!renaming.value.trim()}>
-                              Save
-                            </button>
-                          </div>
-                        ) : (
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              className="t-btn icon-only small-key"
-                              aria-label={`Rename ${pk.deviceLabel}`}
-                              title="Rename"
-                              onClick={() => setRenaming({ id: pk.id, value: pk.deviceLabel })}
-                            >
-                              {ListIcons.pencil}
-                            </button>
-                            {passkeys.length > 1 && (
-                              <button className="t-btn small-key" onClick={() => handleDeletePasskey(pk.id)}>
-                                Remove
-                              </button>
-                            )}
-                          </div>
-                        )}
-                      </Swap>
-                    }
-                  />
-                );
-              })}
-            </ItemList>
+            <button type="button" className="t-btn shrink-0" aria-haspopup="dialog" onClick={() => setPasskeysOpen(true)}>
+              Open
+            </button>
           </div>
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
@@ -760,27 +707,23 @@ function SettingsContent({
               </div>
             </Reveal>
 
-            {members.map((m) => (
-              <div
-                key={m.id}
-                className="flex items-center justify-between gap-4 px-4 py-3 border-b last:border-b-0"
-                style={{ borderColor: 'var(--line)' }}
-              >
-                <div className="flex items-baseline gap-2 min-w-0">
-                  <span className="text-sm font-semibold truncate">{m.displayName}</span>
-                  <span className="text-xs shrink-0" style={{ color: 'var(--ink-3)' }}>
-                    {m.role}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  className="index-link"
-                  onClick={() => openMemberModal(m)}
-                >
-                  Edit
-                </button>
+            <div className="flex items-center justify-between gap-4 px-4 py-3">
+              <div className="text-sm font-semibold">
+                Members
+                <span className="row-count tabular-nums">{members.length}</span>
               </div>
-            ))}
+              <button
+                type="button"
+                className="t-btn shrink-0"
+                aria-haspopup="dialog"
+                onClick={() => {
+                  leaveMember();
+                  setMembersOpen(true);
+                }}
+              >
+                Open
+              </button>
+            </div>
           </div>
         </div>
       )}
@@ -843,11 +786,121 @@ function SettingsContent({
       </div>
       </div>
 
-      {/* Edit Member Modal (slide-up on mobile, centered on desktop) */}
-      <SheetModal open={memberModalOpen && !!editingMember} ariaLabel={confirmDeleteMember ? 'Delete Member' : 'Edit Member'} onClose={closeMemberModal} maxWidthClass="max-w-md">
-        {editingMember && (
-          <Swap id={confirmDeleteMember ? 'delete' : 'edit'}>
-          {confirmDeleteMember ? (
+      <SheetModal open={passkeysOpen} ariaLabel="Passkeys" onClose={closePasskeys} maxWidthClass="max-w-lg">
+        <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+          <h2 className="text-lg font-bold">Passkeys</h2>
+          <button type="button" className="t-btn icon-only" aria-label="Close" onClick={closePasskeys}>
+            <Icon name="x" />
+          </button>
+        </div>
+        <div className="pop-list">
+          <ItemList label="Your passkeys">
+            {passkeys.map((pk) => {
+              const editing = renaming?.id === pk.id;
+              return (
+                <ListItem
+                  key={pk.id}
+                  accent
+                  icon={ListIcons.key}
+                  main={
+                    <Swap id={editing ? 'edit' : 'view'}>
+                      {editing ? (
+                        <label className="item-field-hit">
+                        <input
+                          className="t-input item-field w-full"
+                          aria-label="Passkey name"
+                          maxLength={60}
+                          autoFocus={canAutoFocus()}
+                          value={renaming.value}
+                          onChange={(e) => setRenaming({ id: pk.id, value: e.target.value })}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') void handleRenamePasskey();
+                            if (e.key === 'Escape') {
+                              // Only the rename ends; the popup stays open.
+                              e.stopPropagation();
+                              setRenaming(null);
+                            }
+                          }}
+                        />
+                        </label>
+                      ) : (
+                        <ItemLines title={pk.deviceLabel} detail={passkeyDates(pk)} />
+                      )}
+                    </Swap>
+                  }
+                  actions={
+                    <Swap id={editing ? 'edit' : 'view'}>
+                      {editing ? (
+                        <div className="flex items-center gap-1.5">
+                          <button className="t-btn small-key" onClick={() => setRenaming(null)}>
+                            Cancel
+                          </button>
+                          <button className="t-btn small-key primary" onClick={() => void handleRenamePasskey()} disabled={!renaming.value.trim()}>
+                            Save
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            className="t-btn icon-only small-key"
+                            aria-label={`Rename ${pk.deviceLabel}`}
+                            title="Rename"
+                            onClick={() => setRenaming({ id: pk.id, value: pk.deviceLabel })}
+                          >
+                            {ListIcons.pencil}
+                          </button>
+                          {passkeys.length > 1 && (
+                            <button className="t-btn small-key" onClick={() => handleDeletePasskey(pk.id)}>
+                              Remove
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </Swap>
+                  }
+                />
+              );
+            })}
+          </ItemList>
+        </div>
+        <div className="pop-foot">
+          <button type="button" className="t-btn primary" onClick={handleAddDevice}>
+            + Add Passkey
+          </button>
+        </div>
+      </SheetModal>
+
+      {/* Members: the list, and the member that Edit opens, in one sheet. */}
+      <SheetModal
+        open={membersOpen}
+        ariaLabel={!editingMember ? 'Members' : confirmDeleteMember ? 'Delete Member' : 'Edit Member'}
+        onClose={closeMembers}
+        maxWidthClass="max-w-md"
+      >
+        <Swap id={!editingMember ? 'list' : confirmDeleteMember ? 'delete' : 'edit'}>
+          {!editingMember ? (
+          <div ref={memberPanelRef}>
+            <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+              <h2 className="text-lg font-bold">Members</h2>
+              <button type="button" className="t-btn icon-only" aria-label="Close" onClick={closeMembers}>
+                <Icon name="x" />
+              </button>
+            </div>
+            <div className="lib-content pop-lines">
+              {members.map((m) => (
+                <div key={m.id} className="lib-line">
+                  <div className="min-w-0 flex-1">
+                    <b className="block truncate">{m.displayName}</b>
+                    <div className="draft-status">{m.role === 'admin' ? 'Admin' : 'Member'}</div>
+                  </div>
+                  <button type="button" className="t-btn shrink-0" aria-label={`Edit ${m.displayName}`} onClick={() => editMember(m)}>
+                    Edit
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+          ) : confirmDeleteMember ? (
           // The same question as for a stack. Cancel goes back to the form, with its changes.
           <div ref={memberPanelRef} className="flex flex-col gap-4">
             <div className="text-base font-bold">Delete “{editingMember.displayName}”?</div>
@@ -878,8 +931,11 @@ function SettingsContent({
           </div>
           ) : (
           <form className="flex flex-col" onSubmit={handleSaveMemberModal}>
-            <div ref={memberPanelRef} className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-              <div className="min-w-0">
+            <div ref={memberPanelRef} className="sheet-heading z-10 flex min-h-11 items-center gap-3">
+              <button type="button" className="t-btn icon-only" aria-label="Back to Members" title="Back" onClick={leaveMember}>
+                <Icon name="back" />
+              </button>
+              <div className="min-w-0 flex-1">
                 <h2 className="text-lg font-bold">
                   Edit Member
                 </h2>
@@ -891,7 +947,7 @@ function SettingsContent({
               <button
                 type="button"
                 className="t-btn icon-only"
-                onClick={closeMemberModal}
+                onClick={closeMembers}
                 title="Close"
                 aria-label="Close"
               >
@@ -1044,8 +1100,7 @@ function SettingsContent({
             </div>
           </form>
           )}
-          </Swap>
-        )}
+        </Swap>
       </SheetModal>
     </section>
   );

@@ -23,7 +23,7 @@ export interface ServerCard {
 
 /** The More menu of the study page. */
 export async function studyMenu(page: Page, item: 'Edit Card' | 'Study Options') {
-  await page.getByRole('button', { name: 'More', exact: true }).click();
+  await page.getByRole('button', { name: /^More for / }).click();
   await page.getByRole('menuitem', { name: item }).click();
 }
 
@@ -79,4 +79,17 @@ export function cardBack(page: Page) {
 
 export function ratingKey(page: Page, label: 'Again' | 'Hard' | 'Good' | 'Easy') {
   return page.locator('.r-key', { hasText: label });
+}
+
+/** Opens a popup of Settings from the row that names it: Passkeys or Members. */
+export async function openList(page: Page, name: 'Passkeys' | 'Members') {
+  await page
+    .locator(name === 'Passkeys' ? '#settings-account' : '#settings-members')
+    .locator('div:has(> button[aria-haspopup="dialog"])')
+    .filter({ hasText: name })
+    .getByRole('button', { name: 'Open' })
+    .click();
+  const dialog = page.getByRole('dialog', { name });
+  await expect(dialog).toBeVisible();
+  return dialog;
 }

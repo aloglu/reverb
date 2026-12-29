@@ -149,7 +149,7 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   // Model label and input stay on one line at 360px with no overflow.
   await page.setViewportSize({ width: 360, height: 640 });
   const [labelBox, inputBox] = await Promise.all([
-    section.locator('label[for="speech-model"]').boundingBox(),
+    section.locator('#speech-model-name').boundingBox(),
     modelInput.boundingBox(),
   ]);
   expect(Math.abs(labelBox!.y + labelBox!.height / 2 - (inputBox!.y + inputBox!.height / 2))).toBeLessThan(6);
@@ -423,7 +423,7 @@ test('360px phone: More fits with Undo, Hint and speaker all visible', { tag: '@
     const undo = page.getByRole('button', { name: 'Undo last rating' });
     const hint = page.getByRole('button', { name: 'Hint' });
     const speaker = page.getByRole('button', { name: /Read aloud/ });
-    const more = page.getByRole('button', { name: 'More', exact: true });
+    const more = page.getByRole('button', { name: /^More for / });
     for (const el of [undo, hint, speaker, more]) await expect(el).toBeVisible();
 
     const moreBox = (await more.boundingBox())!;

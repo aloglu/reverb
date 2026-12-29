@@ -134,7 +134,7 @@ export function StatsScreen({ libraryRevision, onStudyStack }: StatsScreenProps)
                       className="w-full max-w-[34px] rounded-t-[6px] rounded-b-[3px]"
                       style={{
                         height: `${pct}%`,
-                        background: d.today ? 'var(--accent)' : 'var(--well)',
+                        background: d.today ? 'var(--accent)' : 'var(--meter, var(--well))',
                         border: d.today ? '1px solid transparent' : '1px solid var(--line)',
                       }}
                     />
@@ -165,7 +165,7 @@ export function StatsScreen({ libraryRevision, onStudyStack }: StatsScreenProps)
           <div className="flex items-center justify-between text-[11.5px]" style={{ color: 'var(--ink-3)' }}>
             <span>Less</span>
             <div className="flex items-center gap-1">
-              <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: 'var(--well)', border: '1px solid var(--line)' }} />
+              <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: 'var(--meter, var(--well))', border: '1px solid var(--line)' }} />
               <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: 'color-mix(in srgb, var(--accent) 24%, var(--surface))' }} />
               <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: 'color-mix(in srgb, var(--accent) 52%, var(--surface))' }} />
               <span className="w-2.5 h-2.5 rounded-[3px]" style={{ background: 'var(--accent)' }} />
@@ -187,7 +187,7 @@ export function StatsScreen({ libraryRevision, onStudyStack }: StatsScreenProps)
           </div>
         </div>
 
-        <div className="flex h-3 rounded-full overflow-hidden gap-0.5" style={{ background: 'var(--well)', boxShadow: 'var(--well-shadow)' }}>
+        <div className="flex h-3 rounded-full overflow-hidden gap-0.5" style={{ background: 'var(--meter, var(--well))', boxShadow: 'var(--well-shadow)' }}>
           {stats.maturity.mature > 0 && (
             <div style={{ width: `${(stats.maturity.mature / mTotal) * 100}%`, background: 'var(--c-good)' }} />
           )}
@@ -246,7 +246,7 @@ export function StatsScreen({ libraryRevision, onStudyStack }: StatsScreenProps)
                     {s.totalCards === 0 ? ', empty' : s.dueCount > 0 ? `, ${s.dueCount} due` : ''}
                   </span>
                 </div>
-                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--well)' }}>
+                <div className="h-1.5 rounded-full overflow-hidden" style={{ background: 'var(--meter, var(--well))' }}>
                   <div
                     className="h-full rounded-full"
                     style={{
@@ -274,7 +274,7 @@ function cellColor(level: 0 | 1 | 2 | 3) {
   if (level === 3) return 'var(--accent)';
   if (level === 2) return 'color-mix(in srgb, var(--accent) 52%, var(--surface))';
   if (level === 1) return 'color-mix(in srgb, var(--accent) 24%, var(--surface))';
-  return 'var(--well)';
+  return 'var(--meter, var(--well))';
 }
 
 /**

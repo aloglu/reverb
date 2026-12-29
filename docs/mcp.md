@@ -27,7 +27,7 @@ The default recovery period is 30 days. An administrator can choose 1 to 365 day
 
 Use an assistant that supports [MCP 2026-07-28](https://modelcontextprotocol.io/specification/2026-07-28/basic/versioning) and an OAuth Client ID Metadata Document (CIMD). This document tells reverb which app is connecting and where to send you after sign-in. When you upgrade from 0.4.2 or earlier, reconnect each assistant. Your permissions and drafts stay in place.
 
-1. As an administrator, open **Settings → Connections** and turn on **MCP Server**. To restrict an individual member, open **Settings → Members**, select **Edit** next to their name and turn off **MCP Access**.
+1. As an administrator, open **Settings → Connections** and turn on **MCP Server**. To restrict an individual member, open **Settings → Members → Open**, select **Edit** next to their name and turn off **MCP Access**.
 2. As the account you want to share, go to **Settings → Connections** and copy the server URL. Select **Edit** beside **Permissions** to set access before connecting. For example, use `https://reverb.example.com/mcp`.
 3. Add that URL as a remote MCP server in your assistant. Choose Streamable HTTP and OAuth if asked. For client registration, choose **CIMD**. In Claude, this is **Claude's OAuth client (CIMD)**. The assistant must be able to reach reverb. A hosted service cannot use your computer's localhost address.
 4. Sign in to reverb with your passkey if prompted. On the connection page, check the signed-in account, the client domain and any separate return address. The app supplies its own name. Only proceed if you recognize the app and address.

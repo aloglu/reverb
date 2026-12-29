@@ -54,7 +54,7 @@ test('Create: on a fresh page load the picker shows a stack, not "+ New Stack…
 test('Study edit sheet: a named dialog with the card in it, focus kept inside', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Sheet card', back: 'Sheet back', hint: 'Sheet hint' }]);
   await page.goto(`/study/${stack.slug}`);
-  const opener = page.getByRole('button', { name: 'More', exact: true });
+  const opener = page.getByRole('button', { name: /^More for / });
   await studyMenu(page, 'Edit Card');
 
   const dialog = page.getByRole('dialog', { name: 'Edit Card' });
@@ -150,7 +150,7 @@ async function checkSignOut(page: Page) {
   });
   expect(clipped).toBe(false);
   const name = (await page.getByText('Alexandra Montgomery-Whitfield').first().boundingBox())!;
-  const add = (await page.getByRole('button', { name: '+ Add Passkey' }).boundingBox())!;
+  const add = (await page.locator('#settings-account').getByRole('button', { name: 'Open' }).boundingBox())!;
   const overlap = name.x < add.x + add.width && add.x < name.x + name.width && name.y < add.y + add.height && add.y < name.y + name.height;
   expect(overlap).toBe(false);
 }

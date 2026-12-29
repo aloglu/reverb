@@ -357,6 +357,120 @@
   --well-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.54);
 }
 
+/* ---------- FRUIT PUNCH and AYSHE ----------
+   Loud themes: a printed desk (--desk-art, in --desk and --desk-2), and cards that stand on a solid slab of colour. */
+[data-surface="punch"][data-theme="light"] {
+  --desk: #FFBB45;
+  --desk-2: #FFC75F;
+  --desk-art: repeating-conic-gradient(from 0deg at 50% var(--ray-y, -12vh), var(--desk) 0deg 7.5deg, var(--desk-2) 7.5deg 15deg);
+  --well: #F59E33;
+  /* Empty parts in Stats: the well is too strong there, it looks like a value. */
+  --meter: #FFDFA8;
+  --surface: #FFF7E6;
+  --surface-2: #FFECC8;
+  --folder-body: #FFF3DA;
+  --ink: #33032A;
+  --ink-2: #5E1550;
+  --ink-3: #74295F;
+  --line: rgba(127, 9, 103, 0.16);
+  --line-strong: rgba(127, 9, 103, 0.32);
+  --accent: #7F0967;
+  --accent-soft: rgba(127, 9, 103, 0.13);
+  --accent-ink: #FFF7E6;
+  --c-again: #A10F34;
+  --c-hard: #7E3C00;
+  --c-good: #0B5A4D;
+  --c-easy: #3C3A9E;
+  --key-face: #FFF7E6;
+  --key-edge: #FF8242;
+  --card-shadow: 0 5px 0 #EC3C5C;
+  --card-shadow-air: 0 14px 0 -3px #EC3C5C;
+  --well-shadow: inset 0 2px 0 rgba(127, 9, 103, 0.18);
+}
+[data-surface="punch"][data-theme="dark"] {
+  --desk: #3B0430;
+  --desk-2: #470739;
+  --desk-art: repeating-conic-gradient(from 0deg at 50% var(--ray-y, -12vh), var(--desk) 0deg 7.5deg, var(--desk-2) 7.5deg 15deg);
+  --well: #2A0222;
+  --surface: #650A53;
+  --surface-2: #780C62;
+  --folder-body: #6C0B58;
+  --ink: #FFF3DC;
+  --ink-2: #F3C9DC;
+  --ink-3: #E0A3C6;
+  --line: rgba(255, 243, 220, 0.15);
+  --line-strong: rgba(255, 243, 220, 0.28);
+  --accent: #FFBB45;
+  --accent-soft: rgba(255, 187, 69, 0.18);
+  --accent-ink: #33032A;
+  --c-again: #FF9FAF;
+  --c-hard: #FFA56E;
+  --c-good: #62DCC6;
+  --c-easy: #B7BEFF;
+  --key-face: #780C62;
+  --key-edge: #EC3C5C;
+  --card-shadow: 0 5px 0 #37AE9A;
+  --card-shadow-air: 0 14px 0 -3px #37AE9A;
+  --well-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+[data-surface="ayshe"][data-theme="light"] {
+  --desk: #A6E6C1;
+  --desk-2: #97DDB4;
+  --desk-art: radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) 0 0 / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px)),
+    radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) var(--scale, 28px) var(--scale, 28px) / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px));
+  --well: #8AD6AA;
+  --meter: #D3EEDF;
+  /* A green track would look like a switch that is on. */
+  --switch-off: #C6BEE6;
+  --surface: #FBFAFF;
+  --surface-2: #ECE8FD;
+  --folder-body: #F4F1FF;
+  --ink: #23104F;
+  --ink-2: #43307A;
+  --ink-3: #4F3F86;
+  --line: rgba(84, 38, 178, 0.15);
+  --line-strong: rgba(84, 38, 178, 0.3);
+  --accent: #6223C4;
+  --accent-soft: rgba(98, 35, 196, 0.12);
+  --accent-ink: #FFFFFF;
+  --c-again: #AE1440;
+  --c-hard: #7A4300;
+  --c-good: #0A5C3D;
+  --c-easy: #1B4DB8;
+  --key-face: #FBFAFF;
+  --key-edge: #6FA3FF;
+  --card-shadow: 0 5px 0 #2E6BE6;
+  --card-shadow-air: 0 14px 0 -3px #2E6BE6;
+  --well-shadow: inset 0 2px 0 rgba(35, 16, 79, 0.16);
+}
+[data-surface="ayshe"][data-theme="dark"] {
+  --desk: #0C1F57;
+  --desk-2: #112766;
+  --desk-art: radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) 0 0 / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px)),
+    radial-gradient(circle at 50% 0, var(--desk-2) calc(var(--scale, 28px) - 0.5px), transparent var(--scale, 28px)) var(--scale, 28px) var(--scale, 28px) / calc(2 * var(--scale, 28px)) calc(2 * var(--scale, 28px));
+  --well: #081540;
+  --surface: #391B75;
+  --surface-2: #46258B;
+  --folder-body: #3E1F7D;
+  --ink: #F2F0FF;
+  --ink-2: #D2C6FA;
+  --ink-3: #C6BAF4;
+  --line: rgba(242, 240, 255, 0.14);
+  --line-strong: rgba(242, 240, 255, 0.28);
+  --accent: #62E3A2;
+  --accent-soft: rgba(98, 227, 162, 0.17);
+  --accent-ink: #0A2A3A;
+  --c-again: #FFA9BD;
+  --c-hard: #FFC163;
+  --c-good: #62E3A2;
+  --c-easy: #9CC6FF;
+  --key-face: #46258B;
+  --key-edge: #5C93FF;
+  --card-shadow: 0 5px 0 #2FB57C;
+  --card-shadow-air: 0 14px 0 -3px #2FB57C;
+  --well-shadow: inset 0 2px 0 rgba(0, 0, 0, 0.35);
+}
+
 html {
   scrollbar-gutter: stable;
   background: var(--desk);
@@ -432,6 +546,11 @@ body {
   .status-shield { display: none; }
 }
 
+/* The desk's print stays in place while the page scrolls. */
+:is([data-surface="punch"], [data-surface="ayshe"]) body { background: transparent; }
+:is([data-surface="punch"], [data-surface="ayshe"]) body::before { content: ''; position: fixed; inset: 0; z-index: -1; background: var(--desk-art); pointer-events: none; }
+:is([data-surface="punch"], [data-surface="ayshe"]) .status-shield { background: var(--desk-art), var(--desk); }
+
 /* Universal Zero-Blur Tactile Button */
 .t-btn {
   --btn-lip: var(--key-edge);
@@ -462,7 +581,6 @@ body {
 }
 .t-btn:active, .t-btn.pressed { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); }
 .t-btn.icon-only { padding: 0; width: 34px; }
-.t-btn.icon-only.study-more { width: 30px; min-width: 30px; height: 30px; }
 .t-btn.study-back { width: 44px; height: 44px; border-radius: 12px; }
 /* .t-btn sets display, and this file is not in a Tailwind layer, so "sm:hidden" in the
    markup loses to it: hide the phone-only Back here. */
@@ -1678,7 +1796,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   width: 44px;
   height: 26px;
   border-radius: 99px;
-  background: var(--well);
+  background: var(--switch-off, var(--well));
   box-shadow: var(--well-shadow);
   border: 1px solid var(--line);
   position: relative;
@@ -1830,8 +1948,25 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .heatmap-cell.is-today { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- Settings: theme swatches ---------- */
-.theme-picker { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; }
+/* The row scrolls sideways to the card's edges. */
+.theme-picker {
+  position: relative;
+  display: flex;
+  gap: 12px;
+  margin-inline: -16px;
+  padding: 0 16px 2px;
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scroll-snap-type: x proximity;
+  scroll-padding-inline: 16px;
+  scrollbar-width: none;
+}
+.theme-picker::-webkit-scrollbar { display: none; }
 .theme-swatch {
+  /* Five and a half fit on a phone: the cut one says that there are more. */
+  flex: 0 0 auto;
+  width: clamp(54px, calc((100vw - 32px - 5 * 12px) / 5.5), 76px);
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1855,6 +1990,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   overflow: hidden;
   transition: transform 0.32s var(--spring-pop), outline-color 0.2s ease;
 }
+.theme-swatch-desk:is([data-surface="punch"], [data-surface="ayshe"]) { --ray-y: -12%; --scale: 8px; background: var(--desk-art), var(--desk); }
 .theme-swatch-card {
   position: absolute;
   left: 18%;
@@ -1893,11 +2029,15 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .theme-swatch:focus-visible { outline: none; }
 .theme-swatch:focus-visible .theme-swatch-desk { outline-color: var(--ink); }
 
-/* ---------- Settings: one control width, and the section menu on wide screens ---------- */
-/* Every control on the right of a Settings row has one width. */
-.setting-control,
-.t-select.setting-select { width: 184px; max-width: 58%; flex-shrink: 0; }
-.t-select.setting-select.preset-select { max-width: none; }
+/* ---------- Settings: control widths, and the section menu on wide screens ---------- */
+/* Dropdowns share one width: the longest option (a voice name) and the arrow. A longer value gets "…".
+   Number and time fields are as wide as their longest value. */
+.setting-control { width: 184px; max-width: 58%; flex-shrink: 0; }
+.t-field.fit { width: calc(var(--digits) * 0.62em + var(--unit) + 28px); flex-shrink: 0; }
+.t-field.fit > input { text-align: right; }
+.t-input.time-fit { width: max-content; min-width: 0; flex-shrink: 0; padding-inline: 14px; text-align: center; font-variant-numeric: tabular-nums; }
+.time-fit::-webkit-date-and-time-value { text-align: center; margin: 0; }
+.time-fit::-webkit-calendar-picker-indicator { display: none; }
 .settings-layout { display: block; }
 .settings-body { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
 .settings-section { scroll-margin-top: 24px; }
@@ -2357,6 +2497,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .add-stack[data-placement="down"] { top: calc(100% + 10px); --from-y: -12px; }
 .add-stack[data-placement="up"] { bottom: calc(100% + 12px); --from-y: 12px; transform-origin: 100% 100%; }
 .bottom-bar .add-stack { right: 6px; }
+.add-stack.add-start { right: auto; left: 0; transform-origin: 0 0; }
 @keyframes addDeal {
   from { opacity: 0; transform: translateY(var(--from-y)) scale(0.88); }
   to { opacity: 1; transform: none; }
@@ -2477,6 +2618,36 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .t-btn.choice-instant { transition: transform 0.08s ease, box-shadow 0.08s ease; }
 
 /* The Free Practice badge beside the stack name: pops in, shrinks back out (reverse). */
+/* ---------- Study: the stack name opens the menu (Edit Card, Study Options) ---------- */
+.t-btn.title-key {
+  position: relative;
+  height: auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0;
+  gap: 4px;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 20px;
+  flex-shrink: 1;
+}
+.menu-root:has(> .title-key) { min-width: 0; max-width: 100%; display: flex; }
+/* The name and the progress line under it are one tap area. */
+.t-btn.title-key::after { content: ''; position: absolute; inset: -11px -10px -20px -6px; width: auto; height: auto; transform: none; }
+.t-btn.title-key:active { transform: none; box-shadow: none; opacity: 0.6; }
+.t-btn.title-key.active { background: none; color: var(--ink); }
+.title-chev {
+  width: 15px; height: 15px; flex-shrink: 0; background: var(--ink-3);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") center / contain no-repeat;
+  transition: rotate 0.28s var(--spring);
+}
+.title-key[aria-expanded="true"] .title-chev { rotate: 180deg; }
+.title-key + .add-stack[data-placement="down"] { top: calc(100% + 28px); }
 .practice-badge { transform-origin: 0% 50%; animation: practiceIn 0.3s var(--spring-pop) both; }
 .practice-badge-out { animation: practiceOut 0.22s var(--pop-back) both; }
 @keyframes practiceIn { from { opacity: 0; transform: scale(0.6); } to { opacity: 1; transform: none; } }
@@ -2632,11 +2803,10 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   }
   select.dd option.dd-action::checkmark { content: '+'; visibility: visible; color: var(--accent); font-weight: 500; font-size: 17px; }
 
-  /* A key in a Settings row: one width with the other row controls (number fields). */
+  /* A key in a Settings row: as wide as the longest option. */
   select.dd-setting {
     height: 34px;
-    width: 184px;
-    max-width: 58%;
+    width: calc(7.2em + 44px);
     flex-shrink: 0;
     border-radius: 10px;
     padding: 0 9px 0 11px;
@@ -2644,7 +2814,6 @@ html[data-motion="reduced"] .pic-view { animation: none; }
     border: 1px solid var(--line);
     transition: border-color 0.14s;
   }
-  select.dd-setting.preset-select { max-width: none; }
   select.dd-setting:open { border-color: var(--line-strong); }
   @media (hover: hover) {
     select.dd-setting:hover { border-color: var(--line-strong); }
@@ -2719,8 +2888,7 @@ button.dd-custom .dd-chev {
 button.dd-custom[data-open="true"] .dd-chev { rotate: 180deg; }
 button.dd-custom.dd-setting {
   height: 34px;
-  width: 184px;
-  max-width: 58%;
+  width: calc(7.2em + 44px);
   flex-shrink: 0;
   border-radius: 10px;
   padding: 0 9px 0 11px;
@@ -2728,7 +2896,6 @@ button.dd-custom.dd-setting {
   border: 1px solid var(--line);
   transition: border-color 0.14s;
 }
-button.dd-custom.dd-setting.preset-select { max-width: none; }
 button.dd-custom.dd-setting[data-open="true"] { border-color: var(--line-strong); }
 button.dd-custom.dd-field {
   width: 100%;
@@ -2980,6 +3147,8 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 
 /* The main key: at the bottom of the screen on phones, right under the content on wide screens. */
 .ac-dock { position: sticky; bottom: 0; z-index: 4; margin-top: auto; padding: 16px 0 18px; background: linear-gradient(to bottom, transparent, var(--desk) 30%); }
+/* A plain strip would cover the printed desk. */
+:is([data-surface="punch"], [data-surface="ayshe"]) .ac-dock { background: none; }
 @container (min-width: 560px) { .ac-dock { margin-top: 22px; padding-bottom: 24px; } }
 .t-btn.ac-main { width: 100%; height: 48px; font-size: 15px; border-radius: 13px; box-shadow: 0 3px 0 var(--btn-lip); }
 .t-btn.ac-main:active { box-shadow: 0 0 0 var(--btn-lip); transform: translateY(3px); }
@@ -3092,6 +3261,7 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .connection-main > .lib-note + .lib-row { border-top: 1px solid var(--line); }
 .pop-list { padding-top: 6px; }
 .pop-list .item-list { padding: 0; }
+.pop-foot { display: flex; justify-content: flex-end; padding-top: 14px; }
 .pop-lines .lib-line { padding-block: 12px; }
 .pop-lines .lib-line:last-child { border-bottom: 0; }
 .connection-list { max-height: 28dvh; overflow-y: auto; }
@@ -3144,7 +3314,6 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .lib-settings > .notification-row:first-child { border-top: none; }
 .notification-row p { line-height: 18px; }
 .notification-row input { min-width: 0; cursor: pointer; font-weight: 600; }
-.notification-row input::-webkit-date-and-time-value { text-align: left; }
 
 /* ---------- Text to Speech settings (components/SpeechSettings.tsx) ---------- */
 .speech-key-row, .model-line { min-height: 58px; padding-block: 0; }

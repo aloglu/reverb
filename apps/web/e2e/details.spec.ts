@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardFront, makeStack, serverCards } from './helpers';
+import { cardFront, makeStack, serverCards, openList } from './helpers';
 
 const isPhone = (info: { project: { name: string } }) => info.project.name === 'phone';
 
@@ -121,7 +121,7 @@ test('Stats: Stack Health says what the bar is, and "N due" stays on one line', 
 test('Settings: the theme picker shows swatches and works with arrows', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const group = page.getByRole('radiogroup', { name: 'Theme' });
-  await expect(group.getByRole('radio')).toHaveCount(5);
+  await expect(group.getByRole('radio')).toHaveCount(7);
   await expect(group.getByRole('radio', { name: 'Warm Paper' })).toHaveAttribute('aria-checked', 'true');
   // Each swatch is drawn with its own theme's colours.
   const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundColor);
@@ -305,13 +305,14 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await joined;
 
   await page.goto('/settings');
-  const row = page.locator('#settings-members div').filter({ hasText: name }).filter({ has: page.getByRole('button', { name: 'Edit' }) }).last();
-  await row.getByRole('button', { name: 'Edit' }).click();
+  const members = await openList(page, 'Members');
+  await members.getByRole('button', { name: `Edit ${name}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Member' });
   await expect(dialog).toBeVisible();
   // One way to close, one main action, and no repeated facts.
   await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
   await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
+  await expect(dialog.getByRole('button', { name: 'Back to Members' })).toBeVisible();
   // The member's figures lead the window.
   const stats = dialog.locator('.member-stats');
   await expect(stats.locator('dd')).toHaveText(['0', '0', 'Never']);
@@ -365,7 +366,9 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await dialog.getByRole('button', { name: 'Delete Member…' }).click();
   await ask.getByRole('button', { name: 'Delete Member' }).click();
   await expect(ask).toBeHidden();
-  await expect(page.locator('#settings-members')).not.toContainText(name);
+  // Back in the list, without the member.
+  await expect(members).toBeVisible();
+  await expect(members).not.toContainText(name);
 });
 
 test('Settings: Data is for the admin only; a member has no Data section', async ({ page, browser }, info) => {
@@ -393,6 +396,7 @@ test('Settings: Data is for the admin only; a member has no Data section', async
   await joined;
   await gp.goto('/settings');
   await expect(gp.locator('#settings-account')).toBeVisible();
+  await openList(gp, 'Passkeys');
   await expect(gp.getByRole('list', { name: 'Your passkeys' }).locator('.item-title').first()).toHaveText(/^Chrome on /);
   await expect(gp.locator('#settings-data')).toHaveCount(0);
   await expect(gp.getByRole('link', { name: 'Data', exact: true })).toHaveCount(0);
@@ -401,7 +405,7 @@ test('Settings: Data is for the admin only; a member has no Data section', async
 
 test('Settings: a passkey has a name and its dates, and can be renamed', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
-  const acct = page.locator('#settings-account');
+  const acct = await openList(page, 'Passkeys');
   const list = acct.getByRole('list', { name: 'Your passkeys' });
   const first = list.locator('.item-row').first();
   const before = (await first.locator('.item-title').textContent())!.trim();
@@ -416,6 +420,7 @@ test('Settings: a passkey has a name and its dates, and can be renamed', { tag: 
   await first.getByRole('button', { name: 'Rename Work laptop' }).click();
   await acct.getByLabel('Passkey name').fill('Not saved');
   await acct.getByLabel('Passkey name').press('Escape');
+  await expect(acct, 'Escape ends the rename, not the popup').toBeVisible();
   await expect(first.locator('.item-title')).toHaveText('Work laptop');
   // Put the name back for the other tests.
   await first.getByRole('button', { name: 'Rename Work laptop' }).click();
@@ -436,16 +441,57 @@ test('a late reset link never appears in another member’s popup', { tag: '@onc
     await route.fulfill({ json: { url: 'https://example.test/recover/first', expiresAt: Date.now() + 60000 } });
   });
   await page.goto('/settings');
-  const buttons = page.locator('#settings-members').getByRole('button', { name: 'Edit' });
+  const list = await openList(page, 'Members');
   const dialog = page.getByRole('dialog', { name: 'Edit Member' });
-  await buttons.first().click();
+  await list.getByRole('button', { name: 'Edit First member' }).click();
   await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
-  await dialog.getByRole('button', { name: 'Close' }).click();
-  await expect(dialog).toHaveCount(0);
-  await buttons.last().click();
+  await dialog.getByRole('button', { name: 'Back to Members' }).click();
+  await list.getByRole('button', { name: 'Edit Second member' }).click();
   await expect(dialog.getByLabel('Name')).toHaveValue('Second member');
   release();
   await expect(dialog.getByRole('button', { name: 'Delete Member…' })).toBeEnabled();
   await expect(dialog.getByLabel('Passkey reset link')).toBeHidden();
   await expect(dialog.getByRole('button', { name: 'Make Reset Link' })).toBeVisible();
+});
+
+test('Settings: dropdowns share one width, number fields fit their value, and a row name does not open its field', { tag: '@once' }, async ({ page }) => {
+  await page.goto('/settings');
+  const widths = await page.locator('.dd-setting').evaluateAll((els) => els.map((el) => Math.round(el.getBoundingClientRect().width)));
+  expect(widths.length).toBeGreaterThan(4);
+  expect(new Set(widths).size, `one width: ${widths}`).toBe(1);
+  // The longest number each field takes is not cut off.
+  for (const [name, value] of [['Learn Ahead', '1440'], ['Daily Reviews', '9999'], ['Max Interval', '36500']]) {
+    const field = page.getByRole('spinbutton', { name });
+    const before = await field.inputValue();
+    await field.fill(value);
+    expect(await field.evaluate((el) => el.scrollWidth - el.clientWidth), name).toBeLessThanOrEqual(0);
+    expect((await field.boundingBox())!.width, name).toBeLessThan(widths[0]);
+    await field.fill(before);
+  }
+  const row = page.locator('#settings-study > div').last();
+  for (const name of ['Preset', 'Retention']) {
+    await row.getByText(name, { exact: true }).first().click();
+    await expect(page.locator('select:open, [role="listbox"]:visible')).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement?.matches('select, input, [role="combobox"]')), name).toBe(false);
+  }
+});
+
+test('Settings: the theme row scrolls sideways and opens with the chosen theme in view', { tag: '@once' }, async ({ page }) => {
+  const prefs = async (theme: string) => expect((await page.request.patch('/api/me/preferences', { data: { theme } })).ok()).toBe(true);
+  await prefs('ayshe');
+  try {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto('/settings');
+    const chosen = page.getByRole('radio', { name: 'Ayshe' });
+    await expect(chosen).toBeChecked();
+    await expect(chosen).toBeInViewport({ ratio: 1 });
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'ayshe');
+    await expect(page.getByRole('radio', { name: 'Warm Paper' })).not.toBeInViewport();
+    // The arrow keys go round, and bring the next theme into view.
+    await chosen.press('ArrowRight');
+    await expect(page.getByRole('radio', { name: 'Warm Paper' })).toBeInViewport({ ratio: 1 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  } finally {
+    await prefs('paper');
+  }
 });

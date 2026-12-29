@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 import { readFile } from 'node:fs/promises';
-import { cardFront, makeStack, serverCards } from './helpers';
+import { cardFront, makeStack, serverCards, openList } from './helpers';
 
 const phoneOnly = (info: { project: { name: string } }) =>
   test.skip(info.project.name !== 'phone', 'The bottom bar is for phones');
@@ -359,8 +359,12 @@ test('phone: the bar stays visible when using fields and dropdowns', async ({ pa
   await expect.poll(inViewport).toBe(true);
 
   // Closing an inline rename input keeps the bar visible.
-  await page.locator('#settings-account').getByRole('button', { name: /Rename/i }).first().click();
+  const passkeys = await openList(page, 'Passkeys');
+  await passkeys.getByRole('button', { name: /Rename/i }).first().click();
+  await passkeys.getByLabel('Passkey name').tap();
   await page.keyboard.press('Escape');
+  await passkeys.getByRole('button', { name: 'Close' }).click();
+  await expect(passkeys).toHaveCount(0);
   await expect.poll(inViewport).toBe(true);
 });
 
@@ -444,7 +448,7 @@ test('confirmations leave with an exit, not at once', { tag: '@once' }, async ({
 
 test('toasts stay above an open modal on phone and desktop', async ({ page }) => {
   await page.goto('/settings');
-  await page.locator('#settings-members').getByRole('button', { name: 'Edit' }).first().click();
+  await (await openList(page, 'Members')).getByRole('button', { name: /^Edit / }).first().click();
   const dialog = page.getByRole('dialog', { name: 'Edit Member' });
   await expect(dialog).toBeVisible();
 
@@ -474,13 +478,13 @@ test('opening a sheet locks background scroll and restores scroll position on cl
   await page.goto('/settings');
   await expect(page.locator('#settings-members')).toBeVisible();
   await expect(page.locator('.screen-layer-clip')).toHaveCount(0);
-  const editBtn = page.locator('#settings-members').getByRole('button', { name: 'Edit' }).first();
-  await editBtn.scrollIntoViewIfNeeded();
+  const openBtn = page.locator('#settings-members').getByRole('button', { name: 'Open' });
+  await openBtn.scrollIntoViewIfNeeded();
   const beforeY = await page.evaluate(() => window.scrollY);
   expect(beforeY).toBeGreaterThan(200);
 
-  await editBtn.click();
-  const dialog = page.getByRole('dialog', { name: 'Edit Member' });
+  await openBtn.click();
+  const dialog = page.getByRole('dialog', { name: 'Members' });
   await expect(dialog).toBeVisible();
 
   const locked = await page.evaluate(() => ({

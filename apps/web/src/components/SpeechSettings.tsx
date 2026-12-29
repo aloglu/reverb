@@ -276,10 +276,11 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
                 </>
               ) : (
                 <>
-                  <label htmlFor="speech-key">OpenRouter Key</label>
+                  <span id="speech-key-name">OpenRouter Key</span>
                   <input
                     ref={keyInputRef}
                     id="speech-key"
+                    aria-labelledby="speech-key-name"
                     className="t-input setting-control key-mask"
                     type="text"
                     autoComplete="off"
@@ -328,9 +329,10 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
 
             <Reveal open={adminState.hasKey}>
               <div className="notification-row model-line">
-                <label htmlFor="speech-model">Model</label>
+                <span id="speech-model-name">Model</span>
                 <input
                   id="speech-model"
+                  aria-labelledby="speech-model-name"
                   className="t-input"
                   type="text"
                   autoComplete="off"

@@ -52,10 +52,10 @@ export function Notifications({ device }: { device: DeviceNotifications }) {
           {toggle('study', 'Daily Reminder', 'Only when you have cards due.')}
           <Reveal open={enabled && settings.study}>
             <div className="notification-row">
-              <label htmlFor="notification-time">Time</label>
+              <span>Time</span>
               <input
                 id="notification-time"
-                className="t-input setting-control"
+                className="t-input time-fit"
                 type="time"
                 required
                 aria-label="Reminder time"
