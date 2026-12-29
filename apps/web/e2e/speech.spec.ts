@@ -231,7 +231,7 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await expect(section.getByText('Without a key, each device uses its own voice.')).toBeVisible();
   await expect(section.getByText('Card text is sent to OpenRouter.')).not.toBeVisible();
   await expect(voiceSelect).toBeHidden();
-  await setTtsPref(page, false);
+  await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
 });
 
 test('member sees Text to Speech section without admin controls, picks their own voice with sample, and card URL updates', { tag: '@once' }, async ({ page, browser }) => {
@@ -745,4 +745,16 @@ test('a recording stays on the device after the app closes, and leaves it at sig
     await page.request.patch('/api/me/preferences', { data: { textToSpeech: false, speechVoice: '' } });
     await clearServerKey(page);
   }
+});
+
+test('returning to sign-in after the session expires removes recordings', { tag: '@once' }, async ({ page }) => {
+  await page.goto('/');
+  await page.getByRole('button', { name: /Settings/ }).first().waitFor();
+  await page.context().clearCookies();
+  await page.evaluate(async () => {
+    await (await caches.open('reverb-speech-v1')).put('/old-card', new Response('recording'));
+  });
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Sign In' })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => caches.has('reverb-speech-v1'))).toBe(false);
 });

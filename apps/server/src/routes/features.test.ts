@@ -14,6 +14,8 @@ import { createInitialFsrsFields, scheduleReview } from '../services/fsrs.js';
 import { csvTransferAdapter } from '../services/transfer/index.js';
 
 test('preferences support 5 themes, 6 sound packs, and legacy migrations', () => {
+  assert.equal(DEFAULT_USER_PREFERENCES.soundPack, 'off');
+  assert.equal(DEFAULT_USER_PREFERENCES.textToSpeech, false);
   const migrated = userPreferencesSchema.parse({ theme: 'slate', sound: false });
   assert.equal(migrated.theme, 'ocean');
   assert.equal(migrated.soundPack, 'off');

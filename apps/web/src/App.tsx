@@ -416,6 +416,8 @@ export function App() {
 
   const loadAccount = useCallback(async () => {
     const data = await apiFetch<AuthStatus>('/api/auth/status');
+    // A session can expire or be revoked while the app is closed.
+    if (!data.user) forgetClips();
     setStatus(data);
     setUnreachable(false);
     if (data.user) {
