@@ -1577,3 +1577,26 @@ test('an assistant can read Trash and restore from it, within its permissions', 
   await web('PATCH', '/api/connections/permissions', { revision: on.revision, rights: { ...on.rights, otherDrafts: 'allow' } });
   assert.equal((await tool('list_trash')).total, 1);
 });
+
+test('a lost refresh reply has only one successor and cannot revive it after rotation', async (t) => {
+  const { token, auth, handle } = await setup(t);
+  const grant_type = 'refresh_token';
+  const original = { grant_type, refresh_token: auth.refresh_token };
+  const first = await token(original);
+  const retry = await token(original);
+  assert.equal(first.refresh_token === retry.refresh_token, true);
+  const latest = await token({ grant_type, refresh_token: retry.refresh_token });
+  await token(original, 400);
+  await token({ grant_type, refresh_token: latest.refresh_token });
+  assert.equal(handle.sqlite.prepare("SELECT count(*) n FROM mcp_records WHERE kind='refresh'").get()!.n, 1);
+});
+
+test('a client can still revoke with its last token after losing the refresh reply', async (t) => {
+  const { app, token, auth, headers } = await setup(t);
+  await token({ grant_type: 'refresh_token', refresh_token: auth.refresh_token });
+  await app.request('/oauth/revoke', {
+    method: 'POST',
+    body: new URLSearchParams({ client_id: chatgpt.client_id, token: auth.refresh_token }),
+  });
+  assert.equal((await app.request('/mcp', { headers })).status, 401);
+});

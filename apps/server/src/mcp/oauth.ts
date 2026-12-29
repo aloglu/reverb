@@ -64,6 +64,8 @@ export async function bearer(db: ReverbDb, cfg: ServerConfig, header?: string) {
 
 function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
   const resource = resourceOf(cfg);
+  // One exchange per server instance. A retry yields the same successor without storing its plain text.
+  let successor: string | undefined;
   const model: OAuth.AuthorizationCodeModel & OAuth.RefreshTokenModel = {
     async getClient(id) {
       return id === metadata.client_id ? { id, grants: grants.filter((g) => metadata.grant_types.includes(g)) } : false;
@@ -99,6 +101,9 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
     async saveAuthorizationCode() {
       throw new Error('Use the passkey consent endpoint.');
     },
+    async generateRefreshToken() {
+      return successor ?? secret();
+    },
     async getRefreshToken(raw) {
       const id = key(cfg, raw);
       const used = await get<Used>(db, 'used', id);
@@ -107,6 +112,9 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
         await revoke(db, { connectionId: used.connectionId });
         return false;
       }
+      successor = createHmac('sha256', cfg.keys.mcpKey).update('refresh\0').update(raw).digest('base64url');
+      // It may already have rotated again. Never bring a spent token back.
+      if (retry && !(await get(db, 'refresh', key(cfg, successor)))) return false;
       const record = used ?? (await get<Credential>(db, 'refresh', id));
       if (!record || record.resource !== resource) return false;
       return {
@@ -301,7 +309,10 @@ export function oauthRoutes(handle: DatabaseHandle, cfg: ServerConfig, load?: Me
       return c.json({ error: 'invalid_client' }, 400);
     const id = key(cfg, body.get('token')!);
     await tx(async () => {
-      const record = (await get<Credential>(db, 'access', id)) ?? (await get<Credential>(db, 'refresh', id));
+      const record =
+        (await get<Credential>(db, 'access', id)) ??
+        (await get<Credential>(db, 'refresh', id)) ??
+        (await get<Credential>(db, 'used', id));
       if (record && record.clientId === body.get('client_id')) await revoke(db, { connectionId: record.connectionId });
     });
     return c.body(null, 200);
