@@ -103,6 +103,8 @@ export function createSpeechRoutes(
     const session = await getSessionUser(c, db, config);
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
+    if (!session.user.preferences.textToSpeech) return c.json({ error: 'Text to speech is off.' }, 403);
+
     const side = c.req.param('side');
     if (side !== 'front' && side !== 'back') {
       return c.json({ error: 'Invalid side.' }, 400);

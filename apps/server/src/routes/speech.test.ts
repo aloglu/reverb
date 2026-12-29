@@ -165,7 +165,7 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
       id: 'u_admin',
       displayName: 'Admin',
       role: 'admin',
-      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, textToSpeech: true }),
       aiAccessMode: 'off',
       createdAt: now,
     },
@@ -173,7 +173,7 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
       id: 'u_member',
       displayName: 'Member',
       role: 'member',
-      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, textToSpeech: true }),
       aiAccessMode: 'off',
       createdAt: now,
     },
@@ -181,7 +181,7 @@ async function createTestFixture(openRouterUrl: string, speechLimit?: RateLimite
       id: 'u_member2',
       displayName: 'Member Two',
       role: 'member',
-      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, textToSpeech: true }),
       aiAccessMode: 'off',
       createdAt: now,
     },
@@ -832,4 +832,21 @@ test('an undecryptable key makes /status, /voices and /settings agree there is n
   assert.deepEqual(status, { configured: false, tag: '' });
   assert.deepEqual(voices, { configured: false, voice: '', voices: [], tag: '', sampleTag: '' });
   assert.equal(settings.hasKey, false);
+});
+
+test('turning speech off stops an open study tab from sending card text', async (t) => {
+  const fake = await startFakeOpenRouter();
+  t.after(() => fake.close());
+  const { handle, app, adminCookie, memberCookie } = await createTestFixture(fake.baseUrl);
+  t.after(() => handle.close());
+  await app.request('/api/speech/key', {
+    method: 'PUT', headers: adminCookie, body: JSON.stringify({ apiKey: 'sk-or-test-secret-9f2a' }),
+  });
+  const url = '/api/speech/card/c_basic/front';
+  await app.request('/api/me/preferences', {
+    method: 'PATCH', headers: memberCookie, body: JSON.stringify({ textToSpeech: false }),
+  });
+  const before = fake.getTotalHttpRequests();
+  assert.equal((await app.request(url, { headers: memberCookie })).status, 403);
+  assert.equal(fake.getTotalHttpRequests(), before);
 });
