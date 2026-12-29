@@ -290,11 +290,14 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   const assistantsDialog = page.getByRole('dialog', { name: 'Assistants' });
   await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' }).click();
+  await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' })).toBeVisible();
+  await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' }).click();
   await assistantsDialog.getByRole('button', { name: 'Revoke' }).click();
   await expect(assistantsDialog.getByText('No assistants connected.')).toBeVisible();
+  await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Close' }).click();
   await expect(assistantsDialog).toHaveCount(0);
   await expect(assistantsRow).toHaveCount(0);
@@ -1143,13 +1146,16 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     // Turning off asks with "Disconnects assistants.", Cancel, Turn Off.
     await mcpAccess.click();
     await expect(dialog.getByText('Disconnects assistants.')).toBeVisible();
+    await checkSheet(page);
     await dialog.getByRole('button', { name: 'Cancel' }).click();
     await expect(mcpAccess).toBeChecked();
+    await checkSheet(page);
 
     // Turning off -> Turn Off saves immediately without clicking Save Changes.
     await mcpAccess.click();
     await dialog.getByRole('button', { name: 'Turn Off' }).click();
     await expect(mcpAccess).not.toBeChecked();
+    await checkSheet(page);
 
     // Closing and reopening Edit Member still agrees with the server (off).
     await dialog.getByRole('button', { name: 'Close' }).click();

@@ -43,10 +43,12 @@ const send = (url: string, method: string, body?: object) =>
   apiFetch<unknown>(url, { method, body: body && JSON.stringify(body) });
 
 function focusDialogPanel(el: HTMLElement | null) {
+  el?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+}
+
+function scrollDialogTop(el: HTMLElement | null) {
   const panel = el?.closest<HTMLElement>('[role="dialog"]');
-  if (panel && !panel.contains(document.activeElement)) {
-    panel.focus({ preventScroll: true });
-  }
+  if (panel) panel.scrollTop = 0;
 }
 
 function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Policy['rights']) => void }) {
@@ -97,9 +99,31 @@ export function Connections({ user, toast, onMcpChange }: Props) {
   const [askDisconnect, setAskDisconnect] = useState('');
   const lock = useRef(false);
   const body = useRef<HTMLDivElement>(null);
+  const permissionsHeading = useRef<HTMLHeadingElement>(null);
   const assistantsHeading = useRef<HTMLHeadingElement>(null);
   const activityHeading = useRef<HTMLHeadingElement>(null);
+  const permissionsOpenRef = useRef(permissionsOpen);
+  permissionsOpenRef.current = permissionsOpen;
   useHeightChange(body, state?.enabled);
+
+  // Keep focus inside the dialog when a Swap or row removal unmounts the focused button.
+  useEffect(() => {
+    if (assistantsOpen) focusDialogPanel(assistantsHeading.current);
+  }, [assistantsOpen, askDisconnect, state?.connections.length]);
+
+  useEffect(() => {
+    if (activityOpen) focusDialogPanel(activityHeading.current);
+  }, [activityOpen, requests.activity]);
+
+  useEffect(() => {
+    if (permissionsError) scrollDialogTop(permissionsHeading.current);
+  }, [permissionsError]);
+  useEffect(() => {
+    if (assistantsError) scrollDialogTop(assistantsHeading.current);
+  }, [assistantsError]);
+  useEffect(() => {
+    if (activityError) scrollDialogTop(activityHeading.current);
+  }, [activityError]);
 
   async function run(onError: (msg: string) => void, fn: () => Promise<void>) {
     if (lock.current) return;
@@ -173,8 +197,8 @@ export function Connections({ user, toast, onMcpChange }: Props) {
       pendingRights.current = null;
       set({ ...initial, policy });
       const msg = (e as Error).message;
-      setPermissionsError(msg);
-      toast(msg);
+      if (permissionsOpenRef.current) setPermissionsError(msg);
+      else toast(msg);
       await refresh().catch(() => {});
     } finally {
       block(false);
@@ -346,7 +370,9 @@ export function Connections({ user, toast, onMcpChange }: Props) {
           panelClassName="permission-sheet"
         >
           <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-            <h2 className="text-lg font-bold">MCP Permissions</h2>
+            <h2 ref={permissionsHeading} className="text-lg font-bold">
+              MCP Permissions
+            </h2>
             <button
               type="button"
               className="t-btn icon-only"
@@ -417,10 +443,7 @@ export function Connections({ user, toast, onMcpChange }: Props) {
                           type="button"
                           className="t-btn"
                           disabled={busy}
-                          onClick={() => {
-                            setAskDisconnect('');
-                            focusDialogPanel(assistantsHeading.current);
-                          }}
+                          onClick={() => setAskDisconnect('')}
                         >
                           Cancel
                         </button>
@@ -433,7 +456,6 @@ export function Connections({ user, toast, onMcpChange }: Props) {
                               await send(base + '/' + c.id, 'DELETE');
                               await refresh();
                               setAskDisconnect('');
-                              focusDialogPanel(assistantsHeading.current);
                               toast('Access revoked');
                             })
                           }
@@ -450,7 +472,6 @@ export function Connections({ user, toast, onMcpChange }: Props) {
                         onClick={() => {
                           setAssistantsError('');
                           setAskDisconnect(c.id);
-                          focusDialogPanel(assistantsHeading.current);
                         }}
                       >
                         Disconnect
@@ -518,7 +539,6 @@ export function Connections({ user, toast, onMcpChange }: Props) {
                       await send(approvals + '/' + a.id + '/undo', 'POST');
                       draftsChanged();
                       await refresh();
-                      focusDialogPanel(activityHeading.current);
                       toast('Change undone');
                     })
                   }

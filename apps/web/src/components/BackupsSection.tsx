@@ -79,6 +79,7 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   const [restoring, setRestoring] = useState(false);
   const [backupsOpen, setBackupsOpen] = useState(false);
   const [backupsError, setBackupsError] = useState('');
+  const backupsHeading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const mounted = useRef(true);
   useEffect(() => {
@@ -87,6 +88,11 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
       mounted.current = false;
     };
   }, []);
+  useEffect(() => {
+    if (!backupsError) return;
+    const panel = backupsHeading.current?.closest<HTMLElement>('[role="dialog"]');
+    if (panel) panel.scrollTop = 0;
+  }, [backupsError]);
 
   const load = () =>
     apiFetch<BackupList>('/api/backups')
@@ -340,7 +346,9 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
         maxWidthClass="max-w-lg"
       >
         <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-          <h2 className="text-lg font-bold">Saved Backups</h2>
+          <h2 ref={backupsHeading} className="text-lg font-bold">
+            Saved Backups
+          </h2>
           <button
             type="button"
             className="t-btn icon-only"

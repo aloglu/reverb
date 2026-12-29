@@ -70,10 +70,12 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
   const lastSavedKeyRef = useRef('');
   const pasteTimerRef = useRef<number | null>(null);
   const sampleReqRef = useRef(0);
+  const adminReqRef = useRef(0);
+  const mountedRef = useRef(true);
 
-  function applyAdminSettings(next: SpeechAdminSettings) {
+  function applyAdminSettings(next: SpeechAdminSettings, syncModelInput = true) {
     setAdminState(next);
-    setModelInput(next.model);
+    if (syncModelInput) setModelInput(next.model);
     rememberSpeechAdmin(next);
   }
 
@@ -83,11 +85,12 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
   }
 
   useEffect(() => {
-    let live = true;
+    mountedRef.current = true;
+    const req = ++adminReqRef.current;
     if (isAdmin) {
       apiFetch<SpeechAdminSettings>('/api/speech/settings')
         .then((next) => {
-          if (!live) return;
+          if (!mountedRef.current || req !== adminReqRef.current) return;
           setAdminState(next);
           setModelInput((prev) => (modelError ? prev : next.model));
           rememberSpeechAdmin(next);
@@ -96,13 +99,13 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
     } else {
       apiFetch<SpeechVoices>('/api/speech/voices')
         .then((next) => {
-          if (!live) return;
+          if (!mountedRef.current || req !== adminReqRef.current) return;
           applyVoiceState(next);
         })
         .catch(() => {});
     }
     return () => {
-      live = false;
+      mountedRef.current = false;
       if (pasteTimerRef.current !== null) window.clearTimeout(pasteTimerRef.current);
       stopSpeech();
     };
@@ -113,6 +116,7 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
     if (!candidate || savingKey) return;
     if (candidate === lastSavedKeyRef.current) return;
     lastSavedKeyRef.current = candidate;
+    const req = ++adminReqRef.current;
     setSavingKey(true);
     setKeyError('');
     try {
@@ -120,6 +124,7 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
         method: 'PUT',
         body: JSON.stringify({ apiKey: candidate }),
       });
+      if (!mountedRef.current || req !== adminReqRef.current) return;
       setKeyInput('');
       setModelError('');
       setSampleError('');
@@ -127,15 +132,18 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
       applyAdminSettings(next);
     } catch (err) {
       lastSavedKeyRef.current = '';
-      setKeyError(err instanceof Error ? err.message : 'OpenRouter did not accept this key.');
+      if (mountedRef.current && req === adminReqRef.current) {
+        setKeyError(err instanceof Error ? err.message : 'OpenRouter did not accept this key.');
+      }
     } finally {
-      setSavingKey(false);
+      if (mountedRef.current) setSavingKey(false);
     }
   }
 
   async function handleRemoveKey() {
     if (removingKey) return;
     stopSpeech();
+    const req = ++adminReqRef.current;
     setRemovingKey(true);
     setKeyError('');
     setModelError('');
@@ -144,13 +152,16 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
       const next = await apiFetch<SpeechAdminSettings>('/api/speech/key', {
         method: 'DELETE',
       });
+      if (!mountedRef.current || req !== adminReqRef.current) return;
       setKeyInput('');
       lastSavedKeyRef.current = '';
       applyAdminSettings(next);
     } catch (err) {
-      setKeyError(err instanceof Error ? err.message : 'Could not remove the key.');
+      if (mountedRef.current && req === adminReqRef.current) {
+        setKeyError(err instanceof Error ? err.message : 'Could not remove the key.');
+      }
     } finally {
-      setRemovingKey(false);
+      if (mountedRef.current) setRemovingKey(false);
     }
   }
 
@@ -163,22 +174,26 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
       return;
     }
     if (savingModel) return;
+    const req = ++adminReqRef.current;
     setSavingModel(true);
     try {
       const next = await apiFetch<SpeechAdminSettings>('/api/speech/settings', {
         method: 'PATCH',
         body: JSON.stringify({ model: trimmed }),
       });
+      if (!mountedRef.current || req !== adminReqRef.current) return;
       setModelError('');
       setSampleError('');
       stopSpeech();
       applyAdminSettings(next);
     } catch (err) {
-      setModelError(
-        err instanceof Error ? err.message : 'OpenRouter has no speech model with this name. Still using the last one.',
-      );
+      if (mountedRef.current && req === adminReqRef.current) {
+        setModelError(
+          err instanceof Error ? err.message : 'OpenRouter has no speech model with this name. Still using the last one.',
+        );
+      }
     } finally {
-      setSavingModel(false);
+      if (mountedRef.current) setSavingModel(false);
     }
   }
 
@@ -202,29 +217,36 @@ export function SpeechSettings({ isAdmin, enabled, speechVoice, onUpdatePreferen
 
     const prefTask = onUpdatePreferences({ speechVoice: nextVoice }).then(() =>
       apiFetch<SpeechStatus>('/api/speech/status')
-        .then((s) => rememberSpeechStatus(s))
+        .then((s) => {
+          if (seq === sampleReqRef.current) rememberSpeechStatus(s);
+        })
         .catch(() => {}),
     );
     const sampleTask = playVoiceSample(nextVoice, sampleTag);
     const [, sampleErr] = await Promise.all([prefTask, sampleTask]);
 
-    if (seq !== sampleReqRef.current) return;
+    if (!mountedRef.current || seq !== sampleReqRef.current) return;
     if (sampleErr) {
       if (isAdmin) {
+        const req = ++adminReqRef.current;
         apiFetch<SpeechAdminSettings>('/api/speech/settings')
           .then((fresh) => {
-            applyAdminSettings(fresh);
+            if (!mountedRef.current || req !== adminReqRef.current) return;
+            applyAdminSettings(fresh, false);
             if (!fresh.problem && seq === sampleReqRef.current) setSampleError(sampleErr);
           })
           .catch(() => {
-            if (seq === sampleReqRef.current) setSampleError(sampleErr);
+            if (mountedRef.current && seq === sampleReqRef.current) setSampleError(sampleErr);
           });
       } else {
         setSampleError(sampleErr);
       }
     } else if (isAdmin && adminState.problem) {
+      const req = ++adminReqRef.current;
       apiFetch<SpeechAdminSettings>('/api/speech/settings')
-        .then((fresh) => applyAdminSettings(fresh))
+        .then((fresh) => {
+          if (mountedRef.current && req === adminReqRef.current) applyAdminSettings(fresh, false);
+        })
         .catch(() => {});
     }
   }

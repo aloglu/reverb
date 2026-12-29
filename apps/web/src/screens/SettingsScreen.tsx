@@ -141,6 +141,11 @@ function SettingsContent({
   const memberHeadingRef = useRef<HTMLHeadingElement>(null);
 
   useEffect(() => {
+    if (!memberModalOpen) return;
+    memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+  }, [memberModalOpen, confirmMcpOff]);
+
+  useEffect(() => {
     setMembers(adminUsers);
   }, [adminUsers]);
 
@@ -213,8 +218,6 @@ function SettingsContent({
       });
       setConfirmMcpOff(false);
       playClick(420);
-      const panel = memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]');
-      if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
     } catch (err) {
       setMemberModalError(err instanceof Error ? err.message : 'Could not update MCP access');
       apiFetch<ConnectionState>('/api/connections')
@@ -991,11 +994,7 @@ function SettingsContent({
                         type="button"
                         className="t-btn"
                         disabled={busyAction === 'mcpAccess'}
-                        onClick={() => {
-                          setConfirmMcpOff(false);
-                          const panel = memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]');
-                          if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
-                        }}
+                        onClick={() => setConfirmMcpOff(false)}
                       >
                         Cancel
                       </button>
@@ -1018,13 +1017,8 @@ function SettingsContent({
                       disabled={busyAction !== null}
                       onClick={() => {
                         setMemberModalError('');
-                        if (!mcpState.blocked.includes(editingMember.id)) {
-                          setConfirmMcpOff(true);
-                          const panel = memberHeadingRef.current?.closest<HTMLElement>('[role="dialog"]');
-                          if (panel && !panel.contains(document.activeElement)) panel.focus({ preventScroll: true });
-                        } else {
-                          void handleMemberMcpAccess(editingMember.id, true);
-                        }
+                        if (!mcpState.blocked.includes(editingMember.id)) setConfirmMcpOff(true);
+                        else void handleMemberMcpAccess(editingMember.id, true);
                       }}
                     />
                   )}
