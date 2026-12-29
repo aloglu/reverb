@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   diffTypedRecall,
   extractClozeAnswers,
@@ -24,10 +24,11 @@ import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../l
 import { useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { SheetModal } from '../components/ModalPortal';
 import { StudyCardEdit, type StudyCardEditHandle } from './StudyCardEdit';
-import { DEAL, PLAIN, Swap, UNDEAL } from '../components/Swap';
+import { DEAL, PLAIN, RISE, Swap, UNDEAL, type SwapStep } from '../components/Swap';
 import { RollNumber } from '../components/RollNumber';
 import { Reveal } from '../components/Field';
-import { canAutoFocus, usePresence } from '../lib/presence';
+import { canAutoFocus, useHeld, usePresence } from '../lib/presence';
+import { EASE, play } from '../lib/motion';
 import { MenuButton } from '../components/MenuButton';
 import { SpeakerButton } from '../components/SpeakerButton';
 import { Icon } from './create/icons';
@@ -85,6 +86,11 @@ const RATINGS: { value: RatingValue; label: string; dir: number; pitch: number }
   { value: 4, label: 'Easy', dir: 1.25, pitch: 560 },
 ];
 
+/** When "Loading cards…" starts to show (.slow-note in theme.css). */
+const SLOW_NOTE_MS = 600;
+/** The study view on a page that is already there: a plain fade that can be seen from its start. */
+const FADE_IN: SwapStep = { ms: 300, easing: 'ease', frame: { opacity: '0', transform: 'none' } };
+
 export function StudyScreen({
   userId,
   stackId,
@@ -103,7 +109,14 @@ export function StudyScreen({
   onSignedOut,
   onToast,
 }: StudyScreenProps) {
+  /** The mode of the cards on screen. It changes together with them, when they have loaded. */
   const [studyMode, setStudyMode] = useState<StudyMode>(startInPractice ? 'free' : 'fsrs');
+  /** The mode that was asked for: Study Options shows the choice at once. */
+  const [wantedMode, setWantedMode] = useState(studyMode);
+  const wantedModeRef = useRef(wantedMode);
+  wantedModeRef.current = wantedMode;
+  /** The stack that the cards on screen were loaded for (undefined before the first load). */
+  const [loadedFor, setLoadedFor] = useState<string | null | undefined>(undefined);
   const [recallMode, setRecallMode] = useState<RecallMode>(defaultRecall);
   const [queue, setQueue] = useState<QueueItem[]>([]);
   const queueRef = useRef<QueueItem[]>([]);
@@ -125,7 +138,6 @@ export function StudyScreen({
     () => settingsData().speechStatus ?? { configured: false, tag: '' },
   );
   const [speechCheck, setSpeechCheck] = useState(0);
-  useScreenReady(!initialLoading);
   // Phones: lock the outer Study screen to the viewport height only once Study is on screen,
   // so a scrolled previous page (like Today) does not jump to the top while playing its exit.
   const screenShown = useScreenShown();
@@ -138,7 +150,11 @@ export function StudyScreen({
       document.body.classList.remove('study-locked');
     };
   }, [screenShown]);
+  const loadStartRef = useRef(Date.now());
+  const studyModeRef = useRef(studyMode);
+  studyModeRef.current = studyMode;
   const [loadError, setLoadError] = useState<string | null>(null);
+  useScreenReady(!initialLoading || loadError !== null);
   const [idx, setIdx] = useState(0);
   const [flipped, setFlipped] = useState(false);
   const [exitingDir, setExitingDir] = useState<number | null>(null);
@@ -181,17 +197,26 @@ export function StudyScreen({
 
   useEffect(() => clearTimers, [clearTimers]);
 
-  /** Load the queue. `keepWaiting`: "Keep going" keeps the cards that wait to come back. */
-  const loadQueue = useCallback(async (keepWaiting = false) => {
-    clearTimers();
+  /**
+   * Load the queue. The screen stays as it is until the cards are there; then all of it changes
+   * together. `keepWaiting`: "Keep going" keeps the cards that wait to come back. `stay`: if the
+   * load fails, the cards (or the panel) on screen can stay.
+   */
+  const loadQueue = useCallback(async (mode: StudyMode, { keepWaiting = false, stay = false } = {}) => {
     const seq = ++reqSeqRef.current;
+    loadStartRef.current = Date.now();
+    setWantedMode(mode);
     setLoadError(null);
     try {
       await flushPendingReviews(userId);
-      const params = new URLSearchParams({ mode: studyMode });
+      const params = new URLSearchParams({ mode });
       if (stackId) params.set('stackId', stackId);
       const data = await apiFetch<{ queue: StudyCardItem[] }>(`/api/study/queue?${params.toString()}`);
       if (seq !== reqSeqRef.current) return;
+      clearTimers();
+      setStudyMode(mode);
+      setLoadedFor(stackId);
+      setInitialLoading(false);
       setQueue(data.queue);
       setResults(new Array(data.queue.length).fill(null));
       const loaded = new Set(data.queue.map((c) => c.id));
@@ -215,15 +240,26 @@ export function StudyScreen({
       cardShownAtRef.current = Date.now();
     } catch (err) {
       if (seq !== reqSeqRef.current) return;
-      setLoadError(err instanceof Error ? err.message : 'Could not load study queue');
-    } finally {
-      if (seq === reqSeqRef.current) setInitialLoading(false);
+      const message = err instanceof Error ? err.message : 'Could not load study queue';
+      if (stay) {
+        setWantedMode(studyModeRef.current);
+        onToast(message, 'error');
+        return;
+      }
+      clearTimers();
+      setLoadError(message);
     }
-  }, [clearTimers, stackId, studyMode, userId]);
+  }, [clearTimers, onToast, stackId, userId]);
+  const loadQueueRef = useRef(loadQueue);
+  loadQueueRef.current = loadQueue;
 
   useEffect(() => {
-    loadQueue();
-  }, [loadQueue]);
+    void loadQueueRef.current(wantedModeRef.current);
+  }, [stackId, userId]);
+
+  function chooseMode(mode: StudyMode) {
+    if (mode !== wantedMode) void loadQueue(mode, { stay: true });
+  }
 
   useEffect(() => {
     if (!textToSpeech) return;
@@ -317,8 +353,43 @@ export function StudyScreen({
   currentKeyRef.current = current ? (current.entryKey ?? current.id) : null;
   // Typed recall: the field takes the focus when the mode turns on mid-card.
   const typedRef = useRef<HTMLInputElement>(null);
+
+  // While other cards load (Keep Going in all stacks), the name and the keys stay those of the cards on screen.
+  const scope = useHeld({ stackId, stackName, dueHere, totalDue }, loadedFor === undefined || loadedFor === stackId);
+  const title = current?.stackName ?? scope.stackName ?? 'Study Desk';
+  // What the stage shows, and what it must show. While they differ, the old card or panel leaves.
+  const stageId = current ? 'cards' : queue.length > 0 ? 'done' : `empty:${studyMode}`;
+  const [shownStage, setShownStage] = useState<string | null>(null);
+  // The header opens (progress and keys), closes, or gets another mode or name only when the old card or
+  // panel has left: it changes the room that the stage has, so the old one would jump.
+  const headRef = useRef<HTMLDivElement>(null);
+  const headOpen = queue.length > 0;
+  const lastHead = useRef<{ open: boolean; mode: StudyMode; title: string; node: ReactNode }>({ open: headOpen, mode: studyMode, title, node: null });
+  const headWaits =
+    shownStage !== null &&
+    shownStage !== stageId &&
+    (lastHead.current.open !== headOpen || lastHead.current.mode !== studyMode || lastHead.current.title !== title);
+  const headTops = useRef<number[]>([]);
+  const headParts = () => Array.from(headRef.current?.querySelectorAll('.study-back, .study-title') ?? []);
+  const showStage = useCallback((id: string) => {
+    headTops.current = headParts().map((el) => el.getBoundingClientRect().top);
+    setShownStage(id);
+  }, []);
+  const headShownOpen = headWaits ? lastHead.current.open : headOpen;
+  const wasHeadOpen = useRef(headShownOpen);
+  useLayoutEffect(() => {
+    if (wasHeadOpen.current === headShownOpen) return;
+    wasHeadOpen.current = headShownOpen;
+    if (!headRef.current || shownStage === null) return;
+    // Back and the name glide to their new places, and the progress and the keys fade in with the card.
+    headParts().forEach((el, i) => {
+      const dy = (headTops.current[i] ?? 0) - el.getBoundingClientRect().top;
+      if (headTops.current[i] !== undefined && Math.abs(dy) > 0.5) void play(el, [{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 300, easing: EASE.even });
+    });
+    for (const el of headRef.current.querySelectorAll('.study-progress, .study-keys')) void play(el, [{ opacity: 0 }, { opacity: 1 }], { duration: 300, easing: 'ease' });
+  }, [headShownOpen, shownStage]);
   // The Free Practice badge pops in beside the stack name and shrinks back out.
-  const practiceBadge = usePresence(studyMode === 'free', 260);
+  const practiceBadge = usePresence((headWaits ? lastHead.current.mode : studyMode) === 'free', 260);
   useEffect(() => {
     if (canAutoFocus() && recallMode === 'type' && !flipped && !optionsOpen && !editing) {
       typedRef.current?.focus({ preventScroll: true });
@@ -663,22 +734,122 @@ export function StudyScreen({
         <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>
           {loadError}
         </div>
-        <button className="t-btn" onClick={() => loadQueue()}>
+        <button className="t-btn" onClick={() => loadQueue(wantedMode)}>
           Retry
         </button>
       </div>
     );
   }
 
-  const title = current?.stackName ?? stackName ?? 'Study Desk';
   const answered = results.filter((r) => r !== null).length;
   const total = queue.length + waitingCount;
   const listening = textToSpeech && Boolean(current);
 
-  // Nothing shows while the cards load, unless it is slow: then a note fades in.
-  // The note and the study view swap without a gap.
+  const head = (
+    <>
+      <div className="study-head-row">
+        {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
+        <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Today" aria-label="Back to Today">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M15 18l-6-6 6-6" />
+          </svg>
+        </button>
+        <div className="flex-1 min-w-0">
+          <div className="study-title flex items-center gap-2 min-w-0">
+            <MenuButton
+              label={`More for ${title}`}
+              className="title-key"
+              align="start"
+              deal
+              items={[
+                ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
+                {
+                  label: 'Study Options',
+                  onSelect: () => {
+                    playClick(380);
+                    setOptionsOpen(true);
+                  },
+                },
+              ]}
+            >
+              <span className="title-name">{title}</span>
+              <span className="title-chev" aria-hidden="true" />
+            </MenuButton>
+            {practiceBadge.mounted && (
+              <span className={`practice-badge ${practiceBadge.leaving ? 'practice-badge-out' : ''}`}>Free Practice</span>
+            )}
+          </div>
+          {queue.length > 0 && (
+            <div className="study-progress">
+              {/* Accent: progress is "where you are", not a status (see the colour rules in theme.css). */}
+              <span className="study-bar">
+                <i style={{ width: `${Math.round((answered / total) * 100)}%` }} />
+              </span>
+              <span className="study-count">
+                {/* Both numbers have room for the total's digits, so nothing moves while they roll. */}
+                <RollNumber value={answered} align="end" digits={String(total).length} /> / <RollNumber value={total} digits={1} />
+              </span>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* The keys keep their places. Undo and Hint go pale while they have nothing to do;
+          when Listen leaves the row, they open up over its place. */}
+      {queue.length > 0 && (
+        <div className={`study-keys${listening && !speakerFree ? ' with-listen' : ''}`}>
+          <div className="study-pair">
+            <button className="t-btn study-key" onClick={handleUndo} disabled={undoStack.length === 0} title="Undo last rating (Z)" aria-label="Undo last rating">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                <path d="M9 14 4 9l5-5" />
+                <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
+              </svg>
+              Undo
+            </button>
+            <button
+              className={`t-btn study-key ${hasHint && hintShown ? 'active' : ''}`}
+              onClick={() => {
+                playClick(420);
+                setHintShown((h) => !h);
+              }}
+              disabled={!hasHint}
+              aria-expanded={hasHint && hintShown}
+            >
+              <Icon name="hint" />
+              Hint
+            </button>
+          </div>
+          {listening && (
+            <SpeakerButton
+              disabled={!spokenText}
+              speechState={speechState}
+              rate={speechRate}
+              stageRef={stageRef}
+              dockRef={dockRef}
+              onSpeak={handleSpeak}
+              onStop={stopSpeech}
+              onFreeChange={setSpeakerFree}
+            />
+          )}
+        </div>
+      )}
+    </>
+  );
+  if (!headWaits) lastHead.current = { open: headOpen, mode: studyMode, title, node: head };
+
+  // Nothing shows while the cards load, unless it is slow: then a note fades in, and it leaves
+  // before the cards come. Without the note there is nothing to wait for, and if the page itself
+  // is still to come in, that is the whole entry.
   return (
-    <Swap id={initialLoading ? 'loading' : 'ready'} className="flex-1 flex flex-col" layerClassName="flex-1 flex flex-col">
+    <Swap
+      id={initialLoading ? 'loading' : 'ready'}
+      motion={() => ({
+        exit: Date.now() - loadStartRef.current > SLOW_NOTE_MS ? RISE().exit : PLAIN,
+        enter: screenShown ? FADE_IN : PLAIN,
+      })}
+      className="flex-1 flex flex-col"
+      layerClassName="flex-1 flex flex-col"
+    >
     {initialLoading ? (
       <div className="flex-1 flex items-center justify-center text-sm" style={{ color: 'var(--ink-2)' }}>
         <span className="slow-note">Loading cards…</span>
@@ -686,103 +857,19 @@ export function StudyScreen({
     ) : (
     <section className="w-full max-w-[680px] mx-auto px-4 sm:px-9 pt-2 sm:pt-8 pb-8 flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5">
       {/* Study header: the name and the progress, and the keys under them (off the card). */}
-      <div className="study-head">
-        <div className="study-head-row">
-          {/* Phones: the tab bar is hidden during study, so the session has its own way out. */}
-          <button className="t-btn icon-only study-back" onClick={onDone} title="Back to Today" aria-label="Back to Today">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-              <path d="M15 18l-6-6 6-6" />
-            </svg>
-          </button>
-          <div className="flex-1 min-w-0">
-            <div className="flex items-center gap-2 min-w-0">
-              <MenuButton
-                label={`More for ${title}`}
-                className="title-key"
-                align="start"
-                deal
-                items={[
-                  ...(current ? [{ label: 'Edit Card', onSelect: openQuickEdit }] : []),
-                  {
-                    label: 'Study Options',
-                    onSelect: () => {
-                      playClick(380);
-                      setOptionsOpen(true);
-                    },
-                  },
-                ]}
-              >
-                <span className="title-name">{title}</span>
-                <span className="title-chev" aria-hidden="true" />
-              </MenuButton>
-              {practiceBadge.mounted && (
-                <span className={`practice-badge ${practiceBadge.leaving ? 'practice-badge-out' : ''}`}>Free Practice</span>
-              )}
-            </div>
-            {queue.length > 0 && (
-              <div className="study-progress">
-                {/* Accent: progress is "where you are", not a status (see the colour rules in theme.css). */}
-                <span className="study-bar">
-                  <i style={{ width: `${Math.round((answered / total) * 100)}%` }} />
-                </span>
-                <span className="study-count">
-                  {/* Both numbers have room for the total's digits, so nothing moves while they roll. */}
-                  <RollNumber value={answered} align="end" digits={String(total).length} /> / <RollNumber value={total} digits={1} />
-                </span>
-              </div>
-            )}
-          </div>
-        </div>
-
-        {/* The keys keep their places. Undo and Hint go pale while they have nothing to do;
-            when Listen leaves the row, they open up over its place. */}
-        {queue.length > 0 && (
-          <div className={`study-keys${listening && !speakerFree ? ' with-listen' : ''}`}>
-            <div className="study-pair">
-              <button className="t-btn study-key" onClick={handleUndo} disabled={undoStack.length === 0} title="Undo last rating (Z)" aria-label="Undo last rating">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M9 14 4 9l5-5" />
-                  <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11" />
-                </svg>
-                Undo
-              </button>
-              <button
-                className={`t-btn study-key ${hasHint && hintShown ? 'active' : ''}`}
-                onClick={() => {
-                  playClick(420);
-                  setHintShown((h) => !h);
-                }}
-                disabled={!hasHint}
-                aria-expanded={hasHint && hintShown}
-              >
-                <Icon name="hint" />
-                Hint
-              </button>
-            </div>
-            {listening && (
-              <SpeakerButton
-                disabled={!spokenText}
-                speechState={speechState}
-                rate={speechRate}
-                stageRef={stageRef}
-                dockRef={dockRef}
-                onSpeak={handleSpeak}
-                onStop={stopSpeech}
-                onFreeChange={setSpeakerFree}
-              />
-            )}
-          </div>
-        )}
+      <div ref={headRef} className="study-head" inert={headWaits || undefined} data-closing={(headWaits && !headOpen) || undefined}>
+        {headWaits ? lastHead.current.node : head}
       </div>
 
       {/* Main Card Stage. The end panel and the cards swap without a gap (Keep Going, last card). */}
       {/* The last card flies off, then the end panel is dealt like a card. Keep Going takes the
-          panel back into the stack, then the cards come in (the card deals itself). */}
+          panel back into the stack, then the cards come in (the card deals itself, and its keys fade in with it). */}
       <Swap
-        id={current ? 'cards' : 'done'}
-        motion={(_, to) => ({
-          exit: to === 'done' && lastOutRef.current ? { ...UNDEAL, ms: 0 } : UNDEAL,
-          enter: to === 'done' ? DEAL : { ...DEAL, frame: { opacity: '0', transform: 'none' } },
+        id={stageId}
+        onShow={showStage}
+        motion={(from, to) => ({
+          exit: from === 'cards' && to !== 'cards' && lastOutRef.current ? { ...UNDEAL, ms: 0 } : UNDEAL,
+          enter: to === 'cards' ? PLAIN : DEAL,
         })}
         className="flex-1 flex flex-col"
         layerClassName="flex-1 flex flex-col justify-between sm:justify-start gap-4 sm:gap-5"
@@ -815,28 +902,28 @@ export function StudyScreen({
               // "Keep going": more cards in this session's scope (the queue loads 30 at a time),
               // else the cards due in other stacks.
               if (studyMode !== 'fsrs') return null;
-              if (dueHere > 0) {
+              if (scope.dueHere > 0) {
                 return (
-                  <button className="t-btn primary" onClick={() => loadQueue(true)}>
-                    Keep Going · {dueHere} due
+                  <button className="t-btn primary" onClick={() => loadQueue(studyMode, { keepWaiting: true, stay: true })}>
+                    Keep Going · {scope.dueHere} due
                   </button>
                 );
               }
-              if (stackId && totalDue > 0) {
+              if (scope.stackId && scope.totalDue > 0) {
                 return (
                   <button className="t-btn primary" onClick={onStudyAll}>
-                    Keep Going · {totalDue} due in all stacks
+                    Keep Going · {scope.totalDue} due in all stacks
                   </button>
                 );
               }
               return null;
             })()}
             {studyMode === 'fsrs' && (
-              <button className="t-btn" onClick={() => setStudyMode('free')}>
+              <button className="t-btn" onClick={() => chooseMode('free')}>
                 Free Practice
               </button>
             )}
-            <button className={`t-btn ${studyMode === 'fsrs' && (dueHere > 0 || (stackId && totalDue > 0)) ? '' : 'primary'}`} onClick={onDone}>
+            <button className={`t-btn ${studyMode === 'fsrs' && (scope.dueHere > 0 || (scope.stackId && scope.totalDue > 0)) ? '' : 'primary'}`} onClick={onDone}>
               Back to Today
             </button>
           </div>
@@ -953,7 +1040,7 @@ export function StudyScreen({
           </div>
 
           {/* Rating Keys (equal 56px height, symmetrical dock transition) */}
-          <div className="flex flex-col items-center gap-2">
+          <div className="study-dock-deal flex flex-col items-center gap-2">
             <div ref={dockRef} className="study-dock" data-flipped={flipped ? 'true' : 'false'} data-away={exitingDir !== null && lastOutRef.current ? 'true' : undefined}>
               <div className="study-dock-flip" aria-hidden={flipped}>
                 <button className="flip-key" tabIndex={flipped ? -1 : 0} onClick={flipCard}>
@@ -1018,20 +1105,20 @@ export function StudyScreen({
             <div className="grid grid-cols-2 gap-2">
               <button
                 type="button"
-                className={`t-btn choice-instant ${studyMode === 'fsrs' ? 'primary' : ''}`}
+                className={`t-btn choice-instant ${wantedMode === 'fsrs' ? 'primary' : ''}`}
                 onClick={() => {
                   playClick(380);
-                  setStudyMode('fsrs');
+                  chooseMode('fsrs');
                 }}
               >
                 Scheduled
               </button>
               <button
                 type="button"
-                className={`t-btn choice-instant ${studyMode === 'free' ? 'primary' : ''}`}
+                className={`t-btn choice-instant ${wantedMode === 'free' ? 'primary' : ''}`}
                 onClick={() => {
                   playClick(380);
-                  setStudyMode('free');
+                  chooseMode('free');
                 }}
               >
                 Free Practice

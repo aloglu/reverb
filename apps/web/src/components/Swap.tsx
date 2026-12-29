@@ -61,6 +61,7 @@ export function Swap({
   as: Tag = 'div',
   layerClassName = '',
   size = 'height',
+  onShow,
 }: {
   id: string;
   children: ReactNode;
@@ -74,6 +75,9 @@ export function Swap({
   layerClassName?: string;
   /** The size that follows the new content: height (a block), width (words in a key), or both. */
   size?: 'height' | 'width' | 'both';
+  /** The content with this id is now in the box (the old one has left). What is around the box
+   *  can change here, in the same frame. */
+  onShow?: (id: string) => void;
 }) {
   // `shown`: the id of the content on screen. During an exit it is the old id.
   const [shown, setShown] = useState(id);
@@ -190,6 +194,12 @@ export function Swap({
     const t = window.setTimeout(() => setPhase('idle'), enter.ms);
     return () => window.clearTimeout(t);
   }, [phase]);
+
+  const onShowRef = useRef(onShow);
+  onShowRef.current = onShow;
+  useLayoutEffect(() => {
+    onShowRef.current?.(shown);
+  }, [shown]);
 
   const leaving = phase === 'exit';
   return (

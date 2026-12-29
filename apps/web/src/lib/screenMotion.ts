@@ -27,6 +27,7 @@ const SECTIONS: ScreenName[] = ['box', 'drafts', 'stats', 'settings'];
 const FADE: ScreenMotion = { exit: 'page-out-fade', exitMs: 180, enter: 'page-in-fade', enterMs: 300 };
 
 export function screenMotion(from: ScreenName, to: ScreenName): ScreenMotion {
+  if (to === 'study') return TO_STUDY;
   const a = SECTIONS.indexOf(from);
   const b = SECTIONS.indexOf(to);
   if (a >= 0 && b >= 0 && a !== b) {
@@ -41,6 +42,9 @@ export function screenMotion(from: ScreenName, to: ScreenName): ScreenMotion {
     return { exit: 'page-out-down', exitMs: 180, enter: 'page-in-down', enterMs: 300 };
   return FADE;
 }
+
+/** Study fades in at the pace of its card, which is dealt at the same time. */
+const TO_STUDY: ScreenMotion = { ...FADE, enter: 'page-in-fade page-in-study' };
 
 /** The entry for the first page after the app opens. */
 export const FIRST_ENTRY = FADE;

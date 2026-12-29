@@ -52,6 +52,87 @@ test('motion: opening a stack never shows the session-end panel', { tag: '@once'
   expect(instantEntries(f, '.card-front')).toEqual([]);
 });
 
+/** Answers of the study queue come this much later, so what shows while it loads can be seen. */
+const slowQueue = (page: Page) =>
+  page.route('**/api/study/queue**', async (route) => {
+    await new Promise((r) => setTimeout(r, 250));
+    await route.continue().catch(() => {});
+  });
+const PANEL = '[data-study-end]';
+const HEAD = ['.study-back', '.study-title', '.study-progress', '.study-keys'];
+
+test('motion: a stack opens from nothing, and the card and Show Answer come in together', { tag: '@once' }, async ({ page }) => {
+  const name = `Motion open ${Date.now() % 1e6}`;
+  await makeStack(page, [{ front: 'Open one', back: '1' }], name);
+  await page.goto('/');
+  await page.waitForTimeout(900);
+  await slowQueue(page);
+  const f = await record(page, ['.card-front', '.study-dock', ...HEAD], () => page.getByRole('button', { name: `Study ${name}, 1 due` }).click(), 1500);
+  expect(f.at(-1)!.s['.card-front']!.op).toBe(1);
+  for (const sel of ['.card-front', '.study-dock', ...HEAD]) {
+    expect(f.find((x) => x.s[sel])!.s[sel]!.op, `${sel} starts invisible`).toBeLessThan(0.5);
+    expect(settleTime(f, sel), `${sel} takes its time`).toBeGreaterThanOrEqual(100);
+  }
+  expect(f.filter((x) => x.s['.card-front'] && Math.abs(x.s['.card-front']!.op - x.s['.study-dock']!.op) > 0.05).map((x) => x.t)).toEqual([]);
+});
+
+test('motion: Free Practice with nothing due waits for its cards, then changes in one movement', { tag: '@once' }, async ({ page }) => {
+  const st = await makeStack(page, [{ front: 'Panel card', back: '1' }]);
+  await page.goto(`/study/${st.slug}`);
+  await expect(page.locator('.card-front')).toBeVisible();
+  await page.keyboard.press('Space');
+  await page.waitForTimeout(500);
+  await page.keyboard.press('4');
+  await expect(page.getByText('Session complete')).toBeVisible();
+  await page.reload();
+  await expect(page.getByText('Nothing due right now')).toBeVisible();
+  await page.waitForTimeout(700);
+  await slowQueue(page);
+
+  const KEY = `${PANEL} .t-btn:not(.primary)`;
+  let f = await record(page, [PANEL, KEY, '.card-front', '.study-dock', '.practice-badge', ...HEAD], () => page.getByRole('button', { name: 'Free Practice' }).click(), 1600);
+  expect(f.at(-1)!.s['.card-front']!.op).toBe(1);
+  // Nothing changes before the panel leaves, and it leaves from where it is.
+  const atRest = f[0].s;
+  for (const x of f.filter((y) => y.s[PANEL] && y.s[PANEL]!.op > 0.05)) {
+    expect(Math.abs(x.s[PANEL]!.y - atRest[PANEL]!.y), `the panel stays in its place at ${x.t}ms`).toBeLessThanOrEqual(13);
+    expect(x.s[KEY], `the key stays with its panel at ${x.t}ms`).not.toBeNull();
+    expect(x.s['.study-back']!.y).toBeCloseTo(atRest['.study-back']!.y, 0);
+    for (const sel of ['.card-front', '.practice-badge', '.study-progress', '.study-keys']) expect(x.s[sel], `${sel} waits at ${x.t}ms`).toBeNull();
+  }
+  expect(instantExits(f, PANEL)).toEqual([]);
+  for (const sel of ['.card-front', '.study-dock', '.practice-badge', '.study-progress', '.study-keys']) {
+    expect(instantEntries(f, sel)).toEqual([]);
+    expect(settleTime(f, sel), `${sel} takes its time`).toBeGreaterThanOrEqual(100);
+  }
+  for (const sel of ['.study-back', '.study-title']) expect(jumps(f, sel, 4)).toEqual([]);
+  expect(f.filter((x) => x.s['.card-front'] && Math.abs(x.s['.card-front']!.op - x.s['.study-dock']!.op) > 0.05).map((x) => x.t)).toEqual([]);
+
+  // And back: the progress and the keys go with the card.
+  await studyMenu(page, 'Study Options');
+  await page.waitForTimeout(500);
+  f = await record(page, [PANEL, '.card-front', '.practice-badge', ...HEAD], () => page.getByRole('button', { name: 'Scheduled' }).click(), 1600);
+  expect(f.at(-1)!.s[PANEL]!.op).toBe(1);
+  for (const sel of ['.card-front', '.practice-badge', '.study-progress', '.study-keys']) {
+    expect(instantExits(f, sel)).toEqual([]);
+    expect(f.at(-1)!.s[sel]).toBeNull();
+  }
+  for (const sel of ['.study-back', '.study-title']) expect(jumps(f, sel, 4)).toEqual([]);
+});
+
+test('Free Practice that cannot load leaves the screen as it is and says so', { tag: '@once' }, async ({ page }) => {
+  const st = await makeStack(page, [{ front: 'Stays here', back: '1' }]);
+  await page.goto(`/study/${st.slug}`);
+  await expect(page.locator('.card-front')).toContainText('Stays here');
+  await page.route('**/api/study/queue**', (route) => route.fulfill({ status: 500, json: { error: 'No cards today' } }));
+  await studyMenu(page, 'Study Options');
+  await page.getByRole('button', { name: 'Free Practice' }).click();
+  await expect(page.getByText('No cards today')).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Scheduled' })).toHaveClass(/primary/);
+  await expect(page.locator('.card-front')).toContainText('Stays here');
+  await expect(page.locator('.practice-badge')).toHaveCount(0);
+});
+
 test('motion: every sheet and menu animates on its first open and when it closes', async ({ page }, info) => {
   test.setTimeout(90_000);
   await wideScreen(page, info);
