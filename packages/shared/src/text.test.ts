@@ -7,6 +7,8 @@ import {
   stripClozeSyntax,
   spokenCardText,
   diffTypedRecall,
+  hasBrokenCloze,
+  searchKey,
 } from './text.js';
 
 test('parseCloze handles multiple {{word}} blanks and preserves brackets', () => {
@@ -189,4 +191,16 @@ test('spokenCardText reads visible side, strips Markdown, and hides cloze blanks
     'He\nhappy',
   );
   assert.equal(diffTypedRecall('apples bananas', '- Apples\n- Bananas').exactMatch, true);
+});
+
+test('a search takes I, İ, ı and i as one letter and keeps other letters apart', () => {
+  for (const [text, query] of [['Gezeravcı', 'GEZERAVCI'], ['Işık', 'ışık'], ['IŞIK', 'işik'], ['İLK', 'ilk'], ['I\u0307zmir', 'izmir'], ['ÇAY', 'çay']])
+    assert.ok(searchKey(text).includes(searchKey(query)), text + ' and ' + query);
+  assert.notEqual(searchKey('ol'), searchKey('öl'));
+});
+
+test('a blank that is empty or not closed is broken', () => {
+  for (const front of ['{{oops', 'oops}}', '{{ }}', '{{}}', '{{one}} and {{two']) assert.equal(hasBrokenCloze(front), true, front);
+  for (const front of ['Plain', '{{one}} and {{two}}', 'f() { return {}; }', '', '{{{a}}{', '}{{a}}}'])
+    assert.equal(hasBrokenCloze(front), false, front);
 });

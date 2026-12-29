@@ -5,6 +5,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   defaultPolicy,
+  permissions,
   ratingSchema,
   type Activity,
   type Approval,
@@ -137,9 +138,12 @@ const fingerprint = (ctx: Context, op: Operation) =>
   digest([ctx.grant.revision, op.needs, op.stacks, op.summary, op.state]);
 function rights(ctx: Context, keys: (keyof Connection['rights'])[]) {
   const values = keys.map((k) => ctx.grant.rights[k]);
+  const off = [...new Set(keys.filter((_, i) => values[i] !== 'ask' && values[i] !== 'allow'))];
   check(
-    values.every((v) => v === 'ask' || v === 'allow'),
-    'This action is outside the connection’s permissions.',
+    !off.length,
+    off.map((k) => '“' + permissions[k] + '”').join(' and ') +
+      (off.length === 1 ? ' is' : ' are') +
+      ' off in reverb. The user can change this in Settings → Connections → Edit.',
     403,
   );
   return values.includes('ask');

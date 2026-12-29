@@ -112,7 +112,7 @@ define(
 );
 define(
   'next_card',
-  'Show the current question or fetch the next one after rating. Stop when complete is true.',
+  'Show the current question or fetch the next one after rating. Stop when complete is true. Do not show the hint with the question: say that there is one, and give it only if the learner asks.',
   'library',
   true,
   { sessionId: id },
@@ -330,7 +330,7 @@ for (const name of ['update_preset', 'delete_preset'])
     { presetId: id, ...(name === 'update_preset' ? { options: updatePresetSchema } : {}) },
     async (ctx, p) => {
       const entry = (await presets(ctx)).find((e) => e.row.id === p.presetId);
-      check(entry, 'Preset unavailable. Use a separate preset.', 403);
+      check(entry, 'Preset not found. Use list_presets to find its ID.', 404);
       const remove = name === 'delete_preset';
       check(remove ? !entry.row.isDefault : !!p.options, 'Supply options or choose a non-default preset.');
       return {
@@ -361,7 +361,8 @@ define(
     if (p.options.presetId)
       check(
         (await presets(ctx)).some((e) => e.row.id === p.options.presetId),
-        'Preset unavailable.',
+        'Preset not found. Use list_presets to find its ID.',
+        404,
       );
     return {
       needs: ['library'],

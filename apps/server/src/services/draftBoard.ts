@@ -1,5 +1,5 @@
-import { batchWhere, itemsWhere, trashBatch, check, findStackByName } from './library.js';
-import { and, asc, eq, inArray, or, sql } from 'drizzle-orm';
+import { batchWhere, itemsWhere, trashBatch, check, findStackByName, sameBatchTarget, stackNameKey } from './library.js';
+import { and, asc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { aiBoards, aiDrafts, cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -43,37 +43,48 @@ export class DraftBoards {
       board = { ...board, ...lost };
     }
     const drafts = await this.rows(userId);
-    let stackId = board?.stackId
+    const existingStack = board?.stackId
       ? ((
           await this.db
-            .select({ id: stacks.id })
+            .select({ id: stacks.id, name: stacks.name })
             .from(stacks)
             .where(and(eq(stacks.id, board.stackId), eq(stacks.userId, userId)))
             .limit(1)
-        )[0]?.id ?? null)
+        )[0] ?? null)
       : null;
+    let stackId = existingStack?.id ?? null;
+    let stackName = existingStack?.name ?? null;
     let newStackName = board?.newStackName ?? null;
     if (!stackId && newStackName) {
       const matched = await findStackByName(this.db, userId, newStackName);
       if (matched) {
         stackId = matched.id;
+        stackName = matched.name;
         newStackName = null;
       }
     }
+    const targetName = stackNameKey(stackName ?? newStackName);
     const others =
-      stackId && drafts.length && !board?.task
-        ? await this.db
-            .select({ front: aiDrafts.front, back: aiDrafts.back })
-            .from(aiDrafts)
-            .innerJoin(aiBoards, and(eq(aiBoards.userId, aiDrafts.userId), eq(aiBoards.batchId, aiDrafts.batchId)))
-            .where(
-              and(
-                eq(aiBoards.userId, userId),
-                eq(aiBoards.stackId, stackId),
-                sql`${aiBoards.batchId} <> ${this.batchId}`,
-                eq(aiDrafts.off, false),
-              ),
-            )
+      (stackId || targetName) && drafts.length && !board?.task
+        ? (
+            await this.db
+              .select({
+                front: aiDrafts.front,
+                back: aiDrafts.back,
+                stackId: aiBoards.stackId,
+                newStackName: aiBoards.newStackName,
+              })
+              .from(aiDrafts)
+              .innerJoin(aiBoards, and(eq(aiBoards.userId, aiDrafts.userId), eq(aiBoards.batchId, aiDrafts.batchId)))
+              .where(
+                and(
+                  eq(aiBoards.userId, userId),
+                  sql`${aiBoards.batchId} <> ${this.batchId}`,
+                  eq(aiDrafts.off, false),
+                  stackId ? or(eq(aiBoards.stackId, stackId), isNull(aiBoards.stackId)) : isNull(aiBoards.stackId),
+                ),
+              )
+          ).filter((r) => sameBatchTarget(r, stackId, targetName))
         : [];
     const inBatch = createDuplicateFilter([]);
     const outside = createDuplicateFilter(others, { remembers: false });

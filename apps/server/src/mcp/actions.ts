@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { eq, and, inArray, asc, desc, gte, sql } from 'drizzle-orm';
+import { eq, and, inArray, asc, desc, gte, lt, ne, or, isNull, sql } from 'drizzle-orm';
 import {
   LEECH_THRESHOLD,
   cardTypeOf,
+  hasBrokenCloze,
+  hasClozeBlanks,
+  searchKey,
   createCardSchema,
   createStackSchema,
   stackColorKeys,
@@ -26,14 +29,16 @@ import {
   makeCards,
   makeStack,
   ownedStack,
+  sameBatchTarget,
   settings,
+  stackNameKey,
   trashBatch,
   trashCards,
 } from '../services/library.js';
-import { createDuplicateFilter, foldCase } from '../services/duplicates.js';
+import { createDuplicateFilter } from '../services/duplicates.js';
 import { loadStudyOptions } from '../services/presets.js';
 import { learningStats, withinScope } from '../routes/stats.js';
-import { answerStackId, studyDayKey } from '../services/studyPlan.js';
+import { answerStackId, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 import { member } from './store.js';
 import type { DraftBoards } from '../services/draftBoard.js';
 
@@ -123,7 +128,7 @@ export async function readCards(ctx: Context, ids: string[]) {
     .from(cards)
     .where(and(eq(cards.userId, ctx.userId), inArray(cards.id, ids)))
     .orderBy(asc(cards.id));
-  check(rows.length === ids.length, 'Card unavailable.', 403);
+  check(rows.length === ids.length, ids.length === 1 ? 'Card not found.' : 'One or more cards were not found.', 404);
   return rows;
 }
 export async function rememberCards(ctx: Context, ids: string[], before: Row[] = []) {
@@ -142,6 +147,14 @@ const showCard = ({ id, stackId, front, back, hint, cardType, suspended, frontIm
   suspended,
   frontImage: !!frontImageId,
   backImage: !!backImageId,
+});
+
+const stateNames = ['new', 'learning', 'review', 'relearning'];
+/** A new card has no due date yet: the stored one is only the time it was made. */
+const showSchedule = ({ state, due, lapses }: Row) => ({
+  state: stateNames[state],
+  due: state === 0 ? null : new Date(due).toISOString(),
+  lapses,
 });
 
 export function pagination(offset: number, returned: number, total: number) {
@@ -214,21 +227,29 @@ define(
 );
 define(
   'get_card',
-  'Read both sides, hint and image flags for a known card ID. Use get_image for the image itself.',
+  'Read both sides, hint and image flags for a known card ID, and its schedule if reading progress is allowed. Use get_image for the image itself.',
   'library',
   false,
   { cardId: id },
   async (ctx, p) => {
     const [row] = await readCards(ctx, [p.cardId]);
-    return { summary: 'Read a card', state: row, stacks: [row.stackId], run: async () => showCard(row) };
+    return {
+      summary: 'Read a card',
+      state: row,
+      stacks: [row.stackId],
+      run: async () => ({
+        ...showCard(row),
+        ...(ctx.grant.rights.progress === 'allow' ? showSchedule(row) : {}),
+      }),
+    };
   },
 );
 for (const difficult of [false, true])
   define(
     difficult ? 'find_difficult_cards' : 'search_cards',
     (difficult
-      ? 'Find cards forgotten at least ' + LEECH_THRESHOLD + ' times.'
-      : 'Search fronts and backs across stacks or list cards by omitting query.') +
+      ? 'Find cards forgotten at least minLapses times (' + LEECH_THRESHOLD + ' if omitted). Use a lower number if there is little history.'
+      : 'Search fronts, backs and hints across stacks or list cards by omitting query. The state due means cards already in study that are overdue or scheduled for today. It leaves out new cards and ignores daily limits: use dueToday from get_stats for how much there is to study today.') +
       ' Results include the filtered total. Repeat with the same filters and nextOffset as offset until it is null.',
     'library',
     false,
@@ -238,6 +259,7 @@ for (const difficult of [false, true])
       query: z.string().max(500).optional(),
       suspended: z.boolean().optional(),
       state: z.enum(['new', 'learning', 'review', 'due']).optional(),
+      ...(difficult ? { minLapses: z.number().int().min(1).max(1000).default(LEECH_THRESHOLD) } : {}),
     },
     async (ctx, p) => {
       const scope = p.stackId ? [(await stack(ctx, p.stackId)).id] : (await allowed(ctx)).map((s) => s.id);
@@ -246,11 +268,13 @@ for (const difficult of [false, true])
         stacks: scope,
         needs: difficult || p.state ? ['progress'] : [],
         run: async () => {
+          // The end of the study day, as in get_forecast, so that both count the same cards.
+          const today = p.state === 'due' ? studyDayBounds(Date.now(), (await preferences(ctx)).timeZone).end : 0;
           const filter = and(
             eq(cards.userId, ctx.userId),
             inArray(cards.stackId, scope),
             p.suspended === undefined ? undefined : eq(cards.suspended, p.suspended),
-            difficult ? gte(cards.lapses, LEECH_THRESHOLD) : undefined,
+            difficult ? gte(cards.lapses, p.minLapses ?? LEECH_THRESHOLD) : undefined,
             p.state === 'new'
               ? eq(cards.state, 0)
               : p.state === 'learning'
@@ -258,15 +282,15 @@ for (const difficult of [false, true])
                 : p.state === 'review'
                   ? eq(cards.state, 2)
                   : p.state === 'due'
-                    ? and(eq(cards.suspended, false), sql`${cards.due}<=${Date.now()}`)
+                    ? and(eq(cards.suspended, false), ne(cards.state, 0), lt(cards.due, today))
                     : undefined,
           );
           const found = ctx.db.select().from(cards).where(filter).orderBy(desc(cards.createdAt), asc(cards.id));
           let rows: Row[], total: number;
           if (p.query) {
             // SQLite ignores case only in plain English letters. Compare here, as the app's own search does.
-            const q = foldCase(p.query.trim());
-            const all = (await found).filter((r) => foldCase(r.front).includes(q) || foldCase(r.back).includes(q));
+            const q = searchKey(p.query.trim());
+            const all = (await found).filter((r) => [r.front, r.back, r.hint].some((side) => searchKey(side).includes(q)));
             rows = all.slice(p.offset, p.offset + p.limit);
             total = all.length;
           } else {
@@ -277,7 +301,7 @@ for (const difficult of [false, true])
             ...pagination(p.offset, rows.length, total),
             cards: rows.map((r) => ({
               ...showCard(r),
-              ...(difficult || p.state ? { lapses: r.lapses, due: r.due, state: r.state } : {}),
+              ...(difficult || p.state || ctx.grant.rights.progress === 'allow' ? showSchedule(r) : {}),
             })),
           };
         },
@@ -288,10 +312,10 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
   define(
     name,
     name === 'get_review_history'
-      ? 'List individual reviews newest first, including reviews of deleted cards. Optionally filter by stack.'
+      ? 'List individual reviews newest first, including reviews of deleted cards, which have no cardId or front. Optionally filter by stack.'
       : name === 'get_forecast'
-        ? 'See scheduled reviews for the next seven days across the account or for one stack.'
-        : 'Summarize learning progress, retention, activity and stack health for the account or one stack. Pagination applies to stack health.',
+        ? 'See scheduled reviews for the next seven days across the account or for one stack. Now includes overdue cards. New cards are not counted and daily limits are ignored: use dueToday from get_stats for how much there is to study today.'
+        : 'Summarize learning progress, retention, activity and stack health for the account or one stack. dueToday is how much there is to study today, within the daily limits. Account totals include deleted stacks. Pagination applies to stack health.',
     'progress',
     false,
     { ...(name === 'get_forecast' ? {} : page), stackId: id.optional() },
@@ -315,6 +339,7 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
             const reviews = await ctx.db
               .select({
                 cardId: reviewLogs.cardId,
+                front: cards.front,
                 stackId: answerStackId,
                 rating: reviewLogs.rating,
                 mode: reviewLogs.mode,
@@ -331,7 +356,11 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
               .from(reviewLogs)
               .leftJoin(cards, eq(cards.id, reviewLogs.cardId))
               .where(where);
-            return { scope, reviews, ...pagination(offset, reviews.length, count.total) };
+            return {
+              scope,
+              reviews: reviews.map((r) => ({ ...r, reviewedAt: new Date(r.reviewedAt).toISOString() })),
+              ...pagination(offset, reviews.length, count.total),
+            };
           }
           const stats = await learningStats(ctx.db, ctx.userId, await preferences(ctx), filter);
           const order = new Map(scope.map((id, index) => [id, index]));
@@ -630,8 +659,8 @@ export async function accessibleBatch(ctx: Context, batchId: string) {
   const [board] = await ctx.db.select().from(aiBoards).where(batchWhere(ctx.userId, batchId));
   check(
     board && (board.connectionId === ctx.grant.id || ctx.grant.rights.otherDrafts !== 'off'),
-    'Draft batch unavailable.',
-    403,
+    'Draft batch not found.',
+    404,
   );
   const rows = await ctx.db
     .select()
@@ -645,9 +674,35 @@ export async function accessibleBatch(ctx: Context, batchId: string) {
     stacks: board.stackId ? [board.stackId] : [],
   };
 }
+/**
+ * Drafts that wait in other batches for the same stack. Batches from other sources
+ * stay private until the assistant may read them.
+ */
+async function waitingElsewhere(ctx: Context, batchId: string, stackId: string | null, stackName: string | null) {
+  const targetName = stackNameKey(stackName);
+  const rows = await ctx.db
+    .select({
+      front: aiDrafts.front,
+      back: aiDrafts.back,
+      stackId: aiBoards.stackId,
+      newStackName: aiBoards.newStackName,
+    })
+    .from(aiDrafts)
+    .innerJoin(aiBoards, and(eq(aiBoards.userId, aiDrafts.userId), eq(aiBoards.batchId, aiDrafts.batchId)))
+    .where(
+      and(
+        eq(aiBoards.userId, ctx.userId),
+        ne(aiBoards.batchId, batchId),
+        eq(aiDrafts.off, false),
+        ctx.grant.rights.otherDrafts === 'allow' ? undefined : eq(aiBoards.connectionId, ctx.grant.id),
+        stackId ? or(eq(aiBoards.stackId, stackId), isNull(aiBoards.stackId)) : isNull(aiBoards.stackId),
+      ),
+    );
+  return rows.filter((r) => sameBatchTarget(r, stackId, targetName));
+}
 define(
   'submit_drafts',
-  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request. Drafts already in the stack or batch start switched off and are returned in duplicates: tell the user about them.',
+  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request. Drafts already in the stack or batch start switched off and are returned in duplicates: tell the user about them. warnings names drafts that look wrong or also wait in another batch: they are kept, so correct them with update_drafts or tell the user.',
   'submit',
   true,
   {
@@ -691,12 +746,10 @@ define(
         newStackName = p.newStackName;
       }
     }
-    if (target) await stack(ctx, target);
+    const targetStack = target ? await stack(ctx, target) : null;
     if (prior) {
       const sameStack = priorStackId === target;
-      const sameNewName =
-        (priorNewStackName?.trim().toLocaleLowerCase() ?? null) ===
-        (newStackName?.trim().toLocaleLowerCase() ?? null);
+      const sameNewName = stackNameKey(priorNewStackName) === stackNameKey(newStackName);
       check(sameStack && sameNewName, 'Destination changed.');
     }
     const size = prior?.rows.length ?? 0;
@@ -749,12 +802,26 @@ define(
           };
         });
         await db.insert(aiDrafts).values(rows);
+        const notWaiting = createDuplicateFilter(
+          await waitingElsewhere(ctx, batchId, target, targetStack?.name ?? newStackName),
+          { remembers: false },
+        );
+        const warnings = rows.flatMap((r) => {
+          const broken = hasBrokenCloze(r.front);
+          const problems = [
+            broken && 'The front has a {{hidden word}} that is empty or not closed.',
+            !broken && !r.back && !hasClozeBlanks(r.front) && 'The back is empty.',
+            !notWaiting(r) && 'This card also waits in another draft batch for the same stack.',
+          ].filter((problem) => problem !== false);
+          return problems.length ? [{ draftId: r.id, front: r.front, problems }] : [];
+        });
         return {
           batchId,
           received: p.drafts.length,
           // What is in the stack stays private until the assistant may read it.
           duplicates:
             grant.rights.library === 'allow' ? rows.filter((r) => r.off).map((r) => r.front) : undefined,
+          warnings,
           reviewUrl: ctx.config.origin + '/drafts/' + encodeURIComponent(batchId),
         };
       },

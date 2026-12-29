@@ -55,6 +55,19 @@ export function extractClozeAnswers(input: string): string[] {
     .map((seg) => seg.value);
 }
 
+/** True for a blank that was opened but not closed, closed but not opened, or left empty. */
+export function hasBrokenCloze(input: string): boolean {
+  return /\{\{|\}\}/.test(input.replace(CLOZE_REGEX, (blank, word: string) => (word.trim() ? ' ' : blank)));
+}
+
+/**
+ * The form of a text to compare in a search. Case does not matter, and I, İ, ı and i are
+ * one letter: the case rules for them depend on the language, which a search does not know.
+ */
+export function searchKey(text: string): string {
+  return text.normalize('NFC').toLowerCase().replace(/i\u0307|ı/g, 'i');
+}
+
 export function stripClozeSyntax(input: string): string {
   return parseCloze(input)
     .map((seg) => seg.value)

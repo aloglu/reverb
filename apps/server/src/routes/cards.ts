@@ -1,10 +1,9 @@
-import { foldCase } from '../services/duplicates.js';
 import {trashCards,check,makeStack,makeCards,once} from '../services/library.js';
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, inArray, desc } from 'drizzle-orm';
-import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD } from '@reverb/shared';
+import { cardTypeOf, createCardSchema, cardTypeSchema, LEECH_THRESHOLD, searchKey } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, media, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -60,7 +59,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const stackId = c.req.query('stackId');
-    const q = foldCase((c.req.query('q') || '').trim());
+    const q = searchKey((c.req.query('q') || '').trim());
 
     const whereClause = stackId
       ? and(eq(cards.userId, session.user.id), eq(cards.stackId, stackId))
@@ -88,7 +87,7 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
       }))
       .filter((r) => {
         if (!q) return true;
-        return foldCase(r.front).includes(q) || foldCase(r.back).includes(q);
+        return searchKey(r.front).includes(q) || searchKey(r.back).includes(q);
       });
 
     return c.json({ cards: filtered });

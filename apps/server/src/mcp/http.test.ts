@@ -9,7 +9,9 @@ import test from 'node:test';
 import { defaultPolicy, DEFAULT_USER_PREFERENCES, stackColorKeys } from '@reverb/shared';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import { openDatabase } from '../db/client.js';
-import { users } from '../db/schema.js';
+import { eq } from 'drizzle-orm';
+import { aiBoards, cards, users } from '../db/schema.js';
+import { studyDayBounds } from '../services/studyPlan.js';
 import { loadConfig } from '../env.js';
 import { createApp } from '../index.js';
 
@@ -1452,7 +1454,7 @@ test('an import says at the preview that direct saves are off', async (t) => {
 
 test('search ignores case in every alphabet and takes signs literally, as the app does', async (t) => {
   const { tool, web, stackId } = await setup(t);
-  for (const front of ['Çay', '100% sure', 'İstanbul', 'Plain'])
+  for (const front of ['Çay', '100% sure', 'İstanbul', 'Plain', 'Gezeravcı'])
     await web('POST', '/api/cards', { stackId, front, back: 'x' }, 201);
   for (const [query, found] of [
     ['çay', ['Çay']],
@@ -1460,6 +1462,7 @@ test('search ignores case in every alphabet and takes signs literally, as the ap
     ['%', ['100% sure']],
     ['_', []],
     ['PLAIN', ['Plain']],
+    ['GEZERAVCI', ['Gezeravcı']],
   ] as const) {
     const result = await tool('search_cards', { query });
     assert.deepEqual(result.cards.map((c: any) => c.front), found, query);
@@ -1468,7 +1471,7 @@ test('search ignores case in every alphabet and takes signs literally, as the ap
     assert.deepEqual(app.cards.map((c: any) => c.front), found, query);
   }
   const page = await tool('search_cards', { query: 'x', limit: 3 });
-  assert.deepEqual([page.cards.length, page.total, page.nextOffset], [3, 4, 3]);
+  assert.deepEqual([page.cards.length, page.total, page.nextOffset], [3, 5, 3]);
 });
 
 test('duplicates are named in drafts and left out of direct adds', async (t) => {
@@ -1580,8 +1583,8 @@ test('an assistant can read Trash and restore from it, within its permissions', 
   assert.equal((await tool('list_trash')).total, 1);
 });
 
-test('a lost refresh reply has only one successor and cannot revive it after rotation', async (t) => {
-  const { token, auth, handle } = await setup(t);
+test('a lost refresh reply has only one successor and reusing it after rotation revokes the connection', async (t) => {
+  const { app, token, auth, headers, handle } = await setup(t);
   const grant_type = 'refresh_token';
   const original = { grant_type, refresh_token: auth.refresh_token };
   const first = await token(original);
@@ -1589,8 +1592,10 @@ test('a lost refresh reply has only one successor and cannot revive it after rot
   assert.equal(first.refresh_token === retry.refresh_token, true);
   const latest = await token({ grant_type, refresh_token: retry.refresh_token });
   await token(original, 400);
-  await token({ grant_type, refresh_token: latest.refresh_token });
-  assert.equal(handle.sqlite.prepare("SELECT count(*) n FROM mcp_records WHERE kind='refresh'").get()!.n, 1);
+  // Reuse after the replacement rotated revokes the connection and commits it.
+  await token({ grant_type, refresh_token: latest.refresh_token }, 400);
+  assert.equal((await app.request('/mcp', { headers })).status, 401);
+  assert.equal(handle.sqlite.prepare("SELECT count(*) n FROM mcp_records WHERE kind='refresh'").get()!.n, 0);
 });
 
 test('a client can still revoke with its last token after losing the refresh reply', async (t) => {
@@ -1673,4 +1678,116 @@ test('Trash asks before showing or restoring another assistant’s drafts', asyn
   const [{ trashId }] = (await tool('get_request_status', { approvalId: list.approvalId })).items;
   assert.equal((await tool('get_trash_item', { trashId })).status, 'pending');
   assert.equal((await tool('restore_from_trash', { trashId, requestId: randomUUID() })).status, 'pending');
+});
+
+test('every count of due cards agrees, and new cards are counted apart', async (t) => {
+  const { tool, web, stackId, hidden, handle } = await setup(t);
+  await web('POST', '/api/cards/bulk', { stackId, cards: Array.from({ length: 30 }, (_, i) => ({ front: 'New ' + i, back: 'x' })) }, 201);
+  await web('POST', '/api/cards/bulk', { stackId: hidden, cards: Array.from({ length: 5 }, (_, i) => ({ front: 'Known ' + i, back: 'x' })) }, 201);
+  const known = (await tool('search_cards', { stackId: hidden })).cards;
+  const set = (id: string, patch: Partial<typeof cards.$inferInsert>) => handle.db.update(cards).set(patch).where(eq(cards.id, id));
+  const now = Date.now();
+  const laterToday = studyDayBounds(now, 'UTC').end - 60_000;
+  await set(known[0].id, { state: 2, due: now - 1000 });
+  await set(known[1].id, { state: 2, due: now + 3 * 86400000 });
+  // Paused overdue card is excluded from due counts and forecast.
+  await set(known[2].id, { state: 2, due: now - 1000, suspended: true });
+  // Review card due later today (before the 4 AM study day ends) counts as due today.
+  await set(known[3].id, { state: 2, due: laterToday });
+  const due = await tool('search_cards', { state: 'due' });
+  assert.deepEqual(due.cards.map((c: any) => c.id).sort(), [known[0].id, known[3].id].sort());
+  assert.equal((await tool('search_cards', { state: 'due', suspended: true })).total, 0);
+  assert.equal((await tool('get_forecast')).forecast[0].count, 2);
+  // 30 + 1 new cards, but the Default preset allows 20 a day in all.
+  const all = await tool('get_stats');
+  assert.deepEqual(all.dueToday, { cards: 22, newCards: 20, reviews: 2 });
+  assert.equal((await web('GET', '/api/stacks')).totalDue, 22);
+  const one = await tool('get_stats', { stackId: hidden });
+  assert.deepEqual(one.dueToday, { cards: 3, newCards: 1, reviews: 2 });
+  assert.deepEqual([one.stackHealth[0].dueCount, one.stackHealth[0].dueNew], [3, 1]);
+});
+
+test('cards carry their schedule only while progress may be read, and hints are searched', async (t) => {
+  const { tool, web, stackId, handle, policy } = await setup(t);
+  const { id: cardId } = await web('POST', '/api/cards', { stackId, front: 'Front', back: 'Back', hint: 'Clue' }, 201);
+  const fresh = await tool('get_card', { cardId });
+  assert.deepEqual([fresh.state, fresh.due, fresh.lapses], ['new', null, 0]);
+  await handle.db.update(cards).set({ state: 3, due: 1800000000000, lapses: 2 }).where(eq(cards.id, cardId));
+  for (const card of [await tool('get_card', { cardId }), (await tool('search_cards', { query: 'CLUE' })).cards[0]])
+    assert.deepEqual([card.state, card.due, card.lapses], ['relearning', '2027-01-15T08:00:00.000Z', 2]);
+  assert.equal((await tool('find_difficult_cards')).total, 0);
+  assert.equal((await tool('find_difficult_cards', { minLapses: 2 })).total, 1);
+  // When progress is Ask, reading a card or searching without a progress filter omits schedule fields.
+  const askPol = await web('PATCH', '/api/connections/permissions', {
+    ...policy,
+    rights: { ...policy.rights, progress: 'ask', presets: 'allow' },
+  });
+  for (const card of [await tool('get_card', { cardId }), (await tool('search_cards')).cards[0]])
+    for (const field of ['state', 'due', 'lapses']) assert.equal(field in card, false, field);
+  assert.equal((await tool('set_stack_options', { stackId, options: { presetId: 'prs_missing' }, requestId: randomUUID() }, true)).status, 404);
+  await web('PATCH', '/api/connections/permissions', { ...askPol, rights: { ...askPol.rights, progress: 'off' } });
+  for (const card of [await tool('get_card', { cardId }), (await tool('search_cards')).cards[0]])
+    for (const field of ['state', 'due', 'lapses']) assert.equal(field in card, false, field);
+  const { error, status } = await tool('search_cards', { state: 'due' }, true);
+  assert.match(error, /“Read progress and review history” is off/);
+  assert.equal(status, 403);
+  assert.equal((await tool('get_card', { cardId: 'missing' }, true)).status, 404);
+});
+
+test('review history names the card and gives readable times', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, trash: 'allow' } });
+  const { id: cardId } = await web('POST', '/api/cards', { stackId, front: 'Front', back: 'Back' }, 201);
+  await web('POST', '/api/study/review', { cardId, rating: 3, mode: 'fsrs', recallMode: 'flip', elapsedMs: 1, clientReviewId: randomUUID() });
+  const [review] = (await tool('get_review_history')).reviews;
+  assert.deepEqual([review.cardId, review.front], [cardId, 'Front']);
+  assert.equal(new Date(review.reviewedAt).toISOString(), review.reviewedAt);
+  await tool('trash_cards', { cardIds: [cardId], requestId: randomUUID() });
+  const [afterDelete] = (await tool('get_review_history')).reviews;
+  assert.deepEqual([afterDelete.cardId, afterDelete.front], [null, null]);
+  assert.equal(new Date(afterDelete.reviewedAt).toISOString(), afterDelete.reviewedAt);
+});
+
+test('drafts that look wrong or wait in another batch are kept and named', async (t) => {
+  const { tool, web, stackId, policy, handle } = await setup(t);
+  const submit = (drafts: object[], to: object = { stackId }) =>
+    tool('submit_drafts', { ...to, drafts, requestId: randomUUID() });
+  const first = await submit([
+    { front: 'broken cloze {{oops' },
+    { front: 'No answer' },
+    { front: 'A {{fine}} cloze' },
+    { front: 'Fine', back: 'Yes' },
+  ]);
+  assert.deepEqual(first.warnings.map((w: any) => [w.front, w.problems.length]), [['broken cloze {{oops', 1], ['No answer', 1]]);
+  assert.equal(first.received, 4);
+  assert.deepEqual(first.duplicates, []);
+  const again = await submit([{ front: 'fine?', back: 'Yes' }, { front: 'Other', back: 'No' }]);
+  assert.deepEqual(again.warnings.map((w: any) => w.front), ['fine?']);
+  assert.deepEqual((await submit([{ front: 'Fine', back: 'Yes' }], { newStackName: 'Elsewhere' })).warnings, []);
+  assert.equal((await submit([{ front: 'Fine', back: 'Yes' }], { newStackName: 'elsewhere' })).warnings.length, 1);
+  // Strict stack name folding matches Turkish İ/i and keeps Kır and Kir separate.
+  const izmir1 = await submit([{ front: 'Aegean', back: 'Sea' }], { newStackName: 'İzmir' });
+  assert.deepEqual(izmir1.warnings, []);
+  const izmir2 = await submit([{ front: 'Aegean', back: 'Sea' }], { newStackName: 'izmir' });
+  assert.equal(izmir2.warnings.length, 1);
+  assert.equal((await web('GET', '/api/library/drafts/' + izmir2.batchId)).elsewhere, 1);
+  assert.deepEqual((await submit([{ front: 'Field', back: 'Country' }], { newStackName: 'Kır' })).warnings, []);
+  assert.deepEqual((await submit([{ front: 'Field', back: 'Country' }], { newStackName: 'Kir' })).warnings, []);
+  // A batch submitted with newStackName still matches once that stack is created.
+  const bioBefore = await submit([{ front: 'ATP', back: 'Energy' }], { newStackName: 'Biology' });
+  assert.deepEqual(bioBefore.warnings, []);
+  const bioStack = await web('POST', '/api/stacks', { name: 'Biology' }, 201);
+  const bioAfter = await submit([{ front: 'ATP', back: 'Energy' }], { stackId: bioStack.id });
+  assert.equal(bioAfter.warnings.length, 1);
+  assert.equal((await web('GET', '/api/library/drafts/' + bioAfter.batchId)).elsewhere, 1);
+  // findStackByName also matches Turkish İ/i when resolving newStackName to an existing stack.
+  const istanbul = await web('POST', '/api/stacks', { name: 'İstanbul' }, 201);
+  const istBatch = await submit([{ front: 'Bosphorus', back: 'Strait' }], { newStackName: 'istanbul' });
+  assert.equal((await web('GET', '/api/library/drafts/' + istBatch.batchId)).stackId, istanbul.id);
+  // A batch from another source stays private until the assistant may read it.
+  await handle.db.update(aiBoards).set({ connectionId: 'another' });
+  assert.deepEqual((await submit([{ front: 'Fine', back: 'Yes' }], { newStackName: 'Elsewhere' })).warnings, []);
+  await handle.db.update(aiBoards).set({ connectionId: 'another' });
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, otherDrafts: 'allow' } });
+  assert.equal((await submit([{ front: 'Fine', back: 'Yes' }], { newStackName: 'Elsewhere' })).warnings.length, 1);
 });

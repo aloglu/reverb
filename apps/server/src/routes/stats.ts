@@ -222,19 +222,25 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
     };
 
     const retentionByStack = new Map(stackRetention.map((r) => [r.stackId, r]));
-    const dueByStack = studyCounts(plan).byStack;
+    const due = studyCounts(plan);
     const stackHealth = userStacks.map((st) => {
       const ret = retentionByStack.get(st.id);
       return {
         id: st.id,
         name: st.name,
         totalCards: totalsByStack.get(st.id) ?? 0,
-        dueCount: dueByStack.get(st.id) ?? 0,
+        dueCount: due.byStack.get(st.id) ?? 0,
+        dueNew: due.newByStack.get(st.id) ?? 0,
         retentionRate: ret ? percent(Number(ret.passed ?? 0), ret.n) : null,
       };
     });
 
+    // One stack has its own limits. All stacks together also share the limits of the Default preset.
+    const addUp = (key: 'dueCount' | 'dueNew') => stackHealth.reduce((n, s) => n + s[key], 0);
+    const [dueCards, dueNew] = scope ? [addUp('dueCount'), addUp('dueNew')] : [due.total, due.newTotal];
+
     return ({
+      dueToday: { cards: dueCards, newCards: dueNew, reviews: dueCards - dueNew },
       retentionRate,
       retentionAnswers,
       todayCount,

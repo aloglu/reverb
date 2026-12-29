@@ -330,9 +330,15 @@ export function planFor(input: StudyPlanInput, allStacks: boolean): string[] {
   );
 }
 
-/** How many cards each stack has to study today, and the total for "study all stacks". */
-export function studyCounts(input: StudyPlanInput): { byStack: Map<string, number>; total: number } {
+/**
+ * How many cards each stack has to study today, and the total for "study all stacks".
+ * `newByStack` and `newTotal` say how many of them are new.
+ */
+export function studyCounts(input: StudyPlanInput) {
   const byStack = new Map<string, number>();
+  const newByStack = new Map<string, number>();
+  const fresh = new Set(input.candidates.filter((c) => c.state === STATE_NEW).map((c) => c.id));
+  const countNew = (ids: string[]) => ids.filter((id) => fresh.has(id)).length;
   const candidatesByStack = new Map<string, PlanCandidate[]>();
   for (const card of input.candidates) {
     const own = candidatesByStack.get(card.stackId);
@@ -343,10 +349,10 @@ export function studyCounts(input: StudyPlanInput): { byStack: Map<string, numbe
     const done = new Map<string, DoneToday>();
     const d = input.doneByStack.get(stackId);
     if (d) done.set(stackId, d);
-    byStack.set(
-      stackId,
-      allocateStudyCards(own, done, input.options.limitsFor, null, input.now, input.dayEnd, input.learnAheadMs).length,
-    );
+    const ids = allocateStudyCards(own, done, input.options.limitsFor, null, input.now, input.dayEnd, input.learnAheadMs);
+    byStack.set(stackId, ids.length);
+    newByStack.set(stackId, countNew(ids));
   }
-  return { byStack, total: planFor(input, true).length };
+  const all = planFor(input, true);
+  return { byStack, newByStack, total: all.length, newTotal: countNew(all) };
 }

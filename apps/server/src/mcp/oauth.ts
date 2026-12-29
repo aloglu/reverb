@@ -113,8 +113,11 @@ function tokenServer(db: ReverbDb, cfg: ServerConfig, metadata: Client) {
         return false;
       }
       successor = createHmac('sha256', cfg.keys.mcpKey).update('refresh\0').update(raw).digest('base64url');
-      // It may already have rotated again. Never bring a spent token back.
-      if (retry && !(await get(db, 'refresh', key(cfg, successor)))) return false;
+      // It may already have rotated again. Reusing an old token after that means two parties hold it: revoke.
+      if (retry && !(await get(db, 'refresh', key(cfg, successor)))) {
+        await revoke(db, { connectionId: used.connectionId });
+        return false;
+      }
       const record = used ?? (await get<Credential>(db, 'refresh', id));
       if (!record || record.resource !== resource) return false;
       return {

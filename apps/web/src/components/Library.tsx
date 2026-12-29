@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
+import { searchKey } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { currentBoard, draftsChanged, resetBatch, hasDraftEdits } from '../lib/draftBoard';
 import { transitionsEnd } from '../lib/motion';
@@ -95,7 +96,7 @@ function age(time: number) {
 type Common = { stacks: StackSummary[]; toast: (message: string) => void };
 const cardCount = (n: number) => (n === 1 ? '1 card' : n + ' cards');
 function matches(query: string, ...values: string[]) {
-  return values.join(' ').toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
+  return searchKey(values.join(' ')).includes(searchKey(query.trim()));
 }
 
 export function DraftsScreen({

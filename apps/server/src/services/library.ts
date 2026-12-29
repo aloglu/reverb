@@ -16,6 +16,7 @@ import {
   trash,
 } from '../db/schema.js';
 import { createInitialFsrsFields } from './fsrs.js';
+import { foldCase } from './duplicates.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 export const DAY = 86_400_000;
@@ -69,16 +70,31 @@ export async function ownedStack(db: ReverbDb, userId: string, id: string) {
   return s;
 }
 
+/** Strict case-folded key for matching stack names (keeps ı and i apart). */
+export function stackNameKey(name: string | null | undefined): string {
+  return name ? foldCase(name.trim()) : '';
+}
+
+/** True when another batch row targets the same stack (by ID, or by folded name while unresolved). */
+export function sameBatchTarget(
+  row: { stackId: string | null; newStackName: string | null },
+  stackId: string | null,
+  targetName: string,
+): boolean {
+  if (stackId && row.stackId === stackId) return true;
+  return !row.stackId && !!targetName && stackNameKey(row.newStackName) === targetName;
+}
+
 /** Find an existing stack owned by the user matching `name` (ignoring case and surrounding spaces). */
 export async function findStackByName(db: ReverbDb, userId: string, name: string) {
-  const needle = name.trim().toLocaleLowerCase();
+  const needle = stackNameKey(name);
   if (!needle) return undefined;
   const rows = await db
     .select()
     .from(stacks)
     .where(eq(stacks.userId, userId))
     .orderBy(asc(stacks.sortOrder), asc(stacks.id));
-  return rows.find((s) => s.name.trim().toLocaleLowerCase() === needle);
+  return rows.find((s) => stackNameKey(s.name) === needle);
 }
 export async function makeStack(db: ReverbDb, userId: string, input: unknown) {
   const data = createStackSchema.parse(input);

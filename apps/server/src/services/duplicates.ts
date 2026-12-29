@@ -1,4 +1,4 @@
-/** Lower case for searches. Capitals with accents match too, and so does the Turkish İ. */
+/** Lower case. Capitals with accents match too, and so does the Turkish İ. */
 export function foldCase(text: string): string {
   return text.normalize('NFC').replace(/\u0130/g, 'i').toLowerCase();
 }
