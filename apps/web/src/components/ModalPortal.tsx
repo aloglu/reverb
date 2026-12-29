@@ -122,6 +122,8 @@ interface SheetModalProps {
   variant?: 'sheet' | 'dialog';
   /** The dialog's name for screen readers, for example "Edit Card". */
   ariaLabel: string;
+  /** It has no text field, so no keyboard comes: the page behind stays as it is. */
+  noFields?: boolean;
   /** Runs when the dialog is off the screen, for a change on the page that the person should see. */
   onClosed?: () => void;
 }
@@ -134,6 +136,7 @@ export function SheetModal({
   panelClassName = '',
   variant = 'sheet',
   ariaLabel,
+  noFields = false,
   onClosed,
 }: SheetModalProps) {
   const [mounted, setMounted] = useState(open);
@@ -215,13 +218,13 @@ export function SheetModal({
     // On wide screens fixing the body resets the sticky Settings navigation.
     // Lock only the scrolling root. Keep the fixed body on phones for iOS keyboards.
     lockRootScroll();
-    const fixBody = variant === 'sheet' && window.matchMedia('(max-width: 639px)').matches;
+    const fixBody = variant === 'sheet' && !noFields && window.matchMedia('(max-width: 639px)').matches;
     if (fixBody) lockBackgroundScroll();
     return () => {
       unlockRootScroll();
       if (fixBody) unlockBackgroundScroll();
     };
-  }, [mounted, variant]);
+  }, [mounted, variant, noFields]);
 
   // Phones: pull the sheet down to close it. It follows the finger; a short, slow pull lets it spring back.
   const latest = useRef({ open, onClose });

@@ -462,7 +462,8 @@ body {
 @media (hover: hover) {
   .t-btn:hover { color: var(--ink); }
 }
-.t-btn:active, .t-btn.pressed { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); }
+/* [data-dismissing]: a tap that only closes an open dropdown or menu presses nothing (lib/dismiss.ts). */
+.t-btn:active:not(:where([data-dismissing] *)), .t-btn.pressed { transform: translateY(2px); box-shadow: 0 0 0 var(--btn-lip); }
 .t-btn.icon-only { padding: 0; width: 34px; }
 .t-btn.study-back { width: 44px; height: 44px; border-radius: 12px; }
 /* .t-btn sets display, and this file is not in a Tailwind layer, so "sm:hidden" in the
@@ -486,7 +487,7 @@ body {
   padding: 0 14px;
   transition: transform 0.2s var(--spring), box-shadow 0.2s var(--spring), background-color 0.2s ease, color 0.2s ease, filter 0.14s ease;
 }
-.t-btn.nav-key:active { transition-duration: 0.08s; }
+.t-btn.nav-key:active:not(:where([data-dismissing] *)) { transition-duration: 0.08s; }
 /* The current place: the key stays pressed down, its face stays light and its
    word is lit in the accent, like the coloured words on the rating keys. */
 .t-btn.nav-key.is-current {
@@ -733,9 +734,9 @@ body {
   .folder:hover .folder-front { border-color: var(--line-strong); }
 }
 
-.folder:active .folder-front { transform: translateY(1.5px) scale(0.994); }
-.folder:active .folder-sheet-2 { transform: rotate(-2deg); }
-.folder:active .folder-sheet { transform: rotate(-1deg); }
+.folder:active:not(:where([data-dismissing] *)) .folder-front { transform: translateY(1.5px) scale(0.994); }
+.folder:active:not(:where([data-dismissing] *)) .folder-sheet-2 { transform: rotate(-2deg); }
+.folder:active:not(:where([data-dismissing] *)) .folder-sheet { transform: rotate(-1deg); }
 
 .folder-front {
   position: relative;
@@ -926,7 +927,7 @@ body {
   transition: transform 0.16s var(--spring), box-shadow 0.16s var(--spring);
 }
 .pile-key.plain { --lip: var(--key-edge); background: var(--key-face); color: var(--ink); }
-.pile:active .pile-key, button.pile-key:active { transform: translateY(2px); box-shadow: 0 0 0 var(--lip); }
+.pile:active:not(:where([data-dismissing] *)) .pile-key, button.pile-key:active:not(:where([data-dismissing] *)) { transform: translateY(2px); box-shadow: 0 0 0 var(--lip); }
 @media (hover: hover) {
   .pile:hover .pile-key:not(.plain) { filter: brightness(1.05); }
 }
@@ -1229,7 +1230,9 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .reveal-box[data-open="true"] {
   grid-template-rows: 1fr;
   opacity: 1;
-  transform: translateY(0);
+  /* None, not a shift of 0: any transform makes iPhones draw the box as a layer of its own,
+     and that layer flashes when a sheet locks the page. */
+  transform: none;
   pointer-events: auto;
   visibility: inherit;
   transition-delay: 0s;
@@ -1374,7 +1377,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   .flip-key:hover { background: var(--surface-2); }
 }
 
-.flip-key:active { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
+.flip-key:active:not(:where([data-dismissing] *)) { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
 
 .r-key {
   --r-color: var(--ink);
@@ -1399,7 +1402,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 @media (hover: hover) {
   .r-key:hover { background: var(--surface-2); }
 }
-.r-key:active, .r-key.pressed { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
+.r-key:active:not(:where([data-dismissing] *)), .r-key.pressed { transform: translateY(3px); box-shadow: 0 0 0 var(--key-edge); }
 .r-key { position: relative; }
 .r-key[data-rate="1"] { --r-color: var(--c-again); }
 .r-key[data-rate="2"] { --r-color: var(--c-hard); }
@@ -1911,7 +1914,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
    It lies on the tile's own 1px border (offset -1px), so it hugs the tile with no gap. */
 .theme-swatch-desk { outline: 2px solid transparent; outline-offset: -1px; }
 .theme-swatch.on .theme-swatch-desk { outline-color: var(--accent); }
-.theme-swatch:active .theme-swatch-desk { transform: scale(0.96); }
+.theme-swatch:active:not(:where([data-dismissing] *)) .theme-swatch-desk { transform: scale(0.96); }
 .theme-swatch:focus-visible { outline: none; }
 .theme-swatch:focus-visible .theme-swatch-desk { outline-color: var(--ink); }
 
@@ -2179,7 +2182,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   display: inline-flex;
   transition: transform 0.3s var(--spring-pop);
 }
-.bottom-bar-tab:active .bottom-bar-icon { transform: scale(0.86); transition-duration: 0.08s; }
+.bottom-bar-tab:active:not(:where([data-dismissing] *)) .bottom-bar-icon { transform: scale(0.86); transition-duration: 0.08s; }
 .bottom-bar-badge {
   position: absolute;
   top: -6px;
@@ -2212,7 +2215,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   border-radius: 14px;
   box-shadow: 0 3px 0 var(--btn-lip);
 }
-.t-btn.bottom-bar-add:active { transform: translateY(3px); box-shadow: 0 0 0 var(--btn-lip); }
+.t-btn.bottom-bar-add:active:not(:where([data-dismissing] *)) { transform: translateY(3px); box-shadow: 0 0 0 var(--btn-lip); }
 
 /* ---------- Touch screens: every control has a 44px tap area ----------
    Buttons keep their look; an invisible layer makes the area at least 44px.
@@ -2265,7 +2268,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   box-shadow: 0 1.5px 0 var(--check-lip);
 }
 .t-check:checked::after { transform: translateY(-1px) rotate(-45deg) scale(1); }
-.t-check:active { transform: translateY(1.5px); box-shadow: 0 0 0 var(--key-edge); }
+.t-check:active:not(:where([data-dismissing] *)) { transform: translateY(1.5px); box-shadow: 0 0 0 var(--key-edge); }
 .t-check:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .t-check, .t-check::after { transition: none; }
@@ -2528,7 +2531,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .menu-root:has(> .title-key) { min-width: 0; max-width: 100%; display: flex; }
 /* The name and the progress line under it are one tap area. */
 .t-btn.title-key::after { content: ''; position: absolute; inset: -8px -10px -20px -6px; width: auto; height: auto; transform: none; }
-.t-btn.title-key:active { transform: none; box-shadow: none; opacity: 0.6; }
+.t-btn.title-key:active:not(:where([data-dismissing] *)) { transform: none; box-shadow: none; opacity: 0.6; }
 .t-btn.title-key.active { background: none; color: var(--ink); }
 .title-chev {
   width: 18px; height: 18px; flex-shrink: 0; background: var(--ink-3);
@@ -2741,7 +2744,7 @@ html[data-motion="reduced"] .pic-view { animation: none; }
     font-size: 14px;
     transition: transform 0.12s var(--spring), box-shadow 0.12s var(--spring);
   }
-  select.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
+  select.dd-stack:active:not(:where([data-dismissing] *)) { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
   select.dd-stack .dd-ct { font-size: 14px; }
   select.dd-stack::picker(select) { width: min(300px, calc(100vw - 32px)); position-area: block-end; position-try-fallbacks: flip-block; }
   /* Touch screens: dropdowns grow to the 44px tap area, as text fields do. */
@@ -2810,7 +2813,7 @@ button.dd-custom.dd-stack {
   font-size: 14px;
   transition: transform 0.12s var(--spring), box-shadow 0.12s var(--spring);
 }
-button.dd-custom.dd-stack:active { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
+button.dd-custom.dd-stack:active:not(:where([data-dismissing] *)) { transform: translateY(2px); box-shadow: 0 0 0 var(--key-edge); }
 @media (pointer: coarse) {
   button.dd-custom.dd-setting, button.dd-custom.dd-field { height: 44px; }
 }
@@ -3041,7 +3044,7 @@ select.t-select.dd-stack { height: 44px; font-size: 14px; border-color: var(--ke
 .ac-dock { position: sticky; bottom: 0; z-index: 4; margin-top: auto; padding: 16px 0 18px; background: linear-gradient(to bottom, transparent, var(--desk) 30%); }
 @container (min-width: 560px) { .ac-dock { margin-top: 22px; padding-bottom: 24px; } }
 .t-btn.ac-main { width: 100%; height: 48px; font-size: 15px; border-radius: 13px; box-shadow: 0 3px 0 var(--btn-lip); }
-.t-btn.ac-main:active { box-shadow: 0 0 0 var(--btn-lip); transform: translateY(3px); }
+.t-btn.ac-main:active:not(:where([data-dismissing] *)) { box-shadow: 0 0 0 var(--btn-lip); transform: translateY(3px); }
 .t-btn.ac-main:disabled { opacity: 0.45; cursor: default; transform: none; }
 
 /* Batch review */
@@ -3160,7 +3163,7 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .stack-namefield:focus {border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
 .new-stack-slot {margin-top:28px;display:flex;align-items:center;justify-content:center;gap:7px;min-height:84px;border:1.5px dashed var(--line-strong);border-radius:16px;color:var(--ink-2);font-weight:600;font-size:14px;cursor:pointer;transition:background .16s ease,transform .16s var(--spring)}
 .new-stack-slot:hover {background:var(--surface-2)}
-.new-stack-slot:active {transform:translateY(2px)}
+.new-stack-slot:active:not(:where([data-dismissing] *)) {transform:translateY(2px)}
 @media(max-width:559px){.new-stack-slot{margin-top:0;min-height:58px}}
 
 .draft-inbox .ix-rw>div {padding:0 16px}

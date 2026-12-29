@@ -439,6 +439,7 @@ export function SpeechSettings({ refresh, isAdmin, enabled, speechVoice, onUpdat
       <SheetModal
         open={confirmRemove}
         ariaLabel="Remove OpenRouter Key"
+        noFields
         onClose={() => {
           if (!removingKey) setConfirmRemove(false);
         }}

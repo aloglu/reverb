@@ -197,7 +197,13 @@ test('Text to Speech is off by default, lives in its own section, stays one line
   await ask.getByRole('button', { name: 'Cancel' }).click();
   await expect(ask).toHaveCount(0);
   await expect(section.getByText('••••4f2a')).toBeVisible();
+  // The popup leaves the page behind it alone. A page that is locked anew flashes on iPhones.
+  const page0 = () => page.evaluate(() => [scrollY, getComputedStyle(document.body).position]);
+  const still = await page0();
   await section.getByRole('button', { name: 'Remove…' }).click();
+  await expect(ask).toHaveAttribute('data-state', 'open');
+  expect(await page0()).toEqual(still);
+  expect(await section.locator('.reveal-box[data-open="true"]').first().evaluate((el) => getComputedStyle(el).transform)).toBe('none');
   // The page behind the popup stays as it is until the popup is gone. Then it closes with the words it had.
   const frames = await page.evaluate(async () => {
     const out: { popup: boolean; height: number; voice: string; dim: string; seen: boolean }[] = [];

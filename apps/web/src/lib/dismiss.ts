@@ -5,12 +5,23 @@
 
 const REST = ['mousedown', 'mouseup', 'pointerup', 'touchstart', 'touchend', 'click', 'contextmenu'] as const;
 
+let quiet = 0;
+/** The browser marks what is under the finger as :active all the same: while this is set, nothing looks pressed. */
+function lookPressed(on: boolean) {
+  window.clearTimeout(quiet);
+  document.documentElement.toggleAttribute('data-dismissing', !on);
+}
+
 /** Keeps the rest of the tap that starts with this pointerdown from the page. */
 function swallowTap(down: Event) {
   down.stopPropagation();
+  lookPressed(false);
   let timer = 0;
   const end = () => {
     window.clearTimeout(timer);
+    // iPhones let go of :active a moment after the click.
+    window.clearTimeout(quiet);
+    quiet = window.setTimeout(() => lookPressed(true), 300);
     for (const type of REST) window.removeEventListener(type, eat, true);
     window.removeEventListener('pointerdown', next, true);
     window.removeEventListener('pointercancel', end, true);
@@ -24,7 +35,9 @@ function swallowTap(down: Event) {
     if (e.type === 'pointerup') timer = window.setTimeout(end, 500);
   }
   const next = (e: Event) => {
-    if (e !== down) end();
+    if (e === down) return;
+    end();
+    lookPressed(true);
   };
   for (const type of REST) window.addEventListener(type, eat, { capture: true, passive: false });
   window.addEventListener('pointerdown', next, true);

@@ -541,7 +541,17 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   await press(page.getByRole('button', { name: /^More for / }));
   await expect(page.getByRole('menu')).toBeVisible();
   await page.waitForTimeout(400);
-  await press(page.getByRole('button', { name: 'Show Answer' }));
+  // The finger rests on a key outside: the key does not look pressed.
+  const answer = page.getByRole('button', { name: 'Show Answer' });
+  const look = () => answer.evaluate((el) => [getComputedStyle(el).transform, getComputedStyle(el).boxShadow]);
+  const rest = await look();
+  const at = (await answer.boundingBox())!;
+  await page.mouse.move(at.x + at.width / 2, at.y + at.height / 2);
+  await page.mouse.down();
+  await page.waitForTimeout(250);
+  expect(await answer.evaluate((el) => el.matches(':active'))).toBe(true);
+  expect(await look()).toEqual(rest);
+  await page.mouse.up();
   await expect(page.getByRole('menu')).toHaveCount(0);
   await expect(page.locator('.card-flipper.flipped')).toHaveCount(0);
   await press(page.getByRole('button', { name: 'Show Answer' }));
