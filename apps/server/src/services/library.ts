@@ -23,13 +23,13 @@ export const DAY = 86_400_000;
 export class LibraryError extends Error {
   constructor(
     message: string,
-    public status: 400 | 403 | 404 | 409 | 429 = 400,
+    public status: 400 | 401 | 403 | 404 | 409 | 429 = 400,
   ) {
     super(message);
   }
 }
 
-export function check(value: unknown, message: string, status: 400 | 403 | 404 | 409 | 429 = 400): asserts value {
+export function check(value: unknown, message: string, status: 400 | 401 | 403 | 404 | 409 | 429 = 400): asserts value {
   if (!value) throw new LibraryError(message, status);
 }
 export function digest(data: unknown) {

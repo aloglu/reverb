@@ -37,7 +37,7 @@ An invite that nobody has used yet shows at the end of the member list. Select *
 
 ## Account Recovery
 
-Using a recovery link signs out all devices, cancels other recovery links for that account and disconnects its assistants. Connect them again after recovery. Your permission settings stay in place.
+Using a recovery link signs out all devices, cancels other recovery links for that account, disconnects its assistants and deletes its [read-only links](read-only-links.md). Connect them again after recovery. Your permission settings stay in place.
 
 ### Recovering a Member
 In **Settings → Members**, select **Open** next to **Members**, click **Edit** next to the member's name, and click **Make Reset Link**. Send them the one-time link (valid for 1 hour) to register a new Passkey.

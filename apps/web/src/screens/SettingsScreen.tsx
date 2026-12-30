@@ -395,7 +395,7 @@ function SettingsContent({
         speechVoice={preferences.speechVoice}
         onUpdatePreferences={onUpdatePreferences}
       />
-      <Connections user={user} toast={onToast} mcp={mcp} />
+      <Connections user={user} toast={onToast} mcp={mcp} stacks={stacks} />
       {/* 4. Account */}
       <div id="settings-account" className="settings-section">
         <div className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>

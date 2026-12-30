@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { eq, and, gt, isNull } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
 import { revoke } from '../mcp/store.js';
-import { authTokens, sessions, users } from '../db/schema.js';
+import { authTokens, readOnlyLinks, sessions, users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { generateRandomToken, hashToken } from '../services/crypto.js';
 
@@ -113,5 +113,7 @@ export async function endRecoveredAccess(db: ReverbDb, userId: string, now: numb
   await db.update(authTokens).set({ usedAt: now }).where(and(
     eq(authTokens.type, 'recovery'), eq(authTokens.targetUserId, userId), isNull(authTokens.usedAt),
   ));
+  // Whoever was in the account can have copied the address of a link.
+  await db.delete(readOnlyLinks).where(eq(readOnlyLinks.userId, userId));
   await revoke(db, { userId });
 }

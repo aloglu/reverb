@@ -32,6 +32,7 @@ import { createTransferRoutes } from './routes/transfer.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
 import { createBackupRoutes } from './routes/backups.js';
+import { createFeedRoutes, createLinkRoutes, openToOtherSites } from './routes/links.js';
 import { createSpeechRoutes } from './routes/speech.js';
 import { scheduleBackups } from './services/backupSchedule.js';
 import { isRestoring, restoreGate } from './services/restoreMode.js';
@@ -52,13 +53,21 @@ function inlineScriptHashes(html: string): string[] {
 export function createApp(
   config: ServerConfig,
   dbHandle: DatabaseHandle,
-  opts?: { signInLimit?: RateLimiter; speechLimit?: RateLimiter; loadMetadata?: MetadataLoader; openRouterUrl?: string },
+  opts?: { signInLimit?: RateLimiter; speechLimit?: RateLimiter; feedLimit?: RateLimiter; loadMetadata?: MetadataLoader; openRouterUrl?: string },
 ) {
   const app = new Hono();
   const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
 
   // Text (pages, scripts, API answers) is compressed here: not every reverse proxy does it.
   app.use('*', compress());
+
+  // Before the headers below, which would keep other websites from showing a shared image.
+  app.use('/api/feed/*', openToOtherSites);
+  // Settings returns secret addresses. Include errors from the checks below.
+  app.use('/api/links/*', async (c, next) => {
+    await next();
+    c.res.headers.set('Cache-Control', 'no-store');
+  });
 
   app.use(
     '*',
@@ -185,6 +194,8 @@ export function createApp(
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
   app.route('/api/backups', createBackupRoutes(dbHandle, config, async () => true));
+  app.route('/api/links', createLinkRoutes(dbHandle, config));
+  app.route('/api/feed', createFeedRoutes(dbHandle.db, config, opts?.feedLimit));
   app.route('/api/speech', createSpeechRoutes(dbHandle.db, config, { openRouterUrl: opts?.openRouterUrl, speechLimit: opts?.speechLimit }));
 
   // Unmatched API paths return JSON 404 rather than SPA HTML

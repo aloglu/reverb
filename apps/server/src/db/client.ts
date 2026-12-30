@@ -660,6 +660,26 @@ const MIGRATIONS: Migration[] = [
       db.exec("DELETE FROM ai_keys WHERE id <> 'tts_openrouter'");
     },
   },
+  {
+    version: 19,
+    up(db) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS read_only_links (
+          id TEXT PRIMARY KEY NOT NULL,
+          user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+          name TEXT NOT NULL,
+          is_on INTEGER NOT NULL DEFAULT 1,
+          all_stacks INTEGER NOT NULL DEFAULT 0,
+          stack_ids TEXT NOT NULL DEFAULT '[]',
+          code_hash TEXT NOT NULL, code TEXT NOT NULL, iv TEXT NOT NULL, auth_tag TEXT NOT NULL,
+          last_used_at INTEGER,
+          created_at INTEGER NOT NULL
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_read_only_links_code ON read_only_links(code_hash);
+        CREATE INDEX IF NOT EXISTS idx_read_only_links_user ON read_only_links(user_id);
+      `);
+    },
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

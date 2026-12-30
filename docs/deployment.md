@@ -222,7 +222,7 @@ Select **Restore This Backup** to continue. Then reverb:
 3. replaces all data on the server with the data in the backup.
 4. signs out everyone. Each member signs in again with their passkey.
 
-Restoring a backup turns off **MCP Server** and keeps the member restrictions from the backup. If you turn it back on in **Settings → Connections**, check **MCP Access** for each member in **Settings → Members → Open → Edit**.
+Restoring a backup turns off **MCP Server** and keeps the member restrictions from the backup. If you turn it back on in **Settings → Connections**, check **MCP Access** for each member in **Settings → Members → Open → Edit**. [Read-only links](read-only-links.md) are off too. Each member switches on their own.
 
 reverb can restore a backup from the same or an older reverb version. To restore a backup from a newer version, update reverb first.
 

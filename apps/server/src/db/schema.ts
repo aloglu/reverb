@@ -361,6 +361,32 @@ export const mcpRecords = sqliteTable(
   ],
 );
 
+/** Read-only links: a secret address that shows cards to a device, website or script. */
+export const readOnlyLinks = sqliteTable(
+  'read_only_links',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    name: text('name').notNull(),
+    isOn: integer('is_on', { mode: 'boolean' }).notNull().default(true),
+    /** Every stack, with the ones made later. */
+    allStacks: integer('all_stacks', { mode: 'boolean' }).notNull().default(false),
+    /** A JSON list. No foreign key: a stack that returns from Trash is in the link again. */
+    stackIds: text('stack_ids').notNull().default('[]'),
+    /** Finds the link of an address. */
+    codeHash: text('code_hash').notNull(),
+    /** The code, encrypted, so that its owner can copy the address again. */
+    code: text('code').notNull(),
+    iv: text('iv').notNull(),
+    authTag: text('auth_tag').notNull(),
+    lastUsedAt: integer('last_used_at'),
+    createdAt: integer('created_at').notNull(),
+  },
+  (t) => [uniqueIndex('idx_read_only_links_code').on(t.codeHash), index('idx_read_only_links_user').on(t.userId)],
+);
+
 // Browser subscriptions have the same lifetime as the session that registered them.
 export const pushDevices = sqliteTable('push_devices', {
   id: text('id').primaryKey(),

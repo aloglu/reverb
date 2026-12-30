@@ -9,6 +9,7 @@ export interface DerivedKeys {
   mcpKey: Buffer;
   pushKey: Buffer;
   encryptionKey: Buffer;
+  linkKey: Buffer;
 }
 
 /**
@@ -29,7 +30,8 @@ export function deriveSubkeys(masterSecret: string): DerivedKeys {
 
   const mcpKey = Buffer.from(crypto.hkdfSync('sha256', Buffer.from(masterSecret, 'utf8'), HKDF_SALT, Buffer.from('reverb:mcp:v1'), 32));
   const pushKey = Buffer.from(crypto.hkdfSync('sha256', ikm, HKDF_SALT, 'reverb:web-push:v1', 32));
-  return { sessionKey, encryptionKey, mcpKey, pushKey };
+  const linkKey = Buffer.from(crypto.hkdfSync('sha256', ikm, HKDF_SALT, 'reverb:read-only-links:v1', 32));
+  return { sessionKey, encryptionKey, mcpKey, pushKey, linkKey };
 }
 
 /** Letters and digits that nobody mixes up when copying them: no I, L, O or U. */
@@ -55,6 +57,16 @@ export function setupCodeMatches(typed: string, expected: string): boolean {
   const a = Buffer.from(plain(typed), 'utf8');
   const b = Buffer.from(plain(expected), 'utf8');
   return a.length === b.length && crypto.timingSafeEqual(a, b);
+}
+
+/** A code of `length` letters and digits that a person can type from one screen into another. */
+export function randomCode(length: number): string {
+  return [...crypto.randomBytes(length)].map((b) => CODE_ALPHABET[b % 32]).join('').toLowerCase();
+}
+
+/** A typed code as `randomCode` makes it. Case does not matter, and O, I and L count as 0 and 1. */
+export function plainCode(typed: string): string {
+  return typed.toLowerCase().replace(/o/g, '0').replace(/[il]/g, '1');
 }
 
 export interface EncryptedPayload {

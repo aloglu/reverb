@@ -16,6 +16,8 @@ import { settingsData, type ConnectionRequests } from '../lib/settingsData';
 import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
 import { Warning } from './Warning';
+import { ReadOnlyLinks } from './ReadOnlyLinks';
+import type { StackSummary } from '../lib/api';
 import { Segmented, type SegmentedOption } from './Segmented';
 import { Icon } from '../screens/create/icons';
 import { Swap } from './Swap';
@@ -32,6 +34,7 @@ export type ConnectionState = {
 type Props = {
   user: PublicUser;
   toast: ShowToast;
+  stacks: StackSummary[];
   mcp: ReturnType<typeof useConnections>;
 };
 const base = '/api/connections';
@@ -146,7 +149,7 @@ export function useConnections() {
   return { state, patch, refresh };
 }
 
-export function Connections({ user, toast, mcp }: Props) {
+export function Connections({ user, toast, mcp, stacks }: Props) {
   const { state, patch } = mcp;
   const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
   const [permissionsOpen, showPermissions] = useState(false);
@@ -410,6 +413,7 @@ export function Connections({ user, toast, mcp }: Props) {
                   </button>
                 </div>
               )}
+              <ReadOnlyLinks stacks={stacks} toast={toast} />
             </div>
           ) : !error ? (
             <p className="lib-note">Loading…</p>

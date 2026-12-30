@@ -76,6 +76,13 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     ].join('\n\n'),
   },
   {
+    title: 'Read-only links',
+    body: [
+      'A read-only link lets a device, website or script read your cards. It cannot change them. Open Read-only Links in Settings under Connections, choose which stacks to share and copy the address.',
+      'Anyone with the address can read these cards, so keep it secret. Replace gives the link a new address. Access switches the link off and on.',
+    ].join('\n\n'),
+  },
+  {
     id: 'backups',
     title: 'Backups and stack files',
     body: [

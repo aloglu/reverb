@@ -9,7 +9,7 @@ import { aiDrafts, cards, media, retainedMedia } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 
-const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB
+export const MAX_MEDIA_BYTES = 5 * 1024 * 1024; // 5 MB
 
 export function getMediaDir(config: ServerConfig): string {
   return path.join(config.dataDir, 'media');
@@ -157,6 +157,27 @@ export async function collectCardMediaIds(
   return ids;
 }
 
+/** The image file of a media row, or null if there is none. An image never changes: its browser can keep it. */
+export function imageResponse(config: ServerConfig, row: typeof media.$inferSelect, feed?: Request): Response | null {
+  const name = mediaFileName(row);
+  if (!name || !mediaRowOk(row)) return null;
+  const file = path.join(getMediaDir(config), name);
+  if (!fs.existsSync(file)) return null;
+  const headers = new Headers({ 'Cache-Control': 'private, max-age=31536000, immutable' });
+  if (feed) {
+    // Each image has its own immutable ID. The link still needs to grant access on every use.
+    const tag = '"' + row.id + '"';
+    headers.set('Cache-Control', 'private, no-cache');
+    headers.set('ETag', tag);
+    if (feed.headers.get('if-none-match')?.split(',').some((t) => t.trim().replace(/^W\//, '') === tag))
+      return new Response(null, { status: 304, headers });
+  }
+  headers.set('Content-Type', row.mimeType);
+  headers.set('X-Content-Type-Options', 'nosniff');
+  headers.set('Content-Security-Policy', "default-src 'none'; sandbox");
+  return new Response(fs.readFileSync(file), { headers });
+}
+
 export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
   const app = new Hono();
 
@@ -199,23 +220,10 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       .limit(1);
     if (found.length === 0) return c.json({ error: 'Image not found.' }, 404);
 
-    const row = found[0];
-    const name = mediaFileName(row);
-    if (!name || !mediaRowOk(row)) return c.json({ error: 'Image not found.' }, 404);
-    const filePath = path.join(getMediaDir(config), name);
-    if (!fs.existsSync(filePath)) return c.json({ error: 'Image file missing.' }, 404);
-
-    const data = fs.readFileSync(filePath);
-    return new Response(data, {
-      status: 200,
-      headers: {
-        'Content-Type': row.mimeType,
-        'Cache-Control': 'private, max-age=31536000, immutable',
-        Vary: 'Cookie',
-        'X-Content-Type-Options': 'nosniff',
-        'Content-Security-Policy': "default-src 'none'; sandbox",
-      },
-    });
+    const image = imageResponse(config, found[0]);
+    if (!image) return c.json({ error: 'Image not found.' }, 404);
+    image.headers.set('Vary', 'Cookie');
+    return image;
   });
 
   app.delete('/:id', async (c) => {
@@ -254,26 +262,21 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
   return app;
 }
 
-export async function storeImage(db: ReverbDb, config: ServerConfig, userId: string, buf: Buffer) {
+export function imageRow(userId: string, buf: Buffer) {
   if (!buf.length || buf.length > MAX_MEDIA_BYTES) throw new LibraryError('Image must be smaller than 5 MB.');
   const detected = detectImageFormat(buf);
   if (!detected) {
     throw new LibraryError('Only valid PNG, JPEG, WebP, or GIF images are supported.');
   }
 
-  const id = `med_${crypto.randomUUID()}`;
+  return { id: 'med_' + crypto.randomUUID(), userId, ...detected, sizeBytes: buf.byteLength, createdAt: Date.now() };
+}
+
+export async function storeImage(db: ReverbDb, config: ServerConfig, userId: string, buf: Buffer) {
+  const row = imageRow(userId, buf);
   const dir = getMediaDir(config);
   fs.mkdirSync(dir, { recursive: true });
-  fs.writeFileSync(path.join(dir, `${id}.${detected.ext}`), buf);
-
-  await db.insert(media).values({
-    id,
-    userId: userId,
-    mimeType: detected.mimeType,
-    ext: detected.ext,
-    sizeBytes: buf.byteLength,
-    createdAt: Date.now(),
-  });
-
-  return { id, detected };
+  fs.writeFileSync(path.join(dir, mediaFileName(row)!), buf);
+  await db.insert(media).values(row);
+  return { id: row.id, detected: { mimeType: row.mimeType, ext: row.ext } };
 }

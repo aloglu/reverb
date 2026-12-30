@@ -245,7 +245,7 @@ export async function applyRestore(
     const staged = openDatabase(stagedDb);
     try {
       staged.sqlite.exec(
-        "DELETE FROM push_queue; DELETE FROM push_devices; DELETE FROM sessions; DELETE FROM receipts; DELETE FROM mcp_records WHERE kind NOT IN ('activity','blocked','policy'); UPDATE library_settings SET mcp=0; DELETE FROM auth_tokens; DELETE FROM ai_keys;",
+        "DELETE FROM push_queue; DELETE FROM push_devices; DELETE FROM sessions; DELETE FROM receipts; DELETE FROM mcp_records WHERE kind NOT IN ('activity','blocked','policy'); UPDATE library_settings SET mcp=0; UPDATE read_only_links SET is_on=0; DELETE FROM auth_tokens; DELETE FROM ai_keys;",
       );
       staged.sqlite.exec('PRAGMA wal_checkpoint(TRUNCATE);');
     } finally {
