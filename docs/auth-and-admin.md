@@ -24,14 +24,16 @@ A sign-in lasts 30 days, and each day you use reverb starts the 30 days again. Y
 2. Open **Settings → Account** and select **Open** next to **Passkeys**.
 3. Click **+ Add Passkey** and register the new Passkey.
 
-You can remove old Passkeys from the same list. reverb blocks deleting your last remaining Passkey so you cannot lock yourself out.
+You can remove old Passkeys from the same list. reverb asks before it removes one. reverb blocks deleting your last remaining Passkey so you cannot lock yourself out.
 
 ## Inviting Members
 
 1. Sign in as the admin.
-2. Open **Settings → Members**.
-3. Click **+ Invite** to generate a one-time onboarding link (valid for 24 hours).
+2. In **Settings → Members**, select **Open**.
+3. Click **+ Invite Member** to make a one-time link (valid for 24 hours).
 4. Share the link with the new member so they can choose a display name and register their Passkey.
+
+An invite that nobody has used yet shows at the end of the member list. Select **Cancel** next to it to stop its link.
 
 ## Account Recovery
 

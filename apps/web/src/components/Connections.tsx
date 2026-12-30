@@ -9,11 +9,13 @@ import {
   type Permission,
 } from '@reverb/shared';
 import { apiFetch, type PublicUser } from '../lib/api';
+import type { ShowToast } from '../lib/toast';
 import { playClick } from '../lib/sound';
 import { draftsChanged } from '../lib/draftBoard';
 import { settingsData, type ConnectionRequests } from '../lib/settingsData';
 import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
+import { Warning } from './Warning';
 import { Segmented, type SegmentedOption } from './Segmented';
 import { Icon } from '../screens/create/icons';
 import { Swap } from './Swap';
@@ -29,7 +31,7 @@ export type ConnectionState = {
 };
 type Props = {
   user: PublicUser;
-  toast: (message: string) => void;
+  toast: ShowToast;
   mcp: ReturnType<typeof useConnections>;
 };
 const base = '/api/connections';
@@ -38,6 +40,11 @@ const choices: SegmentedOption<Policy['rights'][Permission]>[] = [
   { value: 'off', label: 'Off' },
   { value: 'ask', label: 'Ask' },
   { value: 'allow', label: 'Allow' },
+];
+/** Adding cards directly has no Ask: cards that wait for an answer are drafts. */
+const direct: typeof choices = [
+  { value: 'off', label: 'Off' },
+  { value: 'allow', label: 'On' },
 ];
 const send = (url: string, method: string, body?: object) =>
   apiFetch<unknown>(url, { method, body: body && JSON.stringify(body) });
@@ -51,33 +58,62 @@ function scrollDialogTop(el: HTMLElement | null) {
   if (panel) panel.scrollTop = 0;
 }
 
-function Access({ policy, update }: { policy: AccountPolicy; update: (rights: Policy['rights']) => void }) {
+type Right = Policy['rights'][Permission];
+/** The same choice for every action. Adding cards directly cannot ask, so it is off then. */
+const allRights = (choice: Right) =>
+  Object.fromEntries(
+    permissionKeys.map((k) => [k, k === 'create' && choice === 'ask' ? 'off' : choice]),
+  ) as Policy['rights'];
+const allSaid: Record<Right, string> = {
+  off: 'Everything is off',
+  ask: 'Everything asks first',
+  allow: 'Everything is allowed',
+};
+
+function Access({
+  policy,
+  update,
+  toast,
+}: {
+  policy: AccountPolicy;
+  update: (rights: Policy['rights']) => void;
+  toast: ShowToast;
+}) {
+  // One choice for all, or null when the actions have different choices.
+  const all =
+    choices.map((c) => c.value).find((v) => {
+      const same = allRights(v);
+      return permissionKeys.every((k) => policy.rights[k] === same[k]);
+    }) ?? null;
   return (
     <>
       <p className="lib-note">
         These choices apply to all your stacks and assistants, including future connections. An assistant can answer its
         own approval forms. Use Off to block an action.
       </p>
+      <div className="lib-line justify-between">
+        <b>All permissions</b>
+        <Segmented
+          ariaLabel="All permissions"
+          options={choices}
+          value={all}
+          onChange={(v) => {
+            // One tap changes every choice, so it can be taken back.
+            const before = policy.rights;
+            update(allRights(v));
+            toast(allSaid[v], 'info', { label: 'Undo', run: () => update(before) });
+          }}
+        />
+      </div>
       {permissionKeys.map((k) => (
         <div key={k} className="lib-line justify-between">
           <span>{permissions[k]}</span>
-          {k === 'create' ? (
-            <button
-              type="button"
-              className={policy.rights.create === 'allow' ? 'switch on' : 'switch'}
-              role="switch"
-              aria-label={permissions.create}
-              aria-checked={policy.rights.create === 'allow'}
-              onClick={() => update({ ...policy.rights, create: policy.rights.create === 'allow' ? 'off' : 'allow' })}
-            />
-          ) : (
-            <Segmented
-              ariaLabel={permissions[k]}
-              options={choices}
-              value={policy.rights[k]}
-              onChange={(v) => update({ ...policy.rights, [k]: v })}
-            />
-          )}
+          <Segmented
+            ariaLabel={permissions[k]}
+            options={k === 'create' ? direct : choices}
+            value={policy.rights[k]}
+            onChange={(v) => update({ ...policy.rights, [k]: v })}
+          />
         </div>
       ))}
     </>
@@ -207,6 +243,9 @@ export function Connections({ user, toast, mcp }: Props) {
     fetchId.current++;
     void savePermissions(state.policy);
   }
+  // Undo in a toast runs later, so it needs the revision of that moment.
+  const latestUpdate = useRef(update);
+  latestUpdate.current = update;
   async function savePermissions(policy: AccountPolicy) {
     lock.current = true;
     block(true);
@@ -252,6 +291,9 @@ export function Connections({ user, toast, mcp }: Props) {
     });
   }
 
+  const connections = state?.connections ?? [];
+  const leaving = connections.find((c) => c.id === askDisconnect);
+
   return (
     <div id="settings-connections" className="settings-section">
       <h2
@@ -276,22 +318,6 @@ export function Connections({ user, toast, mcp }: Props) {
                     disabled={busy}
                     onClick={() => (state.enabled ? setAskDisableServer(true) : setServerEnabled(true))}
                   />
-                  {askDisableServer && (
-                    <div className="lib-actions w-full">
-                      <b>Revoke all connections?</b>
-                      <button type="button" className="t-btn" onClick={() => setAskDisableServer(false)}>
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="t-btn danger-fill primary"
-                        disabled={busy}
-                        onClick={() => setServerEnabled(false)}
-                      >
-                        Disable and revoke
-                      </button>
-                    </div>
-                  )}
                 </div>
               )}
               {!state.allowed ? (
@@ -396,6 +422,25 @@ export function Connections({ user, toast, mcp }: Props) {
         </div>
       </div>
 
+      <SheetModal
+        open={askDisableServer}
+        ariaLabel="Turn Off MCP Server"
+        noFields
+        onClose={() => !busy && setAskDisableServer(false)}
+        maxWidthClass="max-w-sm"
+      >
+        <Warning
+          title="Turn off the MCP server?"
+          action="Turn Off"
+          busy={busy}
+          error={error}
+          onCancel={() => setAskDisableServer(false)}
+          onConfirm={() => setServerEnabled(false)}
+        >
+          This disconnects the assistants of every member. To use them again, each member connects them again.
+        </Warning>
+      </SheetModal>
+
       {state?.policy && (
         <SheetModal
           open={permissionsOpen}
@@ -428,73 +473,64 @@ export function Connections({ user, toast, mcp }: Props) {
               {permissionsError}
             </p>
           </Reveal>
-          <Access policy={state.policy} update={update} />
+          <Access
+            policy={state.policy}
+            update={(rights) => latestUpdate.current(rights)}
+            toast={toast}
+          />
         </SheetModal>
       )}
 
       <SheetModal
         open={assistantsOpen}
-        ariaLabel="Assistants"
+        ariaLabel={leaving ? 'Disconnect Assistant' : 'Assistants'}
         onClose={closeAssistants}
         maxWidthClass="max-w-lg"
       >
-        <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-          <h2 ref={assistantsHeading} className="text-lg font-bold">
-            Assistants
-          </h2>
-          <button
-            type="button"
-            className="t-btn icon-only"
-            aria-label="Close"
-            onClick={closeAssistants}
-          >
-            <Icon name="x" />
-          </button>
-        </div>
-        <div className="lib-content pop-lines">
-          <Reveal open={!!assistantsError}>
-            <p className="lib-note" role="alert">
-              {assistantsError}
-            </p>
-          </Reveal>
-          {state && state.connections.length > 0 ? (
-            state.connections.map((c) => {
-              const asking = askDisconnect === c.id;
-              return (
-                <div key={c.id} className="lib-line">
-                  <div className="min-w-0 flex-1">
-                    <b>{c.name}</b>
-                    <div className="draft-status">{c.domain}</div>
-                  </div>
-                  <Swap id={asking ? 'confirm' : 'idle'} size="width" className="shrink-0">
-                    {asking ? (
-                      <div className="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          className="t-btn"
-                          disabled={busy}
-                          onClick={() => setAskDisconnect('')}
-                        >
-                          Cancel
-                        </button>
-                        <button
-                          type="button"
-                          className="t-btn danger-fill primary"
-                          disabled={busy}
-                          onClick={() =>
-                            void run(setAssistantsError, async () => {
-                              await send(base + '/' + c.id, 'DELETE');
-                              patch({ connections: state.connections.filter((item) => item.id !== c.id) });
-                              setAskDisconnect('');
-                              await refresh();
-                              toast('Access revoked');
-                            })
-                          }
-                        >
-                          Revoke
-                        </button>
+        <Swap id={leaving ? 'ask' : 'list'}>
+          {leaving ? (
+            <Warning
+              heading={assistantsHeading}
+              title={`Disconnect “${leaving.name}”?`}
+              action="Disconnect"
+              busy={busy}
+              error={assistantsError}
+              onCancel={() => setAskDisconnect('')}
+              onConfirm={() =>
+                void run(setAssistantsError, async () => {
+                  await send(base + '/' + leaving.id, 'DELETE');
+                  patch({ connections: connections.filter((item) => item.id !== leaving.id) });
+                  setAskDisconnect('');
+                  await refresh();
+                  toast('Assistant disconnected');
+                })
+              }
+            >
+              It can no longer use your stacks. To use it again, connect it again.
+            </Warning>
+          ) : (
+            <>
+              <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+                <h2 ref={assistantsHeading} className="text-lg font-bold">
+                  Assistants
+                </h2>
+                <button
+                  type="button"
+                  className="t-btn icon-only"
+                  aria-label="Close"
+                  onClick={closeAssistants}
+                >
+                  <Icon name="x" />
+                </button>
+              </div>
+              <div className="lib-content pop-lines">
+                {state && state.connections.length > 0 ? (
+                  state.connections.map((c) => (
+                    <div key={c.id} className="lib-line">
+                      <div className="min-w-0 flex-1">
+                        <b>{c.name}</b>
+                        <div className="draft-status">{c.domain}</div>
                       </div>
-                    ) : (
                       <button
                         type="button"
                         className="t-btn ix-del"
@@ -507,15 +543,15 @@ export function Connections({ user, toast, mcp }: Props) {
                       >
                         Disconnect
                       </button>
-                    )}
-                  </Swap>
-                </div>
-              );
-            })
-          ) : (
-            <p className="lib-note">No assistants connected.</p>
+                    </div>
+                  ))
+                ) : (
+                  <p className="lib-note">No assistants connected.</p>
+                )}
+              </div>
+            </>
           )}
-        </div>
+        </Swap>
       </SheetModal>
 
       <SheetModal

@@ -158,8 +158,9 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(
     permissionsSheet.getByRole('radiogroup', { name: 'Submit drafts' }).getByRole('radio', { name: 'Allow' }),
   ).toBeChecked();
-  const direct = permissionsSheet.getByRole('switch', { name: 'Add cards directly' });
-  await expect(direct).not.toBeChecked();
+  const direct = permissionsSheet.getByRole('radiogroup', { name: 'Add cards directly' });
+  await expect(direct.getByRole('radio')).toHaveText(['Off', 'On']);
+  await expect(direct.getByRole('radio', { name: 'Off' })).toBeChecked();
   const move = permissionsSheet.getByRole('radiogroup', { name: 'Move cards', exact: true });
   await move.getByRole('radio', { name: 'Off' }).click();
   await expect.poll(permissions).toMatchObject({ move: 'off' });
@@ -216,7 +217,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   expect(draft.reviewUrl).toBe(baseURL + '/drafts/' + draft.batchId);
   expect(await serverCards(page, stack.id)).toEqual([]);
   await button(page, 'Edit').click();
-  await direct.click();
+  await direct.getByRole('radio', { name: 'On' }).click();
   await expect.poll(permissions).toMatchObject({ create: 'allow' });
   await permissionsSheet.getByRole('button', { name: 'Close' }).click();
   const added = await sendTool('create_cards', { stackId: stack.id, cards: [{ front: 'Direct' }] });
@@ -283,7 +284,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(health.getByText(another.name, { exact: true })).toBeVisible();
   await nav.getByRole('button', { name: 'Settings' }).click();
   await button(page, 'Edit').click();
-  await direct.click();
+  await direct.getByRole('radio', { name: 'Off' }).click();
   await expect.poll(permissions).toMatchObject({ create: 'off' });
   await permissionsSheet.getByRole('button', { name: 'Close' }).click();
   await expect(permissionsSheet).toHaveCount(0);
@@ -294,11 +295,13 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' }).click();
   await checkSheet(page);
-  await assistantsDialog.getByRole('button', { name: 'Cancel' }).click();
+  const disconnect = page.getByRole('dialog', { name: 'Disconnect Assistant' });
+  await expect(disconnect.getByText('Disconnect “Test assistant”?')).toBeVisible();
+  await disconnect.getByRole('button', { name: 'Cancel' }).click();
   await expect(assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' })).toBeVisible();
   await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Disconnect Test assistant' }).click();
-  await assistantsDialog.getByRole('button', { name: 'Revoke' }).click();
+  await disconnect.getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(assistantsDialog.getByText('No assistants connected.')).toBeVisible();
   await checkSheet(page);
   await assistantsDialog.getByRole('button', { name: 'Close' }).click();
@@ -307,7 +310,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(button(page, 'Edit')).toBeFocused();
   expect((await page.request.get('/mcp', { headers })).status()).toBe(401);
   await server.click();
-  await button(page, 'Disable and revoke').click();
+  await page.getByRole('dialog', { name: 'Turn Off MCP Server' }).getByRole('button', { name: 'Turn Off' }).click();
   await expect(server).not.toBeChecked();
 
   // A submitted batch belongs to the account, even after disconnection.
@@ -562,7 +565,7 @@ test('a concurrent edit can be recovered without overwriting the other device', 
 test('a deleted stack and its cards return from Settings', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Return this card', back: 'Answer' }]);
   await page.goto('/stacks/' + stack.slug + '/edit');
-  await button(page, 'More stack actions').click();
+  await button(page, 'More for ' + stack.name).click();
   await page.getByRole('menuitem', { name: /Delete Stack/i }).click();
   await button(page, 'Delete Stack').click();
   await expect(page).toHaveURL(/\/$/);
@@ -718,7 +721,7 @@ test('Trash and MCP Permissions keep Settings in position and use one sheet entr
   await expect(panel).toHaveCount(0);
   if (!enabled) {
     await server.click();
-    await button(page, 'Disable and revoke').click();
+    await page.getByRole('dialog', { name: 'Turn Off MCP Server' }).getByRole('button', { name: 'Turn Off' }).click();
     await expect(server).not.toBeChecked();
   }
 });
@@ -846,7 +849,7 @@ test.describe('Popup text at fractional display scaling', () => {
     await expect(sheet).toHaveCount(0);
     if (!enabled) {
       await server.click();
-      await button(page, 'Disable and revoke').click();
+      await page.getByRole('dialog', { name: 'Turn Off MCP Server' }).getByRole('button', { name: 'Turn Off' }).click();
       await expect(server).not.toBeChecked();
     }
   });
@@ -922,7 +925,7 @@ test('standalone approval shows a card and reveals all cards in a stack before t
   await page.locator('#settings-connections .lib-line').filter({ hasText: 'Assistants' }).getByRole('button', { name: 'Open' }).click();
   const assistants = page.getByRole('dialog', { name: 'Assistants' });
   await assistants.getByRole('button', { name: 'Disconnect Test assistant' }).click();
-  await assistants.getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('dialog', { name: 'Disconnect Assistant' }).getByRole('button', { name: 'Disconnect', exact: true }).click();
   await expect(assistants.getByText('No assistants connected.')).toBeVisible();
 });
 
@@ -1000,7 +1003,7 @@ test('assistant newStackName shows in Drafts and review, can be changed, and mer
   await page.locator('#settings-connections .lib-line').filter({ hasText: 'Assistants' }).getByRole('button', { name: 'Open' }).click();
   const assistants = page.getByRole('dialog', { name: 'Assistants' });
   await assistants.getByRole('button', { name: 'Disconnect Test assistant' }).click();
-  await assistants.getByRole('button', { name: 'Revoke' }).click();
+  await page.getByRole('dialog', { name: 'Disconnect Assistant' }).getByRole('button', { name: 'Disconnect', exact: true }).click();
 });
 
 test('Assistants and Recent Activity popups scroll under a sticky heading and keep action buttons compact on small phones', { tag: '@once' }, async ({ page }) => {
@@ -1100,7 +1103,7 @@ test('Assistants and Recent Activity popups scroll under a sticky heading and ke
   }
 });
 
-test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with MCP Server', { tag: '@once' }, async ({ page, browser }) => {
+test('MCP Access in Edit Member asks before it turns off and agrees with MCP Server', { tag: '@once' }, async ({ page, browser }) => {
   // Invite a member and join with a virtual passkey.
   const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
   const guest = await browser.newContext({ storageState: { cookies: [], origins: [] } });
@@ -1145,17 +1148,17 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     const mcpAccess = dialog.getByRole('switch', { name: 'MCP Access' });
     await expect(mcpAccess).toBeChecked();
 
-    // Turning off asks with "Disconnects assistants.", Cancel, Turn Off.
+    // Turning off asks first, like the other warnings.
+    const ask = page.getByRole('dialog', { name: 'Turn Off MCP Access' });
     await mcpAccess.click();
-    await expect(dialog.getByText('Disconnects assistants.')).toBeVisible();
+    await expect(ask.getByText(`Turn off MCP access for ${memberName}?`)).toBeVisible();
     await checkSheet(page);
-    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await ask.getByRole('button', { name: 'Cancel' }).click();
     await expect(mcpAccess).toBeChecked();
     await checkSheet(page);
 
-    // Turning off -> Turn Off saves immediately without clicking Save Changes.
     await mcpAccess.click();
-    await dialog.getByRole('button', { name: 'Turn Off' }).click();
+    await ask.getByRole('button', { name: 'Turn Off' }).click();
     await expect(mcpAccess).not.toBeChecked();
     await checkSheet(page);
 
@@ -1169,7 +1172,7 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
     // Turning on works immediately without confirmation.
     await dialog.getByRole('switch', { name: 'MCP Access' }).click();
     await expect(dialog.getByRole('switch', { name: 'MCP Access' })).toBeChecked();
-    await expect(dialog.getByRole('button', { name: 'Turn Off' })).toHaveCount(0);
+    await expect(ask).toHaveCount(0);
     await dialog.getByRole('button', { name: 'Close' }).click();
     await expect(dialog).toHaveCount(0);
 
@@ -1186,7 +1189,7 @@ test('MCP Access in Edit Member toggles with Cancel and Turn Off and agrees with
 
     // Turning MCP Server off hides MCP Access again.
     await mcpServerSwitch.click();
-    await button(page, 'Disable and revoke').click();
+    await page.getByRole('dialog', { name: 'Turn Off MCP Server' }).getByRole('button', { name: 'Turn Off' }).click();
     await expect(mcpServerSwitch).not.toBeChecked();
     await openList(page, 'Members');
     await memberRow.getByRole('button', { name: `Edit ${memberName}` }).click();
@@ -1403,10 +1406,10 @@ test('Stack Index batch actions and counts apply only to visible search results'
   await page.goto(`/stacks/${stack.slug}/edit`);
   await page.getByLabel('Select Alpha keep').check();
   await page.getByLabel('Select Beta delete').check();
-  await expect(page.getByText('2 of 2 selected')).toBeVisible();
+  await expect(page.getByText('2 selected')).toBeVisible();
 
-  await page.getByPlaceholder(`Search ${stack.name}…`).fill('Beta');
-  await expect(page.getByText('1 of 1 selected')).toBeVisible();
+  await page.getByRole('searchbox', { name: `Search ${stack.name}` }).fill('Beta');
+  await expect(page.getByText('1 selected')).toBeVisible();
 
   const dock = page.getByRole('toolbar', { name: 'Selected cards' });
   await dock.getByRole('button', { name: 'Delete' }).click();
@@ -1414,7 +1417,7 @@ test('Stack Index batch actions and counts apply only to visible search results'
   await dock.getByRole('button', { name: 'Delete' }).click();
   await expect(page.getByText('Moved 1 card to Trash')).toBeVisible();
 
-  await page.getByPlaceholder(`Search ${stack.name}…`).fill('');
+  await page.getByRole('searchbox', { name: `Search ${stack.name}` }).fill('');
   await expect(page.getByLabel('Select Alpha keep')).toBeChecked();
   expect((await serverCards(page, stack.id)).map((c) => c.front)).toEqual(['Alpha keep']);
 });
@@ -1463,7 +1466,7 @@ test('Stack Index rows show outside edits without clobbering focused edits or re
     const busySaved = page.waitForResponse(
       (r) => r.url().includes(`/api/cards/${busyCard.id}`) && r.request().method() === 'PATCH' && r.ok(),
     );
-    await page.getByPlaceholder(`Search ${stack.name}…`).click();
+    await page.getByRole('searchbox', { name: `Search ${stack.name}` }).click();
     await busySaved;
 
     await watchedRow.locator('.ac-f').click();
@@ -1474,7 +1477,7 @@ test('Stack Index rows show outside edits without clobbering focused edits or re
     // Still focused: must not replace text mid-focus.
     await expect(watchedRow.locator('.ac-f')).toHaveText('Watched card');
     // Leaving without a local change now shows the newer text.
-    await page.getByPlaceholder(`Search ${stack.name}…`).click();
+    await page.getByRole('searchbox', { name: `Search ${stack.name}` }).click();
     await expect(watchedRow.locator('.ac-f')).toHaveText('Watched edited outside');
 
     // 2. Late list response that started before a row's save must not revert the saved row.
@@ -1504,7 +1507,7 @@ test('Stack Index rows show outside edits without clobbering focused edits or re
     );
     await idleRow.locator('.ac-f').click();
     await page.keyboard.type(' saved');
-    await page.getByPlaceholder(`Search ${stack.name}…`).click();
+    await page.getByRole('searchbox', { name: `Search ${stack.name}` }).click();
     await localSave;
 
     // Release the stale list response and wait for the fresh refetch to settle.

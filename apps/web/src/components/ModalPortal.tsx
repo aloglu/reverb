@@ -112,6 +112,11 @@ function focusableIn(root: HTMLElement): HTMLElement[] {
   );
 }
 
+export function openDialog() {
+  const dialogs = document.querySelectorAll<HTMLElement>('[role="dialog"][data-state="open"]');
+  return dialogs[dialogs.length - 1];
+}
+
 interface SheetModalProps {
   open: boolean;
   onClose: () => void;
@@ -161,23 +166,15 @@ export function SheetModal({
     // The panel itself takes focus, not its first field: on a phone a focused field opens the keyboard.
     panel.focus({ preventScroll: true });
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== 'Tab') return;
+      if (e.key !== 'Tab' || openDialog() !== panel) return;
       const items = focusableIn(panel);
-      if (items.length === 0) {
-        e.preventDefault();
-        panel.focus();
-        return;
-      }
-      const head = items[0];
-      const tail = items[items.length - 1];
-      const active = document.activeElement;
-      if (e.shiftKey && (active === head || active === panel || !panel.contains(active))) {
-        e.preventDefault();
-        tail.focus();
-      } else if (!e.shiftKey && (active === tail || !panel.contains(active))) {
-        e.preventDefault();
-        head.focus();
-      }
+      const toast = document.querySelector<HTMLElement>('.toast-pill[data-state="open"] .toast-act');
+      if (toast && toast.getClientRects().length) items.push(toast);
+      const index = items.indexOf(document.activeElement as HTMLElement);
+      if (!toast && index >= 0 && (e.shiftKey ? index > 0 : index < items.length - 1)) return;
+      e.preventDefault();
+      const next = e.shiftKey ? (index <= 0 ? items.length - 1 : index - 1) : index + 1;
+      (items[next] ?? items[0] ?? panel).focus();
     };
     document.addEventListener('keydown', onKey);
     return () => {

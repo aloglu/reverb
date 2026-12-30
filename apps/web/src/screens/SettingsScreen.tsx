@@ -1,11 +1,12 @@
 import { Notifications, type DeviceNotifications } from '../components/Notifications';
 import {hasDraftEdits} from '../lib/draftBoard';
 import { Connections, useConnections } from '../components/Connections';
+import { Members } from '../components/Members';
+import { Warning } from '../components/Warning';
 import { LibrarySettings, TrashSection } from '../components/Library';
 import { useEffect, useRef, useState } from 'react';
 import { useScreenReady } from '../components/ScreenStage';
 import { NumberSetting, StudyPresetsSection } from '../components/StudyPresetsSection';
-import { Reveal } from '../components/Field';
 import { startRegistration } from '@simplewebauthn/browser';
 import type { PublicKeyCredentialCreationOptionsJSON } from '@simplewebauthn/browser';
 import {
@@ -65,20 +66,6 @@ interface SettingsScreenProps {
   onToast: ShowToast;
 }
 
-/** "Today", "Yesterday", "3 days ago", or a date; "Never" before the first review. */
-function lastReviewText(at: number | null): string {
-  if (at == null) return 'Never';
-  const day = (t: number) => {
-    const d = new Date(t);
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  };
-  const days = Math.round((day(Date.now()) - day(at)) / 86_400_000);
-  if (days <= 0) return 'Today';
-  if (days === 1) return 'Yesterday';
-  if (days < 7) return `${days} days ago`;
-  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' });
-}
-
 /** Settings shows once its data is ready, complete, so no section appears late. */
 
 export function SettingsScreen(props: SettingsScreenProps) {
@@ -114,19 +101,16 @@ function SettingsContent({
   onLogout,
   onToast,
 }: SettingsScreenProps & { refreshSpeech: boolean }) {
-  const [generatedLink, setGeneratedLink] = useState<{ kind: 'invite' | 'recovery'; url: string } | null>(null);
-  const [members, setMembers] = useState<AdminUserItem[]>(adminUsers);
-  const [editingMember, setEditingMember] = useState<AdminUserItem | null>(null);
-  // One sheet for the members: the list, then the member that Edit opens.
-  const [membersOpen, setMembersOpen] = useState(false);
   const [passkeysOpen, setPasskeysOpen] = useState(false);
-  const [editName, setEditName] = useState('');
-  const [confirmDeleteMember, setConfirmDeleteMember] = useState(false);
   const [confirmSignOutOthers, setConfirmSignOutOthers] = useState(false);
+  const [signingOutOthers, setSigningOutOthers] = useState(false);
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null);
   const [unsentOnLogout, setUnsentOnLogout] = useState(0);
-  const [memberResetLink, setMemberResetLink] = useState<{ url: string; expiresAt: number } | null>(null);
-  const [resetCopied, setResetCopied] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
+  /** The passkey that the popup asks about, or ''. */
+  const [removingId, setRemovingId] = useState('');
+  const [removeBusy, setRemoveBusy] = useState(false);
+  const passkeysHeading = useRef<HTMLHeadingElement>(null);
   const [versionInfo, setVersionInfo] = useState<{
     currentVersion: string;
     latestVersion?: string | null;
@@ -134,38 +118,12 @@ function SettingsContent({
     releaseUrl?: string;
   }>(() => settingsData().version ?? { currentVersion: '' });
   const [checkingVersion, setCheckingVersion] = useState(false);
-  const [busyAction, setBusyAction] = useState<string | null>(null);
   const mcp = useConnections();
-  const mcpState = mcp.state;
-  const [confirmMcpOff, setConfirmMcpOff] = useState(false);
-  const [memberModalError, setMemberModalError] = useState('');
-  // A response for a closed member must never reach the next member's form or clipboard.
-  const memberVisit = useRef(0);
-  function leaveMember() {
-    memberVisit.current++;
-    setEditingMember(null);
-    setConfirmDeleteMember(false);
-  }
-  function closeMembers() {
-    memberVisit.current++;
-    setMembersOpen(false);
-  }
   function closePasskeys() {
     setPasskeysOpen(false);
     setRenaming(null);
+    setRemovingId('');
   }
-  useEffect(() => () => { memberVisit.current++; }, []);
-  const memberPanelRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!membersOpen) return;
-    memberPanelRef.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
-  }, [membersOpen, editingMember, confirmMcpOff, confirmDeleteMember]);
-
-  useEffect(() => {
-    setMembers(adminUsers);
-  }, [adminUsers]);
-
   useEffect(() => {
     apiFetch<{ currentVersion: string }>('/api/version')
       .then((v) => setVersionInfo(v))
@@ -193,110 +151,11 @@ function SettingsContent({
     }
   }
 
-  function editMember(member: AdminUserItem) {
-    playClick(340, 0.02);
-    memberVisit.current++;
-    setEditingMember(member);
-    setEditName(member.displayName);
-    setConfirmDeleteMember(false);
-    setConfirmMcpOff(false);
-    setMemberModalError('');
-    setMemberResetLink(null);
-    setResetCopied(false);
-    const visit = memberVisit.current;
-    void mcp.refresh().catch((err) => {
-      if (visit === memberVisit.current) setMemberModalError(err.message);
-    });
-  }
-
-  async function handleMemberMcpAccess(memberId: string, nextEnabled: boolean) {
-    if (busyAction || !mcpState) return;
-    const visit = memberVisit.current;
-    setBusyAction('mcpAccess');
-    setMemberModalError('');
-    try {
-      await apiFetch('/api/connections/admin', {
-        method: 'PATCH',
-        body: JSON.stringify({ enabled: nextEnabled, userId: memberId }),
-      });
-      const blocked = mcpState.blocked.filter((id) => id !== memberId);
-      if (!nextEnabled) blocked.push(memberId);
-      mcp.patch({ blocked });
-      if (visit === memberVisit.current) setConfirmMcpOff(false);
-      playClick(420);
-    } catch (err) {
-      if (visit === memberVisit.current) {
-        setMemberModalError(err instanceof Error ? err.message : 'Could not update MCP access');
-      }
-    } finally {
-      setBusyAction(null);
-    }
-    void mcp.refresh().catch(() => {});
-  }
-
-  async function handleSaveMemberModal(e: React.FormEvent) {
-    e.preventDefault();
-    if (!editingMember || busyAction) return;
-    const target = editingMember;
-    const nextName = editName.trim();
-    if (!nextName) {
-      onToast('Enter a member name');
-      return;
-    }
-    const visit = memberVisit.current;
-    setBusyAction('saveMember');
-    setMemberModalError('');
-    try {
-      if (nextName !== target.displayName) {
-        await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ displayName: nextName }),
-        });
-      }
-      setMembers((prev) =>
-        prev.map((m) =>
-          m.id === target.id
-            ? {
-                ...m,
-                displayName: nextName,
-              }
-            : m,
-        ),
-      );
-      playClick(500);
-      if (visit === memberVisit.current) leaveMember();
-      onToast('Member updated');
-      onRefreshAccount().catch(() => {});
-    } catch (err) {
-      if (visit === memberVisit.current) setMemberModalError(err instanceof Error ? err.message : 'Could not update member');
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  async function handleDeleteMember(target: AdminUserItem) {
-    if (busyAction) return;
-    const visit = memberVisit.current;
-    setBusyAction('deleteMember');
-    setMemberModalError('');
-    try {
-      await apiFetch(`/api/admin/users/${encodeURIComponent(target.id)}`, { method: 'DELETE' });
-      setMembers((prev) => prev.filter((m) => m.id !== target.id));
-      if (visit === memberVisit.current) leaveMember();
-      playClick(260);
-      onToast(`Deleted ${target.displayName}`);
-      onRefreshAccount().catch(() => {});
-    } catch (err) {
-      if (visit === memberVisit.current) setMemberModalError(err instanceof Error ? err.message : 'Could not delete member');
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
   async function handleSignOutOthers() {
-    setConfirmSignOutOthers(false);
+    setSigningOutOthers(true);
     try {
       const res = await apiFetch<{ signedOut: number }>('/api/auth/sessions/sign-out-others', { method: 'POST' });
+      setConfirmSignOutOthers(false);
       onToast(
         res.signedOut === 0
           ? 'No other devices were signed in'
@@ -304,6 +163,8 @@ function SettingsContent({
       );
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Could not sign out other devices');
+    } finally {
+      setSigningOutOthers(false);
     }
   }
 
@@ -340,68 +201,39 @@ function SettingsContent({
     }
   }
 
+  // Keep focus in the popup when the key that was pressed leaves with its view.
+  useEffect(() => {
+    if (passkeysOpen) passkeysHeading.current?.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+  }, [passkeysOpen, removingId]);
+
   async function handleDeletePasskey(id: string) {
+    setRemoveBusy(true);
     try {
       await apiFetch(`/api/auth/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' });
       playClick(320);
       onToast('Passkey removed');
       await onRefreshAccount();
+      setRemovingId('');
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Cannot remove passkey');
-    }
-  }
-
-  async function handleMintInvite() {
-    if (busyAction) return;
-    setBusyAction('invite');
-    try {
-      const res = await apiFetch<{ url: string }>('/api/admin/invites', { method: 'POST' });
-      setGeneratedLink({ kind: 'invite', url: res.url });
-      navigator.clipboard?.writeText(res.url).catch(() => {});
-      playClick(480);
-      onToast('Invite link copied');
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Could not create invite link');
     } finally {
-      setBusyAction(null);
+      setRemoveBusy(false);
     }
   }
 
-  async function copyResetLink(url: string) {
-    try {
-      await navigator.clipboard.writeText(url);
-      setResetCopied(true);
-      window.setTimeout(() => setResetCopied(false), 2000);
-    } catch {
-      // No clipboard (for example, an http address): the link stays on screen to copy by hand.
-      setResetCopied(false);
-    }
+  // The popup keeps its words while it closes.
+  const lastUnsent = useRef({ words: '', one: false });
+  if (unsentOnLogout > 0) {
+    const one = unsentOnLogout === 1;
+    lastUnsent.current = {
+      one,
+      words: hasDraftEdits()
+        ? one ? '1 draft is' : `${unsentOnLogout} items, with drafts, are`
+        : one ? '1 answer is' : `${unsentOnLogout} answers are`,
+    };
   }
-
-  async function handleMintRecovery(userId: string) {
-    if (busyAction) return;
-    const visit = memberVisit.current;
-    setBusyAction(`recover:${userId}`);
-    setMemberModalError('');
-    try {
-      const res = await apiFetch<{ url: string; expiresAt: number }>(`/api/admin/users/${encodeURIComponent(userId)}/recovery`, {
-        method: 'POST',
-      });
-      if (visit !== memberVisit.current) return;
-      setMemberResetLink({ url: res.url, expiresAt: res.expiresAt });
-      playClick(480);
-      await copyResetLink(res.url);
-    } catch (err) {
-      if (visit === memberVisit.current) setMemberModalError(err instanceof Error ? err.message : 'Could not create reset link');
-    } finally {
-      setBusyAction(null);
-    }
-  }
-
-  // The link row keeps its last link while it closes.
-  const lastLink = useRef(generatedLink);
-  if (generatedLink) lastLink.current = generatedLink;
-  const shownLink = generatedLink ?? lastLink.current ?? { kind: 'invite' as const, url: '' };
+  const unsent = lastUnsent.current;
+  const removing = passkeys.find((pk) => pk.id === removingId);
 
   const navSections = [
     { id: 'settings-preferences', label: 'Preferences' },
@@ -593,35 +425,6 @@ function SettingsContent({
             </div>
           </div>
 
-          {unsentOnLogout > 0 && (
-            <div className="flex items-center justify-between gap-3 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
-              <span className="text-sm min-w-0">
-                {hasDraftEdits() ? (unsentOnLogout === 1 ? '1 draft is' : `${unsentOnLogout} items including drafts are`) : unsentOnLogout === 1 ? '1 answer is' : `${unsentOnLogout} answers are`} not saved yet.
-                <span style={{ color: 'var(--ink-2)' }}>
-                  {' '}
-                  If you sign out now, {unsentOnLogout === 1 ? 'it is' : 'they are'} lost.
-                </span>
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button className="t-btn" onClick={() => setUnsentOnLogout(0)}>
-                  Keep
-                </button>
-                <button
-                  className="t-btn primary"
-                  style={
-                    {
-                      background: 'var(--c-again)',
-                      '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
-                    } as React.CSSProperties
-                  }
-                  onClick={() => onLogout(true)}
-                >
-                  Sign Out
-                </button>
-              </div>
-            </div>
-          )}
-
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">
               Passkeys
@@ -634,24 +437,9 @@ function SettingsContent({
 
           <div className="flex items-center justify-between gap-4 px-4 py-3.5 border-b" style={{ borderColor: 'var(--line)' }}>
             <span className="text-sm font-semibold">Other Devices</span>
-            <Swap id={confirmSignOutOthers ? 'confirm' : 'idle'}>
-            {!confirmSignOutOthers ? (
-              <div>
-                <button className="t-btn" onClick={() => setConfirmSignOutOthers(true)}>
-                  Sign Out Others
-                </button>
-              </div>
-            ) : (
-              <div className="flex items-center gap-1.5">
-                <button className="t-btn" onClick={() => setConfirmSignOutOthers(false)}>
-                  Keep
-                </button>
-                <button className="t-btn primary" onClick={handleSignOutOthers}>
-                  Sign Out
-                </button>
-              </div>
-            )}
-            </Swap>
+            <button className="t-btn" aria-haspopup="dialog" onClick={() => setConfirmSignOutOthers(true)}>
+              Sign Out Others…
+            </button>
           </div>
 
           <ClearHistoryRow userId={user.id} onCleared={() => void onRefreshAccount().catch(() => {})} onToast={onToast} />
@@ -668,62 +456,7 @@ function SettingsContent({
             className="rounded-2xl overflow-hidden"
             style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
           >
-            <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-              <div className="text-sm font-semibold">Invite Member</div>
-              <button className="t-btn primary" onClick={handleMintInvite}>
-                + Invite
-              </button>
-            </div>
-
-            <Reveal open={!!generatedLink}>
-              <div className="flex items-center gap-2 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-                <input
-                  readOnly
-                  className="t-input flex-1 min-w-0 font-mono text-xs"
-                  value={shownLink.url}
-                  onFocus={(e) => e.currentTarget.select()}
-                  aria-label={shownLink.kind === 'invite' ? 'Invite link' : 'Passkey reset link'}
-                />
-                <button
-                  type="button"
-                  className="t-btn"
-                  onClick={() => {
-                    navigator.clipboard?.writeText(shownLink.url).catch(() => {});
-                    playClick(460);
-                    onToast('Link copied');
-                  }}
-                >
-                  Copy
-                </button>
-                <button
-                  type="button"
-                  className="t-btn icon-only"
-                  onClick={() => setGeneratedLink(null)}
-                  aria-label="Dismiss link"
-                  title="Dismiss"
-                >
-                  ×
-                </button>
-              </div>
-            </Reveal>
-
-            <div className="flex items-center justify-between gap-4 px-4 py-3">
-              <div className="text-sm font-semibold">
-                Members
-                <span className="row-count tabular-nums">{members.length}</span>
-              </div>
-              <button
-                type="button"
-                className="t-btn shrink-0"
-                aria-haspopup="dialog"
-                onClick={() => {
-                  leaveMember();
-                  setMembersOpen(true);
-                }}
-              >
-                Open
-              </button>
-            </div>
+            <Members user={user} list={adminUsers} mcp={mcp} onChanged={onRefreshAccount} toast={onToast} />
           </div>
         </div>
       )}
@@ -786,320 +519,143 @@ function SettingsContent({
       </div>
       </div>
 
-      <SheetModal open={passkeysOpen} ariaLabel="Passkeys" onClose={closePasskeys} maxWidthClass="max-w-lg">
-        <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-          <h2 className="text-lg font-bold">Passkeys</h2>
-          <button type="button" className="t-btn icon-only" aria-label="Close" onClick={closePasskeys}>
-            <Icon name="x" />
-          </button>
-        </div>
-        <div className="pop-list">
-          <ItemList label="Your passkeys">
-            {passkeys.map((pk) => {
-              const editing = renaming?.id === pk.id;
-              return (
-                <ListItem
-                  key={pk.id}
-                  accent
-                  icon={ListIcons.key}
-                  main={
-                    <Swap id={editing ? 'edit' : 'view'}>
-                      {editing ? (
-                        <label className="item-field-hit">
-                        <input
-                          className="t-input item-field w-full"
-                          aria-label="Passkey name"
-                          maxLength={60}
-                          autoFocus={canAutoFocus()}
-                          value={renaming.value}
-                          onChange={(e) => setRenaming({ id: pk.id, value: e.target.value })}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter') void handleRenamePasskey();
-                            if (e.key === 'Escape') {
-                              // Only the rename ends; the popup stays open.
-                              e.stopPropagation();
-                              setRenaming(null);
-                            }
-                          }}
-                        />
-                        </label>
-                      ) : (
-                        <ItemLines title={pk.deviceLabel} detail={passkeyDates(pk)} />
-                      )}
-                    </Swap>
-                  }
-                  actions={
-                    <Swap id={editing ? 'edit' : 'view'}>
-                      {editing ? (
-                        <div className="flex items-center gap-1.5">
-                          <button className="t-btn small-key" onClick={() => setRenaming(null)}>
-                            Cancel
-                          </button>
-                          <button className="t-btn small-key primary" onClick={() => void handleRenamePasskey()} disabled={!renaming.value.trim()}>
-                            Save
-                          </button>
-                        </div>
-                      ) : (
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            className="t-btn small-key"
-                            aria-label={`Edit ${pk.deviceLabel}`}
-                            onClick={() => setRenaming({ id: pk.id, value: pk.deviceLabel })}
-                          >
-                            Edit
-                          </button>
-                          {passkeys.length > 1 && (
-                            <button className="t-btn small-key" onClick={() => handleDeletePasskey(pk.id)}>
-                              Remove
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </Swap>
-                  }
-                />
-              );
-            })}
-          </ItemList>
-        </div>
-        <div className="pop-foot">
-          <button type="button" className="t-btn primary" onClick={handleAddDevice}>
-            + Add Passkey
-          </button>
-        </div>
-      </SheetModal>
-
-      {/* Members: the list, and the member that Edit opens, in one sheet. */}
-      <SheetModal
-        open={membersOpen}
-        ariaLabel={!editingMember ? 'Members' : confirmDeleteMember ? 'Delete Member' : 'Edit Member'}
-        onClose={closeMembers}
-        maxWidthClass="max-w-md"
-      >
-        <Swap id={!editingMember ? 'list' : confirmDeleteMember ? 'delete' : 'edit'}>
-          {!editingMember ? (
-          <div ref={memberPanelRef}>
-            <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-              <h2 className="text-lg font-bold">Members</h2>
-              <button type="button" className="t-btn icon-only" aria-label="Close" onClick={closeMembers}>
-                <Icon name="x" />
-              </button>
-            </div>
-            <div className="lib-content pop-lines">
-              {members.map((m) => (
-                <div key={m.id} className="lib-line">
-                  <div className="min-w-0 flex-1">
-                    <b className="block truncate">{m.displayName}</b>
-                    <div className="draft-status">{m.role === 'admin' ? 'Admin' : 'Member'}</div>
-                  </div>
-                  <button type="button" className="t-btn shrink-0" aria-label={`Edit ${m.displayName}`} onClick={() => editMember(m)}>
-                    Edit
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-          ) : confirmDeleteMember ? (
-          // The same question as for a stack. Cancel goes back to the form, with its changes.
-          <div ref={memberPanelRef} className="flex flex-col gap-4">
-            <div className="text-base font-bold">Delete “{editingMember.displayName}”?</div>
-            <p className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-              This permanently removes the member
-              {editingMember.stackCount > 0 &&
-                `, with ${editingMember.stackCount.toLocaleString()} ${editingMember.stackCount === 1 ? 'stack' : 'stacks'}, ${editingMember.cardCount.toLocaleString()} ${editingMember.cardCount === 1 ? 'card' : 'cards'} and the study history`}
-              . <b style={{ color: 'var(--ink)' }}>You cannot undo this.</b>
-            </p>
-            <div className="flex justify-end gap-2">
-              <button type="button" className="t-btn" onClick={() => setConfirmDeleteMember(false)}>
-                Cancel
-              </button>
-              <button
-                type="button"
-                className="t-btn primary danger-fill"
-                disabled={busyAction === 'deleteMember'}
-                onClick={() => handleDeleteMember(editingMember)}
-              >
-                {busyAction === 'deleteMember' ? 'Deleting…' : 'Delete Member'}
-              </button>
-            </div>
-            <Reveal open={!!memberModalError}>
-              <p className="draft-status" role="alert">
-                {memberModalError}
-              </p>
-            </Reveal>
-          </div>
-          ) : (
-          <form className="flex flex-col" onSubmit={handleSaveMemberModal}>
-            <div ref={memberPanelRef} className="sheet-heading z-10 flex min-h-11 items-center gap-3">
-              <button type="button" className="t-btn icon-only" aria-label="Back to Members" title="Back" onClick={leaveMember}>
-                <Icon name="back" />
-              </button>
-              <div className="min-w-0 flex-1">
-                <h2 className="text-lg font-bold">
-                  Edit Member
-                </h2>
-                <div className="text-xs mt-0.5" style={{ color: 'var(--ink-3)' }}>
-                  {editingMember.role === 'admin' ? 'Admin' : 'Member'} since{' '}
-                  {new Date(editingMember.createdAt).toLocaleDateString(undefined, { day: 'numeric', month: 'long', year: 'numeric' })}
-                </div>
-              </div>
-              <button
-                type="button"
-                className="t-btn icon-only"
-                onClick={closeMembers}
-                title="Close"
-                aria-label="Close"
-              >
-                <Icon name="x" />
-              </button>
-            </div>
-
-            {/* What this member has: the numbers lead, the words follow. */}
-            <dl className="member-stats">
-              <div>
-                <dt>Cards</dt>
-                <dd>{editingMember.cardCount.toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>Stacks</dt>
-                <dd>{editingMember.stackCount.toLocaleString()}</dd>
-              </div>
-              <div>
-                <dt>Last Review</dt>
-                <dd>{lastReviewText(editingMember.lastReviewAt)}</dd>
-              </div>
-            </dl>
-
-            <div className="flex flex-col gap-1.5 pb-4">
-              <label htmlFor="member-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                Name
-              </label>
-              <input
-                id="member-name"
-                className="t-input w-full"
-                value={editName}
-                onChange={(e) => setEditName(e.target.value)}
-                maxLength={60}
-                required
-              />
-            </div>
-
-            {editingMember.id !== user.id && (
-              <>
-                <div className="member-row">
-                  <span className="text-sm font-semibold">Passkey</span>
-                  <button
-                    type="button"
-                    className="t-btn"
-                    disabled={busyAction !== null}
-                    onClick={() => handleMintRecovery(editingMember.id)}
-                  >
-                    {memberResetLink ? 'Make New Link' : 'Make Reset Link'}
-                  </button>
-                </div>
-                <Reveal open={!!memberResetLink}>
-                  <div className="member-link">
-                    <div className="flex items-center gap-2">
-                      <span className="member-link-url" aria-label="Passkey reset link">
-                        {memberResetLink?.url ?? ''}
-                      </span>
-                      <button
-                        type="button"
-                        className="t-btn member-copy"
-                        onClick={() => memberResetLink && copyResetLink(memberResetLink.url).then(() => playClick(460))}
-                      >
-                        {resetCopied ? 'Copied' : 'Copy'}
-                      </button>
-                    </div>
-                    <p className="text-xs" style={{ color: 'var(--ink-3)' }}>
-                      Send it to {editingMember.displayName}. It works once, until{' '}
-                      {memberResetLink
-                        ? new Date(memberResetLink.expiresAt).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })
-                        : ''}
-                      , and signs them out on all devices.
-                    </p>
-                  </div>
-                </Reveal>
-              </>
-            )}
-
-            {mcpState?.enabled && editingMember.role === 'member' && (
-              <div className="member-row member-mcp-row">
-                <div className="min-w-0">
-                  <span className="text-sm font-semibold">MCP Access</span>
-                  <Reveal open={confirmMcpOff} className="reveal-even">
-                    <div className="draft-status">Disconnects assistants.</div>
-                  </Reveal>
-                </div>
-                <Swap id={confirmMcpOff ? 'confirm' : 'switch'} size="width" className="shrink-0">
-                  {confirmMcpOff ? (
-                    <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        className="t-btn"
-                        disabled={busyAction === 'mcpAccess'}
-                        onClick={() => setConfirmMcpOff(false)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="t-btn danger-fill primary"
-                        disabled={busyAction === 'mcpAccess'}
-                        onClick={() => void handleMemberMcpAccess(editingMember.id, false)}
-                      >
-                        Turn Off
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      className={`switch ${!mcpState.blocked.includes(editingMember.id) ? 'on' : ''}`}
-                      role="switch"
-                      aria-checked={!mcpState.blocked.includes(editingMember.id)}
-                      aria-label="MCP Access"
-                      disabled={busyAction !== null}
-                      onClick={() => {
-                        setMemberModalError('');
-                        if (!mcpState.blocked.includes(editingMember.id)) setConfirmMcpOff(true);
-                        else void handleMemberMcpAccess(editingMember.id, true);
-                      }}
-                    />
-                  )}
-                </Swap>
-              </div>
-            )}
-
-            <Reveal open={!!memberModalError}>
-              <p className="draft-status pb-3" role="alert">
-                {memberModalError}
-              </p>
-            </Reveal>
-
-            <div
-              className="flex items-center justify-between gap-2 pt-4 border-t"
-              style={{ borderColor: 'var(--line)' }}
+      <SheetModal open={passkeysOpen} ariaLabel={removing ? 'Remove Passkey' : 'Passkeys'} onClose={closePasskeys} maxWidthClass="max-w-lg">
+        <Swap id={removing ? 'ask' : 'list'}>
+          {removing ? (
+            <Warning
+              heading={passkeysHeading}
+              title={`Remove “${removing.deviceLabel}”?`}
+              action={removeBusy ? 'Removing…' : 'Remove Passkey'}
+              busy={removeBusy}
+              onCancel={() => setRemovingId('')}
+              onConfirm={() => void handleDeletePasskey(removing.id)}
             >
-              {editingMember.id !== user.id ? (
-                <button
-                  type="button"
-                  className="t-btn"
-                  style={{ color: 'var(--c-again)' }}
-                  disabled={busyAction !== null}
-                  onClick={() => setConfirmDeleteMember(true)}
-                >
-                  Delete Member…
+              You can no longer sign in with this passkey. Delete it on your device too.
+            </Warning>
+          ) : (
+            <>
+              <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
+                <h2 ref={passkeysHeading} className="text-lg font-bold">Passkeys</h2>
+                <button type="button" className="t-btn icon-only" aria-label="Close" onClick={closePasskeys}>
+                  <Icon name="x" />
                 </button>
-              ) : (
-                <span />
-              )}
-              <button type="submit" className="t-btn primary" disabled={busyAction !== null}>
-                {busyAction === 'saveMember' ? 'Saving…' : 'Save Changes'}
-              </button>
-            </div>
-          </form>
+              </div>
+              <div className="pop-list">
+                <ItemList label="Your passkeys">
+                  {passkeys.map((pk) => {
+                    const editing = renaming?.id === pk.id;
+                    return (
+                      <ListItem
+                        key={pk.id}
+                        accent
+                        icon={ListIcons.key}
+                        main={
+                          <Swap id={editing ? 'edit' : 'view'}>
+                            {editing ? (
+                              <label className="item-field-hit">
+                              <input
+                                className="t-input item-field w-full"
+                                aria-label="Passkey name"
+                                maxLength={60}
+                                autoFocus={canAutoFocus()}
+                                value={renaming.value}
+                                onChange={(e) => setRenaming({ id: pk.id, value: e.target.value })}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') void handleRenamePasskey();
+                                  if (e.key === 'Escape') {
+                                    // Only the rename ends; the popup stays open.
+                                    e.stopPropagation();
+                                    setRenaming(null);
+                                  }
+                                }}
+                              />
+                              </label>
+                            ) : (
+                              <ItemLines title={pk.deviceLabel} detail={passkeyDates(pk)} />
+                            )}
+                          </Swap>
+                        }
+                        actions={
+                          <Swap id={editing ? 'edit' : 'view'}>
+                            {editing ? (
+                              <div className="flex items-center gap-1.5">
+                                <button className="t-btn small-key" onClick={() => setRenaming(null)}>
+                                  Cancel
+                                </button>
+                                <button className="t-btn small-key primary" onClick={() => void handleRenamePasskey()} disabled={!renaming.value.trim()}>
+                                  Save
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="flex items-center gap-1.5">
+                                <button
+                                  className="t-btn small-key"
+                                  aria-label={`Edit ${pk.deviceLabel}`}
+                                  onClick={() => setRenaming({ id: pk.id, value: pk.deviceLabel })}
+                                >
+                                  Edit
+                                </button>
+                                {passkeys.length > 1 && (
+                                  <button className="t-btn small-key" aria-label={`Remove ${pk.deviceLabel}`} onClick={() => setRemovingId(pk.id)}>
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </Swap>
+                        }
+                      />
+                    );
+                  })}
+                </ItemList>
+              </div>
+              <div className="pop-foot">
+                <button type="button" className="t-btn primary" onClick={handleAddDevice}>
+                  + Add Passkey
+                </button>
+              </div>
+            </>
           )}
         </Swap>
+      </SheetModal>
+
+      <SheetModal
+        open={unsentOnLogout > 0}
+        ariaLabel="Sign Out"
+        noFields
+        onClose={() => !signingOut && setUnsentOnLogout(0)}
+        maxWidthClass="max-w-sm"
+      >
+        <Warning
+          title="Sign out now?"
+          action={signingOut ? 'Signing Out…' : 'Sign Out'}
+          busy={signingOut}
+          onCancel={() => setUnsentOnLogout(0)}
+          onConfirm={async () => {
+            setSigningOut(true);
+            await onLogout(true).finally(() => setSigningOut(false));
+          }}
+        >
+          {unsent.words} not saved yet. <b style={{ color: 'var(--ink)' }}>If you sign out now, {unsent.one ? 'it is' : 'they are'} lost.</b>
+        </Warning>
+      </SheetModal>
+
+      <SheetModal
+        open={confirmSignOutOthers}
+        ariaLabel="Sign Out Others"
+        noFields
+        onClose={() => setConfirmSignOutOthers(false)}
+        maxWidthClass="max-w-sm"
+      >
+        <Warning
+          title="Sign out on your other devices?"
+          action={signingOutOthers ? 'Signing Out…' : 'Sign Out Others'}
+          busy={signingOutOthers}
+          onCancel={() => setConfirmSignOutOthers(false)}
+          onConfirm={() => void handleSignOutOthers()}
+        >
+          You stay signed in here. The other devices need your passkey to sign in again.
+        </Warning>
       </SheetModal>
     </section>
   );

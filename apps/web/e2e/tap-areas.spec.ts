@@ -98,7 +98,7 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
       await page.keyboard.press('Escape');
       await expect(page.getByRole('dialog')).toHaveCount(0);
       await page.getByRole('switch', { name: 'MCP Server' }).click();
-      await page.getByRole('button', { name: 'Disable and revoke' }).click();
+      await page.getByRole('dialog', { name: 'Turn Off MCP Server' }).getByRole('button', { name: 'Turn Off' }).click();
       await expect(page.getByRole('switch', { name: 'MCP Server' })).not.toBeChecked();
     }
   }

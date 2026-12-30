@@ -175,10 +175,10 @@ test('stack page: moving a single card to Trash has immediate Undo', { tag: '@on
 test('stack page: the ⋯ menu works with the keyboard', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Menu card', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  const more = page.getByRole('button', { name: 'More stack actions' });
+  const more = page.getByRole('button', { name: `More for ${stack.name}` });
   await more.focus();
   await page.keyboard.press('Enter');
-  const menu = page.getByRole('menu', { name: 'More stack actions' });
+  const menu = page.getByRole('menu', { name: `More for ${stack.name}` });
   await expect(menu).toBeVisible();
   await expect(more).toHaveAttribute('aria-expanded', 'true');
   await expect(menu.getByRole('menuitem').first()).toBeFocused();
@@ -191,14 +191,14 @@ test('stack page: the ⋯ menu works with the keyboard', { tag: '@once' }, async
   // A click outside closes it.
   await more.click();
   await expect(menu).toBeVisible();
-  await page.getByRole('heading', { name: stack.name }).click();
+  await page.mouse.click(4, page.viewportSize()!.height - 200);
   await expect(menu).toHaveCount(0);
 });
 
 test('stack page: Delete Stack from the menu asks first', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Doomed card', back: 'x' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByRole('button', { name: 'More stack actions' }).click();
+  await page.getByRole('button', { name: `More for ${stack.name}` }).click();
   await page.getByRole('menuitem', { name: 'Delete Stack…' }).click();
   const dialog = page.getByRole('dialog', { name: 'Delete Stack' });
   await expect(dialog).toBeVisible();
@@ -213,7 +213,7 @@ test('stack page: export, then import the file into another stack', async ({ pag
   const from = await makeStack(page, [{ front: 'Round trip', back: 'there and back' }]);
   const to = await makeStack(page, [{ front: 'Already here', back: 'x' }]);
   await page.goto(`/stacks/${from.slug}/edit`);
-  await page.getByRole('button', { name: 'More stack actions' }).click();
+  await page.getByRole('button', { name: `More for ${from.name}` }).click();
   const downloadP = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Export as JSON' }).click();
   const download = await downloadP;
@@ -397,7 +397,7 @@ test('stack page: batch Move has an Undo; batch Delete asks in the bar', { tag: 
   const bar = page.getByRole('toolbar', { name: 'Selected cards' });
   await page.getByRole('checkbox', { name: 'Select Batch one' }).check();
   // The count shows once: in the list header, not in the bar.
-  await expect(page.getByText('1 of 2 selected')).toBeVisible();
+  await expect(page.getByText('1 selected')).toBeVisible();
   await expect(bar).not.toContainText('selected');
 
   await bar.getByRole('button', { name: 'Move' }).click();
@@ -448,15 +448,13 @@ test('confirmations leave with an exit, not at once', { tag: '@once' }, async ({
 
 test('toasts stay above an open modal on phone and desktop', async ({ page }) => {
   await page.goto('/settings');
-  await (await openList(page, 'Members')).getByRole('button', { name: /^Edit / }).first().click();
-  const dialog = page.getByRole('dialog', { name: 'Edit Member' });
-  await expect(dialog).toBeVisible();
-
-  await dialog.locator('#member-name').fill('   ');
-  await dialog.getByRole('button', { name: 'Save Changes' }).click();
+  const dialog = await openList(page, 'Members');
+  await dialog.getByRole('button', { name: '+ Invite Member' }).click();
+  await page.getByRole('button', { name: 'Back to Members' }).click();
+  await dialog.getByRole('button', { name: 'Cancel invite' }).last().click();
 
   const toast = page.locator('.toast-pill');
-  await expect(toast).toContainText('Enter a member name');
+  await expect(toast).toContainText('Invite canceled');
   await expect(toast).toHaveAttribute('data-state', 'open');
 
   const stacking = await page.evaluate(() => {

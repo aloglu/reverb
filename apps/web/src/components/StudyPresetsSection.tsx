@@ -5,6 +5,8 @@ import { canAutoFocus } from '../lib/presence';
 import { MenuButton } from './MenuButton';
 import { NumberField, Reveal } from './Field';
 import { Select } from './Select';
+import { SheetModal } from './ModalPortal';
+import { Warning } from './Warning';
 
 type NameMode = 'add' | 'clone' | 'rename' | null;
 
@@ -22,7 +24,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
   // The panel below the preset row keeps its last content while it closes.
   const lastMode = useRef<NameMode>(null);
   if (nameMode) lastMode.current = nameMode;
-  const shownMode = confirmDelete ? null : (nameMode ?? lastMode.current);
+  const shownMode = nameMode ?? lastMode.current;
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (nameMode && canAutoFocus()) nameInput.current?.focus({ preventScroll: true });
@@ -71,7 +73,6 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
 
   function startName(mode: Exclude<NameMode, null>) {
     if (!selected) return;
-    setConfirmDelete(false);
     setNameMode(mode);
     setNameDraft(mode === 'rename' ? selected.name : mode === 'clone' ? `${selected.name} copy` : '');
   }
@@ -173,56 +174,26 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
           </div>
         </div>
 
-        <Reveal open={!!nameMode || confirmDelete}>
+        <Reveal open={!!nameMode}>
         <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)', background: 'var(--well)' }}>
-          {shownMode ? (
-            <form className="flex items-center gap-2" onSubmit={submitName}>
-              <input
-                className="t-input flex-1 min-w-0"
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                maxLength={40}
-                ref={nameInput}
-                placeholder={shownMode === 'add' ? 'Name of the new preset' : 'Preset name'}
-                aria-label={shownMode === 'add' ? 'Name of the new preset' : shownMode === 'clone' ? 'Name of the copy' : 'New name'}
-                required
-              />
-              <button type="button" className="t-btn" onClick={() => setNameMode(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="t-btn primary" disabled={busy || !nameDraft.trim()}>
-                {shownMode === 'rename' ? 'Rename' : shownMode === 'clone' ? 'Copy' : 'Add Preset'}
-              </button>
-            </form>
-          ) : (
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm min-w-0">
-                Delete {selected.name}?
-                {selected.stackCount > 0 && (
-                  <span style={{ color: 'var(--ink-2)' }}> Its stacks will use Default.</span>
-                )}
-              </span>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button type="button" className="t-btn" onClick={() => setConfirmDelete(false)}>
-                  Keep
-                </button>
-                <button
-                  type="button"
-                  className="t-btn primary"
-                  disabled={busy}
-                  style={
-                    {
-                      background: 'var(--c-again)',
-                      '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
-                    } as React.CSSProperties
-                  }
-                  onClick={deleteSelected}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-          )}
+          <form className="flex items-center gap-2" onSubmit={submitName}>
+            <input
+              className="t-input flex-1 min-w-0"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              maxLength={40}
+              ref={nameInput}
+              placeholder={shownMode === 'add' ? 'Name of the new preset' : 'Preset name'}
+              aria-label={shownMode === 'add' ? 'Name of the new preset' : shownMode === 'clone' ? 'Name of the copy' : 'New name'}
+              required
+            />
+            <button type="button" className="t-btn" onClick={() => setNameMode(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="t-btn primary" disabled={busy || !nameDraft.trim()}>
+              {shownMode === 'rename' ? 'Rename' : shownMode === 'clone' ? 'Copy' : 'Add Preset'}
+            </button>
+          </form>
         </div>
         </Reveal>
 
@@ -274,6 +245,20 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
           )}
         </p>
       </div>
+
+      <SheetModal open={confirmDelete} ariaLabel="Delete Preset" noFields onClose={() => !busy && setConfirmDelete(false)} maxWidthClass="max-w-sm">
+        <Warning
+          title={`Delete “${selected.name}”?`}
+          action={busy ? 'Deleting…' : 'Delete Preset'}
+          busy={busy}
+          onCancel={() => setConfirmDelete(false)}
+          onConfirm={() => void deleteSelected()}
+        >
+          {selected.stackCount > 0 &&
+            (selected.stackCount === 1 ? 'The stack that uses it will use Default. ' : `The ${selected.stackCount} stacks that use it will use Default. `)}
+          <b style={{ color: 'var(--ink)' }}>You cannot undo this.</b>
+        </Warning>
+      </SheetModal>
     </div>
   );
 }

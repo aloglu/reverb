@@ -7,7 +7,8 @@ export interface SegmentedOption<T extends string> {
 
 /**
  * Keys side by side, one of them chosen (.seg-rail). The light thumb slides
- * to the chosen key; on first show it is already in place.
+ * to the chosen key; on first show it is already in place. With `value` null,
+ * no key is chosen and the thumb is not there.
  */
 export function Segmented<T extends string>({
   options,
@@ -17,7 +18,7 @@ export function Segmented<T extends string>({
   className = '',
 }: {
   options: SegmentedOption<T>[];
-  value: T;
+  value: T | null;
   onChange: (value: T) => void;
   ariaLabel: string;
   className?: string;
@@ -31,7 +32,12 @@ export function Segmented<T extends string>({
       const r = rail.current;
       const t = thumb.current;
       const active = r?.querySelector<HTMLButtonElement>('.seg-tab.active');
-      if (!r || !t || !active) return;
+      if (!r || !t) return;
+      if (!active) {
+        t.style.opacity = '0';
+        placed.current = false;
+        return;
+      }
       if (!placed.current) t.style.transition = 'none';
       t.style.width = `${active.offsetWidth}px`;
       t.style.transform = `translateX(${active.offsetLeft - 3}px)`;
@@ -40,6 +46,7 @@ export function Segmented<T extends string>({
         t.style.transition = '';
         placed.current = true;
       }
+      t.style.opacity = '';
     };
     place();
     const ro = new ResizeObserver(place);
@@ -56,7 +63,7 @@ export function Segmented<T extends string>({
           type="button"
           role="radio"
           aria-checked={o.value === value}
-          tabIndex={o.value === value ? 0 : -1}
+          tabIndex={o.value === (value ?? options[0].value) ? 0 : -1}
           onKeyDown={(e) => {
             const step = ['ArrowLeft', 'ArrowUp'].includes(e.key)
               ? -1

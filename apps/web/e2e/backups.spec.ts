@@ -40,20 +40,19 @@ test('admin makes a backup, opens Saved Backups popup, and checks a file before 
   await expect(openBtn).toBeFocused();
 
   await data.locator('input[type=file]').setInputFiles(file);
-  await expect(data.getByText('✓ This is a complete reverb backup')).toBeVisible();
-  await expect(data.getByText(/\d+ stacks? · \d+ cards?/)).toBeVisible();
+  // A good file asks first, in the same popup as the other warnings.
+  const ask = page.getByRole('dialog', { name: 'Restore Backup' });
+  await expect(ask.getByText('This replaces all data on this server.')).toBeVisible();
+  await expect(ask.getByText(/\d+ stacks? · \d+ cards?/)).toBeVisible();
   await page.waitForTimeout(600);
   if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/data-${info.project.name}.png`, fullPage: false });
-  if (process.env.SHOTS) await data.screenshot({ path: `${process.env.SHOTS}/data-panel-${info.project.name}.png` });
-  await data.getByRole('button', { name: 'Cancel' }).click();
-  await expect(data.getByText('✓ This is a complete reverb backup')).toBeHidden();
+  await ask.getByRole('button', { name: 'Cancel' }).click();
+  await expect(ask).toHaveCount(0);
 
-  // Replacing a checked file with an invalid file cannot leave the old Restore button active.
-  await data.locator('input[type=file]').setInputFiles(file);
-  await expect(data.getByRole('button', { name: 'Restore This Backup' })).toBeVisible();
+  // A bad file gets a message, and nothing to restore.
   await data.locator('input[type=file]').setInputFiles({ name: 'notes.zip', mimeType: 'application/zip', buffer: Buffer.from('not a zip') });
   await expect(page.getByText(/damaged|not a reverb backup/)).toBeVisible();
-  await expect(data.getByRole('button', { name: 'Restore This Backup' })).toBeHidden();
+  await expect(ask).toHaveCount(0);
 });
 
 test('Saved Backups popup scrolls with many backups and a backup failure shows on the page', { tag: '@once' }, async ({ page }) => {

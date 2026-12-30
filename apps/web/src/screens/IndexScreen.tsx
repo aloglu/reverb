@@ -318,45 +318,38 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
 
   return (
     <section className="w-full max-w-[960px] mx-auto px-4 sm:px-9 pt-2 pb-24 flex flex-col gap-4">
-      <div className="flex items-center gap-2">
-        <button className="t-btn icon-only" onClick={onBack} title="Back" aria-label="Back">
-          <svg className="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </button>
-        <input
-          className="t-input flex-1"
-          style={{ background: 'var(--surface)' }}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          placeholder={`Search ${stack.name}…`}
-          type="search"
-        />
-      </div>
-
-      <div className="flex items-end justify-between gap-x-4 gap-y-3 flex-wrap">
-        <div className="min-w-0 flex flex-col gap-1">
-          <div className="flex items-center gap-2 min-w-0">
-            <h1 className="text-xl sm:text-2xl font-bold tracking-tight truncate m-0">{stack.name}</h1>
-            <button className="t-btn shrink-0" onClick={openRenameModal} aria-label="Edit stack">
-              Edit
-            </button>
-          </div>
-          <div className="text-sm font-semibold" style={{ color: 'var(--ink-2)' }}>
-            {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
-            {stack.dueCount > 0 ? `, ${stack.dueCount} due` : ''}
-          </div>
-        </div>
-
-        <div className="flex items-center gap-2">
-          {stack.dueCount > 0 && (
-            <button className="t-btn primary" onClick={onStudy}>
-              Study {stack.dueCount}
-            </button>
-          )}
-          <button className="t-btn" onClick={onAddCards}>
-            Add Card
+      <div className="ix-head">
+        <div className="study-head-row min-w-0">
+          <button className="t-btn icon-only study-back" onClick={onBack} title="Back" aria-label="Back">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M15 18l-6-6 6-6" />
+            </svg>
           </button>
+          <div className="min-w-0 flex-1">
+            {/* The name opens what can be done with the stack. The keys are for its cards. */}
+            <h1 className="m-0">
+              <MenuButton
+                label={`More for ${stack.name}`}
+                className="title-key"
+                align="start"
+                deal
+                items={[
+                  { label: 'Edit Stack', onSelect: openRenameModal },
+                  { label: 'Import JSON or CSV…', onSelect: () => importInputRef.current?.click() },
+                  { label: 'Export as JSON', onSelect: () => handleExport('json'), disabled: stack.totalCards === 0 },
+                  { label: 'Export as CSV', onSelect: () => handleExport('csv'), disabled: stack.totalCards === 0 },
+                  { label: 'Delete Stack…', onSelect: () => setConfirmDelete(true), danger: true },
+                ]}
+              >
+                <span className="title-name">{stack.name}</span>
+                <span className="title-chev" aria-hidden="true" />
+              </MenuButton>
+            </h1>
+            <div className="ix-meta">
+              {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
+              {stack.dueCount > 0 ? `, ${stack.dueCount} due` : ''}
+            </div>
+          </div>
           <input
             ref={importInputRef}
             type="file"
@@ -365,22 +358,15 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
             aria-label="Import file"
             onChange={handleImportFile}
           />
-          <MenuButton
-            label="More stack actions"
-            className="icon-only"
-            items={[
-              { label: 'Import JSON or CSV…', onSelect: () => importInputRef.current?.click() },
-              { label: 'Export as JSON', onSelect: () => handleExport('json'), disabled: stack.totalCards === 0 },
-              { label: 'Export as CSV', onSelect: () => handleExport('csv'), disabled: stack.totalCards === 0 },
-              { label: 'Delete Stack…', onSelect: () => setConfirmDelete(true), danger: true },
-            ]}
-          >
-            <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-              <circle cx="5" cy="12" r="1.9" />
-              <circle cx="12" cy="12" r="1.9" />
-              <circle cx="19" cy="12" r="1.9" />
-            </svg>
-          </MenuButton>
+        </div>
+        {/* The keys keep their places: Study goes pale when nothing is due. */}
+        <div className="ix-keys">
+          <button className="t-btn study-key primary" onClick={onStudy} disabled={stack.dueCount === 0}>
+            {stack.dueCount > 0 ? `Study ${stack.dueCount}` : 'Study'}
+          </button>
+          <button className="t-btn study-key" onClick={onAddCards}>
+            Add Card
+          </button>
         </div>
       </div>
 
@@ -389,6 +375,46 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
         className="rounded-2xl overflow-hidden"
         style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
       >
+        {loaded && (cards.length > 0 || query !== '' || debouncedQuery !== '') && (
+          <div className="ix-bar">
+            <label className="t-check-hit">
+              <input
+                type="checkbox"
+                className="t-check"
+                checked={allSelected}
+                disabled={cards.length === 0}
+                aria-label="Select all cards"
+                onChange={() => {
+                  playClick(360, 0.02);
+                  setSelected((prev) => {
+                    const next = { ...prev };
+                    for (const c of cards) {
+                      if (allSelected) delete next[c.id];
+                      else next[c.id] = true;
+                    }
+                    return next;
+                  });
+                }}
+              />
+            </label>
+            <label className="ix-search">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-4-4" />
+              </svg>
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Search cards…"
+                aria-label={`Search ${stack.name}`}
+              />
+            </label>
+            <span className="ix-count" role="status">
+              {selectedIds.length > 0 ? `${selectedIds.length} selected` : debouncedQuery ? `${cards.length} found` : ''}
+            </span>
+          </div>
+        )}
         {!loaded ? null : cards.length === 0 ? (
           <div className="p-8 text-center flex flex-col items-center gap-3">
             <div className="text-sm" style={{ color: 'var(--ink-2)' }}>
@@ -402,35 +428,6 @@ export function IndexScreen({ stack, libraryRevision, allStacks, onBack, onAddCa
           </div>
         ) : (
           <>
-            <div
-              className="flex items-center justify-between gap-3 px-4 py-2.5 border-b"
-              style={{ borderColor: 'var(--line)', background: 'var(--surface-2)' }}
-            >
-              <label className="flex items-center gap-3 min-h-[44px] -my-2.5 -ml-3 pl-3 cursor-pointer select-none">
-                <input
-                  type="checkbox"
-                  className="t-check"
-                  checked={allSelected}
-                  aria-label="Select all cards"
-                  onChange={() => {
-                    playClick(360, 0.02);
-                    setSelected((prev) => {
-                      const next = { ...prev };
-                      for (const c of cards) {
-                        if (allSelected) delete next[c.id];
-                        else next[c.id] = true;
-                      }
-                      return next;
-                    });
-                  }}
-                />
-                <span className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
-                  {selectedIds.length > 0
-                    ? `${selectedIds.length} of ${cards.length} selected`
-                    : `${cards.length} card${cards.length === 1 ? '' : 's'}`}
-                </span>
-              </label>
-            </div>
             <StackCardList
               stackId={stack.id}
               cards={cards}

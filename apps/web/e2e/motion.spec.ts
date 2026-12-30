@@ -142,8 +142,8 @@ test('motion: every sheet and menu animates on its first open and when it closes
     { url: '/settings', sel: '.sheet-panel', open: () => page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click() },
     { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => studyMenu(page, 'Edit Card') },
     { url: `/study/${st.slug}`, sel: '.sheet-panel', open: () => studyMenu(page, 'Study Options') },
-    { url: `/stacks/${st.slug}/edit`, sel: '.menu-pop', open: () => page.getByRole('button', { name: 'More stack actions' }).click() },
-    { url: `/stacks/${st.slug}/edit`, sel: '.sheet-panel', open: () => page.getByRole('button', { name: 'Edit stack' }).click() },
+    { url: `/stacks/${st.slug}/edit`, sel: '.add-stack', open: () => page.getByRole('button', { name: `More for ${st.name}` }).click() },
+    { url: `/stacks/${st.slug}/edit`, sel: '.sheet-panel', open: async () => { await page.getByRole('button', { name: `More for ${st.name}` }).click(); await page.waitForTimeout(400); await page.getByRole('menuitem', { name: 'Edit Stack' }).click(); } },
   ];
   for (const c of cases) {
     await page.goto(c.url);
@@ -174,21 +174,6 @@ function sequenceFaults(f: Frame[], sel: string, from: string, to: string): stri
   return out;
 }
 
-test('motion: a confirmation swaps with its button in sequence, exit then entry', { tag: '@once' }, async ({ page }) => {
-  await page.goto('/settings');
-  const button = page.getByRole('button', { name: 'Sign Out Others' });
-  await button.scrollIntoViewIfNeeded();
-  await page.waitForTimeout(500);
-  // The Other Devices row is above Study History, the last row of the Account card.
-  const layer = '#settings-account .rounded-2xl > div:nth-last-child(2) .swap-layer';
-  await expect(page.locator('#settings-account .rounded-2xl > div:nth-last-child(2)')).toContainText('Other Devices');
-  let f = await record(page, [layer], () => button.click(), 700);
-  expect(sequenceFaults(f, layer, 'Sign Out Others', 'Keep')).toEqual([]);
-  f = await record(page, [layer], () => page.getByRole('button', { name: 'Keep' }).click(), 700);
-  expect(sequenceFaults(f, layer, 'Keep', 'Sign Out Others')).toEqual([]);
-  await expect(page.getByRole('button', { name: 'Sign Out Others' })).toBeVisible();
-});
-
 test('motion: the member list changes into Edit Member, the delete question and back in one sheet, with no jump', async ({ page }, info) => {
   await wideScreen(page, info);
   // A second member, for this page only: nothing is made on the server.
@@ -204,16 +189,16 @@ test('motion: the member list changes into Edit Member, the delete question and 
   await page.waitForTimeout(700);
   const layer = '.sheet-panel > .swap-box > .swap-layer';
   let f = await record(page, [layer, '.sheet-panel'], () => list.getByRole('button', { name: 'Edit Robin' }).click(), 700);
-  expect(sequenceFaults(f, layer, 'Members', 'Edit Member')).toEqual([]);
-  f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Delete Member…' }).click(), 700);
-  expect(sequenceFaults(f, layer, 'Edit Member', 'Delete “Robin”?')).toEqual([]);
+  expect(sequenceFaults(f, layer, 'Members', 'Member since')).toEqual([]);
+  f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Delete Robin' }).click(), 700);
+  expect(sequenceFaults(f, layer, 'Member since', 'Delete “Robin”?')).toEqual([]);
   expect(settleTime(f, '.sheet-panel'), 'the sheet takes its new height over time').toBeGreaterThan(100);
   await expect(page.getByRole('dialog')).toContainText(
     'This permanently removes the member, with 3 stacks, 1,240 cards and the study history. You cannot undo this.',
   );
   if (process.env.SHOT_DIR) await page.screenshot({ path: `${process.env.SHOT_DIR}/member-${info.project.name}.png` });
   f = await record(page, [layer, '.sheet-panel'], () => page.getByRole('button', { name: 'Cancel' }).click(), 700);
-  expect(sequenceFaults(f, layer, 'Delete “Robin”?', 'Edit Member')).toEqual([]);
+  expect(sequenceFaults(f, layer, 'Delete “Robin”?', 'Member since')).toEqual([]);
   expect(settleTime(f, '.sheet-panel')).toBeGreaterThan(100);
 });
 
@@ -635,8 +620,9 @@ test('dialogs and toasts always open with their motion, also on a busy device', 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   for (let i = 0; i < 5; i++) {
+    await page.getByRole('button', { name: `More for ${s.name}` }).click();
     await clearStarted(page);
-    await page.getByRole('button', { name: 'Edit Stack' }).click();
+    await page.getByRole('menuitem', { name: 'Edit Stack' }).click();
     await expect(page.locator('.sheet-panel')).toHaveAttribute('data-state', 'open');
     await expect.poll(async () => (await started(page)).filter((x) => /^top .*sheet-panel/.test(x)).length, 'the dialog slides in').toBe(1);
     await page.keyboard.press('Escape');

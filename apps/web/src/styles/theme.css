@@ -2074,6 +2074,32 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 .rw-keys .primary { flex: 1; }
 .rw-keys .t-btn:disabled { opacity: 0.45; cursor: default; }
 
+/* ---------- Stack page: the header ---------- */
+/* As in Study: Back, the name with its menu, then equal keys. Wide screens have room for one row. */
+.ix-head { position: relative; z-index: 5; display: flex; flex-direction: column; gap: 14px; }
+.ix-head .t-btn.study-back { display: inline-flex; }
+.ix-meta { margin-top: 2px; font-size: 14px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+.ix-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+@media (min-width: 640px) {
+  .ix-head { flex-direction: row; align-items: center; justify-content: space-between; gap: 24px; }
+  .ix-keys { flex-shrink: 0; grid-template-columns: repeat(2, 132px); }
+}
+
+/* The bar of the list: select all, search, and how many are found or selected. */
+.ix-bar { display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 0 16px; border-bottom: 1px solid var(--line); background: var(--surface-2); }
+.ix-bar .t-check-hit { margin: -2px -12px; }
+.ix-search { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; color: var(--ink-3); }
+.ix-search svg { width: 17px; height: 17px; flex-shrink: 0; }
+.ix-search input { flex: 1; min-width: 0; height: 48px; padding: 0; border: 0; outline: none; background: none; color: var(--ink); font: inherit; font-size: 14px; }
+.ix-search input::placeholder { color: var(--ink-3); opacity: 1; }
+.ix-search input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  width: 18px; height: 18px; cursor: pointer; background: var(--ink-3);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.4' stroke-linecap='round'%3E%3Cpath d='M18 6 6 18M6 6l12 12'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+.ix-search:focus-within svg { color: var(--accent); }
+.ix-count { flex-shrink: 0; font-size: 12.5px; font-weight: 600; color: var(--ink-2); font-variant-numeric: tabular-nums; }
+
 /* ---------- Stack page: the card list ---------- */
 .index-split { display: grid; grid-template-columns: minmax(0, 1fr); }
 
@@ -2323,53 +2349,24 @@ html[data-motion="reduced"] .pic-view { animation: none; }
   padding: 8px 0;
   border-top: 1px solid var(--line);
 }
-.member-mcp-row { min-height: 60px; }
-.member-sub { padding: 4px 0 16px; display: flex; flex-direction: column; gap: 14px; }
+.member-rows { margin-top: 14px; }
 
-/* What a member has: three figures in a row, with hairlines between them. */
-.member-stats {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  margin: 16px 0 18px;
-  padding: 12px 0;
-  border-block: 1px solid var(--line);
-}
-.member-stats > div { padding: 0 14px; min-width: 0; display: flex; flex-direction: column; justify-content: space-between; }
-.member-stats > div:first-child { padding-left: 0; }
-.member-stats > div + div { border-left: 1px solid var(--line); }
-.member-stats dt { font-size: 12px; font-weight: 600; color: var(--ink-3); }
-.member-stats dd {
-  margin: 2px 0 0;
-  font-size: 22px;
-  font-weight: 700;
-  line-height: 1.15;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* A reset link: the address on one line, a Copy key, and what the link does. */
-.member-link {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin-bottom: 14px;
-  padding: 10px 10px 10px 12px;
-  border-radius: 12px;
-  background: var(--well);
-}
-.member-link-url {
-  flex: 1;
-  min-width: 0;
+/* A link to copy or type by hand: the whole address in a box like the fields. */
+.link-address {
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+  color: var(--ink-3);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 12px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  font-size: 12.5px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
   user-select: all;
 }
-.member-copy { min-width: 76px; justify-content: center; }
+.link-address b { font-weight: 600; color: var(--ink); }
+.link-keys { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; padding-top: 4px; }
+.link-keys .t-btn { justify-content: center; }
 
 /* Prevent iOS Safari auto-zoom on form controls (< 16px triggers zoom).
    Keep this block LAST: a later rule with a smaller size would win (for example .t-input). */
@@ -2487,6 +2484,8 @@ html[data-motion="reduced"] .pic-view { animation: none; }
 
 /* ---------- Swap: the old content leaves, then the new one enters (components/Swap.tsx) ---------- */
 .swap-box { position: relative; }
+/* A margin at the edge of the content counts in the box, so the sheet does not jump when its height starts to change. */
+.sheet-panel > .swap-box { display: flow-root; }
 
 /* ---------- Page changes (components/ScreenStage.tsx, lib/screenMotion.ts) ----------
    The old page plays its exit, then the new page plays its entry. Sideways
@@ -3213,7 +3212,8 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .permission-sheet { scroll-padding-top: 68px; }
 .permission-sheet .lib-line:last-child { border-bottom: 0; }
 .permission-sheet .seg-rail { flex: none; width: 168px; }
-.permission-sheet .seg-tab { flex: 1; justify-content: center; padding-inline: 0; }
+/* A whole number, so that every row is equally high on screen. */
+.permission-sheet .seg-tab { flex: 1; height: 32px; justify-content: center; padding: 0; }
 @media (max-width: 400px) {
   .permission-sheet .lib-line { flex-direction: column; align-items: stretch; gap: 8px; }
   .permission-sheet .seg-rail { width: 100%; }

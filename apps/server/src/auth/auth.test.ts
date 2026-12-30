@@ -144,8 +144,28 @@ test('admin routes enforce role and passkey deletion prevents deleting last pass
       headers: { cookie: `${SESSION_COOKIE_NAME}=${adminSes.rawToken}` },
     });
     assert.equal(adminInvite.status, 200);
-    const inviteJson = (await adminInvite.json()) as { url: string };
+    const inviteJson = (await adminInvite.json()) as { id: string; url: string; expiresAt: number };
     assert.ok(inviteJson.url.startsWith('https://reverb.example.com/invite/'));
+
+    // The admin sees the invites that still work, without their addresses, and can cancel one.
+    const as = (raw: string, path: string, method = 'GET') =>
+      app.request(path, { method, headers: { cookie: `${SESSION_COOKIE_NAME}=${raw}` } });
+    await mintAuthToken(handle.db, testConfig, { type: 'invite', ttlMs: -1 });
+    const used = await mintAuthToken(handle.db, testConfig, { type: 'invite' });
+    await markAuthTokenUsed(handle.db, used.id);
+    const reset = await mintAuthToken(handle.db, testConfig, { type: 'recovery', targetUserId: 'usr_member' });
+    assert.equal((await as(memberSes.rawToken, '/api/admin/invites')).status, 403);
+    const waiting = await (await as(adminSes.rawToken, '/api/admin/invites')).json();
+    assert.deepEqual(waiting, { invites: [{ id: inviteJson.id, expiresAt: inviteJson.expiresAt }] });
+    const raw = inviteJson.url.split('/').pop()!;
+    assert.equal((await as(memberSes.rawToken, `/api/admin/invites/${inviteJson.id}`, 'DELETE')).status, 403);
+    assert.ok(await validateAuthToken(handle.db, testConfig, raw));
+    assert.equal((await as(adminSes.rawToken, `/api/admin/invites/${inviteJson.id}`, 'DELETE')).status, 200);
+    assert.equal(await validateAuthToken(handle.db, testConfig, raw), null);
+    // Only a waiting invite: not a used one, and not a reset link.
+    assert.equal((await as(adminSes.rawToken, `/api/admin/invites/${used.id}`, 'DELETE')).status, 404);
+    assert.equal((await as(adminSes.rawToken, `/api/admin/invites/${reset.id}`, 'DELETE')).status, 404);
+    assert.ok(await validateAuthToken(handle.db, testConfig, reset.rawToken));
 
     // Cannot delete last passkey
     const delLast = await app.request('/api/auth/passkeys/cred_1', {

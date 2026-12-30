@@ -5,6 +5,7 @@ import { Reveal } from './Field';
 import { Select } from './Select';
 import { ItemList, ListIcons, ListItem } from './ItemList';
 import { SheetModal } from './ModalPortal';
+import { Warning } from './Warning';
 import { Icon } from '../screens/create/icons';
 
 interface BackupInfo {
@@ -32,11 +33,6 @@ interface Checked {
   counts: { members: number; stacks: number; cards: number; answers: number; images: number; drafts: number; trashEvents: number };
   missingImages: number;
 }
-
-const RED = {
-  background: 'var(--c-again)',
-  '--btn-lip': 'color-mix(in srgb, var(--c-again) 74%, #000)',
-} as React.CSSProperties;
 
 export function formatSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
@@ -212,7 +208,10 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
   };
 
   const settings = list?.settings;
-  const c = checked?.counts;
+  // The popup keeps its words while it closes.
+  const lastChecked = useRef(checked);
+  if (checked) lastChecked.current = checked;
+  const shown = checked ?? lastChecked.current;
 
   return (
     <>
@@ -299,38 +298,40 @@ export function BackupsSection({ onToast }: { onToast: (msg: string) => void }) 
           {checking ? 'Checking…' : 'Choose Backup…'}
         </button>
       </div>
-      <Reveal open={!!checked}>
-        <div className="flex flex-col gap-2 px-4 pt-3 pb-3.5 border-t" style={{ background: 'var(--surface-2)', borderColor: 'var(--line)' }}>
-          {checked && c && (
-            <>
-              <span className="text-[13px] font-bold" style={{ color: 'var(--c-good)' }}>
-                ✓ This is a complete reverb backup
-              </span>
-              <span className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                {checked.fileName} · made {formatWhen(Date.parse(checked.createdAt))} · reverb {checked.appVersion}
-                <br />
-                {plural(c.members, 'member')} · {plural(c.stacks, 'stack')} · {plural(c.cards, 'card')} ·{' '}
-                {plural(c.answers, 'answer')} · {plural(c.images, 'image')}
-                {c.drafts > 0 && <> · {plural(c.drafts, 'draft')}</>}
-                {c.trashEvents > 0 && <> · {plural(c.trashEvents, 'group')} in Trash</>}
-                {checked.missingImages > 0 && ` (${n(checked.missingImages)} missing)`}
-              </span>
-              <span className="text-xs leading-relaxed" style={{ color: 'var(--ink-2)' }}>
-                <b style={{ color: 'var(--ink)' }}>This replaces all data on this server.</b> reverb first saves a backup
-                of the current data, so you can undo this. Everyone must sign in again.
-              </span>
-              <div className="flex justify-end gap-1.5 pt-1">
-                <button type="button" className="t-btn" onClick={cancel} disabled={checking || restoring}>
-                  Cancel
-                </button>
-                <button type="button" className="t-btn primary" style={RED} onClick={restore} disabled={checking || restoring}>
-                  {restoring ? 'Restoring…' : 'Restore This Backup'}
-                </button>
-              </div>
-            </>
-          )}
-        </div>
-      </Reveal>
+      <SheetModal
+        open={!!checked}
+        ariaLabel="Restore Backup"
+        noFields
+        onClose={() => {
+          if (!checking && !restoring) cancel();
+        }}
+        maxWidthClass="max-w-md"
+      >
+        {shown && (
+          <Warning
+            title="Restore this backup?"
+            action={restoring ? 'Restoring…' : 'Restore This Backup'}
+            busy={checking || restoring}
+            onCancel={cancel}
+            onConfirm={() => void restore()}
+          >
+            <p className="pb-3">
+              <b style={{ color: 'var(--ink)' }}>This replaces all data on this server.</b> reverb first saves a backup of the
+              current data, so you can undo this. Everyone must sign in again.
+            </p>
+            <p className="[overflow-wrap:anywhere]">
+              {shown.fileName} · made {formatWhen(Date.parse(shown.createdAt))} · reverb {shown.appVersion}
+            </p>
+            <p>
+              {plural(shown.counts.members, 'member')} · {plural(shown.counts.stacks, 'stack')} · {plural(shown.counts.cards, 'card')} ·{' '}
+              {plural(shown.counts.answers, 'answer')} · {plural(shown.counts.images, 'image')}
+              {shown.counts.drafts > 0 && <> · {plural(shown.counts.drafts, 'draft')}</>}
+              {shown.counts.trashEvents > 0 && <> · {plural(shown.counts.trashEvents, 'group')} in Trash</>}
+              {shown.missingImages > 0 && ` (${n(shown.missingImages)} missing)`}
+            </p>
+          </Warning>
+        )}
+      </SheetModal>
 
       <SheetModal
         open={backupsOpen}

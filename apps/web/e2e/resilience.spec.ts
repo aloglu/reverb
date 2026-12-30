@@ -222,7 +222,7 @@ test('a long stack makes its rows as you scroll, and Select All takes every card
   await expect(rows.first()).toBeVisible();
   expect(await rows.count()).toBeLessThan(200);
   await page.getByRole('checkbox', { name: 'Select all cards' }).check();
-  await expect(page.getByText('260 of 260 selected')).toBeVisible();
+  await expect(page.getByText('260 selected')).toBeVisible();
   await page.getByRole('toolbar', { name: 'Selected cards' }).getByRole('button', { name: 'Pause' }).click();
   await expect(page.getByText('Paused 260 cards')).toBeVisible();
   await expect

@@ -290,7 +290,7 @@ test('desktop: the header has one key per place; the current key stays pressed; 
   await expect(badge).toBeVisible();
 });
 
-test('Settings: Edit Member is one clear form, with limits only when the shared key is on', async ({ page, browser }, info) => {
+test('Settings: a member has one row for each thing the admin can do, and a reset link that works once', async ({ page, browser }, info) => {
   test.skip(info.project.name !== 'desktop', 'One run is enough: the window is the same on a phone.');
   // Invite a member and join with a virtual passkey in a fresh browser.
   const { url } = (await (await page.request.post('/api/admin/invites')).json()) as { url: string };
@@ -308,32 +308,32 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await gp.getByRole('button', { name: 'Register Passkey' }).click();
   await joined;
 
+  const mcpOn = (await (await page.request.get('/api/connections')).json()).enabled as boolean;
   await page.goto('/settings');
   const members = await openList(page, 'Members');
   await members.getByRole('button', { name: `Edit ${name}` }).click();
   const dialog = page.getByRole('dialog', { name: 'Edit Member' });
   await expect(dialog).toBeVisible();
-  // One way to close, one main action, and no repeated facts.
-  await expect(dialog.getByRole('button', { name: 'Close' })).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Cancel' })).toHaveCount(0);
-  await expect(dialog.getByRole('button', { name: 'Back to Members' })).toBeVisible();
-  // The member's figures lead the window.
-  const stats = dialog.locator('.member-stats');
-  await expect(stats.locator('dd')).toHaveText(['0', '0', 'Never']);
+  await expect(dialog.getByRole('heading', { name })).toBeVisible();
   await expect(dialog.getByText(/^Member since /)).toBeVisible();
-  await expect(dialog.getByText(/token cap counts/i)).toHaveCount(0);
+  // What an admin comes for is first; Delete is last, beside what it deletes.
+  await expect(dialog.locator('.member-row > span:first-child')).toHaveText(
+    mcpOn ? ['Passkey', 'MCP Access', 'Name', 'Last Review', 'Library', 'Account'] : ['Passkey', 'Name', 'Last Review', 'Library', 'Account'],
+  );
+  await expect(dialog.getByText('0 stacks, 0 cards')).toBeVisible();
 
-  // The passkey reset link shows in the window.
+  // The reset link has a view of its own. Each press makes a new one.
+  const resetView = page.getByRole('dialog', { name: 'Reset Link' });
+  const link = resetView.locator('.link-address');
   await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
-  const link = dialog.getByLabel('Passkey reset link');
-  await expect(link).toBeVisible();
   await expect(link).toHaveText(/^http.*\/recover\//);
-  await expect(dialog.getByText(/It works once, until .+, and signs them out on all devices\./)).toBeVisible();
-  await expect(dialog.getByRole('button', { name: 'Make New Link' })).toBeVisible();
+  await expect(resetView.getByText(/It works once, until .+, and signs them out on all other devices\./)).toBeVisible();
 
   // Recover on a new device. The old session and the other link must stop working.
   const oldLink = await link.innerText();
-  await dialog.getByRole('button', { name: 'Make New Link' }).click();
+  await resetView.getByRole('button', { name: `Back to ${name}` }).click();
+  await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
+  await expect(link).toHaveText(/^http.*\/recover\//);
   await expect(link).not.toHaveText(oldLink);
   const recovery = await browser.newContext({ storageState: { cookies: [], origins: [] } });
   const reset = await recovery.newPage();
@@ -354,20 +354,28 @@ test('Settings: Edit Member is one clear form, with limits only when the shared 
   await recovery.close();
   await guest.close();
 
-  // Delete asks first, like Delete Stack. Cancel goes back to the form, and its changes stay.
-  await dialog.locator('#member-name').fill('Changed name');
-  await dialog.getByRole('button', { name: 'Delete Member…' }).click();
+  // A new name saves in its row. Escape ends the rename, not the popup.
+  await resetView.getByRole('button', { name: `Back to ${name}` }).click();
+  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill('Not this');
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByRole('heading', { name })).toBeVisible();
+  await dialog.getByRole('button', { name: 'Rename' }).click();
+  await dialog.getByLabel('Name', { exact: true }).fill(`${name} II`);
+  await dialog.getByRole('button', { name: 'Save' }).click();
+  await expect(dialog.getByRole('heading', { name: `${name} II` })).toBeVisible();
+
+  // Delete asks first, like Delete Stack. Cancel goes back to the member.
+  await dialog.getByRole('button', { name: `Delete ${name} II` }).click();
   const ask = page.getByRole('dialog', { name: 'Delete Member' });
-  await expect(ask.getByText(`Delete “${name}”?`)).toBeVisible();
+  await expect(ask.getByText(`Delete “${name} II”?`)).toBeVisible();
   await expect(ask).toContainText('This permanently removes the member. You cannot undo this.');
-  await expect(ask.getByRole('button', { name: 'Save Changes' })).toHaveCount(0);
   if (process.env.SHOT_DIR) {
     await page.waitForTimeout(700);
     await page.screenshot({ path: `${process.env.SHOT_DIR}/member-${test.info().project.name}.png` });
   }
   await ask.getByRole('button', { name: 'Cancel' }).click();
-  await expect(dialog.locator('#member-name')).toHaveValue('Changed name');
-  await dialog.getByRole('button', { name: 'Delete Member…' }).click();
+  await dialog.getByRole('button', { name: `Delete ${name} II` }).click();
   await ask.getByRole('button', { name: 'Delete Member' }).click();
   await expect(ask).toBeHidden();
   // Back in the list, without the member.
@@ -451,11 +459,93 @@ test('a late reset link never appears in another member’s popup', { tag: '@onc
   await dialog.getByRole('button', { name: 'Make Reset Link' }).click();
   await dialog.getByRole('button', { name: 'Back to Members' }).click();
   await list.getByRole('button', { name: 'Edit Second member' }).click();
-  await expect(dialog.getByLabel('Name')).toHaveValue('Second member');
+  await expect(dialog.getByRole('heading', { name: 'Second member' })).toBeVisible();
+  const reset = dialog.getByRole('button', { name: 'Make Reset Link' });
+  await expect(reset).toBeDisabled();
   release();
-  await expect(dialog.getByRole('button', { name: 'Delete Member…' })).toBeEnabled();
-  await expect(dialog.getByLabel('Passkey reset link')).toBeHidden();
-  await expect(dialog.getByRole('button', { name: 'Make Reset Link' })).toBeVisible();
+  await expect(reset).toBeEnabled();
+  await expect(page.getByRole('dialog', { name: 'Reset Link' })).toHaveCount(0);
+});
+
+test('Settings: an invite waits in the member list until it is used or canceled', { tag: '@once' }, async ({ page }) => {
+  await page.goto('/settings');
+  const members = await openList(page, 'Members');
+  const waiting = members.getByRole('button', { name: 'Cancel invite' });
+  const before = ((await (await page.request.get('/api/admin/invites')).json()) as { invites: unknown[] }).invites.length;
+  await expect(waiting).toHaveCount(before);
+  await members.getByRole('button', { name: '+ Invite Member' }).click();
+  const view = page.getByRole('dialog', { name: 'Invite Link' });
+  const url = await view.locator('.link-address').innerText();
+  const token = '/api/auth/token/' + url.split('/').pop();
+  expect((await page.request.get(token)).ok()).toBe(true);
+  await view.getByRole('button', { name: 'Back to Members' }).click();
+  await expect(waiting).toHaveCount(before + 1);
+  await waiting.last().click();
+  await expect(waiting).toHaveCount(before);
+  expect((await page.request.get(token)).status()).toBe(404);
+});
+
+test('Settings: what is hard to take back asks in a popup, and Cancel changes nothing', { tag: '@once' }, async ({ page }) => {
+  const now = Date.now();
+  let calls: string[] = [];
+  await page.route('**/api/auth/passkeys**', (route) => {
+    if (route.request().method() === 'GET')
+      return route.fulfill({
+        json: { passkeys: ['Phone', 'Laptop'].map((deviceLabel) => ({ id: deviceLabel, deviceLabel, createdAt: now, lastUsedAt: now })) },
+      });
+    calls.push(route.request().method() + ' ' + new URL(route.request().url()).pathname);
+    return route.fulfill({ json: { ok: true } });
+  });
+  await page.route('**/api/auth/sessions/sign-out-others', (route) => {
+    calls.push('sign out others');
+    return route.fulfill({ json: { ok: true, signedOut: 1 } });
+  });
+  const made = await page.request.post('/api/presets', { data: { name: `Preset ${now.toString(36)}` } });
+  const { preset } = (await made.json()) as { preset: { id: string; name: string } };
+  await page.goto('/settings');
+
+  const cases = [
+    {
+      open: () => page.getByRole('button', { name: 'Sign Out Others…' }).click(),
+      dialog: 'Sign Out Others', key: 'Sign Out Others', call: 'sign out others',
+    },
+    {
+      open: async () => {
+        if (!(await page.getByRole('dialog', { name: 'Passkeys' }).isVisible())) await openList(page, 'Passkeys');
+        await page.getByRole('button', { name: 'Remove Phone' }).click();
+      },
+      dialog: 'Remove Passkey', key: 'Remove Passkey', call: 'DELETE /api/auth/passkeys/Phone',
+    },
+  ];
+  for (const c of cases) {
+    const ask = page.getByRole('dialog', { name: c.dialog });
+    await c.open();
+    await ask.getByRole('button', { name: 'Cancel' }).click();
+    await expect(ask).toHaveCount(0);
+    expect(calls).toEqual([]);
+    await c.open();
+    await ask.getByRole('button', { name: c.key, exact: true }).click();
+    await expect(ask).toHaveCount(0);
+    expect(calls).toEqual([c.call]);
+    calls = [];
+  }
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+
+  // A study preset.
+  const exists = async () =>
+    ((await (await page.request.get('/api/presets')).json()) as { presets: { id: string }[] }).presets.some((p) => p.id === preset.id);
+  await page.locator('#preset-select').selectOption(preset.id);
+  const ask = page.getByRole('dialog', { name: 'Delete Preset' });
+  for (const key of ['Cancel', 'Delete Preset']) {
+    await page.getByRole('button', { name: 'Preset actions' }).click();
+    await page.getByRole('menuitem', { name: 'Delete…' }).click();
+    await expect(ask.getByText(`Delete “${preset.name}”?`)).toBeVisible();
+    expect(await exists()).toBe(true);
+    await ask.getByRole('button', { name: key, exact: true }).click();
+    await expect(ask).toHaveCount(0);
+  }
+  expect(await exists()).toBe(false);
 });
 
 test('Settings: dropdowns share one width, number fields fit their value, and a row name does not open its field', { tag: '@once' }, async ({ page }) => {
@@ -604,7 +694,8 @@ test('Escape closes a custom dropdown in a sheet before the sheet itself', { tag
   });
   const stack = await makeStack(page, [{ front: 'Options', back: 'Yes' }]);
   await page.goto(`/stacks/${stack.slug}/edit`);
-  await page.getByRole('button', { name: 'Edit stack' }).click();
+  await page.getByRole('button', { name: `More for ${stack.name}` }).click();
+  await page.getByRole('menuitem', { name: 'Edit Stack' }).click();
   const sheet = page.getByRole('dialog');
   const field = sheet.getByRole('combobox').first();
   await field.click();
@@ -645,4 +736,54 @@ test('a late passkey rename leaves the next edit alone', { tag: '@once' }, async
   await expect(dialog.locator('[data-leaving]')).toHaveCount(0);
   await expect(name).toBeEditable();
   await expect(name).toHaveValue('Second');
+});
+
+test('MCP Permissions: one choice for every action, with Undo', async ({ page }) => {
+  const read = async () => (await (await page.request.get('/api/connections')).json()) as { enabled: boolean; policy: { rights: Record<string, string> } | null };
+  const { enabled } = await read();
+  await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+  const rights = async () => (await read()).policy!.rights;
+  const before = await rights();
+  await page.goto('/settings');
+  await page.locator('#settings-connections .lib-line').filter({ hasText: 'Permissions' }).getByRole('button', { name: 'Edit' }).click();
+  const sheet = page.getByRole('dialog', { name: 'MCP Permissions' });
+  const all = sheet.getByRole('radiogroup', { name: 'All permissions' });
+  // The actions have different choices: none is chosen for all.
+  await expect(all.getByRole('radio', { checked: true })).toHaveCount(0);
+  // Every row is equally high.
+  const heights = await sheet.locator('.seg-rail').evaluateAll((rails) => rails.map((r) => r.getBoundingClientRect().height));
+  expect(new Set(heights).size).toBe(1);
+
+  await all.getByRole('radio', { name: 'Ask' }).click();
+  await expect(all.getByRole('radio', { name: 'Ask' })).toBeChecked();
+  await expect.poll(async () => (await rights()).library).toBe('ask');
+  // Adding cards directly cannot ask.
+  const { create, ...others } = await rights();
+  expect(create).toBe('off');
+  expect(new Set(Object.values(others))).toEqual(new Set(['ask']));
+  const undo = page.getByRole('button', { name: 'Undo', exact: true });
+  await expect(undo).toBeVisible();
+  await expect(page.locator('[role="status"][aria-live="polite"]').filter({ has: undo })).not.toBeEmpty();
+  await sheet.focus();
+  await page.keyboard.press('Shift+Tab');
+  await expect(undo).toBeFocused();
+  await page.keyboard.press('Shift+Tab');
+  await expect(sheet.locator(':focus')).toHaveCount(1);
+  await page.keyboard.press('Tab');
+  await expect(undo).toBeFocused();
+  await page.waitForTimeout(5100); // Longer than the normal Undo timeout.
+  await expect(undo).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(sheet).toBeFocused();
+  await expect.poll(rights).toEqual(before);
+  await expect(all.getByRole('radio', { checked: true })).toHaveCount(0);
+
+  await all.getByRole('radio', { name: 'Off' }).click();
+  await expect.poll(async () => new Set(Object.values(await rights()))).toEqual(new Set(['off']));
+  await all.getByRole('radio', { name: 'Allow' }).click();
+  await expect.poll(async () => new Set(Object.values(await rights()))).toEqual(new Set(['allow']));
+
+  const now = await (await page.request.get('/api/connections')).json();
+  await page.request.patch('/api/connections/permissions', { data: { rights: before, revision: now.policy.revision } });
+  await page.request.patch('/api/connections/admin', { data: { enabled } });
 });

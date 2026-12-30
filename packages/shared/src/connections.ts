@@ -1,26 +1,27 @@
 import { z } from 'zod';
 
+/** In the order that people see: what an assistant is for comes first, rare actions come last. */
 export const permissions = {
   library: 'Read stacks and cards',
-  progress: 'Read progress and review history',
   submit: 'Submit drafts',
-  manageDrafts: 'Edit or discard submitted drafts',
-  otherDrafts: 'Access drafts from other sources',
   create: 'Add cards directly',
   edit: 'Edit cards',
-  move: 'Move cards',
-  pause: 'Pause or resume cards',
+  trash: 'Move items to Trash',
+  undo: 'Undo changes and restore from Trash',
   newStack: 'Create stacks',
   organize: 'Rename, recolor or reorder stacks',
-  trash: 'Move items to Trash',
+  move: 'Move cards',
+  pause: 'Pause or resume cards',
+  images: 'Attach images',
+  manageDrafts: 'Edit or discard submitted drafts',
+  otherDrafts: 'Access drafts from other sources',
+  progress: 'Read progress and review history',
   practice: 'Free Practice',
   rate: 'Submit review ratings',
   automatic: 'Grade answers automatically',
   presets: 'Change study options',
-  images: 'Attach images',
   import: 'Import cards',
   export: 'Export stacks',
-  undo: 'Undo changes and restore from Trash',
 };
 export type Permission = keyof typeof permissions;
 export const permissionKeys = Object.keys(permissions) as Permission[];

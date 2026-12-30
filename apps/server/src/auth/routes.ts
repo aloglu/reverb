@@ -602,7 +602,28 @@ export function createAdminRoutes(db: ReverbDb, config: ServerConfig) {
       type: 'invite',
       createdByUserId: session.user.id,
     });
-    return c.json({ url: minted.url, expiresAt: minted.expiresAt });
+    return c.json({ id: minted.id, url: minted.url, expiresAt: minted.expiresAt });
+  });
+
+  // The invites that still work. Their addresses are not known: only a hash is stored.
+  const waitingInvite = () => and(eq(authTokens.type, 'invite'), isNull(authTokens.usedAt), gt(authTokens.expiresAt, Date.now()));
+
+  admin.get('/invites', async (c) => {
+    const invites = await db
+      .select({ id: authTokens.id, expiresAt: authTokens.expiresAt })
+      .from(authTokens)
+      .where(waitingInvite())
+      .orderBy(authTokens.createdAt);
+    return c.json({ invites });
+  });
+
+  admin.delete('/invites/:id', async (c) => {
+    const removed = await db
+      .delete(authTokens)
+      .where(and(eq(authTokens.id, c.req.param('id')), waitingInvite()))
+      .returning({ id: authTokens.id });
+    if (removed.length === 0) return c.json({ error: 'This invite was already used or has ended.' }, 404);
+    return c.json({ ok: true });
   });
 
   const adminRenameUserSchema = z.object({

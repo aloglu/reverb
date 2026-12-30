@@ -23,6 +23,7 @@ import { playClick, setSoundPack } from './lib/sound';
 import { forgetClips, unlockSpeechAudio } from './lib/speech';
 import { buildRoutePath, parseRoute, type ParsedRoute } from './lib/router';
 import { afterPaint, motionReduced } from './lib/presence';
+import { openDialog } from './components/ModalPortal';
 import type { ToastAction } from './lib/toast';
 import { count } from './lib/words';
 import { deviceVoiceOnly, forgetSettings, loadSpeechSettings, prefetchSettings, settingsData } from './lib/settingsData';
@@ -275,11 +276,8 @@ export function App() {
     if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
     if (toastUnmountRef.current) window.clearTimeout(toastUnmountRef.current);
     setToast({ msg, tone: tone ?? inferToastTone(msg), action });
-    toastTimerRef.current = window.setTimeout(() => {
-      setToastVisible(false);
-      toastUnmountRef.current = window.setTimeout(() => setToast(null), motionReduced() ? 0 : 250);
-    }, action ? 5000 : 2600);
-  }, []);
+    toastTimerRef.current = window.setTimeout(hideToast, action ? 5000 : 2600);
+  }, [hideToast]);
   // First drawn hidden, then shown: so its entry always plays.
   useEffect(() => (toast ? afterPaint(() => setToastVisible(true)) : undefined), [toast]);
 
@@ -801,13 +799,16 @@ export function App() {
       <NewStackSheet open={newStackOpen} onClose={() => setNewStackOpen(false)} onCreated={loadStacks} onToast={showToast} />
       <StackSaveToast state={stackToast} />
 
-      {toast &&
+      {/* Keep the live region mounted so screen readers hear new messages. */}
+      {
         createPortal(
           <div
+            role="status"
+            aria-live="polite"
             className="toast-pill fixed left-1/2 -translate-x-1/2 z-[60] min-h-[34px] py-1.5 px-3 rounded-[10px] text-[13px] font-semibold shadow-lg inline-flex items-center gap-2 max-w-[90vw] text-center"
             data-state={toastVisible ? 'open' : 'closed'}
             style={
-              toast.tone === 'success'
+              !toast ? undefined : toast.tone === 'success'
                 ? {
                     background: 'color-mix(in srgb, var(--c-good) 16%, var(--surface))',
                     color: 'var(--c-good)',
@@ -826,13 +827,17 @@ export function App() {
                     }
             }
           >
-            <span>{toast.msg}</span>
-            {toast.action && (
+            <span>{toast?.msg}</span>
+            {toast?.action && (
               <button
                 type="button"
                 className="toast-act"
+                tabIndex={toastVisible ? 0 : -1}
+                onFocus={() => window.clearTimeout(toastTimerRef.current ?? undefined)}
+                onBlur={() => { toastTimerRef.current = window.setTimeout(hideToast, 5000); }}
                 onClick={() => {
                   const run = toast.action?.run;
+                  openDialog()?.focus({ preventScroll: true });
                   hideToast();
                   run?.();
                 }}
@@ -842,7 +847,8 @@ export function App() {
             )}
           </div>,
           document.body,
-        )}
+        )
+      }
     </div>
   );
 }
