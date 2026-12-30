@@ -64,6 +64,7 @@ const duplicates = identifiers.describe('Fronts of the cards that were left out 
 const warnings = z
   .array(z.looseObject({ draftId: text, front: text, problems: identifiers }))
   .describe('Drafts that were kept but look wrong or repeated.');
+const draftIds = identifiers.describe('One ID for each draft, in the order you sent them.');
 const file = { format: text, content: text };
 const fields: Record<string, z.ZodRawShape> = {
   list_stacks: { stacks: z.array(stack), ...pagination },
@@ -97,8 +98,8 @@ const fields: Record<string, z.ZodRawShape> = {
   rename_stack: { name: text },
   set_stack_color: { tabColor: text },
   trash_stack: { moved: number },
-  create_cards: { ids: identifiers, batchId: text, received: number, reviewUrl: text, duplicates, warnings },
-  submit_drafts: { batchId: text, received: number, reviewUrl: text, duplicates, warnings },
+  create_cards: { ids: identifiers, batchId: text, draftIds, received: number, reviewUrl: text, duplicates, warnings },
+  submit_drafts: { batchId: text, draftIds, received: number, reviewUrl: text, duplicates, warnings },
   list_draft_batches: { batches: records, ...pagination },
   get_draft_batch: { drafts: records },
   discard_batch: { discarded: flag },
@@ -119,7 +120,13 @@ const fields: Record<string, z.ZodRawShape> = {
   import_cards: { imported: number, skipped: number, duplicates: number, duplicateFronts: duplicates },
   export_stack: file,
   attach_image: { attached: flag },
-  get_image: { mimeType: text, data: text },
+  add_images: {
+    added: number,
+    failed: z
+      .array(z.looseObject({ cardId: text, draftId: text, side: text, url: text, reason: text }).partial())
+      .describe('Images that are not on their card, and why. Try these again with another link and a new requestId.'),
+  },
+  get_image: { mimeType: text },
   get_request_status: {},
 };
 export function resultSchema(name: string) {

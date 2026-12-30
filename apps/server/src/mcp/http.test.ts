@@ -1,7 +1,12 @@
 import { createECDH, createHash, randomBytes, randomUUID } from 'node:crypto';
 import { generateRequestDetails } from 'web-push';
 import { deliverNotifications, pushIdentity, scheduleReminders, type PushMessage } from '../services/notifications.js';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { createBackup } from '../services/backup.js';
+import { runCleanup } from '../services/cleanup.js';
+import { DraftBoards } from '../services/draftBoard.js';
+import { call } from './approvals.js';
+import { connection } from './store.js';
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
@@ -14,6 +19,7 @@ import { aiBoards, cards, users } from '../db/schema.js';
 import { studyDayBounds } from '../services/studyPlan.js';
 import { loadConfig } from '../env.js';
 import { createApp } from '../index.js';
+import type { OpenImage } from '../services/imageLinks.js';
 
 const config = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
 const resource = config.origin + '/mcp';
@@ -32,10 +38,10 @@ const chatgpt = {
   grant_types: ['authorization_code', 'refresh_token', 'urn:ietf:params:oauth:grant-type:jwt-bearer'],
   response_types: ['code'],
 };
-async function setup(t: test.TestContext, doc: Record<string, unknown> = { ...chatgpt }) {
+async function setup(t: test.TestContext, doc: Record<string, unknown> = { ...chatgpt }, openImage?: OpenImage) {
   const client_id = String(doc.client_id);
   const redirect_uri = (doc.redirect_uris as string[])[0];
-  const options = { loadMetadata: async () => ({ body: doc, maxAge: 0 }) };
+  const options = { loadMetadata: async () => ({ body: doc, maxAge: 0 }), openImage };
   const dataDir = mkdtempSync(join(tmpdir(), 'reverb-mcp-'));
   t.after(() => rmSync(dataDir, { recursive: true, force: true }));
   let handle = openDatabase(join(dataDir, 'test.db'));
@@ -146,6 +152,7 @@ async function setup(t: test.TestContext, doc: Record<string, unknown> = { ...ch
   const conn = (await web('GET', '/api/connections')).connections[0].id;
   return {
     app,
+    dataDir,
     web,
     other,
     handle,
@@ -394,7 +401,7 @@ test('interactive approval is bound to the exact request, including the rating c
 });
 
 test('other accounts stay outside counts, edits and media while all owned stacks are accessible', async (t) => {
-  const { web, other, tool, hidden, stackId, policy, handle } = await setup(t);
+  const { web, other, tool, rpc, hidden, stackId, policy, handle } = await setup(t);
   const rights = {
     ...policy.rights,
     edit: 'allow',
@@ -455,10 +462,15 @@ test('other accounts stay outside counts, edits and media while all owned stacks
   const before = revision();
   await tool('attach_image', { requestId: randomUUID(), batchId, draftId: draft.id, data: image.data, side: 'back' });
   assert.equal(revision(), before + 1);
-  assert.equal((await tool('get_image', { cardId: id, side: 'front' })).data, image.data);
+  const picture = async () => {
+    const { result } = await rpc('tools/call', { name: 'get_image', arguments: { cardId: id, side: 'front' } });
+    assert.equal(result.structuredContent.data, undefined, 'not a second time as text');
+    return result.content[0].data;
+  };
+  assert.equal(await picture(), image.data);
   await web('PATCH', '/api/cards/' + id, { stackId: hidden });
   await tool('get_image', { cardId: secret, side: 'front' }, true);
-  assert.equal((await tool('get_image', { cardId: id, side: 'front' })).data, image.data);
+  assert.equal(await picture(), image.data);
   assert.equal((await tool('get_stats')).todayCount, 1);
   assert.equal((await tool('list_stacks')).stacks.length, 2);
 });
@@ -1261,6 +1273,7 @@ test('submit_drafts requires a stack or newStackName, defers stack creation, and
   const createStackTool = listTools.find((x) => x.name === 'create_stack')!;
   assert.match(submitTool.description, /newStackName/);
   assert.match(submitTool.description, /ask the user/);
+  assert.match(submitTool.description, /\{\{word\}\}.*Headings, tables/, 'says how to format a card');
   assert.match(createStackTool.description, /hold drafts/);
 
   // New batch with neither stackId nor newStackName is refused with clear guidance.
@@ -1790,4 +1803,344 @@ test('drafts that look wrong or wait in another batch are kept and named', async
   await handle.db.update(aiBoards).set({ connectionId: 'another' });
   await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, otherDrafts: 'allow' } });
   assert.equal((await submit([{ front: 'Fine', back: 'Yes' }], { newStackName: 'Elsewhere' })).warnings.length, 1);
+});
+
+const PIXEL = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFgAI/ScL6OwAAAABJRU5ErkJggg==', 'base64');
+/** A website with /good.png. Everything else is missing. `wait` holds the answers back. */
+function website() {
+  const site = { asked: [] as string[], wait: Promise.resolve() };
+  const openImage: OpenImage = async (url) => {
+    site.asked.push(url.href);
+    await site.wait;
+    const good = url.pathname.startsWith('/good');
+    return {
+      status: good ? 200 : 404,
+      headers: { 'content-type': 'image/png' },
+      body: (async function* () { yield PIXEL; })(),
+      close: () => {},
+    };
+  };
+  return { site, openImage };
+}
+
+test('images from links: drafts come first, one approval shows every link, and a bad link does not stop the rest', async (t) => {
+  const { site, openImage } = website();
+  const { tool, web, other, stackId, handle, rpc } = await setup(t, { ...chatgpt }, openImage);
+  const sent = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Robin' }, { front: 'Wren' }, { front: 'Owl' }] });
+  assert.equal(sent.draftIds.length, 3);
+  const [robin, wren, owl] = sent.draftIds;
+  const args = {
+    requestId: randomUUID(),
+    images: [
+      { draftId: robin, side: 'front', url: 'https://birds.example/good.png?q=1' },
+      { draftId: wren, side: 'back', url: 'https://birds.example/missing.png' },
+      { draftId: owl, side: 'front', url: 'https://birds.example/good.png?q=1' },
+    ],
+  };
+  const ask = await tool('add_images', args);
+  assert.equal(ask.status, 'pending');
+  assert.deepEqual(site.asked, [], 'nothing is opened before the user agrees');
+  const review = await web('GET', '/api/approvals/' + ask.approvalId);
+  assert.deepEqual(review.preview.images[0], { front: 'Robin', side: 'front', url: 'https://birds.example/good.png?q=1', replaces: false });
+  await other('POST', '/api/approvals/' + ask.approvalId, { allow: true }, 409);
+
+  // Before the approval, the user puts an own picture on the owl. It stays, and the others still work.
+  const own = await web('GET', '/api/library/drafts/' + sent.batchId);
+  handle.sqlite.prepare("INSERT INTO media (id,user_id,mime_type,ext,size_bytes,created_at) VALUES ('med_own','owner','image/png','png',1,1)").run();
+  await web('PATCH', `/api/library/drafts/${sent.batchId}/items/${owl}`, { frontImageId: 'med_own', revision: own.drafts[2].revision });
+  assert.deepEqual(await web('POST', '/api/approvals/' + ask.approvalId, { allow: true }), { ok: true, added: 1, failed: 2 });
+  await web('POST', '/api/approvals/' + ask.approvalId, { allow: true }, 409);
+
+  const done = await tool('get_request_status', { approvalId: ask.approvalId });
+  assert.equal(done.added, 1);
+  assert.deepEqual(done.failed.map((f: any) => f.draftId).sort(), [wren, owl].sort());
+  assert.match(done.failed.find((f: any) => f.draftId === wren).reason, /404/);
+  assert.match(done.failed.find((f: any) => f.draftId === owl).reason, /already/);
+  assert.deepEqual((await tool('add_images', args)).failed, done.failed, 'a retry gets the same answer, with no second download');
+  assert.equal(site.asked.length, 2, 'the same link is opened once');
+
+  // The words did not change: an edit that started before the images is not a conflict. To add the cards, the user sees the batch first.
+  await web('PATCH', `/api/library/drafts/${sent.batchId}/items/${robin}`, { back: 'A bird', revision: own.drafts[0].revision });
+  const now = await web('GET', '/api/library/drafts/' + sent.batchId);
+  assert.ok(now.revision > own.revision);
+  assert.ok(now.drafts[0].frontImageId);
+  assert.equal(now.drafts[2].frontImageId, 'med_own');
+  // It can look at its own picture without another question.
+  const look = await rpc('tools/call', { name: 'get_image', arguments: { batchId: sent.batchId, draftId: robin, side: 'front' } });
+  assert.equal(look.result.content[0].data, PIXEL.toString('base64'));
+});
+
+test('while an assistant waits for a website, everyone else goes on, and a change of permissions still counts', async (t) => {
+  const { site, openImage } = website();
+  const { tool, web, stackId, policy } = await setup(t, { ...chatgpt }, openImage);
+  const rights = { ...policy.rights, images: 'allow', edit: 'allow', undo: 'allow' };
+  let { revision } = await web('PATCH', '/api/connections/permissions', { ...policy, rights });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Robin' }, 201);
+  const args = () => ({ requestId: randomUUID(), images: [{ cardId: id, side: 'front', url: 'https://birds.example/good.png' }] });
+  const hold = () => {
+    let go!: () => void;
+    site.wait = new Promise((resolve) => (go = resolve));
+    return go;
+  };
+  const started = async (n: number) => {
+    while (site.asked.length < n) await new Promise((r) => setTimeout(r, 2));
+  };
+
+  let go = hold();
+  let adding = tool('add_images', args());
+  await started(1);
+  // These would never end if the download held the database.
+  await web('POST', '/api/study/review', { cardId: id, rating: 3 });
+  await web('PATCH', '/api/cards/' + id, { back: 'A bird' });
+  await tool('add_images', args(), true); // One set at a time.
+  go();
+  const added = await adding;
+  assert.equal(added.added, 1);
+  const card = async () => (await web('GET', `/api/cards?stackId=${stackId}`)).cards.find((c: any) => c.id === id);
+  assert.ok((await card()).frontImageId);
+  assert.equal((await card()).back, 'A bird', 'the edit made during the download stays');
+
+  // A side that has an image keeps it, unless the assistant says to replace it.
+  assert.match((await tool('add_images', args(), true)).error, /has an image already/);
+  await tool('undo_action', { requestId: randomUUID(), activityId: added.activityId });
+  assert.equal((await card()).frontImageId, null);
+
+  // Turned off during the download: nothing is added.
+  go = hold();
+  adding = tool('add_images', args(), true);
+  await started(2);
+  ({ revision } = await web('PATCH', '/api/connections/permissions', { rights: { ...rights, images: 'off' }, revision }));
+  go();
+  await adding;
+  assert.equal((await card()).frontImageId, null);
+});
+
+test('add_images refuses links and targets that make no sense before it asks the user', async (t) => {
+  const { openImage } = website();
+  const { tool, web, other, stackId } = await setup(t, { ...chatgpt }, openImage);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Robin' }, 201);
+  const foreignStack = (await other('POST', '/api/stacks', { name: 'Private' }, 201)).id;
+  const foreign = (await other('POST', '/api/cards', { stackId: foreignStack, front: 'Private' }, 201)).id;
+  const url = 'https://birds.example/good.png';
+  const { draftIds } = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Wren' }] });
+  for (const [images, error] of [
+    [[{ cardId: id, side: 'front', url: 'http://birds.example/good.png' }], /Link 1 is not the https address/],
+    [[{ cardId: foreign, side: 'front', url }], /not found/],
+    [[{ draftId: 'nothing', side: 'front', url }], /not in Drafts any more/],
+    [[{ side: 'front', url }], /draftId or a cardId/],
+    [[{ cardId: id, side: 'front', url }, { draftId: draftIds[0], side: 'front', url }], /draftId or a cardId/],
+    [[{ cardId: id, side: 'front', url }, { cardId: id, side: 'front', url }], /at most one image/],
+  ] as const)
+    assert.match((await tool('add_images', { requestId: randomUUID(), images }, true)).error, error);
+});
+
+const shownUrl = 'https://birds.example/good-shown.png';
+const hiddenUrl = 'https://birds.example/good-hidden.png';
+
+test('image forms open only shown links', async (t) => {
+  const { site, openImage } = website();
+  const { web, stackId, handle, rpc } = await setup(t, chatgpt, openImage);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Owl' }, 201);
+  handle.sqlite.exec("INSERT INTO media VALUES ('med_own','owner','image/png','png',1,1)");
+  await web('PATCH', '/api/cards/' + id, { backImageId: 'med_own' });
+  const images = [{ cardId: id, side: 'front', url: shownUrl }, { cardId: id, side: 'back', url: hiddenUrl }];
+  const params = { name: 'add_images', arguments: { requestId: randomUUID(), images } };
+  const submit = async (inputResponses?: object) =>
+    (await rpc('tools/call', { ...params, inputResponses }, { elicitation: {} })).result;
+  const { inputRequests } = await submit();
+  assert.ok(JSON.stringify(inputRequests).includes(shownUrl));
+  assert.ok(!JSON.stringify(inputRequests).includes(hiddenUrl));
+  await web('PATCH', '/api/cards/' + id, { backImageId: null });
+  const answer = { [Object.keys(inputRequests)[0]]: { action: 'accept', content: { approval: 'once' } } };
+  const done = await submit(answer);
+  assert.equal(done.structuredContent.added, 1);
+  assert.equal(done.structuredContent.failed[0].url, hiddenUrl);
+  assert.deepEqual(await submit(answer), done);
+  assert.deepEqual(site.asked, [shownUrl]);
+});
+
+test('restoring a batch cannot expand an image approval', async (t) => {
+  const { site, openImage } = website();
+  const { tool, web, policy } = await setup(t, chatgpt, openImage);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy, rights: { ...policy.rights, trash: 'allow', undo: 'allow', manageDrafts: 'allow' },
+  });
+  const batch = (front: string) => tool('submit_drafts', { requestId: randomUUID(), newStackName: front, drafts: [{ front }] });
+  const one = await batch('One');
+  const two = await batch('Two');
+  const gone = await tool('discard_batch', { requestId: randomUUID(), batchId: two.batchId });
+  const images = [
+    { draftId: one.draftIds[0], side: 'front', url: shownUrl },
+    { draftId: two.draftIds[0], side: 'front', url: hiddenUrl },
+  ];
+  const { approvalId } = await tool('add_images', { requestId: randomUUID(), images });
+  const path = '/api/approvals/' + approvalId;
+  const review = await web('GET', path);
+  assert.deepEqual(review.preview.images.map((i: { url: string }) => i.url), [shownUrl]);
+  await tool('undo_action', { requestId: randomUUID(), activityId: gone.activityId });
+  assert.deepEqual((await web('GET', path)).preview, review.preview);
+  assert.deepEqual(await web('POST', path, { allow: true }), { ok: true, added: 1, failed: 1 });
+  assert.deepEqual(site.asked, [shownUrl]);
+  assert.equal((await tool('get_request_status', { approvalId })).failed[0].draftId, two.draftIds[0]);
+});
+
+test('an approved addition cannot become a replacement', async (t) => {
+  const { site, openImage } = website();
+  const { tool, web, stackId, handle } = await setup(t, chatgpt, openImage);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Owl' }, 201);
+  const images = [{ cardId: id, side: 'front', replace: true, url: shownUrl }];
+  const { approvalId } = await tool('add_images', { requestId: randomUUID(), images });
+  const path = '/api/approvals/' + approvalId;
+  assert.equal((await web('GET', path)).preview.images[0].replaces, false);
+  handle.sqlite.exec("INSERT INTO media VALUES ('med_own','owner','image/png','png',1,1)");
+  await web('PATCH', '/api/cards/' + id, { frontImageId: 'med_own' });
+  await web('POST', path, { allow: true }, 409);
+  assert.deepEqual(site.asked, []);
+});
+
+test('one hour covers the same batches and image action', async (t) => {
+  const { site, openImage } = website();
+  const { tool, web, policy } = await setup(t, chatgpt, openImage);
+  const batch = (front: string) => tool('submit_drafts', { requestId: randomUUID(), newStackName: front, drafts: [{ front }] });
+  const a = await batch('A');
+  const b = await batch('B');
+  const remember = async (ask: { approvalId: string }) =>
+    web('POST', '/api/approvals/' + ask.approvalId, { allow: true, hour: true });
+  const add = (draftId: string, side = 'front') => tool('add_images', {
+    requestId: randomUUID(), images: [{ draftId, side, url: shownUrl, replace: true }],
+  });
+  await remember(await add(a.draftIds[0]));
+  assert.equal((await add(a.draftIds[0], 'back')).added, 1);
+  assert.equal((await add(a.draftIds[0])).status, 'pending', 'replacing an image needs approval');
+  assert.equal((await add(b.draftIds[0])).status, 'pending');
+  assert.equal(site.asked.length, 2);
+
+  const attach = (batchId: string, draftId: string) => tool('attach_image', {
+    requestId: randomUUID(), batchId, draftId, side: 'front', data: PIXEL.toString('base64'),
+  });
+  await remember(await attach(a.batchId, a.draftIds[0]));
+  assert.equal((await attach(b.batchId, b.draftIds[0])).status, 'pending');
+  await remember(await tool('get_draft_batch', { batchId: a.batchId }));
+  assert.equal((await tool('get_draft_batch', { batchId: b.batchId })).status, 'pending');
+  const update = async (batchId: string) => {
+    const { id, revision } = (await web('GET', '/api/library/drafts/' + batchId)).drafts[0];
+    return tool('update_drafts', { batchId, requestId: randomUUID(), changes: [{ id, revision, back: 'Edited' }] });
+  };
+  await remember(await update(a.batchId));
+  assert.equal((await update(b.batchId)).status, 'pending');
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, submit: 'ask' } });
+  const append = (batchId: string) => tool('submit_drafts', { requestId: randomUUID(), batchId, drafts: [{ front: 'Next' }] });
+  await remember(await append(a.batchId));
+  assert.equal((await append(b.batchId)).status, 'pending');
+  await remember(await batch('C'));
+  assert.equal((await batch('D')).status, 'pending');
+});
+
+test('only replacing a draft image invalidates an old edit', async (t) => {
+  const { tool, web, policy } = await setup(t, chatgpt, website().openImage);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy, rights: { ...policy.rights, images: 'allow', manageDrafts: 'allow' },
+  });
+  const { batchId, draftIds: [draftId] } = await tool('submit_drafts', {
+    requestId: randomUUID(), newStackName: 'Birds', drafts: [{ front: 'Owl' }],
+  });
+  const path = '/api/library/drafts/' + batchId;
+  const read = async () => (await web('GET', path)).drafts[0];
+  const add = () => tool('add_images', {
+    requestId: randomUUID(), images: [{ draftId, side: 'front', replace: true, url: shownUrl }],
+  });
+  const attach = () => tool('attach_image', { requestId: randomUUID(), batchId, draftId, side: 'front', data: PIXEL.toString('base64') });
+  const initial = await read();
+  await add();
+  assert.equal((await read()).revision, initial.revision);
+  for (const replace of [add, attach]) {
+    const old = await read();
+    await replace();
+    const current = await read();
+    assert.notEqual(current.frontImageId, old.frontImageId);
+    assert.equal(current.revision, old.revision + 1);
+    await web('PATCH', path + '/items/' + draftId, { frontImageId: null, revision: old.revision }, 409);
+    assert.equal((await read()).frontImageId, current.frontImageId);
+  }
+});
+
+test('downloads keep only committed files', async (t) => {
+  const { openImage } = website();
+  const { tool, web, handle, dataDir, stackId, policy, conn } = await setup(t, chatgpt, openImage);
+  await web('PATCH', '/api/connections/permissions', {
+    ...policy, rights: { ...policy.rights, images: 'allow', edit: 'allow' },
+  });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Owl' }, 201);
+  const local = { ...config, dataDir };
+  const services = { handle, config: local, boards: new DraftBoards(handle.db, local, handle.transaction), openImage };
+  const grant = await connection(handle.db, conn);
+  const files = () => readdirSync(join(dataDir, 'media'));
+  const backup = () => createBackup(handle, dataDir, join(dataDir, 'backups'));
+  const images = [
+    { cardId: id, side: 'front', url: shownUrl, replace: true },
+    { cardId: id, side: 'back', url: hiddenUrl, replace: true },
+  ];
+  const add = (signal?: AbortSignal) =>
+    call(services, grant, 'add_images', { requestId: randomUUID(), images }, false, undefined, signal);
+
+  // Stop just before the second transaction, after all file writes.
+  const beforeSave = (work: () => Promise<void>) => {
+    const transaction = handle.transaction;
+    let pass = 0;
+    handle.transaction = async (fn) => {
+      if (++pass === 2) {
+        handle.transaction = transaction;
+        await work();
+      }
+      return transaction(fn);
+    };
+  };
+  beforeSave(async () => {
+    assert.equal(handle.sqlite.isTransaction, false);
+    assert.equal(files().length, 2);
+    assert.equal((await runCleanup(handle, local)).files, 0);
+    assert.equal((await backup()).counts.images, 0);
+    // Allow still respects the image that the user chose during the download.
+    await tool('attach_image', { requestId: randomUUID(), cardId: id, side: 'back', data: PIXEL.toString('base64') });
+  });
+  const reply = await add();
+  assert.ok('result' in reply);
+  assert.partialDeepStrictEqual(reply.result, { added: 1, failed: [{ side: 'back' }] });
+  const kept = files();
+  assert.equal(kept.length, 2);
+  const saved = await backup();
+  assert.equal(saved.counts.images, 2);
+  assert.equal(saved.missingMedia, 0);
+
+  const stop = new AbortController();
+  beforeSave(async () => {
+    assert.equal(files().length, 4);
+    stop.abort();
+  });
+  await assert.rejects(add(stop.signal), { name: 'AbortError' });
+  assert.deepEqual(files(), kept);
+
+  handle.sqlite.exec("CREATE TRIGGER refuse BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'save failed'); END");
+  await assert.rejects(add(), (err: Error) => err.cause instanceof Error && err.cause.message === 'save failed');
+  assert.deepEqual(files(), kept);
+  assert.equal(handle.sqlite.prepare('SELECT id FROM media').all().length, 2);
+});
+
+test('an approved request finishes when the user closes the page', async (t) => {
+  const { site, openImage } = website();
+  const { app, handle, tool, web, stackId } = await setup(t, { ...chatgpt }, openImage);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Robin' }, 201);
+  const ask = await tool('add_images', { requestId: randomUUID(), images: [{ cardId: id, side: 'front', url: 'https://birds.example/good.png' }] });
+  let go!: () => void;
+  site.wait = new Promise((resolve) => (go = resolve));
+  const page = new AbortController();
+  const cookie = SESSION_COOKIE_NAME + '=' + (await createSession(handle.db, config, 'owner')).rawToken;
+  const closed = Promise.resolve(
+    app.request('/api/approvals/' + ask.approvalId, { method: 'POST', headers: { ...json, cookie }, body: JSON.stringify({ allow: true }), signal: page.signal }),
+  ).catch(() => {});
+  while (!site.asked.length) await new Promise((r) => setTimeout(r, 2));
+  page.abort();
+  go();
+  await closed;
+  assert.equal((await tool('get_request_status', { approvalId: ask.approvalId })).added, 1);
 });

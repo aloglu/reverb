@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { searchKey } from '@reverb/shared';
-import { apiFetch, type StackSummary } from '../lib/api';
-import { currentBoard, draftsChanged, resetBatch, hasDraftEdits } from '../lib/draftBoard';
+import { ApiError, apiFetch, type StackSummary } from '../lib/api';
+import { currentBoard, draftsChanged, refreshBoard, resetBatch, hasDraftEdits } from '../lib/draftBoard';
 import { transitionsEnd } from '../lib/motion';
 import { playClick } from '../lib/sound';
 import { SheetModal } from './ModalPortal';
@@ -54,7 +54,11 @@ export function useBatches(userId: string | undefined, syncLibrary: (revision: s
         .then(async ({ batches, libraryRevision }) => {
           if (n !== last) return;
           await sync(libraryRevision).catch(() => {}); // Retry on the next poll.
-          if (n === last) set({ owner: userId, batches });
+          if (n !== last) return;
+          set({ owner: userId, batches });
+          // The open batch changed somewhere else, for example an assistant put images on it.
+          const open = currentBoard();
+          if (batches.some((b) => b.id === open.batchId && b.revision > (open.revision ?? 0))) void refreshBoard().catch(() => {});
         })
         .catch((e) => {
           if (n === last)
@@ -108,7 +112,7 @@ export function DraftsScreen({
   ready,
 }: Common & ReturnType<typeof useBatches> & { onOpen: (id: string) => void }) {
   const [query, filter] = useState('');
-  const [edit, rename] = useState('');
+  const [edit, rename] = useState<Batch | null>(null);
   const [name, title] = useState('');
   const [pending, setPending] = useState<Batch | null>(null);
   const [confirming, setConfirming] = useState(false);
@@ -122,7 +126,7 @@ export function DraftsScreen({
   const target = (b: Batch) => stacks.find((s) => s.id === b.stackId)?.name || b.newStackName || '';
   const shown = batches.filter((b) => matches(query, b.title, b.label, target(b)));
   function reset() {
-    rename('');
+    rename(null);
     setConfirming(false);
   }
   async function change(b: Batch, discard: boolean) {
@@ -131,13 +135,9 @@ export function DraftsScreen({
       return toast('Reopen this batch and save your changes first.');
     block(true);
     try {
-      await apiFetch(
-        base + '/drafts/' + encodeURIComponent(b.id),
-        discard
-          ? { method: 'DELETE', headers: { 'X-Batch-Revision': String(b.revision) } }
-          : { method: 'PATCH', body: JSON.stringify({ title: name.trim(), revision: b.revision }) },
-      );
+      const path = base + '/drafts/' + encodeURIComponent(b.id);
       if (discard) {
+        await apiFetch(path, { method: 'DELETE', headers: { 'X-Batch-Revision': String(b.revision) } });
         const el = list.current?.querySelector<HTMLElement>('[data-confirming="true"]');
         if (el) {
           el.classList.add('gone');
@@ -146,6 +146,15 @@ export function DraftsScreen({
         if (currentBoard().batchId === b.id) resetBatch();
         leave(b.id);
         toast('Moved to Trash');
+      } else {
+        const save = (revision: number) =>
+          apiFetch(path, { method: 'PATCH', body: JSON.stringify({ title: name.trim(), revision }) });
+        await save(b.revision).catch(async (err) => {
+          if (!(err instanceof ApiError) || err.status !== 409) throw err;
+          const current = (await fetchDrafts()).batches.find((batch) => batch.id === b.id);
+          if (!current || current.title !== b.title) throw err;
+          await save(current.revision);
+        });
       }
       reset();
       playClick(400);
@@ -185,7 +194,7 @@ export function DraftsScreen({
           ? shown
               .filter((b) => b.id !== gone)
               .map((b) => {
-                const editing = edit === b.id;
+                const editing = edit?.id === b.id;
                 const source =
                   b.label || (b.source === 'ai' ? 'AI Assist' : b.source === 'manual' ? 'Manual' : 'Assistant');
                 return (
@@ -214,7 +223,7 @@ export function DraftsScreen({
                                     onChange={(e) => title(e.target.value)}
                                     onKeyDown={(e) => {
                                       if (e.key === 'Escape') reset();
-                                      if (e.key === 'Enter' && name.trim()) void change(b, false);
+                                      if (e.key === 'Enter' && name.trim()) void change(edit, false);
                                     }}
                                   />
                                 </label>
@@ -254,7 +263,7 @@ export function DraftsScreen({
                                       className="t-btn icon-only primary"
                                       aria-label="Confirm rename"
                                       disabled={busy || !name.trim()}
-                                      onClick={() => void change(b, false)}
+                                      onClick={() => void change(edit, false)}
                                     >
                                       <Icon name="check" />
                                     </button>
@@ -266,7 +275,7 @@ export function DraftsScreen({
                                       aria-label={'Edit ' + b.title}
                                       disabled={busy}
                                       onClick={() => {
-                                        rename(b.id);
+                                        rename(b);
                                         title(b.title);
                                       }}
                                     >
@@ -277,7 +286,7 @@ export function DraftsScreen({
                                       aria-label={'Discard ' + b.title}
                                       disabled={busy}
                                       onClick={() => {
-                                        rename('');
+                                        rename(null);
                                         setPending(b);
                                         setConfirming(true);
                                       }}

@@ -6,7 +6,29 @@ import { playClick } from '../lib/sound';
 import { Select } from '../components/Select';
 import { ConnectionPage, ShowAll } from './ConnectionPage';
 
-function CardList({ preview }: { preview: ApprovalPreview }) {
+type Images = Extract<ApprovalPreview, { kind: 'images' }>;
+/** The whole links show: the site alone does not say what the assistant sends to it. */
+function ImageList({ images }: Pick<Images, 'images'>) {
+  return (
+    <>
+      <ol className="approval-images" tabIndex={0} aria-label="Images">
+        {images.map((image, i) => (
+          <li key={i}>
+            <div className="approval-front">{image.front || 'Picture card'}</div>
+            <div>
+              {image.side === 'front' ? 'Front' : 'Back'}
+              {image.replaces && ' · Replaces the image there'}
+            </div>
+            <bdi>{image.url}</bdi>
+          </li>
+        ))}
+      </ol>
+      <p className="connect-note">reverb downloads {images.length === 1 ? 'the image' : 'the images'} once and keeps a copy.</p>
+    </>
+  );
+}
+
+function CardList({ preview }: { preview: Exclude<ApprovalPreview, Images> }) {
   const [expanded, toggle] = useState(false);
   const reveal = useRef<HTMLDivElement>(null);
   useHeightChange(reveal, expanded);
@@ -99,8 +121,29 @@ function CardList({ preview }: { preview: ApprovalPreview }) {
   );
 }
 
-function requestCopy(approval: ApprovalReview) {
+type Answer = { added?: number; failed?: number };
+function requestCopy(approval: ApprovalReview): {
+  title: string;
+  confirm: string;
+  /** While the answer takes time. */
+  busy?: string;
+  done: string | ((answer: Answer) => string);
+} {
   const p = approval.preview;
+  if (p?.kind === 'images') {
+    const one = p.images.length === 1;
+    return {
+      title: one ? 'Add this image?' : `Add these ${p.images.length} images?`,
+      confirm: one ? 'Add Image' : 'Add Images',
+      busy: 'Adding…',
+      done: ({ added = 0, failed = 0 }) =>
+        failed === 0
+          ? one ? 'Image added' : 'Images added'
+          : added === 0
+            ? one ? 'The image could not be added' : 'The images could not be added'
+            : `Added ${added} of ${added + failed} images`,
+    };
+  }
   if (p?.kind === 'stack')
     return { title: 'Move this stack to Trash?', confirm: 'Move to Trash', done: 'Stack moved to Trash' };
   if (p?.action === 'trash') {
@@ -117,6 +160,7 @@ function requestCopy(approval: ApprovalReview) {
 function Review({ approval }: { approval: ApprovalReview }) {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState('');
+  const [failed, setFailed] = useState(0);
   const [error, setError] = useState('');
   const [expired, setExpired] = useState(false);
   const [hour, remember] = useState(false);
@@ -144,11 +188,12 @@ function Review({ approval }: { approval: ApprovalReview }) {
     setError('');
     playClick(allow ? 420 : 320);
     try {
-      await apiFetch('/api/approvals/' + encodeURIComponent(approval.id), {
+      const answer = await apiFetch<Answer>('/api/approvals/' + encodeURIComponent(approval.id), {
         method: 'POST',
         body: JSON.stringify({ allow, hour: allow && hour, rating: allow && rating ? Number(rating) : undefined }),
       });
-      setResult(allow ? copy.done : 'Request declined');
+      setFailed(answer.failed ?? 0);
+      setResult(!allow ? 'Request declined' : typeof copy.done === 'string' ? copy.done : copy.done(answer));
     } catch (e) {
       setError((e as Error).message);
       if (e instanceof ApiError && [401, 403, 404, 409].includes(e.status)) setExpired(true);
@@ -164,6 +209,11 @@ function Review({ approval }: { approval: ApprovalReview }) {
             {result}
           </h1>
           <p>
+            {failed > 0 && (
+              <>
+                <bdi>{approval.name}</bdi> gets the reason and can try another link.{' '}
+              </>
+            )}
             You can close this page and return to <bdi>{approval.name}</bdi>.
           </p>
         </>
@@ -178,7 +228,7 @@ function Review({ approval }: { approval: ApprovalReview }) {
             (<bdi>{approval.domain}</bdi>)
           </p>
           <div className="connect-heading approval-heading">
-            <h2>{preview?.kind === 'stack' ? 'Stack details' : preview ? 'Card details' : 'Request details'}</h2>
+            <h2>{preview?.kind === 'images' ? 'Images' : preview?.kind === 'stack' ? 'Stack details' : preview ? 'Card details' : 'Request details'}</h2>
             {!expired && (
               <time dateTime={new Date(approval.expiresAt).toISOString()}>
                 Request expires at{' '}
@@ -186,12 +236,14 @@ function Review({ approval }: { approval: ApprovalReview }) {
               </time>
             )}
           </div>
-          {preview?.kind !== 'stack' && preview?.action !== 'trash' && (
+          {(!preview || (preview.kind === 'cards' && preview.action !== 'trash')) && (
             <p className="approval-summary">
               <strong>{approval.summary}</strong>
             </p>
           )}
-          {preview ? (
+          {preview?.kind === 'images' ? (
+            <ImageList images={preview.images} />
+          ) : preview ? (
             <CardList preview={preview} />
           ) : (
             approval.details &&
@@ -221,7 +273,7 @@ function Review({ approval }: { approval: ApprovalReview }) {
                 disabled={busy || expired}
                 onChange={(e) => remember(e.target.checked)}
               />
-              Allow this action on the same stacks for one hour
+              Allow this action on the same stacks or draft batches for one hour
             </label>
           )}
           {(expired || error) && (
@@ -238,7 +290,7 @@ function Review({ approval }: { approval: ApprovalReview }) {
               disabled={busy || expired || (approval.rating && !rating)}
               onClick={() => decide(true)}
             >
-              {copy.confirm}
+              {(busy && copy.busy) || copy.confirm}
             </button>
           </footer>
         </>

@@ -102,6 +102,19 @@
 .approval-count .connect-reveal { min-width: 76px; min-height: 0; justify-content: flex-end; }
 .approval-hour { display: flex; align-items: center; gap: 12px; cursor: pointer; margin-top: 12px; }
 .approval-body .connection-details { margin-top: 0; }
+.approval-images {
+  margin: 0;
+  padding: 0;
+  border-block: 1px solid var(--line);
+  max-height: min(46vh, 420px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 13px;
+}
+.approval-images li { padding: 10px 0; color: var(--ink-3); }
+.approval-images li + li { border-top: 1px solid var(--line); }
+.approval-images .approval-front { color: var(--ink); font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.approval-images bdi { color: var(--ink-2); overflow-wrap: anywhere; user-select: text; }
 #card-reveal { overflow: clip; }
 #card-reveal[aria-hidden="true"] { height: 0; }
 #card-reveal ol {

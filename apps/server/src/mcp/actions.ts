@@ -36,6 +36,7 @@ import {
   trashCards,
 } from '../services/library.js';
 import { createDuplicateFilter } from '../services/duplicates.js';
+import type { OpenImage } from '../services/imageLinks.js';
 import { loadStudyOptions } from '../services/presets.js';
 import { learningStats, withinScope } from '../routes/stats.js';
 import { answerStackId, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
@@ -54,11 +55,25 @@ const patch = z.strictObject({
   hint: card.shape.hint.unwrap().optional(),
 });
 const batch = z.array(card).min(1).max(300);
+/** What a card can show. Without this, an assistant sends tables and headings, which a card shows as raw signs. */
+const cardGuide =
+  ' Card text: {{word}} in front hides that word and makes a fill-in-the-blank card. front and back take simple Markdown: **bold**, *italic*, ~~strike~~, `code`, fenced code blocks, "- " lists and [label](https://…) links. Headings, tables, numbered lists, quotes, math and image links show as plain text, so do not use them. hint is plain text. To put an image on a card, send the card first, then use add_images.';
 export type Row = typeof cards.$inferSelect;
 export type Undo =
   | { type: 'restore'; eventId: string }
   | { type: 'cards'; before: Row[]; ids: string[]; after: string }
   | { type: 'review'; reviewLogId: string; cardId: string; after: string };
+/** One side shown for approval, or selected before a download without an approval. */
+export type ImageTarget = {
+  target: string;
+  side: 'front' | 'back';
+  url: string;
+  previous: string | null;
+  front: string;
+  stackId: string | null;
+  batchId?: string;
+  otherDrafts?: boolean;
+};
 export type Context = {
   handle: DatabaseHandle;
   config: ServerConfig;
@@ -67,16 +82,31 @@ export type Context = {
   db: DatabaseHandle['db'];
   userId: string;
   undo?: Undo;
+  approvedImages?: ImageTarget[];
+  /** What `Operation.load` gave. */
+  loaded?: unknown;
+  /** A test puts its own images here. */
+  openImage?: OpenImage;
 };
 export interface Operation {
   summary: string;
   details?: string;
   preview?: ApprovalPreview;
+  imageTargets?: ImageTarget[];
   temporaryScope?: string;
   state?: unknown;
   stacks?: string[];
   needs?: Permission[];
   requireChoice?: boolean;
+  /**
+   * Slow work, such as a download, that `run` needs. It runs outside the
+   * transaction and must not use the database. Then everything is checked
+   * again, and `run` finds the answer in `ctx.loaded`.
+   */
+  load?: (signal?: AbortSignal) => Promise<{
+    data: unknown;
+    cleanup: (committed: boolean) => Promise<void>;
+  }>;
   run: (rating?: number) => Promise<object>;
 }
 export type Tool = {
@@ -472,7 +502,7 @@ export const stackCards = (ctx: Context, stackId: string) =>
   ctx.db.select({ front: cards.front, back: cards.back }).from(cards).where(and(eq(cards.stackId, stackId), eq(cards.userId, ctx.userId)));
 define(
   'create_cards',
-  'Add cards to a stack. With direct saves enabled this saves immediately. For review use submit_drafts. Cards already in the stack are left out and returned in duplicates: tell the user about them.',
+  'Add cards to a stack. With direct saves enabled this saves immediately. For review use submit_drafts. Cards already in the stack are left out and returned in duplicates: tell the user about them.' + cardGuide,
   'create',
   true,
   {
@@ -503,7 +533,7 @@ define(
 );
 define(
   'edit_cards',
-  'Update only the supplied text fields on saved cards and keep their schedules. Use update_drafts for unsaved drafts.',
+  'Update only the supplied text fields on saved cards and keep their schedules. Use update_drafts for unsaved drafts.' + cardGuide,
   'edit',
   true,
   { cards: z.array(patch.extend({ id })).min(1).max(300) },
@@ -702,7 +732,7 @@ async function waitingElsewhere(ctx: Context, batchId: string, stackId: string |
 }
 define(
   'submit_drafts',
-  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request. Drafts already in the stack or batch start switched off and are returned in duplicates: tell the user about them. warnings names drafts that look wrong or also wait in another batch: they are kept, so correct them with update_drafts or tell the user.',
+  'Propose cards for review and return a review link. Every new batch requires either stackId or newStackName, never both. Use the stack name the user gave; if an existing stack fits, ask the user before adding there; if nothing fits or there are no stacks, pick a short, relevant newStackName yourself without asking. Use batchId only to append to your own batch (needs neither stackId nor newStackName). Use create_cards when asked to add cards to a stack without a review request. Drafts already in the stack or batch start switched off and are returned in duplicates: tell the user about them. warnings names drafts that look wrong or also wait in another batch: they are kept, so correct them with update_drafts or tell the user.' + cardGuide,
   'submit',
   true,
   {
@@ -760,6 +790,7 @@ define(
     return {
       summary: 'Submit ' + p.drafts.length + ' drafts for review',
       state: prior,
+      temporaryScope: prior ? 'batch:' + prior.board.batchId : newStackName ? 'new:' + stackNameKey(newStackName) : undefined,
       stacks: target ? [target] : [],
       run: async () => {
         const { db, userId, grant } = ctx;
@@ -817,6 +848,7 @@ define(
         });
         return {
           batchId,
+          draftIds: rows.map((r) => r.id),
           received: p.drafts.length,
           // What is in the stack stays private until the assistant may read it.
           duplicates:
@@ -861,7 +893,7 @@ define(
 async function draftOperation(ctx: Context, batchId: string, action: string) {
   const data = await accessibleBatch(ctx, batchId);
   check(!data.board.task, 'Wait for drafting to finish.');
-  return { summary: action + ' · ' + data.board.title, needs: data.needs, stacks: data.stacks, state: data };
+  return { summary: action + ' · ' + data.board.title, needs: data.needs, stacks: data.stacks, temporaryScope: batchId, state: data };
 }
 
 define(
@@ -906,7 +938,7 @@ define(
 
 define(
   'update_drafts',
-  'Edit drafts without publishing them. Use IDs and revisions from get_draft_batch. Set off to true to exclude a draft or false to include it.',
+  'Edit drafts without publishing them. Use IDs and revisions from get_draft_batch. Set off to true to exclude a draft or false to include it.' + cardGuide,
   'manageDrafts',
   true,
   {

@@ -18,6 +18,7 @@
   - **Frontend:** React, Vite, Tailwind CSS, PWA manifest/service worker (online-first with local retry queue for failed review submissions on flaky mobile connections).
   - **Backend:** Hono (Node.js) serving API + static frontend bundle.
   - **Database:** SQLite (WAL mode) with Drizzle ORM and versioned schema migrations, persisted with uploaded card media in a single mounted Docker volume (`/data`).
+  - **One change at a time:** All members share one SQLite connection, and every other statement waits while a transaction is open. So never wait for something slow inside a transaction: no request to another server, no AI model, no push service. Do the slow work first, then open a short transaction and check again that nothing changed (for MCP tools: `Operation.load`).
   - **Core Libraries:** `ts-fsrs` (FSRS scheduling), `@simplewebauthn` (Passkeys), `@modelcontextprotocol/server` (MCP), `web-push` (notifications), Zod (validation).
 
 ---
@@ -48,6 +49,7 @@
 - **Permissions:** Each user chooses `Off`, `Ask` or `Allow` for each kind of action. `Ask` waits for the user's approval in reverb or in the agent's own form.
 - **Drafts first:** Cards from an agent go to **Drafts** (keep, edit, or leave out) before they join a stack. **Add cards directly** is off by default.
 - **Stack names:** A new batch needs an existing stack or a name for a new one. The agent uses the name the user gave, asks if an existing stack fits, and otherwise picks a short, relevant name. The stack is made only when its cards are added.
+- **Images from the web:** An agent sends links with `add_images`, in a step after the cards, so drafts never wait for approval of the images. reverb downloads each image once, keeps its own copy and never shows an image from another site. It opens only public `https` addresses. The approval shows the whole links.
 - **Trash:** Deleted cards, stacks and batches can be restored for a set number of days.
 - **Notifications:** Opt-in for each device: study reminder, new drafts, approvals, and the app icon badge. A notification never contains card text.
 

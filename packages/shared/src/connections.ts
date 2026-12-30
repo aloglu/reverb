@@ -94,6 +94,7 @@ export type ApprovalPreview =
       cards: { stack: string; front: string; back: string; hint: string }[];
       destination?: string;
       retention?: number;
-    };
+    }
+  | { kind: 'images'; images: { front: string; side: 'front' | 'back'; url: string; replaces: boolean }[] };
 export type ApprovalReview = Approval & { userId: string; domain: string; preview?: ApprovalPreview };
 export const approvalPath = (id: string) => '/approve?approval=' + encodeURIComponent(id);

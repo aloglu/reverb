@@ -13,7 +13,7 @@ import {
 } from '../lib/draftBoard';
 import { DraftList } from './create/DraftList';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { hasClozeBlanks } from '@reverb/shared';
 import { apiFetch, type StackSummary } from '../lib/api';
 import { playClick } from '../lib/sound';
@@ -303,6 +303,16 @@ function CardWorkspace({
   const [added, setAdded] = useState<{ title: string; drafts: Draft[] } | null>(null);
   const drafts = added?.drafts ?? board.drafts;
   const committingRef = useRef(false);
+  useLayoutEffect(() => {
+    if (!review || committing || added || !board.loaded) return;
+    // The board includes the user's unsaved choice. Keep the field as typed, including spaces.
+    const local = boardStack(stackId, pending?.name);
+    const name = board.stackId ? null : board.newStackName?.trim() || null;
+    if (local.stackId === board.stackId && local.newStackName === name) return;
+    stackChosenRef.current = !!(board.stackId || name);
+    setStackId(board.stackId || (name || !stacks.length ? NEW_STACK : ''));
+    setPending(name ? { id: NEW_STACK, name } : null);
+  }, [review, committing, added, board.loaded, board.stackId, board.newStackName, stackId, pending, stacks.length]);
   const mountedRef = useRef(true);
   const saveTimerRef = useRef<number | null>(null);
   useEffect(() => {
@@ -324,7 +334,13 @@ function CardWorkspace({
     // The stack was chosen a moment ago, and it has some of these cards: the board says so
     // now, and the key has a new number. The user looks before anything is added.
     await saveBoard();
-    if (wanted().length !== toAdd.length || !mountedRef.current) {
+    const current = currentBoard();
+    if (
+      wanted().length !== toAdd.length ||
+      !mountedRef.current ||
+      current.stackId !== board.stackId ||
+      current.newStackName !== board.newStackName
+    ) {
       committingRef.current = false;
       if (mountedRef.current) setCommitting(false);
       return;
@@ -340,7 +356,7 @@ function CardWorkspace({
       const adding = new Set(toAdd.map((d) => d.id));
       const stays = board.drafts.filter((d) => !d.off && !adding.has(d.id));
       if (stays.length === 0) setAdded({ title: board.title ?? '', drafts: board.drafts });
-      const target = await addDraftCards(boardStack(stackId, pending?.name), [...adding]);
+      const target = await addDraftCards(boardStack(stackId, pending?.name), [...adding], board.drafts);
       rememberStack(target);
       setStackId(target);
       void onCardAdded();

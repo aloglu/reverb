@@ -54,7 +54,8 @@ function output(result: object, isError = false) {
   ) {
     return {
       content: [{ type: 'image' as const, mimeType: result.mimeType, data: result.data }],
-      structuredContent: { ...result },
+      // Not the data again: as text, one photo would fill the assistant's memory.
+      structuredContent: { mimeType: result.mimeType },
       isError,
     };
   }
@@ -104,7 +105,7 @@ function serverFor(services: Services, grant: Connection) {
               'reveal_answer',
             ].includes(name),
           idempotentHint: true,
-          openWorldHint: false,
+          openWorldHint: name === 'add_images',
         },
       },
       async (input: unknown, ctx: ServerContext) => {
@@ -134,7 +135,7 @@ function serverFor(services: Services, grant: Connection) {
               url: services.config.origin + approvalPath(a.id),
             });
           const approval = a.canRemember
-            ? z.enum(['once', 'hour']).describe('Allow once or for one hour for this action and stack selection')
+            ? z.enum(['once', 'hour']).describe('Allow once or for one hour for this action on the same stacks or draft batches')
             : z.enum(['once']).describe('Allow this action once');
           const requestedSchema = reply.rating
             ? z.object({ approval, rating: z.enum(['Again', 'Hard', 'Good', 'Easy']) })

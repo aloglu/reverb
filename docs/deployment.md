@@ -125,6 +125,10 @@ Open **Settings → Notifications** on each device where you want alerts. On iPh
 
 Use HTTPS for `APP_URL`. The server uses `REVERB_SECRET` to sign push requests and encrypt stored subscriptions. No extra service or key setup is needed. If you restrict outbound traffic, allow HTTPS to the push services your devices use. These include `web.push.apple.com` for Apple devices and `fcm.googleapis.com` for Chrome. Push messages omit card text and stack names. Backups exclude subscriptions.
 
+## Images from the Web
+
+When an assistant sends image links and the member allows it, the server downloads each image once and keeps its own copy. It opens only public `https` addresses, never an address on your own network. If you restrict outbound traffic, allow HTTPS to the sites that you want images from, or assistants get a reason for each image that could not be downloaded.
+
 ## Text to Speech
 
 Members can turn on **Text to Speech** in **Settings → Text to Speech**. Without a server key, each device reads cards aloud with its own built-in English voice.

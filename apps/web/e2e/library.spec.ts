@@ -518,6 +518,29 @@ test('an unassigned batch needs a destination and Later survives adding other ca
   expect((await serverCards(page, stack.id)).map((c) => c.front).sort()).toEqual(['One', 'Two']);
 });
 
+test('draft review follows the stack chosen on another device', async ({ page }) => {
+  const first = await makeStack(page, []);
+  const second = await makeStack(page, []);
+  const id = await reviewFixture(page, ['Owl']);
+  const path = '/api/library/drafts/' + id;
+  const choose = async (stackId: string | null, newStackName: string | null) => {
+    const { revision } = await (await page.request.get(path)).json();
+    expect((await page.request.patch(path + '/target', { data: { stackId, newStackName, revision } })).ok()).toBe(true);
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  };
+  await choose(first.id, null);
+  await page.goto('/drafts/' + id);
+  const stack = page.getByLabel('Stack', { exact: true });
+  await expect(stack).toHaveValue(first.id);
+  await choose(null, 'New bird stack');
+  await expect(stack.locator('.dd-key')).toContainText('New bird stack');
+  await choose(second.id, null);
+  await expect(stack).toHaveValue(second.id);
+  await page.locator('.ac-main').click();
+  await expect.poll(async () => (await serverCards(page, second.id)).map((c) => c.front)).toEqual(['Owl']);
+  expect(await serverCards(page, first.id)).toHaveLength(0);
+});
+
 test('Later protects a draft when the chosen stack already has its front', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Capital?', back: 'Madrid' }]);
   const id = await reviewFixture(page, ['Capital?', 'New card']);
@@ -1532,4 +1555,194 @@ test('Stack Index rows show outside edits without clobbering focused edits or re
     }
     await page.request.patch('/api/connections/admin', { data: { enabled: before.enabled } });
   }
+});
+
+test('images from an assistant: the user sees every link, and an open batch gets the images without a conflict', async ({ page, baseURL }, info) => {
+  await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+  const { url, ...registration } = await registerAssistant(page, baseURL!);
+  await page.goto(url);
+  const { sendTool } = await finishConnection(page, { url, ...registration });
+  const name = `Birds ${Date.now() % 1e6}`;
+  const sent = await sendTool('submit_drafts', { newStackName: name, title: name, drafts: [{ front: 'Robin', back: 'Red breast' }, { front: 'Wren', back: 'Small' }] });
+  const image = (i: number, file: string) => ({ draftId: sent.draftIds[i], side: 'front', url: `https://birds.example/pictures/${file}?width=1000` });
+  const shot = async (n: string) => {
+    if (!process.env.SHOT_DIR) return;
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/images-${n}-${info.project.name}.png` });
+  };
+
+  const ask = await sendTool('add_images', { images: [image(0, 'good-robin.png'), image(1, 'missing-wren.png')] });
+  await page.goto(ask.url);
+  await expect(page.getByRole('heading', { name: 'Add these 2 images?' })).toBeVisible();
+  await expect(page.getByRole('list', { name: 'Images' })).toContainText('https://birds.example/pictures/good-robin.png?width=1000');
+  await shot('ask');
+  await button(page, 'Add Images').click();
+  await expect(page.getByRole('heading', { name: 'Added 1 of 2 images' })).toBeVisible();
+  await expect(page.getByText('gets the reason and can try another link')).toBeVisible();
+  await shot('done');
+
+  // The batch is open, and the second image comes now.
+  await page.goto(`/drafts/${sent.batchId}`);
+  const rows = page.locator('[data-draft]');
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(0).locator('img')).toHaveCount(1);
+  await expect(rows.nth(1).locator('img')).toHaveCount(0);
+  const { policy } = await (await page.request.get('/api/connections')).json();
+  const allow = await page.request.patch('/api/connections/permissions', { data: { revision: policy.revision, rights: { ...policy.rights, images: 'allow' } } });
+  expect(allow.ok()).toBe(true);
+  expect((await sendTool('add_images', { images: [image(1, 'good-wren.png')] })).added).toBe(1);
+
+  // An edit that starts before the page knows about the image is saved, with no conflict.
+  await rows.nth(1).locator('[contenteditable]').first().click();
+  await page.keyboard.press('End');
+  await page.keyboard.type(' bird');
+  await expect.poll(async () => (await (await page.request.get('/api/library/drafts/' + sent.batchId)).json()).drafts[1].front).toBe('Wren bird');
+  await expect(page.getByText(/separate copy/i)).toHaveCount(0);
+  // Coming back to the page shows the image.
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect(rows.nth(1).locator('img')).toHaveCount(1);
+  await expect(rows.nth(1)).toContainText('Wren bird');
+  await shot('drafts');
+
+  // A refresh while typing must show the new image before the batch can be added.
+  const path = '/api/library/drafts/' + sent.batchId;
+  const front = rows.first().locator('[contenteditable]').first();
+  await front.click();
+  await page.keyboard.press('End');
+  expect((await sendTool('add_images', { images: [{ ...image(0, 'good-back.png'), side: 'back' }] })).added).toBe(1);
+  // Hold the refresh until the local edit exists, even on a slow machine.
+  let release!: () => void;
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**' + path, async (route) => {
+    await held;
+    await route.continue();
+  }, { times: 1 });
+  const refreshing = page.waitForRequest('**' + path);
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await refreshing;
+  await page.keyboard.type(' song');
+  release();
+  await expect(rows.first().locator('img')).toHaveCount(2);
+  await expect.poll(async () => (await (await page.request.get(path)).json()).drafts[0].front).toBe('Robin song');
+  await expect(front).toHaveText('Robin song');
+
+  // While a save is in flight, a refresh waits for it. Keep the next edit too.
+  let finish!: () => void;
+  const saving = new Promise<void>((resolve) => { finish = resolve; });
+  await page.route('**' + path + '/items/*', async (route) => {
+    await saving;
+    await route.continue();
+  }, { times: 1 });
+  await rows.nth(1).locator('[contenteditable]').first().click();
+  await page.keyboard.press('End');
+  const started = page.waitForRequest('**' + path + '/items/*');
+  await page.keyboard.type(' in');
+  await started;
+  expect((await sendTool('add_images', { images: [{ ...image(1, 'good-back.png'), side: 'back' }] })).added).toBe(1);
+  const poll = page.waitForResponse('**/api/library/drafts');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await poll;
+  await page.keyboard.type(' song');
+  finish();
+  await expect(rows.nth(1).locator('img')).toHaveCount(2);
+  await expect.poll(async () => (await (await page.request.get(path)).json()).drafts[1].front).toBe('Wren bird in song');
+  await expect(page.getByText(/separate copy/i)).toHaveCount(0);
+
+  await page.request.patch('/api/connections/permissions', { data: { revision: (await allow.json()).revision, rights: policy.rights } });
+  await page.request.delete('/api/library/drafts/' + sent.batchId);
+  // Later tests expect only their own assistant.
+  const { connections } = await (await page.request.get('/api/connections')).json();
+  for (const { id } of connections) expect((await page.request.delete('/api/connections/' + id)).ok()).toBe(true);
+});
+
+test('a stack choice survives an assistant image arriving before refresh', async ({ page, baseURL }) => {
+  const firstChoice = await makeStack(page, []);
+  const stack = await makeStack(page, []);
+  await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+  const registration = await registerAssistant(page, baseURL!);
+  await page.goto(registration.url);
+  const { sendTool } = await finishConnection(page, registration);
+  const { policy } = await (await page.request.get('/api/connections')).json();
+  const allow = await page.request.patch('/api/connections/permissions', {
+    data: { revision: policy.revision, rights: { ...policy.rights, images: 'allow' } },
+  });
+  expect(allow.ok()).toBe(true);
+  const sent = await sendTool('submit_drafts', {
+    newStackName: 'Garden birds', title: 'Garden birds', drafts: [{ front: 'Finch', back: 'Bird' }],
+  });
+  const path = '/api/library/drafts/' + sent.batchId;
+  try {
+    await page.goto('/drafts/' + sent.batchId);
+    const picker = page.getByLabel('Stack', { exact: true });
+    await expect(picker).toContainText('Garden birds');
+    const images = [{ draftId: sent.draftIds[0], side: 'front', url: 'https://birds.example/good-finch.png' }];
+    expect((await sendTool('add_images', { images })).added).toBe(1);
+    await expect(page.locator('[data-draft] img')).toHaveCount(0);
+
+    // Tap Add while the choice is saving. The user must see the image before adding.
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route('**' + path + '/target', async (route) => {
+      await held;
+      await route.continue();
+    }, { times: 1 });
+    const first = page.waitForResponse('**' + path + '/target');
+    await picker.selectOption(firstChoice.id);
+    await picker.selectOption(stack.id);
+    await page.locator('.ac-main').click();
+    release();
+    expect((await first).status()).toBe(409);
+    await expect(page.locator('[data-draft] img')).toBeVisible();
+    await expect(button(page, 'Save a separate copy')).toHaveCount(0);
+    await expect(picker).toHaveValue(stack.id);
+    await expect.poll(async () => (await (await page.request.get(path)).json()).stackId).toBe(stack.id);
+    await expect(page.locator('.ac-main')).toBeEnabled();
+    expect(await serverCards(page, stack.id)).toHaveLength(0);
+    await page.locator('.ac-main').click();
+    await expect(page).toHaveURL(/\/drafts$/);
+    expect(await serverCards(page, stack.id)).toMatchObject([{ front: 'Finch', frontImageId: expect.any(String) }]);
+  } finally {
+    await page.request.patch('/api/connections/permissions', { data: { revision: (await allow.json()).revision, rights: policy.rights } });
+    const { connections } = await (await page.request.get('/api/connections')).json();
+    for (const { id } of connections) expect((await page.request.delete('/api/connections/' + id)).ok()).toBe(true);
+  }
+});
+
+test('a stack choice still conflicts when another device changed the stack', async ({ page }) => {
+  const local = await makeStack(page, []);
+  const remote = await makeStack(page, []);
+  const id = await reviewFixture(page, ['Heron']);
+  const path = '/api/library/drafts/' + id;
+  await page.goto('/drafts/' + id);
+  await expect(page.locator('.ac-dl')).toContainText('Heron');
+  const { revision } = await (await page.request.get(path)).json();
+  expect((await page.request.patch(path + '/target', { data: { stackId: remote.id, revision } })).ok()).toBe(true);
+  await page.getByLabel('Stack', { exact: true }).selectOption(local.id);
+  await expect(button(page, 'Save a separate copy')).toBeVisible();
+  const saved = await (await page.request.get(path)).json();
+  expect(saved.stackId).toBe(remote.id);
+  await page.request.delete(path, { headers: { 'X-Batch-Revision': String(saved.revision) } });
+});
+
+test('a batch rename survives a revision change only if the title is unchanged', async ({ page }) => {
+  const id = await reviewFixture(page, ['Lark']);
+  const path = '/api/library/drafts/' + id;
+  const get = async () => (await page.request.get(path)).json();
+  const original = 'Lark ' + randomUUID();
+  expect((await page.request.patch(path, { data: { title: original, revision: (await get()).revision } })).ok()).toBe(true);
+  await page.goto('/drafts');
+  await button(page, 'Edit ' + original).click();
+  await page.getByLabel('Batch title').fill('Local title');
+  const data = { newStackName: 'Bird songs', revision: (await get()).revision };
+  expect((await page.request.patch(path + '/target', { data })).ok()).toBe(true);
+  await button(page, 'Confirm rename').click();
+  await expect(button(page, 'Edit Local title')).toBeVisible();
+  await button(page, 'Edit Local title').click();
+  await page.getByLabel('Batch title').fill('Second title');
+  expect((await page.request.patch(path, { data: { title: 'Other title', revision: (await get()).revision } })).ok()).toBe(true);
+  await button(page, 'Confirm rename').click();
+  await expect(page.getByText('This batch changed. Reopen it before renaming.')).toBeVisible();
+  const saved = await get();
+  expect(saved.title).toBe('Other title');
+  await page.request.delete(path, { headers: { 'X-Batch-Revision': String(saved.revision) } });
 });

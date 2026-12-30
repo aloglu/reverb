@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
+import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { and, asc, eq, inArray, sql } from 'drizzle-orm';
@@ -18,7 +18,8 @@ import {
 } from '@reverb/shared';
 import { parseUserPreferences } from '../auth/session.js';
 import { cards, media, stacks, studyPresets, aiBoards, aiDrafts, mcpRecords } from '../db/schema.js';
-import { mediaFileName, getMediaDir, storeImage } from '../routes/media.js';
+import { mediaFileName, getMediaDir, imageRow, storeImage } from '../routes/media.js';
+import { imageLink, loadImages } from '../services/imageLinks.js';
 import { recordReview, undoReview } from '../routes/study.js';
 import { createExactFilter } from '../services/duplicates.js';
 import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
@@ -35,6 +36,7 @@ import {
   rememberCards,
   stack,
   type Context,
+  type ImageTarget,
   stackCards,
   type Row,
   accessibleBatch,
@@ -497,12 +499,208 @@ define(
     };
   },
 );
+/** A first image can arrive while the user types. Replacing one invalidates old edits to that image. */
+async function putOnDrafts(ctx: Context, batchId: string, images: { id: string; side: ImageSide; mediaId: string }[]) {
+  for (const { id, side, mediaId } of images)
+    await ctx.db.update(aiDrafts).set({
+      [side]: mediaId,
+      revision: sql`revision + (${aiDrafts[side]} IS NOT NULL)`,
+    }).where(eq(aiDrafts.id, id));
+  await ctx.db
+    .update(aiBoards)
+    .set({ revision: sql`revision+1`, updatedAt: Date.now() })
+    .where(batchWhere(ctx.userId, batchId));
+}
+type ImageSide = 'frontImageId' | 'backImageId';
+const sideOf = (side: 'front' | 'back'): ImageSide => (side === 'front' ? 'frontImageId' : 'backImageId');
+
+define(
+  'add_images',
+  'Put images from the web on cards or drafts. reverb downloads each link once and keeps its own copy. Use draftId from submit_drafts, or cardId for a saved card, not both in one call. Give the https address of an image file (PNG, JPEG, GIF or WebP, up to 5 MB, best about 1000 pixels wide), for example from Wikimedia Commons. Take links from a page or a search result: do not guess them. Images in failed were not added: tell the user, or try another link. Then look at the images with get_image, because a link can show something else.',
+  'images',
+  true,
+  {
+    images: z
+      .array(
+        z.strictObject({
+          cardId: id.optional(),
+          draftId: id.optional(),
+          side: z.enum(['front', 'back']),
+          url: z.string().trim().min(1).max(2048),
+          replace: z.boolean().default(false).describe('Set to true to change an image that is there already.'),
+        }),
+      )
+      .min(1)
+      .max(20),
+  },
+  async (ctx, p) => {
+    const onDrafts = !!p.images[0].draftId;
+    check(
+      p.images.every((i) => !!i.draftId === onDrafts && !!i.cardId === !onDrafts),
+      'Give each image a draftId or a cardId, the same kind for all images in one call.',
+    );
+    const targetOf = (i: (typeof p.images)[number]) => (i.draftId ?? i.cardId)!;
+    check(
+      new Set(p.images.map((i) => targetOf(i) + i.side)).size === p.images.length,
+      'Give at most one image for each side of a card.',
+    );
+    const images = p.images.map((image, i) => {
+      const url = imageLink(image.url);
+      check(url, `Link ${i + 1} is not the https address of an image on a website.`);
+      return { ...image, url, side: image.side, key: sideOf(image.side), target: targetOf(image) };
+    });
+    const loaded = ctx.loaded as Awaited<ReturnType<typeof loadForUser>>['data'] | undefined;
+    // Each pass can narrow the list. A newly eligible side never joins it, even for the same URL.
+    const expected = loaded?.targets ?? ctx.approvedImages;
+    const ids = [...new Set((expected ?? images).map((i) => i.target))];
+    const batchOf = new Map<string, string>();
+    const stackOf = new Map<string, string | null>();
+    const other = new Set<string>();
+    let rows: { id: string; front: string; frontImageId: string | null; backImageId: string | null }[];
+    if (onDrafts) {
+      const found = await ctx.db
+        .select()
+        .from(aiDrafts)
+        .where(and(eq(aiDrafts.userId, ctx.userId), inArray(aiDrafts.id, ids)));
+      for (const batchId of new Set(found.map((r) => r.batchId))) {
+        const batch = await accessibleBatch(ctx, batchId);
+        if (batch.needs.length) other.add(batchId);
+        stackOf.set(batchId, batch.board.stackId);
+      }
+      found.forEach((r) => batchOf.set(r.id, r.batchId));
+      rows = found;
+    } else {
+      const found = expected
+        ? await ctx.db.select().from(cards).where(and(eq(cards.userId, ctx.userId), inArray(cards.id, ids)))
+        : await readCards(ctx, ids);
+      found.forEach((r) => stackOf.set(r.id, r.stackId));
+      rows = found;
+    }
+
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    const targets: ImageTarget[] = [];
+    const problem = (i: (typeof images)[number]) => {
+      const before = expected?.find((t) => t.target === i.target && t.side === i.side && t.url === i.url);
+      if (expected && !before) return 'This side was not selected for download. Request it again.';
+      const row = byId.get(i.target);
+      if (!row) return onDrafts
+        ? 'This draft is not in Drafts any more. If the user added it, find the card with search_cards and use cardId.'
+        : 'This card is no longer available.';
+      const previous = row[i.key];
+      if (previous && !i.replace) return 'This side has an image already. Set replace to true only if the user wants to change it.';
+      const batchId = batchOf.get(i.target);
+      const stackId = stackOf.get(batchId ?? i.target)!;
+      const otherDrafts = !!batchId && other.has(batchId);
+      if (before && (before.previous !== previous || before.stackId !== stackId ||
+          before.batchId !== batchId || before.otherDrafts !== otherDrafts))
+        return 'The image or its destination changed. Check this side and try again.';
+      targets.push({ target: i.target, side: i.side, url: i.url, previous, front: row.front, stackId, batchId, otherDrafts });
+      return null;
+    };
+    const fail = (i: Pick<ImageTarget, 'target' | 'side' | 'url'>, reason: string) => ({
+      [onDrafts ? 'draftId' : 'cardId']: i.target,
+      side: i.side,
+      url: i.url,
+      reason,
+    });
+    const reasons = images.map((i, n) => loaded?.reasons[n] ?? problem(i));
+    const failed = images.flatMap((i, n) => reasons[n] ? [fail(i, reasons[n])] : []);
+    check(targets.length, failed[0]?.reason ?? 'There is nothing to add.', 409);
+
+    // Keep the original preview and permission scope even if one of its targets has since changed.
+    const shown = ctx.approvedImages ?? expected ?? targets;
+    const preview = shown.map(({ front, side, url, previous }) => ({ front, side, url, replaces: !!previous }));
+    const batches = [...new Set(shown.map((t) => t.batchId).filter(Boolean))].sort();
+    const needs: Permission[] = onDrafts ? [] : ['edit', 'library'];
+    if (onDrafts) {
+      if (shown.some((t) => t.otherDrafts)) needs.push('otherDrafts');
+      if (needs.length || images.some((i) => i.replace)) needs.push('manageDrafts');
+    }
+    return {
+      summary: onDrafts ? 'Add images to drafts' : 'Add images to cards',
+      // The whole link shows: the site alone does not say what the assistant sends to it.
+      details: preview
+        .map((i, n) => `${n + 1}. ${i.replaces ? 'Replace' : 'Add'} ${i.side} image · ${i.front || 'Picture card'}\n${i.url}`)
+        .join('\n'),
+      preview: { kind: 'images', images: preview },
+      imageTargets: targets,
+      stacks: [...new Set(shown.flatMap((t) => t.stackId ? [t.stackId] : []))],
+      temporaryScope: digest([batches, shown.some((t) => !!t.previous)]),
+      needs,
+      load: (signal) => loadForUser(ctx, targets, reasons, signal),
+      run: async () => {
+        const { files, used } = loaded!;
+        const added: { id: string; side: ImageSide; mediaId: string }[] = [];
+        for (const i of targets) {
+          const image = files.get(i.url)!;
+          if (typeof image === 'string') {
+            failed.push(fail(i, image));
+            continue;
+          }
+          if (!used.has(image.id)) await ctx.db.insert(media).values(image);
+          used.add(image.id);
+          added.push({ id: i.target, side: sideOf(i.side), mediaId: image.id });
+        }
+        if (onDrafts)
+          for (const batchId of new Set(added.map((a) => batchOf.get(a.id)!)))
+            await putOnDrafts(ctx, batchId, added.filter((a) => batchOf.get(a.id) === batchId));
+        else if (added.length) {
+          const changed = [...new Set(added.map((a) => a.id))];
+          const before = await readCards(ctx, changed);
+          for (const { id, side, mediaId } of added)
+            await ctx.db.update(cards).set({ [side]: mediaId, updatedAt: Date.now() }).where(eq(cards.id, id));
+          await rememberCards(ctx, changed, before);
+        }
+        return { added: added.length, failed };
+      },
+    };
+  },
+);
+
+/** One set of downloads at a time for each member: the images are in memory until they are saved. */
+const loading = new Set<string>();
+async function loadForUser(ctx: Context, targets: ImageTarget[], reasons: (string | null)[], signal?: AbortSignal) {
+  check(!loading.has(ctx.userId), 'Other images are still being added. Try again in a moment.', 429);
+  loading.add(ctx.userId);
+  const files = new Map<string, ReturnType<typeof imageRow> | string>();
+  const used = new Set<string>();
+  const dir = getMediaDir(ctx.config);
+  const cleanup = async (committed: boolean) => {
+    for (const row of files.values()) {
+      if (typeof row === 'string' || (committed && used.has(row.id))) continue;
+      // The daily orphan check also covers a crash or a failed unlink.
+      await unlink(join(dir, mediaFileName(row)!)).catch(() => {});
+    }
+  };
+  try {
+    const images = await loadImages(targets.map((t) => t.url), signal, ctx.openImage);
+    await mkdir(dir, { recursive: true });
+    // Cleanup leaves new files alone for a day. Backups include only committed rows,
+    // so the whole file must be in place before the transaction can publish it.
+    for (const [url, image] of images) {
+      if (typeof image === 'string') {
+        files.set(url, image);
+        continue;
+      }
+      const row = imageRow(ctx.userId, image);
+      files.set(url, row);
+      await writeFile(join(dir, mediaFileName(row)!), image, { signal });
+    }
+    return { data: { targets, reasons, files, used }, cleanup };
+  } catch (error) {
+    await cleanup(false);
+    throw error;
+  } finally {
+    loading.delete(ctx.userId);
+  }
+}
+
 for (const name of ['attach_image', 'get_image'])
   define(
     name,
     (name === 'get_image'
       ? 'Read an existing front or back image.'
-      : 'Attach or replace a front or back image with base64 PNG, JPEG, GIF or WebP data up to 5 MiB.') +
+      : 'For programs that send the file itself: attach or replace a front or back image with base64 PNG, JPEG, GIF or WebP data up to 5 MiB. For an image from the web use add_images: an assistant cannot write out a photo as text.') +
       ' Supply cardId for a saved card or batchId and draftId for a draft.',
     name === 'get_image' ? 'library' : 'images',
     name === 'attach_image',
@@ -525,9 +723,11 @@ for (const name of ['attach_image', 'get_image'])
           ? (await readCards(ctx, [p.cardId]))[0]
           : null;
       check(row, 'Choose an available card or draft.');
-      const side = p.side === 'front' ? 'frontImageId' : 'backImageId';
+      const side = sideOf(p.side);
+      // To look at an image in its own draft, an assistant needs no second permission.
+      const own = name === 'get_image' && !data?.needs.length;
       const needs: Permission[] = data
-        ? ['manageDrafts', ...data.needs]
+        ? [...(own ? [] : ['manageDrafts' as const]), ...data.needs]
         : name === 'attach_image'
           ? ['edit', 'library']
           : [];
@@ -536,6 +736,7 @@ for (const name of ['attach_image', 'get_image'])
         state: row,
         needs,
         stacks: data?.stacks ?? [(row as Row).stackId],
+        temporaryScope: data?.board.batchId,
         run: async () => {
           if (name === 'get_image') {
             const [file] = await ctx.db
@@ -552,14 +753,7 @@ for (const name of ['attach_image', 'get_image'])
           check(p.data && z.base64().safeParse(p.data).success, 'Supply valid base64 image data.');
           const { id } = await storeImage(ctx.db, ctx.config, ctx.userId, Buffer.from(p.data, 'base64'));
           if (data) {
-            await ctx.db
-              .update(aiDrafts)
-              .set({ [side]: id, revision: sql`revision+1` })
-              .where(eq(aiDrafts.id, row.id));
-            await ctx.db
-              .update(aiBoards)
-              .set({ revision: data.board.revision + 1, updatedAt: Date.now() })
-              .where(batchWhere(ctx.userId, data.board.batchId));
+            await putOnDrafts(ctx, data.board.batchId, [{ id: row.id, side, mediaId: id }]);
           } else {
             await ctx.db
               .update(cards)

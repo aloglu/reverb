@@ -18,6 +18,7 @@ import { serve } from '@hono/node-server';
 import { serveStatic } from '@hono/node-server/serve-static';
 import { loadConfig, type ServerConfig } from './env.js';
 import { openDatabase, type DatabaseHandle } from './db/client.js';
+import type { OpenImage } from './services/imageLinks.js';
 import { users } from './db/schema.js';
 import { renewSessions } from './auth/session.js';
 import { scheduleCleanup } from './services/cleanup.js';
@@ -53,7 +54,7 @@ function inlineScriptHashes(html: string): string[] {
 export function createApp(
   config: ServerConfig,
   dbHandle: DatabaseHandle,
-  opts?: { signInLimit?: RateLimiter; speechLimit?: RateLimiter; feedLimit?: RateLimiter; loadMetadata?: MetadataLoader; openRouterUrl?: string },
+  opts?: { signInLimit?: RateLimiter; speechLimit?: RateLimiter; feedLimit?: RateLimiter; loadMetadata?: MetadataLoader; openRouterUrl?: string; openImage?: OpenImage },
 ) {
   const app = new Hono();
   const indexHtml = fs.existsSync(indexHtmlPath) ? fs.readFileSync(indexHtmlPath, 'utf8') : null;
@@ -174,7 +175,7 @@ export function createApp(
   });
 
   const boards = new DraftBoards(dbHandle.db, config, dbHandle.transaction);
-  const services = { handle: dbHandle, boards, config };
+  const services = { handle: dbHandle, boards, config, openImage: opts?.openImage };
   for (const path of ['/oauth/*', '/.well-known/*', '/mcp']) app.use(path, restoreGate);
   app.all('/mcp', mcp(services));
   app.route('/', oauthRoutes(dbHandle, config, opts?.loadMetadata));
@@ -235,10 +236,10 @@ export const IDLE_LIMIT_MS = 2 * 60 * 1000;
 
 const isMain = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
 if (isMain) startServer();
-export function startServer(loadMetadata?: MetadataLoader, opts?: { openRouterUrl?: string }) {
+export function startServer(loadMetadata?: MetadataLoader, opts?: { openRouterUrl?: string; openImage?: OpenImage }) {
   const config = loadConfig();
   const dbHandle = openDatabase(config.dbPath);
-  const app = createApp(config, dbHandle, { loadMetadata, openRouterUrl: opts?.openRouterUrl });
+  const app = createApp(config, dbHandle, { loadMetadata, openRouterUrl: opts?.openRouterUrl, openImage: opts?.openImage });
   const stopNotifications = startNotifications(dbHandle, config);
   const stopCleanup = scheduleCleanup(dbHandle, config);
   const stopBackups = scheduleBackups(dbHandle, config);

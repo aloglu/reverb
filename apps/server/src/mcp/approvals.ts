@@ -21,11 +21,45 @@ import { connection, drop, get, member, put } from './store.js';
 import './learning.js';
 import './trash.js';
 
-export type Services = Pick<Context, 'handle' | 'config' | 'boards'>;
+export type Services = Pick<Context, 'handle' | 'config' | 'boards' | 'openImage'>;
+
+/** Thrown out of the transaction, which takes back everything in it, to do an operation's slow work first. */
+class LoadFirst extends Error {
+  constructor(readonly load: NonNullable<Operation['load']>) {
+    super();
+  }
+}
+/**
+ * Run `fn` in a transaction. If its operation has slow work, do that work
+ * between two transactions, because all other requests wait for an open one.
+ * The second one checks permissions, approval and items again.
+ */
+async function inTransaction<T>(handle: Services['handle'], fn: (loaded?: unknown) => Promise<T>, signal?: AbortSignal) {
+  try {
+    return await handle.transaction(() => fn());
+  } catch (error) {
+    if (!(error instanceof LoadFirst)) throw error;
+    const loaded = await error.load(signal);
+    let committed = false;
+    try {
+      const result = await handle.transaction(async () => {
+        signal?.throwIfAborted();
+        const value = await fn(loaded.data);
+        signal?.throwIfAborted();
+        return value;
+      });
+      committed = true;
+      return result;
+    } finally {
+      await loaded.cleanup(committed);
+    }
+  }
+}
 type Entry = Activity & { undo?: Undo; userId: string; revision: number };
 type Pending = {
   view: Approval;
   hasPreview?: boolean;
+  imageTargets?: Operation['imageTargets'];
   tool: string;
   input: Record<string, unknown>;
   state: string;
@@ -152,6 +186,7 @@ async function saveResult(ctx: Context, key: string, r: Receipt) {
   await put(ctx.db, 'result', key, r, ctx.userId, ctx.grant.id, Date.now() + DAY);
 }
 async function execute(ctx: Context, name: string, op: Operation, answer?: Answer) {
+  if (op.load && ctx.loaded === undefined) throw new LoadFirst(op.load);
   const result = await op.run(answer?.rating);
   if (name === 'submit_drafts' && 'batchId' in result)
     await notify(ctx.db, ctx.userId, 'drafts', String(result.batchId));
@@ -193,6 +228,10 @@ async function resolve(ctx: Context, p: Pending, answer: Answer) {
   if (answer.allow) {
     const tool = tools.get(name)!;
     rights(ctx, [tool.permission]);
+    if (name === 'add_images') {
+      check(p.imageTargets, 'Request a new image approval.', 409);
+      ctx.approvedImages = p.imageTargets;
+    }
     const op = await tool.prepare(ctx, p.input);
     rights(ctx, op.needs ?? []);
     check(p.state === fingerprint(ctx, op), 'The item or its permissions changed. Request a new approval.', 409);
@@ -255,12 +294,12 @@ export async function call(
   signal?: AbortSignal,
 ): Promise<Reply> {
   const { handle } = services;
-  return handle.transaction(async () => {
+  return inTransaction(handle, async (loaded) => {
     signal?.throwIfAborted();
     const db = handle.db;
     const active = await connection(db, grant.id, grant.userId);
     check(active.revision === grant.revision, 'Permissions changed. Reconnect.', 403);
-    const ctx: Context = { ...services, db, grant: active, userId: grant.userId };
+    const ctx: Context = { ...services, db, grant: active, userId: grant.userId, loaded };
     if (name === 'get_request_status') {
       const { approvalId } = z.object({ approvalId: id }).parse(args);
       const pending = await get<Pending>(db, 'pending', approvalId);
@@ -374,6 +413,7 @@ export async function call(
         view,
         input,
         hasPreview: !!op.preview,
+        imageTargets: op.imageTargets,
       };
       await put(db, 'pending', id, p, ctx.userId, grant.id, expiresAt);
       if (!view.form) await notify(db, ctx.userId, 'approvals', id, expiresAt);
@@ -386,13 +426,11 @@ export async function call(
     if (tool.write)
       await saveResult(ctx, key, { hash, result, cardId: await studyCard(ctx, name, input), revision: grant.revision });
     return { result };
-  });
+  }, signal);
 }
 export function approvals(services: Services) {
-  const {
-    handle: { db, transaction },
-    config,
-  } = services;
+  const { handle, config } = services;
+  const { db, transaction } = handle;
   const app = new Hono<{ Variables: { userId: string } }>();
   app.use('*', async (c, next) => {
     const session = await getSessionUser(c, db, config);
@@ -429,7 +467,8 @@ export function approvals(services: Services) {
     const grant = await connection(db, p.view.connectionId, p.userId);
     let preview: ApprovalReview['preview'];
     if (p.hasPreview) {
-      const ctx = { ...services, db, grant, userId: p.userId };
+      if (p.tool === 'add_images') check(p.imageTargets, 'Request a new image approval.', 409);
+      const ctx = { ...services, db, grant, userId: p.userId, approvedImages: p.imageTargets };
       const op = await tools.get(p.tool)!.prepare(ctx, p.input);
       check(p.state === fingerprint(ctx, op), 'The item or its permissions changed. Request a new approval.', 409);
       preview = op.preview;
@@ -444,12 +483,15 @@ export function approvals(services: Services) {
   app.post('/:id', async (c) => {
     const answer = decision.parse(await c.req.json());
     const userId = c.get('userId');
-    return transaction(async () => {
+    // No signal: what the user approved finishes, also when they close the page.
+    return inTransaction(handle, async (loaded) => {
       const p = await get<Pending>(db, 'pending', c.req.param('id'));
       check(p && p.userId === userId && !p.view.form, 'This request has expired or was already handled.', 409);
       const grant = await connection(db, p.view.connectionId, userId);
-      await resolve({ ...services, db, userId, grant }, p, answer);
-      return c.json({ ok: true });
+      const result = await resolve({ ...services, db, userId, grant, loaded }, p, answer);
+      // Some images can fail. The page says so.
+      const images = 'added' in result && 'failed' in result ? { added: result.added, failed: (result.failed as unknown[]).length } : {};
+      return c.json({ ok: true, ...images });
     });
   });
   app.post('/:id/undo', async (c) => {

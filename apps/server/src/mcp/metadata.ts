@@ -1,8 +1,7 @@
 import { isIP } from 'node:net';
-import { lookup } from 'node:dns/promises';
 import https from 'node:https';
-import ipaddr from 'ipaddr.js';
 import { z } from 'zod';
+import { NoAddress, pinned, publicAddresses } from '../services/publicAddress.js';
 
 export const loopback = ['localhost', '127.0.0.1', '[::1]'];
 export const redirect = z
@@ -62,15 +61,9 @@ export class IdentityMismatch extends Error {}
 // Pin DNS results to this TLS request. Do not follow redirects or send credentials.
 const fetchMetadata: MetadataLoader = async (url) => {
   const signal = AbortSignal.timeout(4500);
-  const addresses = await Promise.race([
-    lookup(url.hostname, { all: true }),
-    new Promise<never>((_, reject) =>
-      signal.addEventListener('abort', () => reject(new Unavailable()), { once: true }),
-    ),
-  ]).catch(() => {
-    throw new Unavailable();
+  const addresses = await publicAddresses(url.hostname, signal).catch((error) => {
+    throw error instanceof NoAddress ? new Unavailable() : error;
   });
-  if (!addresses.length || addresses.some((a) => ipaddr.process(a.address).range() !== 'unicast')) throw new Error();
   return new Promise((resolve, reject) => {
     const req = https.get(
       url,
@@ -78,8 +71,7 @@ const fetchMetadata: MetadataLoader = async (url) => {
         agent: false,
         headers: { Accept: 'application/json' },
         signal,
-        lookup: (_host, opts, cb) =>
-          opts.all ? cb(null, addresses) : cb(null, addresses[0].address, addresses[0].family),
+        lookup: pinned(addresses),
       },
       (res) => {
         const status = res.statusCode ?? 0;

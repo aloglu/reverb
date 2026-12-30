@@ -71,6 +71,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     body: [
       'An administrator can enable MCP Server in Settings under Connections. Choose Edit beside Permissions, then copy the server URL to your assistant. Check its return address before connecting.',
       'Permissions apply to all your stacks and assistants. Off blocks an action. Ask requests approval in your assistant or in reverb. An assistant can answer its own forms. Allow skips approval.',
+      'An assistant can put images from the web on your cards. It sends the link, and reverb downloads the image once and keeps a copy. You can check the links before the download and the images in Drafts.',
       'Turn on Add cards directly to let assistants skip Drafts. You can still ask them to send drafts for review.',
       'Open Recent Activity to check changes and undo eligible actions. Open Assistants to disconnect an assistant and revoke its access.'
     ].join('\n\n'),

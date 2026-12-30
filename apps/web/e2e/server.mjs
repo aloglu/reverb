@@ -1,4 +1,5 @@
 import http from 'node:http';
+import zlib from 'node:zlib';
 import { startServer } from '../../server/dist/index.js';
 
 // Tiny valid 1-sample silent WAV for fake OpenRouter speech responses in browser tests.
@@ -94,6 +95,29 @@ const fakeOpenRouter = http.createServer((req, res) => {
 await new Promise((resolve) => fakeOpenRouter.listen(0, '127.0.0.1', resolve));
 const { port } = fakeOpenRouter.address();
 
+/** A green picture of 320 x 200, so that a test can see it. */
+function picture() {
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]);
+    const out = Buffer.alloc(body.length + 8);
+    out.writeUInt32BE(data.length, 0);
+    body.copy(out, 4);
+    out.writeUInt32BE(zlib.crc32(body), body.length + 4);
+    return out;
+  };
+  const head = Buffer.from([0, 0, 1, 64, 0, 0, 0, 200, 8, 2, 0, 0, 0]);
+  const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(320 * 3, Buffer.from([90, 140, 110]))]);
+  const rows = zlib.deflateSync(Buffer.concat(Array(200).fill(row)));
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', head), chunk('IDAT', rows), chunk('IEND', Buffer.alloc(0))]);
+}
+// The websites that assistants take images from. Only addresses with "good" have one.
+const openImage = async (url) => ({
+  status: url.pathname.includes('good') ? 200 : 404,
+  headers: { 'content-type': 'image/png' },
+  body: [picture()],
+  close: () => {},
+});
+
 // Replace only the external HTTPS responses. Exercise the real metadata and speech checks.
 startServer(
   async (url) => {
@@ -109,5 +133,5 @@ startServer(
       },
     };
   },
-  { openRouterUrl: `http://127.0.0.1:${port}/api/v1` },
+  { openRouterUrl: `http://127.0.0.1:${port}/api/v1`, openImage },
 );
