@@ -1,7 +1,6 @@
-import { parseCloze } from '@reverb/shared';
 import type { CardType } from '@reverb/shared';
 import { ZoomImage } from './ZoomImage';
-import { RichInline, RichText } from './RichText';
+import { RichCloze, RichText } from './RichText';
 
 /** What a card face needs: the study queue and the Create preview both give this. */
 export interface CardFaceData {
@@ -31,19 +30,14 @@ export function CardFrontContent({ card }: { card: CardFaceData }) {
       </div>
     );
   }
-  const segs = parseCloze(card.front);
   return (
     <div className="w-full flex flex-col items-center gap-3">
       {img}
-      <div className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed whitespace-pre-line">
-        {segs.map((seg, i) =>
-          seg.type === 'text' ? (
-            <span key={i}><RichInline text={seg.value} /></span>
-          ) : (
-            <span key={i} className="cloze-slot" aria-label="blank" />
-          ),
-        )}
-      </div>
+      <RichCloze
+        front={card.front}
+        className="max-w-[42ch] text-xl sm:text-[22px] font-medium leading-relaxed"
+        word={() => <span className="cloze-slot" aria-label="blank" />}
+      />
     </div>
   );
 }
@@ -57,23 +51,20 @@ export function CardBackContent({ card }: { card: CardFaceData }) {
   ) : null;
 
   if (card.cardType === 'cloze') {
-    const segs = parseCloze(card.front);
     return (
       <div className="w-full flex flex-col items-center gap-3.5">
-        <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed whitespace-pre-line" style={{ color: 'var(--ink-2)' }}>
-          {segs.map((seg, i) =>
-            seg.type === 'text' ? (
-              <span key={i}><RichInline text={seg.value} /></span>
-            ) : (
+        <div className="max-w-[42ch] text-base sm:text-lg font-medium leading-relaxed" style={{ color: 'var(--ink-2)' }}>
+          <RichCloze
+            front={card.front}
+            word={(value) => (
               <span
-                key={i}
                 className="font-bold px-1.5 py-0.5 rounded-md mx-0.5"
                 style={{ color: 'var(--accent)', background: 'var(--accent-soft)' }}
               >
-                {seg.value}
+                {value}
               </span>
-            ),
-          )}
+            )}
+          />
         </div>
         {(card.back || backImg) && (
           <>

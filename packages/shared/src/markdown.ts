@@ -24,7 +24,8 @@ export interface CodeToken {
   text: string;
 }
 
-const SAFE_URL_RE = /^https?:\/\/[^\s<>()]+$/i;
+// Not a hidden word (see clozeMarkdown): an address with one would show the answer.
+const SAFE_URL_RE = /^https?:\/\/[^\s<>()\uE000-\uEFFF]+$/i;
 
 export function isSafeLinkUrl(url: string): boolean {
   return SAFE_URL_RE.test(url.trim());
@@ -318,11 +319,6 @@ export function markdownToSpeechText(input: string): string {
       return b.value;
     })
     .join('\n');
-}
-
-/** Converts a part of a line to plain text. The spaces and line breaks at its ends stay, because a hidden word comes next. */
-export function inlineToSpeechText(input: string): string {
-  return inlineToSpeech(parseMarkdownInline(input));
 }
 
 const CODE_KEYWORDS = new Set([

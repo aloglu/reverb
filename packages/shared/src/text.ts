@@ -1,4 +1,4 @@
-import { inlineToSpeechText, markdownToSpeechText, stripMarkdownSyntax } from './markdown.js';
+import { markdownToSpeechText, stripMarkdownSyntax } from './markdown.js';
 
 export interface ClozeSegment {
   type: 'text' | 'blank';
@@ -34,6 +34,53 @@ export function parseCloze(input: string): ClozeSegment[] {
   }
 
   return segments;
+}
+
+/**
+ * A cloze front as Markdown, with one mark for each hidden word. So a word can
+ * be hidden anywhere: in a code block, in a list or in bold text.
+ * `splitClozeMarks` finds the marks again.
+ */
+export function clozeMarkdown(front: string) {
+  const words: string[] = [];
+  const marks = new Map<string, number>();
+  // A front has at most 4000 characters, so the 4096 private marks always suffice.
+  const used = new Set(front);
+  let code = 0xe000;
+  const markdown = parseCloze(front)
+    .map((seg) => {
+      if (seg.type === 'text') return seg.value;
+      let mark = String.fromCodePoint(code++);
+      while (used.has(mark)) mark = String.fromCodePoint(code++);
+      marks.set(mark, words.length);
+      words.push(seg.value);
+      return mark;
+    })
+    .join('');
+  return { markdown, words, marks };
+}
+
+/** The text between the marks, and for each mark the number of its hidden word. */
+export function splitClozeMarks(text: string, marks: ReadonlyMap<string, number>): (string | number)[] {
+  const parts: (string | number)[] = [];
+  let start = 0;
+  for (let i = 0; i < text.length; i++) {
+    const index = marks.get(text[i]);
+    if (index === undefined) continue;
+    if (i > start) parts.push(text.slice(start, i));
+    parts.push(index);
+    start = i + 1;
+  }
+  if (start < text.length) parts.push(text.slice(start));
+  return parts;
+}
+
+/** A cloze front as plain text. `show` says what stands in the place of a hidden word. */
+export function clozePlainText(front: string, show: (word: string) => string): string {
+  const { markdown, words, marks } = clozeMarkdown(front);
+  return splitClozeMarks(markdownToSpeechText(markdown), marks)
+    .map((part) => (typeof part === 'string' ? part : show(words[part])))
+    .join('');
 }
 
 export function hasClozeBlanks(input: string): boolean {
@@ -117,15 +164,9 @@ export function spokenCardText(
 ): string {
   const isCloze = card.cardType === 'cloze' || hasClozeBlanks(card.front);
   if (isCloze) {
-    const segs = parseCloze(card.front);
-    if (side === 'front') {
-      const visible = segs.map((seg) => (seg.type === 'text' ? inlineToSpeechText(seg.value) : null));
-      if (!visible.some((part) => part !== null && part.trim().length > 0)) return '';
-      return normalizeSpeechLines(visible.map((part) => (part === null ? ', ' : part)).join(''));
-    }
-    return normalizeSpeechLines(
-      segs.map((seg) => (seg.type === 'text' ? inlineToSpeechText(seg.value) : seg.value)).join(''),
-    );
+    if (side === 'back') return normalizeSpeechLines(clozePlainText(card.front, (word) => word));
+    if (!clozePlainText(card.front, () => '').trim()) return '';
+    return normalizeSpeechLines(clozePlainText(card.front, () => ', '));
   }
   const raw = side === 'front' ? card.front : card.back;
   return markdownToSpeechText(raw)

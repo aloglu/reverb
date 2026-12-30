@@ -1,26 +1,30 @@
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import {
+  clozeMarkdown,
   hasStructuredBlocks,
   highlightCode,
   parseMarkdownBlocks,
-  parseMarkdownInline,
+  splitClozeMarks,
   type MarkdownInline,
 } from '@reverb/shared';
 
-function renderInlineNodes(nodes: MarkdownInline[], keyPrefix: string): ReactNode[] {
+/** Shows a run of text. In a cloze front it also puts something in the place of each hidden word. */
+type ShowText = (text: string) => ReactNode;
+
+function renderInlineNodes(nodes: MarkdownInline[], keyPrefix: string, show: ShowText): ReactNode[] {
   return nodes.map((node, i) => {
     const key = `${keyPrefix}-${i}`;
     switch (node.type) {
       case 'text':
-        return <span key={key}>{node.value}</span>;
+        return <span key={key}>{show(node.value)}</span>;
       case 'bold':
-        return <strong key={key} className="md-bold">{renderInlineNodes(node.children, key)}</strong>;
+        return <strong key={key} className="md-bold">{renderInlineNodes(node.children, key, show)}</strong>;
       case 'italic':
-        return <em key={key} className="md-italic">{renderInlineNodes(node.children, key)}</em>;
+        return <em key={key} className="md-italic">{renderInlineNodes(node.children, key, show)}</em>;
       case 'strike':
-        return <del key={key} className="md-strike">{renderInlineNodes(node.children, key)}</del>;
+        return <del key={key} className="md-strike">{renderInlineNodes(node.children, key, show)}</del>;
       case 'code':
-        return <code key={key} className="md-code">{node.value}</code>;
+        return <code key={key} className="md-code">{show(node.value)}</code>;
       case 'link':
         return (
           <a
@@ -31,23 +35,18 @@ function renderInlineNodes(nodes: MarkdownInline[], keyPrefix: string): ReactNod
             className="md-link"
             onClick={(e) => e.stopPropagation()}
           >
-            {node.label}
+            {show(node.label)}
           </a>
         );
     }
   });
 }
 
-/** Renders inline Markdown (bold, italic, strikethrough, inline code, safe links) inside a single run of text. */
-export function RichInline({ text }: { text: string }) {
-  return <>{renderInlineNodes(parseMarkdownInline(text), 'in')}</>;
-}
-
 /**
  * Renders full card Markdown: paragraphs (preserving single line breaks and blank-line spacing),
  * bullet lists, fenced code blocks with basic syntax highlighting, and inline styles.
  */
-export function RichText({ text, className = '' }: { text: string; className?: string }) {
+export function RichText({ text, className = '', show = (t) => t }: { text: string; className?: string; show?: ShowText }) {
   const blocks = parseMarkdownBlocks(text);
   const structured = hasStructuredBlocks(blocks);
 
@@ -57,7 +56,7 @@ export function RichText({ text, className = '' }: { text: string; className?: s
         if (block.type === 'paragraph') {
           return (
             <p key={i} className="md-p">
-              {renderInlineNodes(block.children, `p${i}`)}
+              {renderInlineNodes(block.children, `p${i}`, show)}
             </p>
           );
         }
@@ -65,7 +64,7 @@ export function RichText({ text, className = '' }: { text: string; className?: s
           return (
             <ul key={i} className="md-list">
               {block.items.map((item, j) => (
-                <li key={j}>{renderInlineNodes(item, `l${i}-${j}`)}</li>
+                <li key={j}>{renderInlineNodes(item, `l${i}-${j}`, show)}</li>
               ))}
             </ul>
           );
@@ -76,10 +75,10 @@ export function RichText({ text, className = '' }: { text: string; className?: s
             <code>
               {tokens.map((tok, j) =>
                 tok.kind === 'plain' ? (
-                  <span key={j}>{tok.text}</span>
+                  <span key={j}>{show(tok.text)}</span>
                 ) : (
                   <span key={j} className={`md-tok-${tok.kind}`}>
-                    {tok.text}
+                    {show(tok.text)}
                   </span>
                 ),
               )}
@@ -88,5 +87,19 @@ export function RichText({ text, className = '' }: { text: string; className?: s
         );
       })}
     </div>
+  );
+}
+
+/** A cloze front with the same formatting. `word` draws each hidden word: a gap, or the word itself. */
+export function RichCloze({ front, className, word }: { front: string; className?: string; word: (value: string) => ReactNode }) {
+  const { markdown, words, marks } = clozeMarkdown(front);
+  return (
+    <RichText
+      text={markdown}
+      className={className}
+      show={(text) =>
+        splitClozeMarks(text, marks).map((part, i) => <Fragment key={i}>{typeof part === 'string' ? part : word(words[part])}</Fragment>)
+      }
+    />
   );
 }

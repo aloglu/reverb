@@ -380,6 +380,29 @@ test('Markdown renders bold, italic, code, lists, and safe links without flippin
   await expect(back.locator('pre.md-pre .md-tok-number')).toHaveText('42');
 });
 
+test('a word can be hidden in a code block, a list and bold text', async ({ page }, info) => {
+  const front = 'Which **{{keyword}}** makes a fixed value?\n\n- not {{let}}\n\n```js\n{{const}} answer = 42;\nconsole.log(answer);\n```';
+  const stack = await makeStack(page, [{ front, back: 'It cannot be assigned again.', cardType: 'cloze' }]);
+  await page.goto(`/study/${stack.slug}`);
+  const shot = async (side: string) => {
+    if (!process.env.SHOT_DIR) return;
+    await page.waitForTimeout(700);
+    await page.screenshot({ path: `${process.env.SHOT_DIR}/code-${side}-${info.project.name}.png` });
+  };
+  const face = cardFront(page);
+  await expect(face.locator('.cloze-slot')).toHaveCount(3);
+  await expect(face.locator('pre.md-pre .cloze-slot')).toHaveCount(1);
+  await expect(face.locator('.md-list .cloze-slot')).toHaveCount(1);
+  await expect(face.locator('strong .cloze-slot')).toHaveCount(1);
+  await expect(face).not.toContainText(/keyword|let|const |\*|`/);
+  await shot('front');
+  await page.keyboard.press('Space');
+  const back = cardBack(page);
+  await expect(back.locator('pre.md-pre')).toHaveText('const answer = 42;\nconsole.log(answer);');
+  await expect(back.locator('strong')).toHaveText('keyword');
+  await shot('back');
+});
+
 test.describe('Study queue changes', () => {
   test.use({ serviceWorkers: 'block' });
 
@@ -503,4 +526,13 @@ test('a long hint leaves Show Answer in reach on a small phone', { tag: '@once' 
   await page.waitForTimeout(500);
   await expect(page.getByRole('button', { name: 'Show Answer' })).toBeInViewport({ ratio: 1 });
   await expect(page.getByText(/^Try a different/)).toBeInViewport();
+});
+
+test('cloze cards keep private characters on both sides', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, [{ front: '\uE000 {{answer\uEFFF}}', cardType: 'cloze' }]);
+  await page.goto('/study/' + stack.slug);
+  await expect(cardFront(page)).toContainText('\uE000');
+  await expect(cardFront(page).locator('.cloze-slot')).toHaveCount(1);
+  await page.keyboard.press('Space');
+  await expect(cardBack(page)).toContainText('answer\uEFFF');
 });

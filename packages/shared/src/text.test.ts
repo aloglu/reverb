@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  clozeMarkdown,
+  clozePlainText,
   parseCloze,
+  splitClozeMarks,
   hasClozeBlanks,
   extractClozeAnswers,
   stripClozeSyntax,
@@ -11,6 +14,7 @@ import {
   searchKey,
 } from './text.js';
 
+import { parseMarkdownBlocks } from './markdown.js';
 test('parseCloze handles multiple {{word}} blanks and preserves brackets', () => {
   const input = 'Use arr[0] to {{access}} the {{first}} element.';
   const segments = parseCloze(input);
@@ -185,6 +189,7 @@ test('spokenCardText reads visible side, strips Markdown, and hides cloze blanks
   const clozeBack = (front: string) => spokenCardText({ cardType: 'cloze', front, back: '' }, 'back');
   assert.equal(clozeBack('I live in {{New}} {{York}}'), 'I live in New York');
   assert.equal(clozeBack('Line one\n{{tea}} is good'), 'Line one\ntea is good');
+  assert.equal(clozeBack('**{{Bold}}** and `{{code}}`'), 'Bold and code');
   assert.equal(clozeBack('- a {{b}}\n- c {{d}}'), 'a b\nc d');
   assert.equal(
     spokenCardText({ cardType: 'cloze', front: 'He {{is}}\nhappy', back: '' }, 'front'),
@@ -203,4 +208,31 @@ test('a blank that is empty or not closed is broken', () => {
   for (const front of ['{{oops', 'oops}}', '{{ }}', '{{}}', '{{one}} and {{two']) assert.equal(hasBrokenCloze(front), true, front);
   for (const front of ['Plain', '{{one}} and {{two}}', 'f() { return {}; }', '', '{{{a}}{', '}{{a}}}'])
     assert.equal(hasBrokenCloze(front), false, front);
+});
+
+test('a word can be hidden in a code block, a list, bold text or a link label, and never shows in an address', () => {
+  const front = '**{{one}}**\n\n- a {{two}}\n\n```js\nconst {{three}} = 1;\n```';
+  const { markdown, words, marks } = clozeMarkdown(front);
+  assert.deepEqual(words, ['one', 'two', 'three']);
+  const blocks = parseMarkdownBlocks(markdown);
+  assert.deepEqual(blocks.map((b) => b.type), ['paragraph', 'list', 'code']);
+  assert.deepEqual(blocks[0], { type: 'paragraph', children: [{ type: 'bold', children: [{ type: 'text', value: '\uE000' }] }] });
+  const code = blocks[2];
+  assert.ok(code.type === 'code');
+  assert.deepEqual(splitClozeMarks(code.value, marks), ['const ', 2, ' = 1;']);
+  assert.equal(clozePlainText(front, () => '____'), '____\na ____\nconst ____ = 1;');
+  assert.equal(clozePlainText(front, (w) => w), 'one\na two\nconst three = 1;');
+
+  // Not a link: its address would give the answer away.
+  assert.deepEqual(parseMarkdownBlocks(clozeMarkdown('[x](https://a.example/{{secret}})').markdown).map((b) => b.type === 'paragraph' && b.children.map((c) => c.type)), [['text']]);
+});
+
+test('cloze marks preserve private characters', () => {
+  const front = 'a\uE000b\uEFFF {{c\uE001}} {{d}}';
+  const { markdown, marks } = clozeMarkdown(front);
+  assert.deepEqual(splitClozeMarks(markdown, marks), ['a\uE000b\uEFFF ', 0, ' ', 1]);
+  assert.equal(clozePlainText(front, () => '_'), 'a\uE000b\uEFFF _ _');
+  const card = { front, cardType: 'cloze' as const, back: '' };
+  assert.equal(spokenCardText(card, 'front'), 'a\uE000b\uEFFF');
+  assert.equal(spokenCardText(card, 'back'), 'a\uE000b\uEFFF c\uE001 d');
 });

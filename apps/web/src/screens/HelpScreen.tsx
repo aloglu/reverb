@@ -32,7 +32,8 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
       'Each stack uses the Default preset until you choose a different one. To choose a stack\'s preset, open the stack and select Edit Stack. In Edit Stack, you can also set limits for one stack only, or for today only.',
       'The default limits are 20 new cards and 200 reviews a day for each stack. New cards also count toward the review limit.',
       'Max Interval is the longest time that a card can wait before it comes back. A shorter maximum shows the card more often, and gives you more reviews.',
-      'Study All uses the limits of the Default preset for its total. A new day starts at 4 AM.',
+      'Study All shares one limit between all your stacks: the limit of the Default preset. So the number on Today can be smaller than the numbers of your stacks together. For example, two stacks can each have 20 new cards to study, but Study All gives you 20 in total, not 40.',
+      'A card that you studied today still counts, also if you deleted it later. To study more, open one stack, or raise New per Day in the Default preset. A new day starts at 4 AM.',
     ].join('\n\n'),
   },
   {
@@ -53,6 +54,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
     body: [
       'Card fronts and backs support basic Markdown:',
       '- **bold** for bold text, *italic* for italic text, and ~~strike~~ for strikethrough.\n- `code` for inline code, or triple backticks (```) for a multi-line code block with syntax highlighting.\n- [label](https://example.com) for links (tapping a link opens it in a new tab without flipping the card).\n- Start lines with - to make a bullet list, and leave a blank line to separate paragraphs.',
+      'You can also hide a word inside a code block, a list or bold text. Headings, tables, numbered lists and math show as plain text.',
       'In the card editor, you can also use Ctrl/⌘+B (bold), Ctrl/⌘+I (italic), Ctrl/⌘+E (inline code), and Ctrl/⌘+Shift+X (strikethrough).',
     ].join('\n\n'),
   },
