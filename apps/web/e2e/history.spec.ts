@@ -32,9 +32,10 @@ test('History shows a change, opens to the old and new text, and undoes it in pl
   await expect(line.getByText('Undone')).toBeVisible();
   await expect(undo).toHaveCount(0);
   expect((await serverCards(page, stack.id))[0].back).toBe('A small light.');
-  // A study session has nothing to open and nothing to undo.
+  // A study session has nothing to undo. It can open: the other tests study more stacks in the same session.
   const study = dialog.locator('.history-line').filter({ hasText: 'Studied' }).first();
-  await expect(study.getByRole('button')).toHaveCount(0);
+  await expect(study).toBeVisible();
+  await expect(study.getByRole('button', { name: /^Undo/ })).toHaveCount(0);
   // Focus stays in the popup after the key is gone.
   expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
 });
@@ -55,6 +56,8 @@ test('History filters by who made the change', { tag: '@once' }, async ({ page }
   await expect(dialog.locator('.history-line')).toHaveCount(62);
   await dialog.getByRole('radio', { name: 'Assistants' }).click();
   await expect(dialog.locator('.history-line')).toHaveText([/Moved 4 cards to Maths/]);
+  // A line without more to show does not open.
+  await expect(dialog.locator('button.history-main')).toHaveCount(0);
   await dialog.getByRole('radio', { name: 'You' }).click();
   await expect(dialog.getByText('Moved 4 cards')).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Close' }).click();
