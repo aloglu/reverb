@@ -2466,3 +2466,45 @@ test('MCP import_cards keeps Imported in History after cards are permanently del
   const summaries = (await tool('list_changes')).changes.map((c: any) => c.summary);
   assert.ok(summaries.some((s: string) => s.startsWith('Imported 1 card to ')), JSON.stringify(summaries));
 });
+
+test('get_forecast matches get_stats, and get_image reads outside the transaction and replays after approval', async (t) => {
+  const { handle, tool, rpc, web, stackId, hidden, policy } = await setup(t);
+  const { id: c1 } = await web('POST', '/api/cards', { stackId, front: 'Due soon', back: '1' }, 201);
+  const { id: c2 } = await web('POST', '/api/cards', { stackId: hidden, front: 'Other stack', back: '2' }, 201);
+  await web('POST', '/api/study/review', { cardId: c1, rating: 4 });
+  await web('POST', '/api/study/review', { cardId: c2, rating: 3 });
+
+  // Forecast matches learningStats for both account-wide and single-stack queries.
+  assert.deepEqual((await tool('get_forecast')).forecast, (await tool('get_stats')).forecast);
+  assert.deepEqual((await tool('get_forecast', { stackId })).forecast, (await tool('get_stats', { stackId })).forecast);
+
+  // Attach an image, then verify get_image reads outside the transaction.
+  const allowAll = Object.fromEntries(Object.keys(policy.rights).map((k) => [k, 'allow']));
+  const rev1 = await web('PATCH', '/api/connections/permissions', { ...policy, rights: allowAll });
+  await tool('attach_image', { requestId: randomUUID(), cardId: c1, side: 'front', data: PIXEL.toString('base64') });
+
+  const origTx = handle.transaction;
+  let txCount = 0;
+  let sawOutsideTx = false;
+  handle.transaction = async (fn) => {
+    txCount++;
+    if (txCount === 2) sawOutsideTx = !handle.sqlite.isTransaction;
+    return origTx(fn);
+  };
+  try {
+    const res = await rpc('tools/call', { name: 'get_image', arguments: { cardId: c1, side: 'front' } });
+    assert.equal(res.result.content[0].data, PIXEL.toString('base64'));
+    assert.equal(txCount, 2, 'get_image loads the file between two transactions');
+    assert.equal(sawOutsideTx, true, 'file read runs outside any transaction');
+  } finally {
+    handle.transaction = origTx;
+  }
+
+  // With library = ask, get_image works through approval and get_request_status replay.
+  await web('PATCH', '/api/connections/permissions', { revision: rev1.revision, rights: { ...rev1.rights, library: 'ask' } });
+  const pending = await tool('get_image', { cardId: c1, side: 'front' });
+  assert.equal(pending.status, 'pending');
+  await web('POST', '/api/approvals/' + pending.approvalId, { allow: true });
+  const replayed = await rpc('tools/call', { name: 'get_request_status', arguments: { approvalId: pending.approvalId } });
+  assert.equal(replayed.result.content[0].data, PIXEL.toString('base64'));
+});

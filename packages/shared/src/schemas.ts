@@ -1,64 +1,48 @@
 import { z } from 'zod';
+import {
+  APPEARANCES,
+  CARD_TYPES,
+  DEFAULT_USER_PREFERENCES,
+  DRAFT_STYLES,
+  RATINGS,
+  RECALL_MODES,
+  REDUCED_MOTIONS,
+  SOUND_PACKS,
+  STUDY_MODES,
+  THEME_IDS,
+  type PresetOptions,
+  type UserPreferences,
+} from './constants.js';
+import { permissionKeys, permissionLevels, type Policy } from './connections.js';
+import type { NotificationSettings } from './notifications.js';
 
-export const themeIdSchema = z.enum(['paper', 'studio', 'sage', 'ocean', 'plum']);
-export type ThemeId = z.infer<typeof themeIdSchema>;
-
-export const appearanceSchema = z.enum(['light', 'dark', 'system']);
-export type Appearance = z.infer<typeof appearanceSchema>;
-
-export const reducedMotionSchema = z.enum(['system', 'on', 'off']);
-export type ReducedMotion = z.infer<typeof reducedMotionSchema>;
-
-export const soundPackSchema = z.enum(['paper', 'chime', 'droplet', 'mechanical', 'wood', 'off']);
-export type SoundPack = z.infer<typeof soundPackSchema>;
-
-export const recallModeSchema = z.enum(['flip', 'type']);
-export type RecallMode = z.infer<typeof recallModeSchema>;
-
-export const cardTypeSchema = z.enum(['basic', 'cloze']);
-export type CardType = z.infer<typeof cardTypeSchema>;
-
-export const studyModeSchema = z.enum(['fsrs', 'free']);
-export type StudyMode = z.infer<typeof studyModeSchema>;
-
+export const themeIdSchema = z.enum(THEME_IDS);
+export const appearanceSchema = z.enum(APPEARANCES);
+export const reducedMotionSchema = z.enum(REDUCED_MOTIONS);
+export const soundPackSchema = z.enum(SOUND_PACKS);
+export const recallModeSchema = z.enum(RECALL_MODES);
+export const cardTypeSchema = z.enum(CARD_TYPES);
+export const studyModeSchema = z.enum(STUDY_MODES);
 export const ratingSchema = z.union([
-  z.literal(1),
-  z.literal(2),
-  z.literal(3),
-  z.literal(4),
+  z.literal(RATINGS[0]),
+  z.literal(RATINGS[1]),
+  z.literal(RATINGS[2]),
+  z.literal(RATINGS[3]),
 ]);
-export type RatingValue = z.infer<typeof ratingSchema>;
 
 const userPreferencesObjectSchema = z.object({
-  theme: themeIdSchema.default('paper'),
-  appearance: appearanceSchema.default('light'),
-  sound: z.boolean().default(false),
-  soundPack: soundPackSchema.default('off'),
-  textToSpeech: z.boolean().default(false),
-  speechVoice: z.string().trim().max(120).default(''),
-  defaultRecall: recallModeSchema.default('flip'),
-  showIntervals: z.boolean().default(true),
-  /**
-   * Learn ahead limit: when nothing else is left to study, cards in learning
-   * that are due within this many minutes are shown early. 0 = always wait.
-   */
-  learnAheadMinutes: z.number().int().min(0).max(1440).default(20),
-  reducedMotion: reducedMotionSchema.default('system'),
-  /** IANA time zone of the user's device. The study day starts at 4 AM in this zone. */
-  timeZone: z.string().trim().min(1).max(64).default('UTC'),
-});
-
-// Study options presets: each stack uses one. These are the options of the Default preset.
-export const DEFAULT_PRESET_OPTIONS = {
-  /** New cards introduced each day, for each stack. */
-  newPerDay: 20,
-  /** Reviews each day, for each stack. New cards count toward this limit too. */
-  reviewsPerDay: 200,
-  /** FSRS target: the chance to remember a card when it is due. */
-  desiredRetention: 0.9,
-  /** The longest interval between two reviews, in days. */
-  maximumIntervalDays: 36500,
-} as const;
+  theme: themeIdSchema.default(DEFAULT_USER_PREFERENCES.theme),
+  appearance: appearanceSchema.default(DEFAULT_USER_PREFERENCES.appearance),
+  sound: z.boolean().default(DEFAULT_USER_PREFERENCES.sound),
+  soundPack: soundPackSchema.default(DEFAULT_USER_PREFERENCES.soundPack),
+  textToSpeech: z.boolean().default(DEFAULT_USER_PREFERENCES.textToSpeech),
+  speechVoice: z.string().trim().max(120).default(DEFAULT_USER_PREFERENCES.speechVoice),
+  defaultRecall: recallModeSchema.default(DEFAULT_USER_PREFERENCES.defaultRecall),
+  showIntervals: z.boolean().default(DEFAULT_USER_PREFERENCES.showIntervals),
+  learnAheadMinutes: z.number().int().min(0).max(1440).default(DEFAULT_USER_PREFERENCES.learnAheadMinutes),
+  reducedMotion: reducedMotionSchema.default(DEFAULT_USER_PREFERENCES.reducedMotion),
+  timeZone: z.string().trim().min(1).max(64).default(DEFAULT_USER_PREFERENCES.timeZone),
+}) satisfies z.ZodType<UserPreferences>;
 
 const dailyLimit = z.number().int().min(0).max(9999);
 
@@ -67,8 +51,7 @@ export const presetOptionsSchema = z.object({
   reviewsPerDay: dailyLimit,
   desiredRetention: z.number().min(0.7).max(0.99),
   maximumIntervalDays: z.number().int().min(1).max(36500),
-});
-export type PresetOptions = z.infer<typeof presetOptionsSchema>;
+}) satisfies z.ZodType<PresetOptions>;
 
 export const presetNameSchema = z.string().trim().min(1).max(40);
 
@@ -94,24 +77,6 @@ export const stackStudyOptionsSchema = z.object({
   reviewLimitToday: dailyLimit.nullable().optional(),
 });
 
-/**
- * A card becomes a "leech" after this many lapses (times forgotten). The
- * warning comes again at every half threshold after that.
- */
-export const LEECH_THRESHOLD = 8;
-
-/** True when a lapse that brings the card to `lapses` should show the leech warning. */
-export function isLeechWarning(lapses: number, threshold = LEECH_THRESHOLD): boolean {
-  if (lapses < threshold) return false;
-  return (lapses - threshold) % Math.max(1, Math.ceil(threshold / 2)) === 0;
-}
-
-/** A card is "mature" when its interval is this many days or more. */
-export const MATURE_INTERVAL_DAYS = 21;
-
-/** The hour (local time) when a new study day starts: late enough for night study. */
-export const STUDY_DAY_START_HOUR = 4;
-
 export const userPreferencesSchema = z.preprocess((raw) => {
   if (raw && typeof raw === 'object') {
     const obj = { ...(raw as Record<string, unknown>) };
@@ -124,12 +89,6 @@ export const userPreferencesSchema = z.preprocess((raw) => {
   }
   return raw;
 }, userPreferencesObjectSchema);
-export type UserPreferences = z.infer<typeof userPreferencesObjectSchema>;
-
-export const DEFAULT_USER_PREFERENCES: UserPreferences = userPreferencesSchema.parse({});
-
-export const stackColorKeys = ['accent', 'easy', 'good', 'hard', 'plum', 'teal', 'rose', 'slate'] as const;
-export const stackHexColor = /^#[0-9a-fA-F]{6}$/;
 
 export const createStackSchema = z.object({
   name: z.string().trim().min(1).max(80),
@@ -147,7 +106,27 @@ export const createCardSchema = z.object({
   backImageId: z.string().min(1).max(120).nullable().optional(),
 });
 
-/** Maximum notes length for a draft batch. */
-export const MAX_DRAFT_NOTES = 50_000;
-export const draftStyleSchema = z.enum(['mixed', 'basic', 'cloze']);
-export type DraftStyle = z.infer<typeof draftStyleSchema>;
+export const draftStyleSchema = z.enum(DRAFT_STYLES);
+
+export const policySchema = z.object({
+  rights: z.record(z.enum(permissionKeys), z.enum(permissionLevels)),
+}) satisfies z.ZodType<Policy>;
+
+export const notificationSettings = z.strictObject({
+  study: z.boolean(),
+  time: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/),
+  timeZone: z
+    .string()
+    .max(100)
+    .refine((value) => {
+      try {
+        new Intl.DateTimeFormat('en', { timeZone: value });
+        return true;
+      } catch {
+        return false;
+      }
+    }),
+  drafts: z.boolean(),
+  approvals: z.boolean(),
+  badge: z.boolean(),
+}) satisfies z.ZodType<NotificationSettings>;

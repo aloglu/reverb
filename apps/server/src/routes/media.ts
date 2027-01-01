@@ -3,7 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Hono } from 'hono';
-import { and, eq, inArray, isNotNull, notExists, or } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, notExists, or, sql } from 'drizzle-orm';
 import type { ReverbDb } from '../db/client.js';
 import { aiDrafts, cards, media, retainedMedia } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
@@ -244,7 +244,8 @@ export function createMediaRoutes(db: ReverbDb, config: ServerConfig) {
       eq(media.id, id),
       eq(media.userId, session.user.id),
       notExists(db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, id))),
-      notExists(db.select().from(cards).where(or(eq(cards.frontImageId, id), eq(cards.backImageId, id)))),
+      notExists(db.select({ x: sql`1` }).from(cards).where(eq(cards.frontImageId, id))),
+      notExists(db.select({ x: sql`1` }).from(cards).where(eq(cards.backImageId, id))),
       notExists(db.select().from(aiDrafts).where(or(eq(aiDrafts.frontImageId, id), eq(aiDrafts.backImageId, id)))),
     )).returning({ id: media.id });
     if (!removed.length) return c.json({ error: 'This image is still in use.' }, 409);

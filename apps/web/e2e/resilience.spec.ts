@@ -291,4 +291,46 @@ test.describe('Settings', () => {
     await expect(page.getByText(/up to date/i)).toHaveCount(0);
   });
 
+  test('Today loads stacks before Settings data, and passkeys/users run in parallel', { tag: '@once' }, async ({ page }) => {
+    const events: string[] = [];
+    let releaseStacks!: () => void;
+    const stacksGate = new Promise<void>((r) => (releaseStacks = r));
+    let releasePasskeys!: () => void;
+    const passkeysGate = new Promise<void>((r) => (releasePasskeys = r));
+
+    await page.route('**/api/stacks', async (route) => {
+      events.push('stacks:start');
+      await stacksGate;
+      await route.continue();
+      events.push('stacks:end');
+    });
+    await page.route('**/api/presets', async (route) => {
+      events.push('presets:start');
+      await route.continue();
+    });
+    await page.route('**/api/auth/passkeys', async (route) => {
+      events.push('passkeys:start');
+      await passkeysGate;
+      await route.continue();
+      events.push('passkeys:end');
+    });
+    await page.route('**/api/admin/users', async (route) => {
+      events.push('users:start');
+      await route.continue();
+    });
+
+    const nav = page.goto('/');
+    await expect.poll(() => events.includes('stacks:start')).toBe(true);
+    // Nothing for Settings has started yet while /api/stacks is still in flight.
+    expect(events).toEqual(['stacks:start']);
+    releaseStacks();
+    await nav;
+    // Once /api/stacks finishes, passkeys and users start without waiting on each other.
+    await expect.poll(() => events.includes('users:start') && events.includes('passkeys:start') && events.includes('presets:start')).toBe(true);
+    expect(events.indexOf('users:start')).toBeGreaterThan(-1);
+    expect(events.includes('passkeys:end')).toBe(false);
+    releasePasskeys();
+    await expect.poll(() => events.includes('passkeys:end')).toBe(true);
+  });
+
 });

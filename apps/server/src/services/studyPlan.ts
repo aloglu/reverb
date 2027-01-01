@@ -17,12 +17,18 @@ const STATE_REVIEW = 2;
 const STATE_RELEARNING = 3;
 
 const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const MAX_CACHED_ZONES = 100;
+
+const validZones = new Set<string>(['UTC']);
 
 /** Return the zone if the runtime knows it, otherwise UTC. */
 export function safeTimeZone(timeZone: string | undefined): string {
   if (!timeZone) return 'UTC';
+  if (validZones.has(timeZone)) return timeZone;
   try {
     new Intl.DateTimeFormat('en-US', { timeZone });
+    if (validZones.size < MAX_CACHED_ZONES) validZones.add(timeZone);
     return timeZone;
   } catch {
     return 'UTC';
@@ -33,6 +39,7 @@ const formatters = new Map<string, Intl.DateTimeFormat>();
 
 /** Offset of the zone from UTC at a given instant, in milliseconds. */
 function zoneOffsetMs(utcMs: number, timeZone: string): number {
+  if (timeZone === 'UTC') return 0;
   let formatter = formatters.get(timeZone);
   if (!formatter) {
     formatter = new Intl.DateTimeFormat('en-US', {
@@ -45,11 +52,20 @@ function zoneOffsetMs(utcMs: number, timeZone: string): number {
       minute: '2-digit',
       second: '2-digit',
     });
-    formatters.set(timeZone, formatter);
+    if (formatters.size < MAX_CACHED_ZONES) formatters.set(timeZone, formatter);
   }
-  const parts = formatter.formatToParts(new Date(utcMs));
-  const get = (type: string) => Number(parts.find((p) => p.type === type)?.value);
-  const asUtc = Date.UTC(get('year'), get('month') - 1, get('day'), get('hour'), get('minute'), get('second'));
+  let year = 0, month = 0, day = 0, hour = 0, minute = 0, second = 0;
+  for (const p of formatter.formatToParts(new Date(utcMs))) {
+    switch (p.type) {
+      case 'year': year = Number(p.value); break;
+      case 'month': month = Number(p.value); break;
+      case 'day': day = Number(p.value); break;
+      case 'hour': hour = Number(p.value); break;
+      case 'minute': minute = Number(p.value); break;
+      case 'second': second = Number(p.value); break;
+    }
+  }
+  const asUtc = Date.UTC(year, month - 1, day, hour, minute, second);
   return asUtc - Math.floor(utcMs / 1000) * 1000;
 }
 
@@ -88,6 +104,51 @@ export function studyDayKey(utcMs: number, timeZone: string, startHour = STUDY_D
   const zone = safeTimeZone(timeZone);
   const local = utcMs + zoneOffsetMs(utcMs, zone) - startHour * HOUR_MS;
   return new Date(local).toISOString().slice(0, 10);
+}
+
+/**
+ * Group UTC buckets into study-day counts ("YYYY-MM-DD").
+ * Reuses a constant zone offset across 7-day spans without clock changes, and
+ * falls back to `studyDayKey` on spans that cross a clock change.
+ */
+export function countBucketsByStudyDay(
+  rows: { bucket: number; n: number }[],
+  timeZone: string,
+  bucketMs: number,
+  startHour = STUDY_DAY_START_HOUR,
+): Map<string, number> {
+  const zone = safeTimeZone(timeZone);
+  const counts = new Map<string, number>();
+  if (!rows.length) return counts;
+  const sorted = [...rows].sort((a, b) => a.bucket - b.bucket);
+  const shift = startHour * HOUR_MS;
+  const spanMs = 7 * DAY_MS;
+  let spanEnd = -Infinity;
+  let spanOffset: number | null = null;
+  let lastDay = Number.NaN;
+  let lastKey = '';
+
+  for (const row of sorted) {
+    const ms = row.bucket * bucketMs;
+    if (ms > spanEnd) {
+      spanEnd = ms + spanMs;
+      const startOff = zoneOffsetMs(ms, zone);
+      spanOffset = startOff === zoneOffsetMs(spanEnd, zone) ? startOff : null;
+    }
+    let key: string;
+    if (spanOffset !== null) {
+      const day = Math.floor((ms + spanOffset - shift) / DAY_MS);
+      if (day !== lastDay) {
+        lastDay = day;
+        lastKey = new Date(day * DAY_MS).toISOString().slice(0, 10);
+      }
+      key = lastKey;
+    } else {
+      key = studyDayKey(ms, zone, startHour);
+    }
+    counts.set(key, (counts.get(key) ?? 0) + row.n);
+  }
+  return counts;
 }
 
 export interface PlanCandidate {

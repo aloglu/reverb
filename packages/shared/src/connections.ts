@@ -1,5 +1,3 @@
-import { z } from 'zod';
-
 /** In the order that people see: what an assistant is for comes first, rare actions come last. */
 export const permissions = {
   library: 'Read stacks and cards',
@@ -26,10 +24,11 @@ export const permissions = {
 };
 export type Permission = keyof typeof permissions;
 export const permissionKeys = Object.keys(permissions) as Permission[];
-export const policySchema = z.object({
-  rights: z.record(z.enum(permissionKeys), z.enum(['off', 'ask', 'allow'])),
-});
-export type Policy = z.infer<typeof policySchema>;
+export const permissionLevels = ['off', 'ask', 'allow'] as const;
+export type PermissionLevel = (typeof permissionLevels)[number];
+export type Policy = {
+  rights: Record<Permission, PermissionLevel>;
+};
 export const defaultPolicy: Policy = {
   rights: {
     library: 'allow',

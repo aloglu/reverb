@@ -4,7 +4,7 @@ import {forgetText} from './history.js';
 import {isRestoring} from './restoreMode.js';
 import fs from 'node:fs';
 import path from 'node:path';
-import { and, eq, lt, notExists, or } from 'drizzle-orm';
+import { and, eq, lt, notExists, or, sql } from 'drizzle-orm';
 import type { DatabaseHandle } from '../db/client.js';
 import { aiDrafts, authTokens, cards, media, sessions } from '../db/schema.js';
 import { mediaFileName } from '../routes/media.js';
@@ -60,12 +60,8 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
   const mediaDir = path.join(config.dataDir, 'media');
   const unused = and(
     notExists(db.select().from(retainedMedia).where(eq(retainedMedia.mediaId, media.id))),
-    notExists(
-      db
-        .select({ id: cards.id })
-        .from(cards)
-        .where(or(eq(cards.frontImageId, media.id), eq(cards.backImageId, media.id))),
-    ),
+    notExists(db.select({ x: sql`1` }).from(cards).where(eq(cards.frontImageId, media.id))),
+    notExists(db.select({ x: sql`1` }).from(cards).where(eq(cards.backImageId, media.id))),
     notExists(
       db
         .select({ id: aiDrafts.id })

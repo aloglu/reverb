@@ -338,3 +338,55 @@ test('migration 18 deletes the keys of the old AI drafting and keeps the speech 
   t.after(() => after.close());
   assert.deepEqual(after.sqlite.prepare('SELECT id FROM ai_keys').all().map((r) => r.id), ['tts_openrouter']);
 });
+
+test('migration 20 adds image and review indexes used by the real queries', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reverb-m20-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const file = path.join(dir, 'reverb.db');
+  const before = openDatabase(file);
+  before.sqlite.exec(`
+    DROP INDEX IF EXISTS idx_cards_front_image_id;
+    DROP INDEX IF EXISTS idx_cards_back_image_id;
+    DROP INDEX IF EXISTS idx_review_logs_card_latest;
+    PRAGMA user_version = 19;
+  `);
+  before.close();
+
+  const after = openDatabase(file);
+  t.after(() => after.close());
+  const ver = after.sqlite.prepare('PRAGMA user_version').get() as { user_version: number };
+  assert.equal(ver.user_version, SCHEMA_VERSION);
+
+  const ddl = (name: string) =>
+    (after.sqlite.prepare('SELECT sql FROM sqlite_master WHERE type = ? AND name = ?').get('index', name) as { sql: string } | undefined)?.sql ?? '';
+  assert.match(ddl('idx_cards_front_image_id'), /WHERE front_image_id IS NOT NULL/i);
+  assert.match(ddl('idx_cards_back_image_id'), /WHERE back_image_id IS NOT NULL/i);
+  assert.match(ddl('idx_review_logs_card_latest'), /review_logs\(user_id, card_id, reviewed_at\)/i);
+
+  const plan = (sql: string, ...params: (string | number)[]) =>
+    (after.sqlite.prepare('EXPLAIN QUERY PLAN ' + sql).all(...params) as { detail: string }[]).map((r) => r.detail).join(' | ');
+
+  const feedPlan = plan('SELECT stack_id, user_id, suspended FROM cards WHERE front_image_id = ? OR back_image_id = ?', 'm1', 'm1');
+  assert.match(feedPlan, /idx_cards_front_image_id/);
+  assert.match(feedPlan, /idx_cards_back_image_id/);
+
+  const mediaDeletePlan = plan(
+    'DELETE FROM media WHERE id = ? AND user_id = ? AND NOT EXISTS (SELECT 1 FROM cards WHERE front_image_id = ?) AND NOT EXISTS (SELECT 1 FROM cards WHERE back_image_id = ?)',
+    'm1', 'u1', 'm1', 'm1',
+  );
+  assert.match(mediaDeletePlan, /idx_cards_front_image_id/);
+  assert.match(mediaDeletePlan, /idx_cards_back_image_id/);
+
+  const cleanupPlan = plan(
+    'SELECT id, ext FROM media WHERE created_at < ? AND NOT EXISTS (SELECT 1 FROM cards WHERE front_image_id = media.id) AND NOT EXISTS (SELECT 1 FROM cards WHERE back_image_id = media.id)',
+    1000,
+  );
+  assert.match(cleanupPlan, /idx_cards_front_image_id/);
+  assert.match(cleanupPlan, /idx_cards_back_image_id/);
+
+  const undoPlan = plan(
+    'SELECT id FROM review_logs WHERE user_id = ? AND card_id = ? ORDER BY reviewed_at DESC, rowid DESC LIMIT 1',
+    'u1', 'c1',
+  );
+  assert.match(undoPlan, /idx_review_logs_card_latest/);
+});

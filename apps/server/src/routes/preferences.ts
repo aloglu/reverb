@@ -1,6 +1,6 @@
 import { Hono } from 'hono';
 import { eq } from 'drizzle-orm';
-import { userPreferencesSchema } from '@reverb/shared';
+import { userPreferencesSchema } from '@reverb/shared/schemas';
 import type { ReverbDb } from '../db/client.js';
 import { users } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';

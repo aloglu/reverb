@@ -1,7 +1,8 @@
 import { Hono } from 'hono';
 import { z } from 'zod';
 import { eq, and, asc, count, desc, gte, max, sql } from 'drizzle-orm';
-import { createStackSchema, MATURE_INTERVAL_DAYS, stackStudyOptionsSchema } from '@reverb/shared';
+import { MATURE_INTERVAL_DAYS } from '@reverb/shared';
+import { createStackSchema, stackStudyOptionsSchema } from '@reverb/shared/schemas';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';

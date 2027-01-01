@@ -5,11 +5,11 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   defaultPolicy,
-  ratingSchema,
   type Approval,
   type ApprovalReview,
   type Connection,
 } from '@reverb/shared';
+import { ratingSchema } from '@reverb/shared/schemas';
 import { getSessionUser, parseUserPreferences } from '../auth/session.js';
 import { cards, mcpRecords, trash } from '../db/schema.js';
 import { undoReview } from '../routes/study.js';
@@ -278,6 +278,7 @@ async function replay(ctx: Context, receipt: Receipt) {
   const op = await tool.prepare(ctx, input);
   rights(ctx, op.needs ?? []);
   check(state === fingerprint(ctx, op), 'This request changed. Request a new approval.', 409);
+  if (op.load && ctx.loaded === undefined) throw new LoadFirst(op.load);
   const result = await op.run();
   check(digest(result) === receipt.read.resultHash, 'The result changed. Request a new approval.', 409);
   return result;

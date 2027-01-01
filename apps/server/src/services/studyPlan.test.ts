@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { allocateStudyCards, studyDayBounds, type DoneToday, type PlanCandidate } from './studyPlan.js';
+import { allocateStudyCards, countBucketsByStudyDay, safeTimeZone, studyDayBounds, studyDayKey, type DoneToday, type PlanCandidate } from './studyPlan.js';
 
 const NOW = Date.UTC(2026, 11, 4, 12);
 const DAY_END = NOW + 6 * 60 * 60 * 1000;
@@ -71,4 +71,36 @@ test('each stack uses its own preset limits; "all stacks" is capped by the Defau
   assert.equal(own.filter((id) => id.startsWith('a-')).length, 5);
   assert.equal(own.filter((id) => id.startsWith('b-')).length, 15);
   assert.equal(allocateStudyCards(candidates, none, limitsFor, { newPerDay: 10, reviewsPerDay: 200 }, NOW, DAY_END).length, 10);
+});
+
+test('countBucketsByStudyDay matches studyDayKey across clock changes and zones', () => {
+  const BUCKET_MS = 15 * 60 * 1000;
+  const zones = ['America/New_York', 'Australia/Lord_Howe', 'Asia/Kathmandu', 'UTC'];
+  // 10 days spanning spring and fall clock changes in both hemispheres.
+  const windows = [
+    Date.UTC(2026, 2, 4),  // March (America/New_York spring forward Mar 8)
+    Date.UTC(2026, 3, 1),  // April (Australia/Lord_Howe fall back Apr 5)
+    Date.UTC(2026, 8, 30), // October (Australia/Lord_Howe spring forward Oct 4)
+    Date.UTC(2026, 9, 28), // November (America/New_York fall back Nov 1)
+  ];
+  const rows: { bucket: number; n: number }[] = [];
+  for (const start of windows) {
+    const first = Math.floor(start / BUCKET_MS);
+    for (let i = 0; i < 10 * 96; i++) {
+      rows.push({ bucket: first + i, n: (i % 3) + 1 });
+    }
+  }
+  // Unsorted order too, to verify order independence.
+  const shuffled = [...rows].reverse();
+
+  for (const zone of zones) {
+    const expected = new Map<string, number>();
+    for (const r of rows) {
+      const key = studyDayKey(r.bucket * BUCKET_MS, zone);
+      expected.set(key, (expected.get(key) ?? 0) + r.n);
+    }
+    assert.deepEqual(countBucketsByStudyDay(shuffled, zone, BUCKET_MS), expected, zone);
+  }
+  assert.equal(safeTimeZone('Invalid/Zone_1'), 'UTC');
+  assert.equal(safeTimeZone('America/New_York'), 'America/New_York');
 });

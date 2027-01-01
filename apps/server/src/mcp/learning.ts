@@ -4,18 +4,20 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
-  createPresetSchema,
-  updatePresetSchema,
   DEFAULT_PRESET_OPTIONS,
-  stackStudyOptionsSchema,
-  studyModeSchema,
-  recallModeSchema,
-  ratingSchema,
   parseCloze,
   extractClozeAnswers,
   diffTypedRecall,
   type Permission,
 } from '@reverb/shared';
+import {
+  createPresetSchema,
+  updatePresetSchema,
+  stackStudyOptionsSchema,
+  studyModeSchema,
+  recallModeSchema,
+  ratingSchema,
+} from '@reverb/shared/schemas';
 import { parseUserPreferences } from '../auth/session.js';
 import { cards, media, stacks, studyPresets, aiBoards, aiDrafts, mcpRecords } from '../db/schema.js';
 import { mediaFileName, getMediaDir, imageRow, storeImage } from '../routes/media.js';
@@ -779,6 +781,11 @@ for (const name of ['attach_image', 'get_image'])
           : null;
       check(row, 'Choose an available card or draft.');
       const side = sideOf(p.side);
+      const file = name === 'get_image' && row[side]
+        ? (await ctx.db.select().from(media).where(and(eq(media.id, row[side]), eq(media.userId, ctx.userId))))[0]
+        : undefined;
+      const fileName = file && mediaFileName(file);
+      const dir = getMediaDir(ctx.config);
       // To look at an image in its own draft, an assistant needs no second permission.
       const own = name === 'get_image' && !data?.needs.length;
       const needs: Permission[] = data
@@ -795,18 +802,26 @@ for (const name of ['attach_image', 'get_image'])
         needs,
         stacks: data?.stacks ?? [(row as Row).stackId],
         temporaryScope: data?.board.batchId,
+        load:
+          name === 'get_image' && file && fileName
+            ? async (signal) => {
+                try {
+                  const data = (await readFile(join(dir, fileName), { signal })).toString('base64');
+                  return { data: { id: file.id, mimeType: file.mimeType, data }, cleanup: async () => {} };
+                } catch (err) {
+                  if (err && typeof err === 'object' && 'code' in err && err.code === 'ENOENT')
+                    return { data: { id: file.id, missing: true }, cleanup: async () => {} };
+                  throw err;
+                }
+              }
+            : undefined,
         run: async () => {
           if (name === 'get_image') {
-            const [file] = await ctx.db
-              .select()
-              .from(media)
-              .where(and(eq(media.id, row[side] ?? ''), eq(media.userId, ctx.userId)));
-            const path = file && mediaFileName(file);
-            check(path, 'Image unavailable.', 404);
-            return {
-              mimeType: file.mimeType,
-              data: (await readFile(join(getMediaDir(ctx.config), path))).toString('base64'),
-            };
+            check(file && fileName, 'Image unavailable.', 404);
+            const loaded = ctx.loaded as { id: string; mimeType?: string; data?: string; missing?: boolean } | undefined;
+            check(loaded && loaded.id === file.id, 'The image changed. Try again.', 409);
+            check(!loaded.missing && loaded.data !== undefined && loaded.mimeType, 'Image unavailable.', 404);
+            return { mimeType: loaded.mimeType, data: loaded.data };
           }
           check(p.data && z.base64().safeParse(p.data).success, 'Supply valid base64 image data.');
           const { id } = await storeImage(ctx.db, ctx.config, ctx.userId, Buffer.from(p.data, 'base64'));

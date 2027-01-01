@@ -45,7 +45,7 @@ test('diffTypedRecall produces character diff for typos', () => {
 });
 
 test('leech warning shows at 8 lapses and again every 4 lapses after', async () => {
-  const { isLeechWarning } = await import('./schemas.js');
+  const { isLeechWarning } = await import('./constants.js');
   const warned = Array.from({ length: 21 }, (_, n) => n).filter((n) => isLeechWarning(n));
   assert.deepEqual(warned, [8, 12, 16, 20]);
 });

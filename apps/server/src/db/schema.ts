@@ -155,6 +155,8 @@ export const cards = sqliteTable(
   (t) => [
     index('idx_cards_user_due').on(t.userId, t.suspended, t.due),
     index('idx_cards_stack_id').on(t.stackId),
+    index('idx_cards_front_image_id').on(t.frontImageId).where(sql`front_image_id IS NOT NULL`),
+    index('idx_cards_back_image_id').on(t.backImageId).where(sql`back_image_id IS NOT NULL`),
   ],
 );
 
@@ -184,6 +186,7 @@ export const reviewLogs = sqliteTable(
     index('idx_review_logs_user_date').on(t.userId, t.reviewedAt),
     // Without it, deleting a card reads the whole table to find the card's answers.
     index('idx_review_logs_card_id').on(t.cardId),
+    index('idx_review_logs_card_latest').on(t.userId, t.cardId, t.reviewedAt),
     uniqueIndex('idx_review_logs_user_client_id').on(t.userId, t.clientReviewId),
   ],
 );

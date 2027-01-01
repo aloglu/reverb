@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_USER_PREFERENCES, userPreferencesSchema } from '@reverb/shared';
+import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { userPreferencesSchema } from '@reverb/shared/schemas';
 import { loadConfig } from '../env.js';
 import { openDatabase } from '../db/client.js';
 import { createApp } from '../index.js';

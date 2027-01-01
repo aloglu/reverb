@@ -1,7 +1,8 @@
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { and, count, eq } from 'drizzle-orm';
-import { createPresetSchema, DEFAULT_PRESET_OPTIONS, updatePresetSchema } from '@reverb/shared';
+import { DEFAULT_PRESET_OPTIONS } from '@reverb/shared';
+import { createPresetSchema, updatePresetSchema } from '@reverb/shared/schemas';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';

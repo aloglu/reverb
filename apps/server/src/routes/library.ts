@@ -1,4 +1,5 @@
-import { MAX_DRAFT_NOTES, draftStyleSchema } from '@reverb/shared';
+import { MAX_DRAFT_NOTES } from '@reverb/shared';
+import { draftStyleSchema } from '@reverb/shared/schemas';
 import { Hono } from 'hono';
 import { and, asc, desc, eq, gt, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';

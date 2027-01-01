@@ -1,5 +1,6 @@
 import { and, asc, eq, gt, inArray, sql } from 'drizzle-orm';
-import { cardTypeOf, createCardSchema, createStackSchema } from '@reverb/shared';
+import { cardTypeOf } from '@reverb/shared';
+import { createCardSchema, createStackSchema } from '@reverb/shared/schemas';
 import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js';
 import {
   aiBoards,

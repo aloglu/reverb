@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { cardTypeOf, cardTypeSchema, type CardType } from '@reverb/shared';
+import { cardTypeOf, type CardType } from '@reverb/shared';
+import { cardTypeSchema } from '@reverb/shared/schemas';
 
 export interface TransferCard {
   front: string;

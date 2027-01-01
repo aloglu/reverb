@@ -5,7 +5,7 @@ import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { answerStackId, clearHistory, loadStudyPlanInput, nextDueByStack, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
+import { answerStackId, clearHistory, countBucketsByStudyDay, loadStudyPlanInput, nextDueByStack, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HALF_DAY_MS = DAY_MS / 2;
@@ -100,11 +100,7 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
     const todayCount = todayRows[0]?.n ?? 0;
     const todayMinutes = Math.round(Number(todayRows[0]?.ms ?? 0) / 60000);
 
-    const countByDay = new Map<string, number>();
-    for (const row of activityRows) {
-      const key = studyDayKey(row.bucket * BUCKET_MS, zone);
-      countByDay.set(key, (countByDay.get(key) ?? 0) + row.n);
-    }
+    const countByDay = countBucketsByStudyDay(activityRows, zone, BUCKET_MS);
 
     // 3. Streak: days in a row with at least one review. Today counts only when it has reviews.
     let streakDays = 0;
@@ -140,30 +136,9 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
       return { ...h, level };
     });
 
-    // 5. 7-day forecast of cards already in study (new cards are not counted).
-    //    Day 0 also holds overdue cards. One range query instead of 7 separate queries.
-    const studied = and(
-      and(eq(cards.userId, userId), scope ? inArray(cards.stackId, scope) : undefined),
-      eq(cards.suspended, false),
-      ne(cards.state, STATE_NEW),
-    );
-    const forecastDays = Array.from({ length: 7 }, (_, i) => {
-      const bounds = studyDayBounds(middleOfDay(i), zone);
-      const key = studyDayKey(middleOfDay(i), zone);
-      return {
-        bounds,
-        day: i === 0 ? 'Now' : WEEKDAYS[new Date(key).getUTCDay()],
-        today: i === 0,
-        count: 0,
-      };
-    });
-
-    // 6 & 7. Forecast, card maturity, and per-stack totals/retention/due counts in one parallel batch.
-    const [forecastRows, cardSummaryRows, userStacks, stackRetention, plan] = await Promise.all([
-      db
-        .select({ due: cards.due })
-        .from(cards)
-        .where(and(studied, lt(cards.due, forecastDays[6].bounds.end))),
+    // 5, 6 & 7. Forecast, card maturity, and per-stack totals/retention/due counts in one parallel batch.
+    const [forecast, cardSummaryRows, userStacks, stackRetention, plan] = await Promise.all([
+      learningForecast(db, userId, zone, scope, now),
       db
         .select({
           stackId: cards.stackId,
@@ -183,24 +158,6 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
         .groupBy(answerStackId),
       loadStudyPlanInput(db, userId, preferences, now),
     ]);
-
-    for (const row of forecastRows) {
-      if (row.due < forecastDays[0].bounds.end) {
-        forecastDays[0].count += 1;
-        continue;
-      }
-      for (let i = 1; i < forecastDays.length; i++) {
-        if (row.due >= forecastDays[i].bounds.start && row.due < forecastDays[i].bounds.end) {
-          forecastDays[i].count += 1;
-          break;
-        }
-      }
-    }
-    const forecast = forecastDays.map(({ day, count: cCount, today: isToday }) => ({
-      day,
-      count: cCount,
-      today: isToday,
-    }));
 
     let matureCount = 0;
     let newCardCount = 0;
@@ -255,4 +212,54 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
       maturity,
       stackHealth,
     });
+}
+
+/** 7-day forecast of cards already in study (new cards are not counted). Day 0 includes overdue cards. */
+export async function learningForecast(
+  db: ReverbDb,
+  userId: string,
+  timeZone: string | undefined,
+  scope?: string[],
+  now = Date.now(),
+) {
+  const zone = safeTimeZone(timeZone);
+  const today = studyDayBounds(now, zone);
+  const middleOfDay = (i: number) => today.start + i * DAY_MS + HALF_DAY_MS;
+  const studied = and(
+    eq(cards.userId, userId),
+    scope ? inArray(cards.stackId, scope) : undefined,
+    eq(cards.suspended, false),
+    ne(cards.state, STATE_NEW),
+  );
+  const forecastDays = Array.from({ length: 7 }, (_, i) => {
+    const bounds = studyDayBounds(middleOfDay(i), zone);
+    const key = studyDayKey(middleOfDay(i), zone);
+    return {
+      bounds,
+      day: i === 0 ? 'Now' : WEEKDAYS[new Date(key).getUTCDay()],
+      today: i === 0,
+      count: 0,
+    };
+  });
+  const forecastRows = await db
+    .select({ due: cards.due })
+    .from(cards)
+    .where(and(studied, lt(cards.due, forecastDays[6].bounds.end)));
+  for (const row of forecastRows) {
+    if (row.due < forecastDays[0].bounds.end) {
+      forecastDays[0].count += 1;
+      continue;
+    }
+    for (let i = 1; i < forecastDays.length; i++) {
+      if (row.due >= forecastDays[i].bounds.start && row.due < forecastDays[i].bounds.end) {
+        forecastDays[i].count += 1;
+        break;
+      }
+    }
+  }
+  return forecastDays.map(({ day, count: cCount, today: isToday }) => ({
+    day,
+    count: cCount,
+    today: isToday,
+  }));
 }

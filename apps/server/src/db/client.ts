@@ -680,6 +680,16 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 20,
+    up(db) {
+      db.exec(`
+        CREATE INDEX IF NOT EXISTS idx_cards_front_image_id ON cards(front_image_id) WHERE front_image_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_cards_back_image_id ON cards(back_image_id) WHERE back_image_id IS NOT NULL;
+        CREATE INDEX IF NOT EXISTS idx_review_logs_card_latest ON review_logs(user_id, card_id, reviewed_at);
+      `);
+    },
+  },
 ];
 
 /** The schema version a database has after all migrations run. */

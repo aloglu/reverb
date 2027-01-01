@@ -4,10 +4,11 @@ import { ReviewBatch } from './screens/CreateScreen';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
-  appearanceSchema,
+  APPEARANCES,
   DEFAULT_USER_PREFERENCES,
-  reducedMotionSchema,
-  themeIdSchema,
+  isOneOf,
+  REDUCED_MOTIONS,
+  THEME_IDS,
   type UserPreferences,
 } from '@reverb/shared';
 import {
@@ -115,14 +116,11 @@ function loadCachedPreferences(): UserPreferences {
     const raw = localStorage.getItem('reverb.theme');
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
-      const theme = themeIdSchema.safeParse(parsed.theme);
-      const appearance = appearanceSchema.safeParse(parsed.appearance);
-      const reducedMotion = reducedMotionSchema.safeParse(parsed.reducedMotion);
       return {
         ...DEFAULT_USER_PREFERENCES,
-        ...(theme.success ? { theme: theme.data } : {}),
-        ...(appearance.success ? { appearance: appearance.data } : {}),
-        ...(reducedMotion.success ? { reducedMotion: reducedMotion.data } : {}),
+        ...(isOneOf(THEME_IDS, parsed.theme) ? { theme: parsed.theme } : {}),
+        ...(isOneOf(APPEARANCES, parsed.appearance) ? { appearance: parsed.appearance } : {}),
+        ...(isOneOf(REDUCED_MOTIONS, parsed.reducedMotion) ? { reducedMotion: parsed.reducedMotion } : {}),
       };
     }
   } catch {
@@ -438,16 +436,28 @@ export function App() {
           .catch(() => {});
       }
       await sendKeptAnswers(data.user.id);
-      // Settings data loads now, so Settings later opens complete.
-      void prefetchSettings(data.user.role === 'admin');
-      void loadSpeechSettings(data.user.role === 'admin').catch(() => {});
-      await loadStacks();
-      const pk = await apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys');
-      setPasskeys(pk.passkeys);
-      if (data.user.role === 'admin') {
-        const adm = await apiFetch<{ users: AdminUserItem[] }>('/api/admin/users');
-        setAdminUsers(adm.users);
+      const admin = data.user.role === 'admin';
+      const cache = settingsData();
+      let stacksError: unknown;
+      try {
+        await loadStacks();
+      } catch (err) {
+        stacksError = err;
       }
+      if (cache !== settingsData()) return;
+      // Load what Settings needs after Today's stacks arrive, tied to this session.
+      void prefetchSettings(admin);
+      void loadSpeechSettings(admin).catch(() => {});
+      const passkeysReq = apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys').then((pk) => {
+        if (cache === settingsData()) setPasskeys(pk.passkeys);
+      });
+      const usersReq = admin
+        ? apiFetch<{ users: AdminUserItem[] }>('/api/admin/users').then((adm) => {
+            if (cache === settingsData()) setAdminUsers(adm.users);
+          })
+        : Promise.resolve();
+      await Promise.all([passkeysReq, usersReq]);
+      if (stacksError) throw stacksError;
     }
   }, [connecting, loadStacks, sendKeptAnswers]);
 
@@ -486,6 +496,8 @@ export function App() {
     setStackRevision(undefined);
     setStacks([]);
     setStacksLoaded(false);
+    setPasskeys([]);
+    setAdminUsers([]);
     preferenceSave.current = null;
     forgetSettings();
     forgetStats();
@@ -591,6 +603,8 @@ export function App() {
     setStacks([]);
     setStacksLoaded(false);
     setTotalDue(0);
+    setPasskeys([]);
+    setAdminUsers([]);
     navigateTo('box', null, true);
     await loadAccount().catch(() => setStatus({ initialized: true, user: null }));
     return 0;

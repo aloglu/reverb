@@ -253,10 +253,10 @@ export function createFeedRoutes(db: ReverbDb, config: ServerConfig, limit = new
     const id = c.req.param('id');
     const shared = new Set((await sharedStacks(db, at.link)).map((s) => s.id));
     const uses = await db
-      .select({ stackId: cards.stackId })
+      .select({ stackId: cards.stackId, userId: cards.userId, suspended: cards.suspended })
       .from(cards)
-      .where(and(eq(cards.userId, at.link.userId), eq(cards.suspended, false), or(eq(cards.frontImageId, id), eq(cards.backImageId, id))));
-    if (!uses.some((u) => shared.has(u.stackId))) return missing(c);
+      .where(or(eq(cards.frontImageId, id), eq(cards.backImageId, id)));
+    if (!uses.some((u) => u.userId === at.link.userId && !u.suspended && shared.has(u.stackId))) return missing(c);
     const [row] = await db.select().from(media).where(and(eq(media.id, id), eq(media.userId, at.link.userId)));
     return (row && imageResponse(config, row, c.req.raw)) ?? missing(c);
   });

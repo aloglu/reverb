@@ -8,14 +8,13 @@ import {
   hasBrokenCloze,
   hasClozeBlanks,
   searchKey,
-  createCardSchema,
-  createStackSchema,
   stackColorKeys,
   stackHexColor,
   type ApprovalPreview,
   type Connection,
   type Permission,
 } from '@reverb/shared';
+import { createCardSchema, createStackSchema } from '@reverb/shared/schemas';
 import { cards, stacks, reviewLogs, aiDrafts, aiBoards } from '../db/schema.js';
 import { pickUniqueSlug, slugifyStackName, type DatabaseHandle } from '../db/client.js';
 import type { ServerConfig } from '../env.js';
@@ -40,7 +39,7 @@ import { cardsUndo, describeCards, describeTrashed, loadHistory, type Change, ty
 import { createDuplicateFilter } from '../services/duplicates.js';
 import type { OpenImage } from '../services/imageLinks.js';
 import { loadStudyOptions } from '../services/presets.js';
-import { learningStats, withinScope } from '../routes/stats.js';
+import { learningForecast, learningStats, withinScope } from '../routes/stats.js';
 import { answerStackId, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 import { member } from './store.js';
 import type { DraftBoards } from '../services/draftBoard.js';
@@ -418,7 +417,7 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
           if (name === 'get_forecast')
             return {
               scope,
-              forecast: (await learningStats(ctx.db, ctx.userId, await preferences(ctx), filter)).forecast,
+              forecast: await learningForecast(ctx.db, ctx.userId, (await preferences(ctx)).timeZone, filter),
             };
           const { limit = 30, offset = 0 } = p;
           if (name === 'get_review_history') {

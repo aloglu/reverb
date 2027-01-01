@@ -1,6 +1,7 @@
 import { and, eq, gt, inArray, ne } from 'drizzle-orm';
 import { z } from 'zod';
-import { policySchema, defaultPolicy, type AccountPolicy, type Assistant } from '@reverb/shared';
+import { defaultPolicy, type AccountPolicy, type Assistant } from '@reverb/shared';
+import { policySchema } from '@reverb/shared/schemas';
 import { mcpRecords, users } from '../db/schema.js';
 import type { ReverbDb } from '../db/client.js';
 import { check, settings } from '../services/library.js';
