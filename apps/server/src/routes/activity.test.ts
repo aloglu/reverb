@@ -6,6 +6,7 @@ import { openDatabase } from '../db/client.js';
 import { media, users } from '../db/schema.js';
 import { loadConfig } from '../env.js';
 import { createApp } from '../index.js';
+import { runCleanup } from '../services/cleanup.js';
 import { studySessions } from '../services/history.js';
 
 const config = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
@@ -162,6 +163,42 @@ test('move, pause and delete show their cards, and putting them back marks the l
   list = await history();
   assert.equal(list[0].summary, 'Emptied Trash');
   assert.deepEqual([list[1].parts, list[1].undoable], [[], false]);
+});
+
+test('text of cards that are deleted for good leaves every line, also when Trash expires', async (t) => {
+  const { handle, call, history, stack, add, later } = await setup(t);
+  const s = await stack('S');
+  for (const expires of [false, true]) {
+    const id = await add(s, 'SECRET front', 'SECRET back');
+    later();
+    const other = await add(s, 'Stays');
+    await call('PATCH', '/api/cards/' + id, { back: 'SECRET two' });
+    await call('POST', '/api/cards/batch', { cardIds: [id, other], action: 'suspend' });
+    await call('DELETE', '/api/cards/' + id);
+    assert.match(JSON.stringify(await history()), /SECRET/);
+    if (expires) {
+      handle.sqlite.exec('UPDATE trash SET expires_at = 1');
+      await runCleanup(handle, { ...config, dataDir: '/nonexistent' });
+    } else await call('DELETE', '/api/library/trash/' + (await call('GET', '/api/library/trash')).events[0].id);
+    const stored = handle.sqlite.prepare("SELECT group_concat(value) v FROM mcp_records WHERE kind='activity'").get()!.v as string;
+    assert.doesNotMatch(stored, /SECRET/);
+    const lines = say(await history());
+    for (const line of ['Deleted 1 card from S', 'Paused 2 cards in S', 'Edited 1 card', 'Added “Stays” to S', 'Added 1 card to S']) assert.ok(lines.includes(line), line);
+    later();
+  }
+});
+
+test('a deleted card offers no Undo while its stack is gone, and a long name is cut between emoji', async (t) => {
+  const { call, history, stack, add, undo } = await setup(t);
+  const s = await stack('S');
+  await call('DELETE', '/api/cards/' + (await add(s, 'x'.repeat(58) + '😀😀')));
+  const find = async () => (await history()).find((a) => a.icon === 'trash' && a.summary.includes('x'))!;
+  assert.equal((await find()).summary, 'Deleted “' + 'x'.repeat(58) + '…” from S');
+  assert.equal((await find()).undoable, true);
+  await call('DELETE', '/api/stacks/' + s);
+  assert.equal((await find()).undoable, false);
+  await undo((await history())[0]);
+  await undo(await find());
 });
 
 test('settings of stacks and presets join into one line, and going back removes it', async (t) => {

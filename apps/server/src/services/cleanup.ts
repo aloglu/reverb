@@ -1,5 +1,6 @@
 import {retainedMedia,trash,receipts,mcpRecords} from '../db/schema.js';
 import {removeEvent} from './library.js';
+import {forgetText} from './history.js';
 import {isRestoring} from './restoreMode.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -36,8 +37,10 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
 
   if (isRestoring()) return result;
   await handle.transaction(async () => {
-    for (const entry of await db.select({ userId: trash.userId, id: trash.id }).from(trash).where(lt(trash.expiresAt, now)).limit(500))
+    for (const entry of await db.select({ userId: trash.userId, id: trash.id }).from(trash).where(lt(trash.expiresAt, now)).limit(500)) {
+      await forgetText(db, entry.userId, entry.id);
       await removeEvent(db, entry.userId, entry.id);
+    }
     const expired = await db.delete(mcpRecords).where(lt(mcpRecords.expiresAt, now)).returning({ id: mcpRecords.id, kind: mcpRecords.kind });
     for (const entry of expired) if (entry.kind === 'activity') await db.delete(retainedMedia).where(eq(retainedMedia.eventId, entry.id));
     await db.delete(receipts).where(lt(receipts.expiresAt, now));

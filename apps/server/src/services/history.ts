@@ -39,6 +39,9 @@ export interface Change {
   icon: ActivityIcon;
   summary: string;
   parts?: ActivityPart[];
+  /** The cards or drafts whose text is in `summary` or `parts`, and the summary without that text. */
+  cards?: string[];
+  plain?: string;
 }
 type Value = { label: string; before: string; after: string };
 export type Entry = Omit<Activity, 'undone' | 'icon' | 'parts'> & {
@@ -51,22 +54,28 @@ export type Entry = Omit<Activity, 'undone' | 'icon' | 'parts'> & {
   undo?: Undo;
   /** The answer of an assistant. History shows it as part of a study session. */
   reviewLogId?: string;
+  cards?: string[];
+  plain?: string;
   /** What a settings change is about, so that the next one can join it. */
   target?: string;
   values?: Value[];
 };
 
 const isActivity = eq(mcpRecords.kind, 'activity');
-const clip = (text: string, max: number) => (text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text);
+/** The cut never goes through the middle of an emoji. */
+const clip = (text: string, max: number) =>
+  text.length > max ? text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '').trimEnd() + '…' : text;
 const cardName = (front: string) => clip(clozePlainText(front, (word) => word).replace(/\s+/g, ' ').trim(), 60);
 const cardCount = (n: number) => (n === 1 ? '1 card' : n.toLocaleString('en-US') + ' cards');
-type Front = { front: string };
+type Front = { id: string; front: string };
+const MAX_NAMES = 10;
+const idsShown = (rows: Front[]) => rows.slice(0, MAX_NAMES).map((r) => r.id);
 const named = (rows: Front[]) =>
   rows.length !== 1 ? cardCount(rows.length) : rows[0].front ? '“' + cardName(rows[0].front) + '”' : 'a picture card';
 /** The names of more than one card: "a, b, c and 9 more". */
 function cardsPart(rows: Front[]): ActivityPart[] {
   if (rows.length < 2) return [];
-  const shown = rows.slice(0, 10).map((r) => cardName(r.front) || 'Picture card');
+  const shown = rows.slice(0, MAX_NAMES).map((r) => cardName(r.front) || 'Picture card');
   const more = rows.length - shown.length;
   return [{ label: 'Cards', value: shown.join(', ') + (more ? ' and ' + more.toLocaleString('en-US') + ' more' : '') }];
 }
@@ -128,10 +137,14 @@ export async function describeCards(db: ReverbDb, userId: string, before: Row[],
   };
   const here = only(after);
   const inStack = (word: string) => (here ? ' ' + word + ' ' + here : '');
+  const count = cardCount(after.length);
+  const shown = idsShown(after);
   if (!before.length)
     return {
       icon: 'add',
       summary: 'Added ' + named(after) + inStack('to'),
+      plain: 'Added ' + count + inStack('to'),
+      cards: shown,
       parts: after.length === 1 && after[0].back ? [{ label: 'Back', value: clip(after[0].back, MAX_TEXT) }] : cardsPart(after),
     };
   const fields = changedFields(before, after);
@@ -141,32 +154,37 @@ export async function describeCards(db: ReverbDb, userId: string, before: Row[],
     return {
       icon: 'move',
       summary: 'Moved ' + named(after) + inStack('to'),
+      plain: 'Moved ' + count + inStack('to'),
+      cards: shown,
       parts: [{ label: 'From', value: from.join(', ') }, { label: 'To', value: here ?? 'Other stacks' }, ...cardsPart(after)],
     };
   }
   if (fields.length === 1 && fields[0] === 'suspended') {
     const paused = after[0].suspended;
-    return { icon: paused ? 'pause' : 'resume', summary: (paused ? 'Paused ' : 'Resumed ') + named(after) + inStack('in'), parts: cardsPart(after) };
+    const say = (what: string) => (paused ? 'Paused ' : 'Resumed ') + what + inStack('in');
+    return { icon: paused ? 'pause' : 'resume', summary: say(named(after)), plain: say(count), cards: shown, parts: cardsPart(after) };
   }
   const old = new Map(before.map((r) => [r.id, r]));
-  const summary = 'Edited ' + named(after) + (after.length > 1 ? inStack('in') : '');
+  const where = after.length > 1 ? inStack('in') : '';
+  const summary = 'Edited ' + named(after) + where;
+  const plain = 'Edited ' + count + where;
   const icon = fields.every((f) => f === 'frontImageId' || f === 'backImageId') ? 'image' : 'edit';
-  if (after.length === 1) return { icon, summary, parts: valueParts(textValues(before[0], after[0], names)) };
+  if (after.length === 1) return { icon, summary, plain, cards: shown, parts: valueParts(textValues(before[0], after[0], names)) };
   const edited = after.filter((r) => changedFields([old.get(r.id)!], [r]).length);
-  const parts = edited.slice(0, 10).map((r) => ({
+  const parts = edited.slice(0, MAX_NAMES).map((r) => ({
     label: cardName(old.get(r.id)!.front) || 'Picture card',
     value: textValues(old.get(r.id)!, r, names).map((v) => clip(v.before, 200) + ' → ' + clip(v.after, 200)).join('\n'),
   }));
   if (edited.length > parts.length) parts.push({ label: 'More', value: cardCount(edited.length - parts.length) });
-  return { icon, summary, parts };
+  return { icon, summary, plain, cards: idsShown(edited), parts };
 }
 
 /** The name of a deleted item in Trash, and its cards. */
 function describeItem(data: Snapshot, label: string, rows: Front[], whole = true) {
-  if (data.board) return { what: 'the drafts “' + clip(label, 80) + '”', parts: cardsPart(rows) };
+  if (data.board) return { what: 'the drafts “' + clip(label, 80) + '”', plain: 'drafts', parts: cardsPart(rows) };
   if (data.stack && whole)
-    return { what: 'the stack ' + data.stack.name, parts: rows.length === 1 ? [{ label: 'Card', value: cardName(rows[0].front) || 'Picture card' }] : cardsPart(rows) };
-  return { what: named(rows), parts: cardsPart(rows) };
+    return { what: 'the stack ' + data.stack.name, plain: 'the stack ' + data.stack.name, parts: rows.length === 1 ? [{ label: 'Card', value: cardName(rows[0].front) || 'Picture card' }] : cardsPart(rows) };
+  return { what: named(rows), plain: cardCount(rows.length), parts: cardsPart(rows) };
 }
 async function trashItem(db: ReverbDb, userId: string, eventId: string) {
   const [row] = await db.select().from(trash).where(and(eq(trash.id, eventId), eq(trash.userId, userId)));
@@ -177,10 +195,11 @@ async function trashItem(db: ReverbDb, userId: string, eventId: string) {
 export async function describeTrashed(db: ReverbDb, userId: string, eventId: string): Promise<Change | null> {
   const item = await trashItem(db, userId, eventId);
   if (!item) return null;
-  const { what, parts } = describeItem(item.data, item.label, item.rows);
+  const { what, plain, parts } = describeItem(item.data, item.label, item.rows);
   const from = new Set(item.data.cards.map((c) => c.stackId));
   const name = !item.data.stack && from.size === 1 ? (await stackNames(db, userId)).get([...from][0]) : undefined;
-  return { icon: 'trash', summary: 'Deleted ' + what + (name ? ' from ' + name : ''), parts };
+  const place = name ? ' from ' + name : '';
+  return { icon: 'trash', summary: 'Deleted ' + what + place, plain: 'Deleted ' + plain + place, cards: idsShown(item.rows), parts };
 }
 /** Call it before the change: the item is gone from Trash after. */
 export async function describeTrashItem(
@@ -194,11 +213,12 @@ export async function describeTrashItem(
   if (!item) return null;
   const chosen = options.ids && new Set(options.ids);
   const rows = chosen ? item.data.cards.filter((c) => chosen.has(c.id)) : item.rows;
-  const { what, parts } = describeItem(item.data, item.label, rows, !chosen);
-  // What is deleted for good leaves no list of its cards behind.
-  if (action === 'remove') return { icon: 'trash', summary: 'Permanently deleted ' + (rows.length === 1 && !item.data.board && !(item.data.stack && !chosen) ? '1 card' : what) };
+  const { what, plain, parts } = describeItem(item.data, item.label, rows, !chosen);
+  // The text of cards that are deleted for good does not stay behind.
+  if (action === 'remove') return { icon: 'trash', summary: 'Permanently deleted ' + plain };
   const to = options.stackId ? (await stackNames(db, userId)).get(options.stackId) : undefined;
-  return { icon: 'restore', summary: 'Restored ' + what + (to ? ' to ' + to : ''), parts };
+  const place = to ? ' to ' + to : '';
+  return { icon: 'restore', summary: 'Restored ' + what + place, plain: 'Restored ' + plain + place, cards: idsShown(rows), parts };
 }
 
 type Actor = { id: string; name: string; revision: number };
@@ -221,6 +241,8 @@ export async function record(
     summary: clip(change.summary, 250),
     icon: change.icon,
     parts: change.parts ?? [],
+    cards: change.cards,
+    plain: change.plain && clip(change.plain, 250),
     outcome: 'Completed',
     undoable: !!extra.undo,
     ...extra,
@@ -315,10 +337,24 @@ export async function lineOfTrash(db: ReverbDb, userId: string, eventId: string)
     .where(and(isActivity, eq(mcpRecords.userId, userId), sql`json_extract(value,'$.undo.eventId')=${eventId}`));
   return row?.id;
 }
-/** Remove the card names from the line of an item in Trash. */
-export async function forgetTrash(db: ReverbDb, userId: string, eventId: string) {
-  const line = await lineOfTrash(db, userId, eventId);
-  if (line) await db.update(mcpRecords).set({ value: sql`json_set(value,'$.parts',json('[]'))` }).where(and(isActivity, eq(mcpRecords.id, line)));
+/**
+ * Cards or drafts in Trash are about to go for good: take their text out of every line.
+ * With `ids`, only those cards go. Call it before the change.
+ */
+export async function forgetText(db: ReverbDb, userId: string, eventId: string, ids?: string[]) {
+  const item = ids ? null : await trashItem(db, userId, eventId);
+  const gone = new Set(ids ?? item?.rows.map((r) => r.id));
+  if (!gone.size) return;
+  const rows = await db
+    .select({ value: mcpRecords.value })
+    .from(mcpRecords)
+    .where(and(isActivity, eq(mcpRecords.userId, userId), sql`json_extract(value,'$.cards') IS NOT NULL`));
+  for (const { value } of rows) {
+    const { cards: shown, plain, ...entry }: Entry = JSON.parse(value);
+    if (!shown?.some((id) => gone.has(id))) continue;
+    const next = { ...entry, summary: plain ?? entry.summary, parts: [] };
+    await db.update(mcpRecords).set({ value: JSON.stringify(next) }).where(and(isActivity, eq(mcpRecords.id, entry.id)));
+  }
 }
 
 export function describeValues(kind: 'stack' | 'preset', name: string, values: Value[]): Change {
@@ -397,9 +433,16 @@ export async function loadHistory(db: ReverbDb, userId: string): Promise<Activit
     ? await db.select().from(cards).where(eq(cards.userId, userId))
     : await readRows(db, userId, [...ids]);
   const live = new Map(rows.map((r) => [r.id, r]));
-  const kept = new Set(
-    (await db.select({ id: trash.id }).from(trash).where(and(eq(trash.userId, userId), gt(trash.expiresAt, now)))).map((t) => t.id),
-  );
+  const inTrash = await db
+    .select({
+      id: trash.id,
+      whole: sql<number>`json_extract(payload,'$.stack.id') IS NOT NULL OR json_extract(payload,'$.board') IS NOT NULL`,
+      from: sql<string>`(SELECT json_group_array(DISTINCT json_extract(c.value,'$.stackId')) FROM json_each(payload,'$.cards') c)`,
+    })
+    .from(trash)
+    .where(and(eq(trash.userId, userId), gt(trash.expiresAt, now)));
+  // Cards need their stack. A stack or a batch of drafts comes back as a whole.
+  const kept = new Set(inTrash.filter((t) => t.whole || (JSON.parse(t.from) as string[]).every((id) => names.has(id))).map((t) => t.id));
   const works = ({ undo, undoable }: Entry) =>
     undoable &&
     (undo?.type === 'restore'

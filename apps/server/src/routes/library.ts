@@ -17,7 +17,7 @@ import {
 import { getSessionUser, type AuthUser } from '../auth/session.js';
 import type { ServerConfig } from '../env.js';
 import type { DraftBoards } from '../services/draftBoard.js';
-import { describeTrashItem, forgetTrash, lineOfTrash, markUndone, record, recordCards, recordTrashed } from '../services/history.js';
+import { describeTrashItem, forgetText, lineOfTrash, markUndone, record, recordCards, recordTrashed } from '../services/history.js';
 import { createDuplicateFilter } from '../services/duplicates.js';
 import { libraryRevision } from '../mcp/store.js';
 import {
@@ -371,8 +371,7 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
           ),
         );
       const change = id === 'all' ? null : await describeTrashItem(db, userId, id, 'remove', { ids: selection?.ids });
-      // The names of cards that are deleted for good leave History too.
-      for (const event of events) await forgetTrash(db, userId, event.id);
+      for (const event of events) await forgetText(db, userId, event.id, selection?.ids);
       if (selection) await removeSelected(db, userId, id, selection.ids);
       else for (const event of events) await removeEvent(db, userId, event.id);
       if (events.length) await record(db, userId, change ?? { icon: 'trash', summary: 'Emptied Trash' });
