@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { eq, and, inArray, asc, desc, gte, lt, ne, or, isNull, sql } from 'drizzle-orm';
 import {
   LEECH_THRESHOLD,
+  permissions,
   cardTypeOf,
   hasBrokenCloze,
   hasClozeBlanks,
@@ -46,6 +47,41 @@ import type { DraftBoards } from '../services/draftBoard.js';
 export const id = z.string().regex(/^[\w-]{1,128}$/);
 export const page = { offset: z.number().int().min(0).default(0), limit: z.number().int().min(1).max(100).default(30) };
 export const cardCount = (n: number) => (n === 1 ? '1 card' : n + ' cards');
+const labelOf = (key: string) => key[0].toUpperCase() + key.slice(1).replace(/[A-Z]/g, (c) => ' ' + c.toLowerCase());
+const showValue = (value: unknown) =>
+  value === null || value === '' ? 'none' : value === true ? 'yes' : value === false ? 'no' : typeof value === 'object' ? JSON.stringify(value) : String(value);
+/** A request in plain lines, for the person who approves it. With `before`, each line shows the old value too. */
+export const showFields = (data: object, before?: Record<string, unknown>) =>
+  Object.entries(data)
+    .filter(([key, value]) => key !== 'requestId' && value !== undefined)
+    .map(([key, value]) => labelOf(key) + ': ' + (before ? showValue(before[key]) + ' → ' : '') + (key === 'data' ? '[image]' : showValue(value)))
+    .join('\n');
+/** A list for the person who approves it. Numbers keep the items apart in an app that shows no line breaks. */
+export const showList = (items: string[], gap = '\n') =>
+  (items.length > 1 ? items.map((item, i) => i + 1 + '. ' + item) : items).join(gap);
+export const showFronts = (rows: { front: string }[]) => showList(rows.map((r) => r.front || 'Picture card'));
+type CardText = { front: string; back: string; hint: string };
+export const showCards = (list: CardText[]) =>
+  showList(
+    list.map((c) =>
+      ['Front: ' + (c.front || 'Picture card'), c.back && 'Back: ' + c.back, c.hint && 'Hint: ' + c.hint].filter(Boolean).join('\n'),
+    ),
+    '\n\n',
+  );
+/** The old and the new text of one card. `before` is null if the reader may not see the old text. */
+function showEdit(before: CardText | null, change: Partial<CardText> & { off?: boolean }) {
+  const lines = before
+    ? change.front === undefined ? ['Card: ' + (before.front || 'Picture card')] : []
+    : ['This draft changed after it was sent. Its old text shows only in reverb.'];
+  for (const key of ['front', 'back', 'hint'] as const) {
+    const text = change[key];
+    if (text === undefined) continue;
+    if (before) lines.push(labelOf(key) + ' before: ' + showValue(before[key]));
+    lines.push(labelOf(key) + ' after: ' + showValue(text));
+  }
+  if (change.off !== undefined) lines.push(change.off ? 'Leave this draft out' : 'Include this draft');
+  return lines.join('\n');
+}
 const ids = z.array(id).min(1).max(300);
 const card = createCardSchema.omit({ stackId: true, frontImageId: true, backImageId: true, cardType: true });
 // Defaults belong only to creation. A partial edit must leave absent fields untouched.
@@ -90,7 +126,12 @@ export type Context = {
 };
 export interface Operation {
   summary: string;
+  /** The rating that the assistant suggests. The dialog selects it first. */
+  suggested?: number;
+  /** What the user approves, in plain lines. Without it, every field of the request shows. */
   details?: string;
+  /** The same for a form, which the assistant can read too. Leave out what it may not know yet. */
+  formDetails?: string;
   preview?: ApprovalPreview;
   imageTargets?: ImageTarget[];
   temporaryScope?: string;
@@ -118,6 +159,17 @@ export type Tool = {
   prepare: (ctx: Context, data: unknown) => Promise<Operation>;
 };
 export const tools = new Map<string, Tool>();
+/** Stop, and name the permissions that are off. */
+export function checkNotOff(ctx: Context, keys: Permission[]) {
+  const off = [...new Set(keys)].filter((k) => !['ask', 'allow'].includes(ctx.grant.rights[k]));
+  check(
+    !off.length,
+    off.map((k) => '“' + permissions[k] + '”').join(' and ') +
+      (off.length === 1 ? ' is' : ' are') +
+      ' off in reverb. The user can change this in Settings → Connections → Edit.',
+    403,
+  );
+}
 // Preserve the types of fields included only on one variant of a tool.
 type ToolInput<T extends z.ZodRawShape> = { [K in keyof T]: z.output<NonNullable<T[K]>> };
 export function define<T extends z.ZodRawShape>(
@@ -432,6 +484,7 @@ define(
     const s = await stack(ctx, p.stackId);
     return {
       summary: 'Rename ' + s.name + ' to ' + p.name,
+      details: '',
       state: s,
       stacks: [s.id],
       run: async () => {
@@ -462,6 +515,7 @@ define(
     const s = await stack(ctx, p.stackId);
     return {
       summary: 'Change the color of ' + s.name + ' to ' + p.tabColor,
+      details: '',
       state: s,
       stacks: [s.id],
       run: async () => {
@@ -485,6 +539,7 @@ define(
     );
     return {
       summary: 'Reorder ' + rows.length + ' stacks',
+      details: showList(p.stackIds.map((id) => rows.find((r) => r.id === id)!.name)),
       stacks: p.stackIds,
       state: rows,
       run: async () => {
@@ -515,6 +570,7 @@ define(
     const fresh = p.allowDuplicates ? p.cards : p.cards.filter(createDuplicateFilter(await stackCards(ctx, s.id)));
     return {
       summary: 'Add ' + (fresh.length ? cardCount(fresh.length) : 'no new cards') + ' directly to ' + s.name,
+      details: showCards(fresh),
       preview: {
         kind: 'cards',
         action: 'add',
@@ -538,18 +594,10 @@ define(
   true,
   { cards: z.array(patch.extend({ id })).min(1).max(300) },
   async (ctx, p) => {
-    const rows = await readCards(
-      ctx,
-      p.cards.map((d) => d.id),
-    );
-    const details = JSON.stringify(
-      rows.map((r) => ({
-        before: { front: r.front, back: r.back, hint: r.hint },
-        changes: p.cards.find((c) => c.id === r.id),
-      })),
-      null,
-      2,
-    );
+    const cardIds = p.cards.map((d) => d.id);
+    check(new Set(cardIds).size === cardIds.length, 'Supply each card once, with all its changes together.');
+    const rows = await readCards(ctx, cardIds);
+    const details = showList(rows.map((r) => showEdit(r, p.cards.find((c) => c.id === r.id)!)), '\n\n');
     return {
       summary: 'Edit ' + cardCount(rows.length),
       details,
@@ -577,7 +625,8 @@ define(
   },
 );
 type CardChange = { stackId: string } | { suspended: boolean } | { trash: true };
-async function changeCards(ctx: Context, cardIds: string[], change: CardChange): Promise<Operation> {
+async function changeCards(ctx: Context, given: string[], change: CardChange): Promise<Operation> {
+  const cardIds = [...new Set(given)];
   const rows = await readCards(ctx, cardIds);
   const dest = 'stackId' in change ? await stack(ctx, change.stackId) : null;
   const sourceIds = [...new Set(rows.map((r) => r.stackId))];
@@ -597,7 +646,7 @@ async function changeCards(ctx: Context, cardIds: string[], change: CardChange):
       : 'Move ' + count + ' to Trash';
   return {
     summary,
-    details: rows.map((r) => r.front || 'Picture card').join('\n'),
+    details: showFronts(rows),
     needs: ['library'],
     state: { rows, dest, sources, retention },
     temporaryScope: dest?.id ?? action,
@@ -671,7 +720,7 @@ define(
     const fronts = rows.map((r) => r.front || 'Picture card');
     return {
       summary: 'Move ' + s.name + ' and ' + cardCount(rows.length) + ' to Trash',
-      details: fronts.join('\n'),
+      details: showList(fronts),
       preview: { kind: 'stack', stack: s.name, fronts, retention },
       state: { s, rows, retention },
       needs: ['library'],
@@ -780,7 +829,7 @@ define(
     if (prior) {
       const sameStack = priorStackId === target;
       const sameNewName = stackNameKey(priorNewStackName) === stackNameKey(newStackName);
-      check(sameStack && sameNewName, 'Destination changed.');
+      check(sameStack && sameNewName, 'This batch goes to another stack. To change that, use update_drafts first.');
     }
     const size = prior?.rows.length ?? 0;
     check(
@@ -789,6 +838,7 @@ define(
     );
     return {
       summary: 'Submit ' + p.drafts.length + ' drafts for review',
+      details: showCards(p.drafts),
       state: prior,
       temporaryScope: prior ? 'batch:' + prior.board.batchId : newStackName ? 'new:' + stackNameKey(newStackName) : undefined,
       stacks: target ? [target] : [],
@@ -893,26 +943,31 @@ define(
 async function draftOperation(ctx: Context, batchId: string, action: string) {
   const data = await accessibleBatch(ctx, batchId);
   check(!data.board.task, 'Wait for drafting to finish.');
-  return { summary: action + ' · ' + data.board.title, needs: data.needs, stacks: data.stacks, temporaryScope: batchId, state: data };
+  return { summary: action + ' · ' + data.board.title, details: '', needs: data.needs, stacks: data.stacks, temporaryScope: batchId, state: data };
 }
 
 define(
   'get_draft_batch',
-  'Read drafts and their current IDs and revisions without changing them. Use update_drafts to edit.',
+  'Read a batch: its drafts with their current IDs and revisions, which sides have an image, and the stack it goes to. Use update_drafts to edit.',
   'manageDrafts',
   false,
   { batchId: id },
   async (ctx, p) => {
-    const op = await draftOperation(ctx, p.batchId, 'get draft batch');
+    const op = await draftOperation(ctx, p.batchId, 'Read drafts');
     return {
       ...op,
       run: async () => ({
-        drafts: op.state.rows.map(({ id, front, back, hint, revision, off }) => ({
+        title: op.state.board.title,
+        stackId: op.state.board.stackId,
+        newStackName: op.state.board.newStackName,
+        drafts: op.state.rows.map(({ id, front, back, hint, revision, off, frontImageId, backImageId }) => ({
           id,
           front,
           back,
           hint,
           revision,
+          frontImage: !!frontImageId,
+          backImage: !!backImageId,
           off: ctx.grant.rights.library === 'allow' ? off : undefined,
         })),
       }),
@@ -927,7 +982,7 @@ define(
   true,
   { batchId: id },
   async (ctx, p) => ({
-    ...(await draftOperation(ctx, p.batchId, 'discard batch')),
+    ...(await draftOperation(ctx, p.batchId, 'Discard drafts')),
     run: async () => {
       const eventId = await trashBatch(ctx.db, ctx.userId, p.batchId, ctx.grant.name);
       if (eventId) ctx.undo = { type: 'restore', eventId };
@@ -938,22 +993,49 @@ define(
 
 define(
   'update_drafts',
-  'Edit drafts without publishing them. Use IDs and revisions from get_draft_batch. Set off to true to exclude a draft or false to include it.' + cardGuide,
+  'Edit drafts without publishing them. Use IDs and revisions from get_draft_batch. Set off to true to exclude a draft or false to include it. To send the whole batch to another stack, supply stackId, or newStackName for a new stack. Drafts that the new stack has already are switched off and returned in duplicates.' + cardGuide,
   'manageDrafts',
   true,
   {
     batchId: id,
     changes: z
       .array(patch.extend({ id, revision: z.number().int(), off: z.boolean().optional() }))
-      .min(1)
-      .max(300),
+      .max(300)
+      .default([]),
+    stackId: id.optional(),
+    newStackName: createStackSchema.shape.name.optional(),
   },
   async (ctx, p) => {
-    const op = await draftOperation(ctx, p.batchId, 'update drafts');
+    const moves = !!(p.stackId || p.newStackName);
+    check(p.changes.length || moves, 'Supply changes, or a stack for the batch.');
+    check(!(p.stackId && p.newStackName), 'Provide either stackId or newStackName, not both.');
+    const op = await draftOperation(ctx, p.batchId, 'Edit drafts');
     const { board, rows } = op.state;
+    // A name that is in use means that stack, as in submit_drafts.
+    const dest = p.stackId
+      ? await stack(ctx, p.stackId)
+      : p.newStackName ? await findStackByName(ctx.db, ctx.userId, p.newStackName) : undefined;
+    const destName = dest?.name ?? p.newStackName;
+    const show = (known: (r: (typeof rows)[number]) => boolean) =>
+      showList(
+        p.changes.flatMap((change) => {
+          const row = rows.find((r) => r.id === change.id);
+          return row ? [showEdit(known(row) ? row : null, change)] : [];
+        }),
+        '\n\n',
+      );
     check(new Set(p.changes.map((d) => d.id)).size === p.changes.length, 'Supply distinct draft changes.');
     return {
       ...op,
+      summary: moves
+        ? (p.changes.length ? 'Edit drafts and send them to ' : 'Send drafts to ') + destName + ' · ' + board.title
+        : op.summary,
+      details: show(() => true),
+      // The first revision is what this assistant sent. Later text can be the user's own.
+      formDetails: show((r) => r.revision === 1 && !op.needs.length),
+      state: [op.state, dest],
+      stacks: dest ? [...op.stacks, dest.id] : op.stacks,
+      temporaryScope: moves && !dest ? digest([p.batchId, stackNameKey(p.newStackName)]) : op.temporaryScope,
       run: async () => {
         for (const { id, revision, ...d } of p.changes) {
           const draft = rows.find((r) => r.id === id && r.revision === revision);
@@ -969,7 +1051,17 @@ define(
           .update(aiBoards)
           .set({ updatedAt: Date.now(), revision: board.revision + 1 })
           .where(batchWhere(ctx.userId, p.batchId));
-        return { updated: p.changes.length };
+        if (!moves) return { updated: p.changes.length };
+        await ctx.boards
+          .forBatch(p.batchId)
+          .choose(ctx.userId, { stackId: dest?.id ?? null, newStackName: dest ? null : p.newStackName });
+        const inStack = (await accessibleBatch(ctx, p.batchId)).rows.filter((r) => r.off && r.knownIn);
+        return {
+          updated: p.changes.length,
+          stackId: dest?.id ?? null,
+          newStackName: dest ? null : p.newStackName,
+          duplicates: ctx.grant.rights.library === 'allow' ? inStack.map((r) => r.front) : undefined,
+        };
       },
     };
   },

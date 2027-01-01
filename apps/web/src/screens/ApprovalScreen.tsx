@@ -164,7 +164,7 @@ function Review({ approval }: { approval: ApprovalReview }) {
   const [error, setError] = useState('');
   const [expired, setExpired] = useState(false);
   const [hour, remember] = useState(false);
-  const [rating, rate] = useState('');
+  const [rating, rate] = useState(approval.suggested ? String(approval.suggested) : '');
   const body = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
   useHeightChange(body, result);

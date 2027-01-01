@@ -389,7 +389,7 @@ test('interactive approval is bound to the exact request, including the rating c
   const rate = { requestId: randomUUID(), sessionId, rating: 3 };
   const choice = await form('submit_rating', rate);
   const saved = await form('submit_rating', rate, {
-    [choice]: { action: 'accept', content: { approval: 'once', rating: 'Easy' } },
+    [choice]: { action: 'accept', content: { rating: 'Easy' } },
   });
   assert.ok(saved.reviewLogId, JSON.stringify(saved));
   assert.equal((await tool('get_review_history')).reviews[0].rating, 4);
@@ -474,14 +474,13 @@ test('other accounts stay outside counts, edits and media while all owned stacks
   assert.equal((await tool('get_stats')).todayCount, 1);
   assert.equal((await tool('list_stacks')).stacks.length, 2);
 });
-test('free practice leaves the schedule intact and automatic grading requires a separate grant', async (t) => {
+test('free practice leaves the schedule intact and needs no rating permission', async (t) => {
   const { web, tool, handle, conn, policy, stackId } = await setup(t);
   await web('POST', '/api/cards', { front: 'A {{word}}', stackId }, 201);
   const card = () => handle.sqlite.prepare('select * from cards').get()!;
   const before = card();
-  const options = { requestId: randomUUID(), grading: 'automatic', stackId };
-  await tool('start_study', options, true);
-  const rights = { ...policy.rights, automatic: 'allow', rate: 'allow', undo: 'allow' };
+  const options = { requestId: randomUUID(), stackId };
+  const rights = { ...policy.rights, automatic: 'off', rate: 'off', undo: 'allow' };
   await web('PATCH', '/api/connections/permissions', { ...policy, rights });
   const { sessionId } = await tool('start_study', { ...options, mode: 'free', recall: 'type' });
   const next = await tool('next_card', { requestId: randomUUID(), sessionId });
@@ -497,12 +496,53 @@ test('free practice leaves the schedule intact and automatic grading requires a 
   assert.equal((await tool('get_review_history')).reviews.length, 0);
   await tool('end_study', { sessionId, requestId: randomUUID() });
   await tool('next_card', { sessionId, requestId: randomUUID() }, true);
+  // Daily review changes the schedule. It says so at the start, before the learner answers a card.
+  assert.match((await tool('start_study', { ...options, requestId: randomUUID() }, true)).error, /“Submit review ratings” is off/);
+  await web('PATCH', '/api/connections/permissions', { rights: { ...rights, automatic: 'allow', rate: 'allow' }, revision: 2 });
   const daily = await tool('start_study', { ...options, requestId: randomUUID() });
   await tool('next_card', { sessionId: daily.sessionId, requestId: randomUUID() });
   await tool('reveal_answer', { sessionId: daily.sessionId, requestId: randomUUID() });
   await web('POST', '/api/study/review', { cardId: before.id, rating: 4 });
   await tool('submit_rating', { sessionId: daily.sessionId, requestId: randomUUID(), rating: 3 }, true);
   assert.equal(card().reps, 1);
+});
+
+test('only the permissions decide if the learner confirms a rating', async (t) => {
+  const { rpc, web, stackId, policy } = await setup(t);
+  for (let i = 0; i < 12; i++) await web('POST', '/api/cards', { front: 'Question ' + i, back: 'Answer', stackId }, 201);
+  const call = async (name: string, args: object) =>
+    (await rpc('tools/call', { name, arguments: { requestId: randomUUID(), ...args } }, { elicitation: { form: {} } })).result;
+  const rate = async (options: object) => {
+    const start = (await call('start_study', options)).structuredContent;
+    const { sessionId } = start;
+    await call('next_card', { sessionId });
+    await call('reveal_answer', { sessionId });
+    const result = await call('submit_rating', { sessionId, rating: 3 });
+    assert.equal(!!result.inputRequests, start.confirmRatings);
+    return result;
+  };
+  let { revision } = policy;
+  for (const [rate_, automatic, confirm] of [
+    ['allow', 'allow', false],
+    ['allow', 'ask', true],
+    ['allow', 'off', true],
+    ['ask', 'allow', true],
+    ['ask', 'off', true],
+  ] as const) {
+    const rights = { ...policy.rights, rate: rate_, automatic };
+    ({ revision } = await web('PATCH', '/api/connections/permissions', { rights, revision }));
+    // An assistant with an old tool list can still name a mode. It changes nothing.
+    for (const old of [{}, { grading: 'assisted' }, { grading: 'automatic' }]) {
+      assert.equal(!!(await rate(old)).inputRequests, confirm, JSON.stringify([rate_, automatic, old]));
+      assert.ok((await rate({ ...old, mode: 'free' })).structuredContent.reviewLogId);
+    }
+  }
+  const { params } = Object.values<any>((await rate({})).inputRequests)[0];
+  assert.deepEqual(Object.keys(params.requestedSchema.properties), ['rating']);
+  assert.deepEqual(params.requestedSchema.required, ['rating']);
+  assert.equal(params.requestedSchema.properties.rating.default, 'Good');
+  assert.match(params.message, /^Rate card · Question \d+ · Good\.\nReview .+:\nQuestion: Question \d+ ·\nAnswer: Answer$/);
+  assert.doesNotMatch(params.message, /sessionId/);
 });
 
 test('accept once, decline, one-hour consent, expiry and member controls', async (t) => {
@@ -861,14 +901,14 @@ test('private text stays in reverb until read access is approved', async (t) => 
   await tool('get_request_status', { approvalId }, true);
 });
 
-test('manual ratings require an explicit choice and a later edit blocks undo', async (t) => {
+test('a rating that waits for the learner requires a choice and a later edit blocks undo', async (t) => {
   const { tool, web, stackId, policy, conn } = await setup(t);
   await web('PATCH', '/api/connections/permissions', {
     ...policy,
     rights: { ...policy.rights, rate: 'allow', undo: 'allow' },
   });
   const { id } = await web('POST', '/api/cards', { front: 'Q', back: 'A', stackId }, 201);
-  const { sessionId } = await tool('start_study', { requestId: randomUUID(), stackId, grading: 'manual' });
+  const { sessionId } = await tool('start_study', { requestId: randomUUID(), stackId });
   const args = () => ({ sessionId, requestId: randomUUID() });
   await tool('next_card', args());
   await tool('reveal_answer', args());
@@ -944,7 +984,6 @@ test('tool discovery separates read, edit and Trash inputs and documents colors 
   assert.equal(new Set(tools.map((entry: any) => entry.description)).size, tools.length);
   for (const [name, keys] of Object.entries({
     get_draft_batch: ['batchId'],
-    update_drafts: ['batchId', 'changes', 'requestId'],
     discard_batch: ['batchId', 'requestId'],
     move_cards: ['cardIds', 'stackId', 'requestId'],
     set_suspension: ['cardIds', 'suspended', 'requestId'],
@@ -956,6 +995,9 @@ test('tool discovery separates read, edit and Trash inputs and documents colors 
     assert.equal(inputSchema.additionalProperties, false);
     assert.equal(annotations.readOnlyHint, name === 'get_draft_batch');
   }
+  assert.deepEqual(byName.update_drafts.inputSchema.required.sort(), ['batchId', 'requestId']);
+  assert.equal(byName.list_stacks.title, 'List stacks');
+  for (const { name, title } of tools) assert.match(title, /^[A-Z][a-z ]+$/, name);
   for (const [name, field] of [
     ['delete_preset', 'options'],
     ['preview_import', 'previewId'],
@@ -990,6 +1032,137 @@ test('tool discovery separates read, edit and Trash inputs and documents colors 
   for (const tabColor of ['unknown', '#abc', '#GG1122']) {
     await tool('create_stack', { requestId: randomUUID(), name: 'Invalid', tabColor }, true);
   }
+});
+
+test('an assistant can send a waiting batch to another stack and sees which drafts have images', async (t) => {
+  const { tool, web, stackId, hidden, policy } = await setup(t);
+  const { revision } = await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, manageDrafts: 'allow', images: 'allow' } });
+  await web('POST', '/api/cards', { stackId: hidden, front: 'Known', back: 'Answer' }, 201);
+  const { batchId, draftIds } = await tool('submit_drafts', {
+    requestId: randomUUID(), stackId, drafts: [{ front: 'Known', back: 'Answer' }, { front: 'Other', back: 'Answer' }],
+  });
+  const read = () => tool('get_draft_batch', { batchId });
+  const data = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+  await tool('attach_image', { requestId: randomUUID(), batchId, draftId: draftIds[1], side: 'back', data });
+  let batch = await read();
+  assert.equal(batch.stackId, stackId);
+  assert.deepEqual(batch.drafts.map((d: any) => [d.frontImage, d.backImage, d.off]), [[false, false, false], [false, true, false]]);
+  // The other stack has one of the drafts already.
+  const moved = await tool('update_drafts', { requestId: randomUUID(), batchId, stackId: hidden });
+  assert.deepEqual([moved.stackId, moved.duplicates], [hidden, ['Known']]);
+  batch = await read();
+  assert.deepEqual([batch.stackId, ...batch.drafts.map((d: any) => d.off)], [hidden, true, false]);
+  // A new stack is made only when its cards are added. The draft that was a duplicate comes back.
+  await tool('update_drafts', { requestId: randomUUID(), batchId, newStackName: 'Fresh' });
+  batch = await read();
+  assert.deepEqual([batch.stackId, batch.newStackName, ...batch.drafts.map((d: any) => d.off)], [null, 'Fresh', false, false]);
+  assert.equal((await tool('list_stacks')).total, 2);
+  // A name that is in use means that stack.
+  await tool('update_drafts', { requestId: randomUUID(), batchId, newStackName: ' visible ' });
+  assert.equal((await read()).stackId, stackId);
+  await tool('update_drafts', { requestId: randomUUID(), batchId }, true);
+  await tool('update_drafts', { requestId: randomUUID(), batchId, stackId, newStackName: 'Both' }, true);
+  await tool('update_drafts', { requestId: randomUUID(), batchId, stackId: 'stk_missing' }, true);
+  // Asking covers the destination: the stack must still be there when the user approves.
+  await web('PATCH', '/api/connections/permissions', { rights: policy.rights, revision });
+  const { approvalId } = await tool('update_drafts', { requestId: randomUUID(), batchId, stackId: hidden });
+  assert.match((await web('GET', '/api/approvals/' + approvalId)).summary, /^Send drafts to Hidden/);
+  await web('DELETE', '/api/stacks/' + hidden);
+  await web('POST', '/api/approvals/' + approvalId, { allow: true }, 404);
+});
+
+test('approvals show plain lines, and a form never shows text that the user wrote in a draft', async (t) => {
+  const { rpc, tool, web, stackId } = await setup(t);
+  const message = async (name: string, args: object) => {
+    const { result } = await rpc('tools/call', { name, arguments: { requestId: randomUUID(), ...args } }, { elicitation: { form: {} } });
+    assert.ok(result.inputRequests, JSON.stringify(result).slice(0, 300));
+    const { params } = Object.values<any>(result.inputRequests)[0];
+    if (name === 'trash_cards') assert.deepEqual(params.requestedSchema.properties, {});
+    else assert.deepEqual(params.requestedSchema.properties.approval.enum, ['once', 'hour']);
+    return params.message as string;
+  };
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Old question', back: 'Old answer' }, 201);
+  const card = await message('edit_cards', { cards: [{ id, back: 'New answer' }] });
+  assert.match(card, /Card: Old question ·\nBack before: Old answer ·\nBack after: New answer$/);
+  assert.match(await message('set_stack_options', { stackId, options: { newLimit: 5 } }), /New limit: none → 5$/);
+  assert.match(await message('trash_cards', { cardIds: [id] }), /Old question$/);
+  const { batchId, draftIds } = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Sent', back: 'Before' }] });
+  const change = (revision: number) => ({ batchId, changes: [{ id: draftIds[0], revision, back: 'After' }] });
+  assert.match(await message('update_drafts', change(1)), /Card: Sent ·\nBack before: Before ·\nBack after: After$/);
+  await web('PATCH', '/api/library/drafts/' + batchId + '/items/' + draftIds[0], { back: 'Private words', revision: 1 });
+  const request = { requestId: randomUUID(), ...change(2) };
+  const later = await message('update_drafts', request);
+  assert.doesNotMatch(later, /Private words|Card:/);
+  assert.match(later, /Its old text shows only in reverb\. ·\nBack after: After$/);
+  // In reverb the user sees the old text, also when the request started as a form.
+  for (const args of [request, { requestId: randomUUID(), ...change(2) }]) {
+    const pending = await tool('update_drafts', args);
+    assert.doesNotMatch(JSON.stringify(pending), /Private words/);
+    assert.match((await web('GET', '/api/approvals/' + pending.approvalId)).details, /Back before: Private words\nBack after: After$/);
+  }
+});
+
+test('an empty form approves, and a form that closes without an answer is not a refusal', async (t) => {
+  const { rpc, web, stackId, policy, tool } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, submit: 'ask' } });
+  const make = async (front: string) => (await web('POST', '/api/cards', { stackId, front }, 201)).id as string;
+  const cardIds = [await make('First'), await make('Second')];
+  const send = async (name: string, args: object, action?: string, content?: object): Promise<any> => {
+    const id = action && Object.keys((await send(name, args)).inputRequests)[0];
+    const inputResponses = id ? { [id]: { action, ...(content ? { content } : {}) } } : undefined;
+    return (await rpc('tools/call', { name, arguments: args, ...(inputResponses ? { inputResponses } : {}) }, { elicitation: {} })).result;
+  };
+  const ids = (n: number) => ({ requestId: randomUUID(), cardIds: cardIds.slice(0, n) });
+  const count = async () => (await tool('get_stack', { stackId })).count;
+  for (const [action, status] of [['cancel', 'unanswered'], ['decline', 'declined']]) {
+    const args = ids(2);
+    assert.equal((await send('trash_cards', args, action)).structuredContent.status, status);
+    // The same request again gives the same answer and asks nothing.
+    assert.equal((await send('trash_cards', args)).structuredContent.status, status);
+    assert.equal(await count(), 2);
+  }
+  // An app without line breaks still keeps the cards apart.
+  const shown = Object.values<any>((await send('trash_cards', ids(2))).inputRequests)[0].params;
+  assert.match(shown.message, /\n1\. (First|Second) ·\n2\. (First|Second)$/);
+  assert.equal(shown.requestedSchema.type, 'object');
+  assert.deepEqual(shown.requestedSchema.properties, {});
+  // MCP sends empty content. Older apps filled in the only choice.
+  assert.equal((await send('trash_cards', ids(1), 'accept', {})).structuredContent.updated, 1);
+  cardIds.shift();
+  assert.equal((await send('trash_cards', ids(1), 'accept', { approval: 'once' })).structuredContent.updated, 1);
+  assert.equal(await count(), 0);
+  // Claude cuts a longer message, so the whole text is reviewed in reverb instead.
+  const drafts = (lines: number) => ({ requestId: randomUUID(), stackId, drafts: [{ front: 'Long', back: 'x\n'.repeat(lines) + 'end' }] });
+  const message = Object.values<any>((await send('submit_drafts', drafts(700))).inputRequests)[0].params.message;
+  assert.ok(message.length <= 4000 && message.endsWith('end'));
+  const long = (await send('submit_drafts', drafts(1000))).structuredContent;
+  assert.equal(long.status, 'pending');
+  assert.match((await web('GET', '/api/approvals/' + long.approvalId)).details, /^Front: Long\nBack: x\n(x\n)+end$/);
+});
+
+test('a repeated card counts once, and two edits of one card are refused', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, pause: 'allow', edit: 'allow' } });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Card' }, 201);
+  assert.equal((await tool('set_suspension', { requestId: randomUUID(), cardIds: [id, id], suspended: true })).updated, 1);
+  const twice = { requestId: randomUUID(), cards: [{ id, front: 'One' }, { id, back: 'Two' }] };
+  assert.match((await tool('edit_cards', twice, true)).error, /each card once/);
+});
+
+test('a fault in the server reaches its log without card text, and a refusal does not', async (t) => {
+  const { tool, web, stackId, handle, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, edit: 'allow' } });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Card' }, 201);
+  const log = t.mock.method(console, 'error', () => {});
+  await tool('get_card', { cardId: 'missing' }, true);
+  assert.equal(log.mock.callCount(), 0);
+  handle.sqlite.exec("CREATE TRIGGER broken BEFORE UPDATE ON cards BEGIN SELECT RAISE(ABORT, 'disk fault'); END");
+  const failed = await tool('edit_cards', { requestId: randomUUID(), cards: [{ id, front: 'Private words' }] }, true);
+  assert.deepEqual([failed.error, failed.status], ['Unable to complete this request.', 500]);
+  assert.equal(log.mock.callCount(), 1);
+  const said = log.mock.calls[0].arguments.map((a: any) => a?.stack ?? String(a)).join(' ');
+  assert.match(said, /edit_cards.*disk fault/s);
+  assert.doesNotMatch(said, /Private words/);
 });
 
 test('read-only draft calls and Trash reject unrelated fields before approval', async (t) => {

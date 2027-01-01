@@ -1421,6 +1421,45 @@ test('approval page handles a 0-card duplicate direct add and returns duplicates
   }
 });
 
+test('a rating that waits in reverb shows the card and starts at the suggested rating', { tag: '@once' }, async ({ page, baseURL }) => {
+  const stack = await makeStack(page, [{ front: 'Capital of Peru?', back: 'Lima' }]);
+  const before = await (await page.request.get('/api/connections')).json();
+  try {
+    if (!before.enabled) await page.request.patch('/api/connections/admin', { data: { enabled: true } });
+    const registration = await registerAssistant(page, baseURL!);
+    await page.goto(registration.url);
+    const { sendTool } = await finishConnection(page, registration);
+    const { policy } = await (await page.request.get('/api/connections')).json();
+    await page.request.patch('/api/connections/permissions', {
+      data: { revision: policy.revision, rights: { ...policy.rights, library: 'allow', progress: 'allow', rate: 'ask' } },
+    });
+    const { sessionId, confirmRatings } = await sendTool('start_study', { stackId: stack.id });
+    expect(confirmRatings).toBe(true);
+    await sendTool('next_card', { sessionId });
+    await sendTool('reveal_answer', { sessionId });
+    const pending = await sendTool('submit_rating', { sessionId, rating: 3 });
+    await page.goto(pending.url);
+    await expect(page.locator('.connection-details')).toHaveText('Question: Capital of Peru?\nAnswer: Lima');
+    await expect(page.getByLabel('Your rating')).toContainText('Good');
+    await button(page, 'Approve').click();
+    await expect(page.getByRole('heading', { name: 'Request approved' })).toBeVisible();
+    const { activity } = await (await page.request.get('/api/approvals')).json();
+    expect(activity[0].summary).toBe('Rate card · Capital of Peru? · Good');
+  } finally {
+    const cur = await (await page.request.get('/api/connections')).json();
+    const prior = new Set((before.connections ?? []).map((c: { id: string }) => c.id));
+    for (const c of (cur.connections ?? []) as { id: string }[]) {
+      if (!prior.has(c.id)) await page.request.delete(`/api/connections/${c.id}`);
+    }
+    if (cur.policy && before.policy) {
+      await page.request.patch('/api/connections/permissions', {
+        data: { revision: cur.policy.revision, rights: before.policy.rights },
+      });
+    }
+    await page.request.patch('/api/connections/admin', { data: { enabled: before.enabled } });
+  }
+});
+
 test('Stack Index batch actions and counts apply only to visible search results', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Alpha keep', back: 'One' },

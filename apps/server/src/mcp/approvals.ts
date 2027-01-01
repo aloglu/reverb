@@ -5,7 +5,6 @@ import { and, eq, sql } from 'drizzle-orm';
 import { z } from 'zod';
 import {
   defaultPolicy,
-  permissions,
   ratingSchema,
   type Activity,
   type Approval,
@@ -16,7 +15,7 @@ import { getSessionUser, parseUserPreferences } from '../auth/session.js';
 import { cards, mcpRecords, retainedMedia, trash } from '../db/schema.js';
 import { undoReview } from '../routes/study.js';
 import { check, DAY, digest, restoreEvent, retain, trashCards } from '../services/library.js';
-import { define, id, readCards, stack, tools, type Context, type Operation, type Undo } from './actions.js';
+import { checkNotOff, define, id, readCards, showFields, stack, tools, type Context, type Operation, type Undo } from './actions.js';
 import { connection, drop, get, member, put } from './store.js';
 import './learning.js';
 import './trash.js';
@@ -58,6 +57,8 @@ async function inTransaction<T>(handle: Services['handle'], fn: (loaded?: unknow
 type Entry = Activity & { undo?: Undo; userId: string; revision: number };
 type Pending = {
   view: Approval;
+  /** What the owner sees in reverb, if the form leaves something out. */
+  ownerDetails?: string;
   hasPreview?: boolean;
   imageTargets?: Operation['imageTargets'];
   tool: string;
@@ -76,7 +77,20 @@ type Receipt = {
   result?: object;
   revision: number;
 };
-export const decision = z.object({ allow: z.boolean(), hour: z.boolean().optional(), rating: ratingSchema.optional() });
+export const decision = z.object({
+  allow: z.boolean(),
+  hour: z.boolean().optional(),
+  rating: ratingSchema.optional(),
+  /** The form closed without an answer, for example because the app could not show it. */
+  unanswered: z.boolean().optional(),
+});
+/** The longest message that Claude shows whole. */
+const MAX_FORM_MESSAGE = 4000;
+/** What a form says. Claude shows it as one paragraph, so a mark stands where a line ends. */
+export const formMessage = ({ summary, name, details }: Pick<Approval, 'summary' | 'name' | 'details'>) =>
+  details
+    ? summary + '.\nReview the following data from ' + name + ':\n' + details.replace(/\n+/g, (end) => ' ·' + end)
+    : summary;
 type Answer = z.infer<typeof decision>;
 export type Reply = { result: object } | { approval: Approval; rating: boolean };
 
@@ -92,6 +106,7 @@ async function prepareUndo(ctx: Context, eventId: string, owner = false): Promis
   );
   const undo = entry.undo;
   const summary = 'Undo · ' + entry.summary;
+  const details = '';
   if (undo.type === 'restore') {
     const [row] = await db
       .select()
@@ -102,13 +117,14 @@ async function prepareUndo(ctx: Context, eventId: string, owner = false): Promis
     const ids: string[] = data.cards.map((c: { stackId: string }) => c.stackId);
     if (data.stack) ids.push(data.stack.id);
     if (data.board?.stackId) ids.push(data.board.stackId);
-    return { summary, state: row, stacks: ids, run: () => restoreEvent(db, userId, row.id) };
+    return { summary, details, state: row, stacks: ids, run: () => restoreEvent(db, userId, row.id) };
   }
   if (undo.type === 'review') {
     const [row] = await readCards(ctx, [undo.cardId]);
     check(digest([row]) === undo.after, 'The card changed after this review.', 409);
     return {
       summary,
+      details,
       stacks: [row.stackId],
       state: row,
       run: async () => {
@@ -128,6 +144,7 @@ async function prepareUndo(ctx: Context, eventId: string, owner = false): Promis
   for (const s of destinations) await stack(ctx, s);
   return {
     summary,
+    details,
     state: rows,
     stacks: [...destinations, ...rows.map((c) => c.stackId)],
     run: async () => {
@@ -171,16 +188,8 @@ const temporaryKey = (ctx: Context, name: string, op: Operation) =>
 const fingerprint = (ctx: Context, op: Operation) =>
   digest([ctx.grant.revision, op.needs, op.stacks, op.summary, op.state]);
 function rights(ctx: Context, keys: (keyof Connection['rights'])[]) {
-  const values = keys.map((k) => ctx.grant.rights[k]);
-  const off = [...new Set(keys.filter((_, i) => values[i] !== 'ask' && values[i] !== 'allow'))];
-  check(
-    !off.length,
-    off.map((k) => '“' + permissions[k] + '”').join(' and ') +
-      (off.length === 1 ? ' is' : ' are') +
-      ' off in reverb. The user can change this in Settings → Connections → Edit.',
-    403,
-  );
-  return values.includes('ask');
+  checkNotOff(ctx, keys);
+  return keys.some((k) => ctx.grant.rights[k] === 'ask');
 }
 async function saveResult(ctx: Context, key: string, r: Receipt) {
   await put(ctx.db, 'result', key, r, ctx.userId, ctx.grant.id, Date.now() + DAY);
@@ -224,7 +233,9 @@ async function resolve(ctx: Context, p: Pending, answer: Answer) {
     409,
   );
   await drop(ctx.db, 'pending', view.id);
-  let result: object = { status: 'declined' };
+  let result: object = answer.unanswered
+    ? { status: 'unanswered', message: 'The user did not answer, and nothing changed. Tell them, and ask before you try again with a new requestId.' }
+    : { status: 'declined' };
   if (answer.allow) {
     const tool = tools.get(name)!;
     rights(ctx, [tool.permission]);
@@ -359,6 +370,7 @@ export async function call(
       check(p, 'Approval expired. Use a new request ID.', 409);
       if (p.view.form && !form) {
         p.view.form = false;
+        p.view.details = p.ownerDetails ?? p.view.details;
         await notify(db, ctx.userId, 'approvals', p.view.id, p.view.expiresAt);
         await put(db, 'pending', p.view.id, p, ctx.userId, grant.id, p.view.expiresAt);
       }
@@ -377,15 +389,19 @@ export async function call(
       check(count.n < 20, 'Finish pending approvals first.', 429);
       const id = randomUUID(),
         expiresAt = Date.now() + 600000;
-      const details =
-        op.details ??
-        JSON.stringify(input, (k, v) => (k === 'data' ? '[image]' : k === 'requestId' ? undefined : v), 2);
+      const details = op.details ?? showFields(input);
+      const inForm = op.formDetails ?? details;
+      const useForm =
+        form &&
+        active.rights.library === 'allow' &&
+        (!op.needs?.includes('otherDrafts') || active.rights.otherDrafts === 'allow') &&
+        formMessage({ summary: op.summary, name: grant.name, details: inForm }).length <= MAX_FORM_MESSAGE;
       const view: Approval = {
         id,
         connectionId: grant.id,
         name: grant.name,
         summary: op.summary,
-        details,
+        details: useForm ? inForm : details,
         expiresAt,
         canRemember:
           !op.requireChoice &&
@@ -394,12 +410,9 @@ export async function call(
           ),
         // An assistant sees the form contents before the owner can answer.
         // Keep private names, previous text and other sources in reverb until approved.
-        form:
-          form &&
-          active.rights.library === 'allow' &&
-          (!op.needs?.includes('otherDrafts') || active.rights.otherDrafts === 'allow') &&
-          details.length + op.summary.length < 3500,
+        form: useForm,
         rating: !!op.requireChoice,
+        suggested: op.suggested,
       };
       // Store the fingerprint, not another copy of a potentially large stack.
       // Only a signed-in owner can load a structured preview.
@@ -411,6 +424,7 @@ export async function call(
         state: fingerprint(ctx, op),
         userId: ctx.userId,
         view,
+        ownerDetails: useForm && inForm !== details ? details : undefined,
         input,
         hasPreview: !!op.preview,
         imageTargets: op.imageTargets,

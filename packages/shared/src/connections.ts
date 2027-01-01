@@ -81,6 +81,8 @@ export interface Approval {
   expiresAt: number;
   canRemember: boolean;
   rating: boolean;
+  /** The rating that the assistant suggests, 1 to 4. */
+  suggested?: number;
   form: boolean;
 }
 

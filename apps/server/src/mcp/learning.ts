@@ -30,10 +30,13 @@ import { LibraryError, batchWhere, check, digest, makeCards } from '../services/
 import {
   allowed,
   cardCount,
+  checkNotOff,
   define,
   id,
   readCards,
   rememberCards,
+  showCards,
+  showFields,
   stack,
   type Context,
   type ImageTarget,
@@ -47,12 +50,20 @@ async function user(ctx: Context) {
   return { id: ctx.userId, preferences: parseUserPreferences((await member(ctx.db, ctx.userId)).preferencesJson) };
 }
 const study = {
-  stackId: id.optional(),
-  mode: studyModeSchema.default('fsrs'),
-  recall: recallModeSchema.default('flip'),
-  grading: z.enum(['manual', 'assisted', 'automatic']).default('assisted'),
+  stackId: id.optional().describe('Omit to study all stacks, as Today does in reverb.'),
+  mode: studyModeSchema
+    .default('fsrs')
+    .describe('fsrs is the daily review: the cards due today, and ratings change when they come back. free is Free Practice: any card, and the schedule stays the same.'),
+  recall: recallModeSchema
+    .default('flip')
+    .describe('flip: the learner recalls the answer and then sees it. type: the learner writes the answer, and you send it to reveal_answer.'),
+  // Until 0.6.0 an assistant chose who rates. Permissions decide now, but a cached tool list can still send this.
+  grading: z.unknown().optional().meta({ deprecated: true, description: 'Ignored. Do not send it.' }),
 };
-type Study = z.infer<z.ZodObject<typeof study>> & {
+/** A rating that changes the schedule needs the learner, unless both permissions let the assistant send it. */
+const learnerRates = (ctx: Context, mode: string) =>
+  mode === 'fsrs' && !(ctx.grant.rights.rate === 'allow' && ctx.grant.rights.automatic === 'allow');
+type Study = Omit<z.infer<z.ZodObject<typeof study>>, 'grading'> & {
   id: string;
   connectionId: string;
   done: string[];
@@ -82,6 +93,11 @@ async function candidates(ctx: Context, s: Study) {
   const plan = await loadStudyPlanInput(ctx.db, ctx.userId, (await user(ctx)).preferences, Date.now(), s.stackId);
   return planFor(plan, !s.stackId);
 }
+const questionOf = (row: Row) =>
+  parseCloze(row.front)
+    .map((seg) => (seg.type === 'blank' ? '[…]' : seg.value))
+    .join('');
+const answerOf = (row: Row) => (row.cardType === 'cloze' ? extractClozeAnswers(row.front).join(' ') : row.back);
 async function current(ctx: Context, s: Study) {
   const item = s.current;
   check(item, 'Call next_card first.', 409);
@@ -91,23 +107,26 @@ async function current(ctx: Context, s: Study) {
 }
 define(
   'start_study',
-  'Open a study session and use its sessionId with next_card. Daily review updates schedules. Free Practice leaves them unchanged.',
+  'Open a study session with the user and return its sessionId. For each card call next_card and ask the question, then reveal_answer after the user answers, then submit_rating. If confirmRatings is true, the user confirms each rating in a dialog.',
   'library',
   true,
   study,
   async (ctx, p) => {
-    if (p.stackId) await stack(ctx, p.stackId);
+    const only = p.stackId ? await stack(ctx, p.stackId) : null;
+    // Say it now, not after the learner has answered the first card.
+    if (p.mode === 'fsrs') checkNotOff(ctx, ['rate']);
     const needs: Permission[] = p.mode === 'free' ? ['practice'] : ['progress'];
-    if (p.grading === 'automatic') needs.push('automatic', 'rate');
     return {
-      summary: 'Start ' + (p.mode === 'free' ? 'Free Practice' : 'daily review'),
+      summary: 'Start ' + (p.mode === 'free' ? 'Free Practice' : 'daily review') + (only ? ' of ' + only.name : ''),
+      details: '',
       needs,
       stacks: p.stackId ? [p.stackId] : (await allowed(ctx)).map((r) => r.id),
       run: async () => {
-        const s: Study = { ...p, id: randomUUID(), connectionId: ctx.grant.id, done: [] };
+        const { grading: _, ...options } = p;
+        const s: Study = { ...options, id: randomUUID(), connectionId: ctx.grant.id, done: [] };
         const queue = await candidates(ctx, s);
         await saveStudy(ctx, s);
-        return { sessionId: s.id, available: queue.length, grading: s.grading };
+        return { sessionId: s.id, available: queue.length, confirmRatings: learnerRates(ctx, s.mode) };
       },
     };
   },
@@ -123,6 +142,7 @@ define(
     const scope = s.stackId ? [s.stackId] : (await allowed(ctx)).map((r) => r.id);
     return {
       summary: 'Show a question',
+      details: '',
       state: s,
       stacks: scope,
       needs: [s.mode === 'free' ? 'practice' : 'progress'],
@@ -135,9 +155,7 @@ define(
         await saveStudy(ctx, s);
         return {
           cardId,
-          question: parseCloze(card.front)
-            .map((seg) => (seg.type === 'blank' ? '[…]' : seg.value))
-            .join(''),
+          question: questionOf(card),
           hint: card.hint,
           hasImage: !!card.frontImageId,
           recall: s.recall,
@@ -155,9 +173,10 @@ define(
   async (ctx, p) => {
     const s = await session(ctx, p.sessionId);
     const row = await current(ctx, s);
-    const expected = row.cardType === 'cloze' ? extractClozeAnswers(row.front).join(' ') : row.back;
+    const expected = answerOf(row);
     return {
       summary: 'Reveal the answer',
+      details: '',
       needs: [s.mode === 'free' ? 'practice' : 'progress'],
       stacks: [row.stackId],
       state: { s, row },
@@ -182,25 +201,27 @@ define(
 );
 define(
   'submit_rating',
-  'After reveal_answer, submit 1 Again, 2 Hard, 3 Good or 4 Easy. Omit rating for manual grading. Assisted grading asks the learner to confirm or correct your suggestion.',
+  'After reveal_answer, submit 1 Again, 2 Hard, 3 Good or 4 Easy. If the user says a rating, send that one and never your own instead. If they do not, suggest one from their answer. If a dialog opens, the user confirms or corrects the rating there. Use undo_review to correct a wrong rating.',
   'library',
   true,
   { sessionId: id, rating: ratingSchema.optional() },
   async (ctx, p) => {
     const s = await session(ctx, p.sessionId);
     const row = await current(ctx, s);
-    check(s.grading === 'manual' || p.rating, 'Supply a rating for assisted or automatic grading.');
-    const suggestion = s.grading === 'manual' ? 'Choose your rating' : ['', 'Again', 'Hard', 'Good', 'Easy'][p.rating!];
+    const requireChoice = learnerRates(ctx, s.mode);
+    check(requireChoice || p.rating, 'Supply a rating.');
+    const suggestion = p.rating ? ['', 'Again', 'Hard', 'Good', 'Easy'][p.rating] : 'Choose your rating';
     check(s.current?.revealed, 'Reveal the answer first.');
     const needs: Permission[] = s.mode === 'free' ? ['practice'] : ['rate', 'progress'];
-    if (s.grading === 'automatic') needs.push('automatic', 'rate');
     return {
       summary:
         (s.mode === 'free' ? 'Log practice' : 'Rate card') + ' · ' + row.front.slice(0, 100) + ' · ' + suggestion,
       stacks: [row.stackId],
       state: { row, s },
       needs,
-      requireChoice: s.grading !== 'automatic',
+      requireChoice,
+      suggested: p.rating,
+      details: 'Question: ' + (questionOf(row) || 'Picture card') + '\nAnswer: ' + (answerOf(row) || 'Picture'),
       run: async (choice) => {
         check((await candidates(ctx, s)).includes(row.id), 'Card is no longer available for this review.', 409);
         const now = Date.now();
@@ -237,6 +258,7 @@ define(
     check(last.after === digest(rows), 'The card changed after this review.', 409);
     return {
       summary: 'Undo the last rating',
+      details: '',
       state: { rows, s },
       needs: [s.mode === 'free' ? 'practice' : 'rate'],
       stacks: [rows[0].stackId],
@@ -271,6 +293,7 @@ define(
     await session(ctx, p.sessionId);
     return {
       summary: 'End study',
+      details: '',
       run: async () => {
         await drop(ctx.db, 'study', p.sessionId);
         return { ended: true };
@@ -311,6 +334,7 @@ define(
   { name: createPresetSchema.shape.name },
   async (ctx, p) => ({
     summary: 'Create preset ' + p.name,
+    details: '',
     run: async () => {
       const id = randomUUID(),
         now = Date.now();
@@ -337,7 +361,8 @@ for (const name of ['update_preset', 'delete_preset'])
       check(remove ? !entry.row.isDefault : !!p.options, 'Supply options or choose a non-default preset.');
       return {
         needs: ['library'],
-        summary: (remove ? 'Delete ' : 'Update ') + entry.row.name + ' for ' + entry.uses.map((s) => s.name).join(', '),
+        summary: (remove ? 'Delete ' : 'Update ') + entry.row.name + ' for ' + (entry.uses.map((s) => s.name).join(', ') || 'no stacks'),
+        details: p.options ? showFields(p.options, entry.row) : '',
         state: entry,
         stacks: entry.uses.map((s) => s.id),
         run: async () => {
@@ -360,19 +385,23 @@ define(
   { stackId: id, options: stackStudyOptionsSchema },
   async (ctx, p) => {
     const s = await stack(ctx, p.stackId);
-    if (p.options.presetId)
-      check(
-        (await presets(ctx)).some((e) => e.row.id === p.options.presetId),
-        'Preset not found. Use list_presets to find its ID.',
-        404,
-      );
+    const { presetId, ...limits } = p.options;
+    const all = presetId === undefined ? [] : await presets(ctx);
+    const nameOf = (id: string | null) => all.find((e) => (id ? e.row.id === id : e.row.isDefault))?.row.name;
+    // The limits for today count only on the day they were set.
+    const day = studyDayKey(Date.now(), (await user(ctx)).preferences.timeZone);
+    const now = s.limitsTodayDay === day ? s : { ...s, newLimitToday: null, reviewLimitToday: null };
+    if (presetId) check(nameOf(presetId), 'Preset not found. Use list_presets to find its ID.', 404);
     return {
       needs: ['library'],
       summary: 'Change study options for ' + s.name,
+      details: [
+        presetId === undefined ? '' : `Preset: ${nameOf(s.presetId) ?? 'none'} → ${nameOf(presetId)}`,
+        showFields(limits, now),
+      ].filter(Boolean).join('\n'),
       state: s,
       stacks: [s.id],
       run: async () => {
-        const day = studyDayKey(Date.now(), (await user(ctx)).preferences.timeZone);
         const o = p.options;
         const today = o.newLimitToday !== undefined || o.reviewLimitToday !== undefined;
         await ctx.db
@@ -449,6 +478,7 @@ for (const name of ['preview_import', 'import_cards'])
         (duplicates ? ', ' + duplicates + ' already there' : '');
       return {
         summary: name === 'import_cards' ? 'Import ' + summary : 'Preview ' + summary,
+        details: showCards(fresh),
         state: [st, previewId],
         stacks: [st.id],
         needs: name === 'import_cards' ? ['create', 'library'] : ['library'],
@@ -485,6 +515,7 @@ define(
     const rows = await ctx.db.select().from(cards).where(eq(cards.stackId, st.id));
     return {
       summary: 'Export ' + st.name + ' · ' + rows.length + ' cards',
+      details: 'Format: ' + p.format,
       needs: ['library'],
       state: rows,
       stacks: [st.id],
@@ -733,6 +764,9 @@ for (const name of ['attach_image', 'get_image'])
           : [];
       return {
         summary: (name === 'get_image' ? 'Read ' : 'Attach ') + p.side + ' image',
+        details: 'Card: ' + (row.front || 'Picture card'),
+        // As in update_drafts: later text can be the user's own.
+        formDetails: data && ('revision' in row && row.revision > 1 || data.needs.length) ? '' : undefined,
         state: row,
         needs,
         stacks: data?.stacks ?? [(row as Row).stackId],

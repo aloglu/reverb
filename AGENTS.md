@@ -46,7 +46,7 @@
 ### AI Agents (MCP)
 - **100% optional:** Manual flashcards and SRS must work completely without an agent. The admin turns the MCP server on.
 - **No AI model inside reverb:** An agent that the user connects makes the cards. There is no AI chat or card generation in the app. (The earlier in-app AI drafting was removed in 0.4.0.)
-- **Permissions:** Each user chooses `Off`, `Ask` or `Allow` for each kind of action. `Ask` waits for the user's approval in reverb or in the agent's own form.
+- **Permissions:** Each user chooses `Off`, `Ask` or `Allow` for each kind of action. `Ask` waits for the user's approval in reverb or in the agent's own form. Permissions are the only control: a tool has no mode of its own that asks again.
 - **Drafts first:** Cards from an agent go to **Drafts** (keep, edit, or leave out) before they join a stack. **Add cards directly** is off by default.
 - **Stack names:** A new batch needs an existing stack or a name for a new one. The agent uses the name the user gave, asks if an existing stack fits, and otherwise picks a short, relevant name. The stack is made only when its cards are added.
 - **Images from the web:** An agent sends links with `add_images`, in a step after the cards, so drafts never wait for approval of the images. reverb downloads each image once, keeps its own copy and never shows an image from another site. It opens only public `https` addresses. The approval shows the whole links.

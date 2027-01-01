@@ -2,7 +2,7 @@ import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { trash } from '../db/schema.js';
 import { check, restoreEvent } from '../services/library.js';
-import { cardCount, define, id, page, pagination, stack, type Context } from './actions.js';
+import { cardCount, define, id, page, pagination, showFronts, stack, type Context } from './actions.js';
 
 type Item = { id?: string; stackId?: string; front: string; back: string; hint: string };
 type Payload = { stack?: { id: string }; cards: Item[]; drafts?: Item[]; board?: { connectionId: string | null } };
@@ -71,6 +71,7 @@ define(
     const { row, items, other } = await readItem(ctx, p.trashId);
     return {
       summary: 'Read ' + row.label + ' in Trash',
+      details: '',
       needs: other ? ['otherDrafts'] : [],
       state: row,
       run: async () => {
@@ -98,7 +99,7 @@ define(
     const move = dest && chosen.some((c) => c.stackId !== dest.id);
     return {
       summary: 'Restore ' + (whole ? row.label : cardCount(chosen.length)) + ' from Trash' + (dest ? ' to ' + dest.name : ''),
-      details: chosen.map((c) => c.front || 'Picture card').join('\n'),
+      details: showFronts(chosen),
       state: [row, dest],
       needs: other ? ['library', 'otherDrafts'] : move ? ['library', 'move'] : ['library'],
       temporaryScope: whole ? row.id : dest?.id,
