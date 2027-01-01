@@ -6,6 +6,7 @@ import { motionReduced, useHeld } from '../lib/presence';
 import { Swap } from '../components/Swap';
 import { useScreenBackMs, useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { Icon } from './create/icons';
+import { dueText } from '../lib/dueText';
 import { resolveTagBackground, resolveTagInk } from '../lib/tagColors';
 
 interface BoxScreenProps {
@@ -573,12 +574,4 @@ function lastReviewText(at: number | null): string {
   if (days === 1) return 'Reviewed yesterday';
   if (days < 30) return `Reviewed ${days} days ago`;
   return `Reviewed on ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
-}
-
-/** "Due at 6:40 PM", "Due tomorrow" or "Due Dec 9". */
-function dueText(at: number): string {
-  const days = Math.round((startOfDay(at) - startOfDay(Date.now())) / DAY_MS);
-  if (days <= 0) return `Due at ${new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
-  if (days === 1) return 'Due tomorrow';
-  return `Due ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }

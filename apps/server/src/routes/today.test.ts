@@ -94,3 +94,81 @@ test('the home screen data: last review per stack, answers today, time per card,
     handle.close();
   }
 });
+
+test('nextDueAt follows permanent and today-only limits of 0', async () => {
+  const handle = openDatabase(':memory:');
+  const cfg = loadConfig({ REVERB_SECRET: '0123456789abcdef0123456789abcdef', APP_URL: 'http://localhost:3000' });
+  try {
+    const now = Date.now();
+    await handle.db.insert(users).values({
+      id: 'usr_z',
+      displayName: 'Zero',
+      role: 'admin',
+      preferencesJson: JSON.stringify({ ...DEFAULT_USER_PREFERENCES, timeZone: 'UTC' }),
+      aiAccessMode: 'off',
+      createdAt: now,
+    });
+    const sess = await createSession(handle.db, cfg, 'usr_z');
+    const app = createApp(cfg, handle);
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${sess.rawToken}` };
+    const get = async () => (await (await app.request('/api/stacks', { headers })).json()) as StacksBody;
+    const patch = async (id: string, body: object) => {
+      const res = await app.request(`/api/stacks/${id}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+      assert.equal(res.status, 200);
+    };
+
+    const futureDue = now + 3 * 86_400_000;
+    const futureStart = studyDayBounds(futureDue, 'UTC').start;
+    const tomorrowStart = studyDayBounds(now, 'UTC').end;
+    const learnDue = now + 2 * 3600_000;
+    const aheadMs = DEFAULT_USER_PREFERENCES.learnAheadMinutes * 60_000;
+
+    handle.sqlite.exec(`
+      INSERT INTO stacks (id, user_id, name, created_at, updated_at) VALUES
+        ('stk_new', 'usr_z', 'New', 1, 1),
+        ('stk_fut', 'usr_z', 'Future', 2, 2),
+        ('stk_held', 'usr_z', 'Held', 3, 3),
+        ('stk_lrn', 'usr_z', 'Learn', 4, 4);
+      INSERT INTO cards (id, stack_id, user_id, front, due, state, scheduled_days, created_at, updated_at) VALUES
+        ('c_new', 'stk_new', 'usr_z', 'new', ${now}, 0, 0, 1, 1),
+        ('c_fut', 'stk_fut', 'usr_z', 'fut', ${futureDue}, 2, 3, 1, 1),
+        ('c_held', 'stk_held', 'usr_z', 'held', ${now - 3600_000}, 2, 3, 1, 1),
+        ('c_lrn', 'stk_lrn', 'usr_z', 'lrn', ${learnDue}, 1, 0, 1, 1);
+    `);
+
+    // Permanent reviewsPerDay = 0 blocks new cards, future reviews and held reviews, on stacks and Today.
+    await patch('stk_new', { newLimit: 10, reviewLimit: 0 });
+    await patch('stk_fut', { reviewLimit: 0 });
+    await patch('stk_held', { reviewLimit: 0 });
+    await patch('stk_lrn', { newLimit: 0, reviewLimit: 0 });
+
+    let body = await get();
+    assert.equal(body.totalDue, 0);
+    assert.equal(body.today.limitReached, true);
+    // Learning cards use no limit, so only stk_lrn gives a nextDueAt.
+    assert.equal(body.stacks.find((s) => s.id === 'stk_new')!.nextDueAt, null);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_fut')!.nextDueAt, null);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_held')!.nextDueAt, null);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_lrn')!.nextDueAt, learnDue - aheadMs);
+    assert.equal(body.today.nextDueAt, learnDue - aheadMs);
+
+    // Without the learning card, Today also gives null instead of stk_fut's future date.
+    handle.sqlite.exec("DELETE FROM cards WHERE id = 'c_lrn'");
+    body = await get();
+    assert.equal(body.today.nextDueAt, null);
+    assert.equal(body.today.limitReached, true);
+
+    // Today-only reviews = 0 (with permanent reviewLimit cleared): tomorrow's limits are non-zero again.
+    await patch('stk_new', { reviewLimit: null, reviewLimitToday: 0 });
+    await patch('stk_fut', { reviewLimit: null, reviewLimitToday: 0 });
+    await patch('stk_held', { reviewLimit: null, reviewLimitToday: 0 });
+    body = await get();
+    assert.equal(body.totalDue, 0);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_new')!.nextDueAt, tomorrowStart);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_fut')!.nextDueAt, futureStart);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_held')!.nextDueAt, tomorrowStart);
+    assert.equal(body.today.nextDueAt, futureStart);
+  } finally {
+    handle.close();
+  }
+});

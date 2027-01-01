@@ -14,7 +14,7 @@ import { getSessionUser, parseUserPreferences } from '../auth/session.js';
 import { cards, mcpRecords, trash } from '../db/schema.js';
 import { undoReview } from '../routes/study.js';
 import { check, DAY, digest, restoreEvent, trashCards } from '../services/library.js';
-import { markUndone, record, undoHolds, type Entry } from '../services/history.js';
+import { markUndone, record, undoHolds, undoKeepsFront, type Entry } from '../services/history.js';
 import { checkNotOff, define, id, readCards, showFields, stack, tools, type Context, type Operation } from './actions.js';
 import { connection, drop, get, member, put } from './store.js';
 import './learning.js';
@@ -139,6 +139,7 @@ async function prepareUndo(ctx: Context, eventId: string, owner = false): Promis
   }
   const rows = await readCards(ctx, undo.ids);
   check(undoHolds(undo, rows), 'A card changed after this action.', 409);
+  check(undoKeepsFront(undo, rows), 'Undoing this would leave a card with a blank front.', 409);
   const destinations = [...new Set(undo.before.flatMap((c) => c.stackId ?? []))];
   for (const s of destinations) await stack(ctx, s);
   return {
@@ -198,7 +199,7 @@ async function execute(ctx: Context, name: string, op: Operation, answer?: Answe
     return result;
   let id: string = randomUUID();
   // An undone change says so on its own line in History.
-  if (name !== 'undo_action' && name !== 'undo_review')
+  if (name !== 'undo_action' && name !== 'undo_review' && ctx.done !== null)
     id = await record(
       ctx.db,
       ctx.userId,

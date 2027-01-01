@@ -257,6 +257,7 @@ export function App() {
       const nextFull = `${window.location.pathname}${window.location.search}`;
       const nextRoute = parseRoute(window.location.pathname, window.location.search);
       navRef.current = { back: true, instant: systemMovedPage(e), scrollY: savedScrollRef.current.get(nextFull) ?? 0 };
+      if (nextRoute.screen !== 'study') setPracticeStart(false);
       setTokenPath(parseTokenFromPath());
       setRoute(nextRoute);
       // After a study session, the effect that watches for its end loads the stacks.
@@ -619,6 +620,7 @@ export function App() {
             totalDue={totalDue}
             today={today}
             onReviewAll={() => {
+              setPracticeStart(false);
               if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
               handleNavigate('study');
             }}
@@ -638,6 +640,7 @@ export function App() {
                 openCreateForStack(target.slug);
                 return;
               }
+              setPracticeStart(false);
               if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
               navigateTo('study', target.slug);
             }}

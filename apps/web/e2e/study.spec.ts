@@ -574,3 +574,18 @@ test('cloze cards keep private characters on both sides', { tag: '@once' }, asyn
   await page.keyboard.press('Space');
   await expect(cardBack(page)).toContainText('answer\uEFFF');
 });
+
+test('leaving Free Practice with Back lets the next review open in scheduled mode', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Back from practice', back: 'Scheduled' }]);
+  await page.goto('/');
+
+  await page.getByRole('button', { name: `Free Practice with ${stack.name}` }).click();
+  await expect(page.locator('.practice-badge')).toBeVisible();
+
+  await page.goBack();
+  await expect(page.locator('.home-title')).toBeVisible();
+
+  await page.getByRole('button', { name: new RegExp(`^Study ${stack.name}`) }).click();
+  await expect(cardFront(page)).toContainText('Back from practice');
+  await expect(page.locator('.practice-badge')).toHaveCount(0);
+});

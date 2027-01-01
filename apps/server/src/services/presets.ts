@@ -42,8 +42,8 @@ export async function ensureDefaultPreset(db: ReverbDb, userId: string): Promise
 export interface StudyOptions {
   defaultPreset: PresetRow;
   presets: Map<string, PresetRow>;
-  /** Daily limits of a stack: "Today only", then "This stack", then the preset. */
-  limitsFor(stackId: string): StudyLimits;
+  /** Daily limits of a stack: "Today only" (when `day` matches), then "This stack", then the preset. */
+  limitsFor(stackId: string, day?: string): StudyLimits;
   /** FSRS options from the stack's preset. */
   schedulerFor(stackId: string): SchedulerOptions;
 }
@@ -75,10 +75,10 @@ export async function loadStudyOptions(db: ReverbDb, userId: string, todayKey: s
   return {
     defaultPreset,
     presets,
-    limitsFor(stackId) {
+    limitsFor(stackId, day = todayKey) {
       const preset = presetOf(stackId);
       const s = stackMap.get(stackId);
-      const today = s?.limitsTodayDay === todayKey;
+      const today = s?.limitsTodayDay === day;
       return {
         newPerDay: (today ? s?.newLimitToday : null) ?? s?.newLimit ?? preset.newPerDay,
         reviewsPerDay: (today ? s?.reviewLimitToday : null) ?? s?.reviewLimit ?? preset.reviewsPerDay,

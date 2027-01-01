@@ -256,6 +256,7 @@ async function todaySummary(
   // learning card when it is within the learn ahead limit.
   // Only the first review card and the first learning card can be next. The
   // time zone math runs once: it is slow, and a user can have many cards.
+  const tomorrow = studyDayKey(plan.dayEnd, timeZone);
   let nextReview = Infinity;
   let nextLearning = Infinity;
   let dueNow = false;
@@ -263,7 +264,7 @@ async function todaySummary(
     if (card.state === 0) continue;
     if (card.state === 2) {
       if (card.due < plan.dayEnd) dueNow = true;
-      else nextReview = Math.min(nextReview, card.due);
+      else if (plan.options.limitsFor(card.stackId, tomorrow).reviewsPerDay > 0) nextReview = Math.min(nextReview, card.due);
     } else if (card.due <= now + plan.learnAheadMs) dueNow = true;
     else nextLearning = Math.min(nextLearning, card.due);
   }

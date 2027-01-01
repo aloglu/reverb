@@ -369,16 +369,20 @@ export async function nextDueByStack(
   timeZone: string,
 ): Promise<Map<string, number>> {
   // "Today only" limits end with the day, so tomorrow's limits say what comes back then.
-  const { limitsFor: limitsTomorrow } = await loadStudyOptions(db, userId, studyDayKey(plan.dayEnd, timeZone));
+  const tomorrow = studyDayKey(plan.dayEnd, timeZone);
   const first = new Map<string, { review: number; learning: number; held: boolean }>();
   for (const card of plan.candidates) {
     if (dueByStack.get(card.stackId)) continue;
     let own = first.get(card.stackId);
     if (!own) first.set(card.stackId, (own = { review: Infinity, learning: Infinity, held: false }));
-    if (card.state === 0) own.held ||= limitsTomorrow(card.stackId).newPerDay > 0;
-    else if (card.state === 2) {
-      if (card.due >= plan.dayEnd) own.review = Math.min(own.review, card.due);
-      else own.held ||= limitsTomorrow(card.stackId).reviewsPerDay > 0;
+    if (card.state === STATE_NEW) {
+      const limits = plan.options.limitsFor(card.stackId, tomorrow);
+      own.held ||= limits.newPerDay > 0 && limits.reviewsPerDay > 0;
+    } else if (card.state === STATE_REVIEW) {
+      if (plan.options.limitsFor(card.stackId, tomorrow).reviewsPerDay > 0) {
+        if (card.due >= plan.dayEnd) own.review = Math.min(own.review, card.due);
+        else own.held = true;
+      }
     } else own.learning = Math.min(own.learning, card.due);
   }
   const next = new Map<string, number>();

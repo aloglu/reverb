@@ -428,7 +428,7 @@ define(
         const shown = (v: unknown) => (v === null ? 'Not set' : String(v));
         ctx.done = describeValues('stack', s.name, [
           ...(presetId === undefined ? [] : [{ label: 'Preset', before: nameOf(s.presetId) ?? 'Default', after: nameOf(presetId)! }]),
-          ...Object.entries(limits).map(([key, v]) => ({ label: limitNames[key], before: shown(was[key]), after: shown(v) })),
+          ...Object.entries(limits).flatMap(([key, v]) => (v === undefined ? [] : [{ label: limitNames[key], before: shown(was[key]), after: shown(v) }])),
         ].filter((v) => v.before !== v.after));
         return { updated: true };
       },
@@ -516,7 +516,11 @@ for (const name of ['preview_import', 'import_cards'])
           const paused = ids.filter((_, i) => fresh[i].suspended);
           if (paused.length) await ctx.db.update(cards).set({ suspended: true }).where(inArray(cards.id, paused));
           if (ids.length) await rememberCards(ctx, ids);
-          if (ctx.done) ctx.done.summary = ctx.done.summary.replace('Added', 'Imported');
+          else ctx.done = null;
+          if (ctx.done) {
+            ctx.done.summary = ctx.done.summary.replace('Added', 'Imported');
+            ctx.done.plain = ctx.done.plain?.replace('Added', 'Imported');
+          }
           return { imported: ids.length, skipped: parsed.skipped, duplicates, duplicateFronts };
         },
       };
@@ -690,11 +694,12 @@ define(
           used.add(image.id);
           added.push({ id: i.target, side: sideOf(i.side), mediaId: image.id });
         }
-        if (onDrafts)
+        if (!added.length) ctx.done = null;
+        else if (onDrafts) {
           for (const batchId of new Set(added.map((a) => batchOf.get(a.id)!)))
             await putOnDrafts(ctx, batchId, added.filter((a) => batchOf.get(a.id) === batchId));
-        if (onDrafts) ctx.done = { icon: 'image', drafts: true, summary: 'Added ' + (added.length === 1 ? '1 image' : added.length + ' images') + ' to drafts' };
-        else if (added.length) {
+          ctx.done = { icon: 'image', drafts: true, summary: 'Added ' + (added.length === 1 ? '1 image' : added.length + ' images') + ' to drafts' };
+        } else {
           const changed = [...new Set(added.map((a) => a.id))];
           const before = await readCards(ctx, changed);
           for (const { id, side, mediaId } of added)

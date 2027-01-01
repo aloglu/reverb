@@ -61,7 +61,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   {
     title: 'Creating cards and reviewing drafts',
     body: [
-      'On Today, choose New Stack or open a stack with Edit. Choose Add Card to write one card at a time.',
+      'On Today, choose New Stack or open a stack with its pencil icon. Choose Add Card to write one card at a time.',
       'New cards from assistants go to Drafts by default. Open its review link or choose Drafts, then open a batch. Edit any card, leave it out or keep it for later. Check the stack before adding the cards.',
       'Open Trash in Settings to restore a card, stack or discarded batch before it expires.',
     ].join('\n\n'),

@@ -4,7 +4,7 @@ For a batch of flashcards, [connect an AI agent](#connect-an-assistant) through 
 
 ## Create and review cards
 
-Choose **New Stack** on Today to make a stack. Open a stack with **Edit**, then choose **Add Card**. Write on either side of the card. Choose **Add Card** to save. Leaving the editor discards unsaved manual text.
+Choose **New Stack** on Today to make a stack. Open a stack with its pencil icon, then choose **Add Card**. Write on either side of the card. Choose **Add Card** to save. Leaving the editor discards unsaved manual text.
 
 Open **Drafts** from the main navigation or follow the review link from an assistant. The count shows waiting cards. You can open, rename or discard a batch. Open a row to edit it. Check the destination before adding cards. If the batch has no destination, choose a stack or name a new one.
 
@@ -17,7 +17,7 @@ Each batch holds up to 300 drafts. By default, each user can have 100 batches. A
 
 ## Restore deleted items
 
-Open **Settings → Trash** above About. Choose a group. Restore the whole group or select individual cards. Choose a destination if the original stack is gone. If the name is in use, reverb adds a number to the restored stack’s name. A discarded draft batch returns as a unit.
+Open Trash in **Settings → History and Trash**. Choose a group. Restore the whole group or select individual cards. Choose a destination if the original stack is gone. If the name is in use, reverb adds a number to the restored stack’s name. A discarded draft batch returns as a unit.
 
 Cards keep their schedule, pictures and links to reviews that still exist. A missing study preset falls back to Default. A card deleted before its stack keeps its own recovery period. Restoring a stack leaves that card in Trash. Clearing study history is irreversible.
 

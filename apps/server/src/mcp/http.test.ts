@@ -2415,3 +2415,54 @@ test('an approved request finishes when the user closes the page', async (t) => 
   await closed;
   assert.equal((await tool('get_request_status', { approvalId: ask.approvalId })).added, 1);
 });
+
+test('no-op MCP write tools record no History line while keeping activityId and libraryRevision', async (t) => {
+  const { openImage } = website();
+  const { tool, web, stackId, policy } = await setup(t, { ...chatgpt }, openImage);
+  const allAllow = Object.fromEntries(Object.keys(policy.rights).map((k) => [k, 'allow']));
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: allAllow });
+
+  const { id: cardId } = await web('POST', '/api/cards', { stackId, front: 'Unchanged', back: 'Same' }, 201);
+  const { presets } = await tool('list_presets');
+  const def = presets[0];
+  const { batchId, draftIds } = await tool('submit_drafts', { requestId: randomUUID(), stackId, drafts: [{ front: 'Draft 1' }] });
+  const before = (await tool('list_changes')).changes as any[];
+  let rev = (await web('GET', '/api/stacks')).libraryRevision;
+
+  const checkNoOp = async (name: string, args: object, updatesRev = true) => {
+    const res = await tool(name, { requestId: randomUUID(), ...args });
+    assert.ok(typeof res.activityId === 'string' && res.activityId.length > 0, `${name} returns activityId`);
+    const after = (await tool('list_changes')).changes as any[];
+    assert.equal(after.length, before.length, `${name} recorded no History line`);
+    const nextRev = (await web('GET', '/api/stacks')).libraryRevision;
+    if (updatesRev) assert.notEqual(nextRev, rev, `${name} updated libraryRevision`);
+    rev = nextRev;
+  };
+
+  await checkNoOp('edit_cards', { cards: [{ id: cardId, front: 'Unchanged', back: 'Same' }] });
+  await checkNoOp('move_cards', { cardIds: [cardId], stackId });
+  await checkNoOp('set_suspension', { cardIds: [cardId], suspended: false });
+  await checkNoOp('update_preset', { presetId: def.id, options: { newPerDay: def.newPerDay, reviewsPerDay: def.reviewsPerDay } });
+  await checkNoOp('set_stack_options', { stackId, options: { presetId: def.id, newLimit: null } });
+  await checkNoOp('add_images', { images: [{ cardId, side: 'front', url: 'https://birds.example/missing.png' }] });
+  await checkNoOp('add_images', { images: [{ draftId: draftIds[0], side: 'front', url: 'https://birds.example/missing.png' }] });
+  assert.ok(batchId);
+});
+
+test('MCP import_cards keeps Imported in History after cards are permanently deleted', async (t) => {
+  const { tool, web, stackId, policy } = await setup(t);
+  const allAllow = Object.fromEntries(Object.keys(policy.rights).map((k) => [k, 'allow']));
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: allAllow });
+
+  const content = JSON.stringify({ cards: [{ front: 'Secret MCP import', back: 'x' }] });
+  const { previewId } = await tool('preview_import', { stackId, format: 'json', content });
+  const res = await tool('import_cards', { requestId: randomUUID(), stackId, format: 'json', content, previewId });
+  assert.equal(res.imported, 1);
+
+  const cards = (await web('GET', '/api/cards?stackId=' + stackId)).cards;
+  await web('DELETE', '/api/cards/' + cards[0].id);
+  const bin = (await web('GET', '/api/library/trash')).events[0].id;
+  await web('DELETE', '/api/library/trash/' + bin, undefined, 200, { 'X-Confirm-Delete': bin });
+  const summaries = (await tool('list_changes')).changes.map((c: any) => c.summary);
+  assert.ok(summaries.some((s: string) => s.startsWith('Imported 1 card to ')), JSON.stringify(summaries));
+});

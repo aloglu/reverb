@@ -114,6 +114,18 @@ export const undoHolds = (undo: Extract<Undo, { type: 'cards' }>, rows: Row[]) =
   rows.length === undo.ids.length &&
   (undo.fields ? contentDigest(rows, undo.fields) : digest(byId(rows))) === undo.after;
 
+/** True while undoing the change leaves every card with front text or a front image. */
+export function undoKeepsFront(undo: Extract<Undo, { type: 'cards' }>, rows: Row[]) {
+  const current = new Map(rows.map((r) => [r.id, r]));
+  return undo.before.every((old) => {
+    const row = current.get(old.id);
+    if (!row) return false;
+    const front = old.front !== undefined ? old.front : row.front;
+    const image = old.frontImageId !== undefined ? old.frontImageId : row.frontImageId;
+    return !!(front.trim() || image);
+  });
+}
+
 async function stackNames(db: ReverbDb, userId: string) {
   const rows = await db.select({ id: stacks.id, name: stacks.name }).from(stacks).where(eq(stacks.userId, userId));
   return new Map(rows.map((s) => [s.id, s.name]));
@@ -133,6 +145,7 @@ function textValues(before: Row, after: Row, names: Map<string, string>): Value[
 
 /** What happened to these cards, in words. Null if nothing did. */
 export async function describeCards(db: ReverbDb, userId: string, before: Row[], after: Row[]): Promise<Change | null> {
+  if (!after.length) return null;
   const names = await stackNames(db, userId);
   const only = (rows: Row[]) => {
     const ids = new Set(rows.map((r) => r.stackId));
@@ -325,7 +338,10 @@ export async function recordCards(db: ReverbDb, userId: string, before: Row[], i
   }
   const change = await describeCards(db, userId, before, after);
   if (!change) return;
-  if (options.imported) change.summary = change.summary.replace('Added', 'Imported');
+  if (options.imported) {
+    change.summary = change.summary.replace('Added', 'Imported');
+    change.plain = change.plain?.replace('Added', 'Imported');
+  }
   await record(db, userId, change, { undo: cardsUndo(before, after) });
 }
 /** The member moved something to Trash. */
@@ -361,7 +377,8 @@ export async function forgetText(db: ReverbDb, userId: string, eventId: string, 
   }
 }
 
-export function describeValues(kind: 'stack' | 'preset', name: string, values: Value[]): Change {
+export function describeValues(kind: 'stack' | 'preset', name: string, values: Value[]): Change | null {
+  if (!values.length) return null;
   const words = values.map((v) => v.label);
   if (words.length === 1 && words[0] === 'Name') return { icon: kind === 'stack' ? 'stack' : 'options', summary: 'Renamed ' + values[0].before + ' to ' + values[0].after };
   if (words.length === 1 && words[0] === 'Color') return { icon: 'stack', summary: 'Changed the color of ' + name };
@@ -379,7 +396,7 @@ export async function recordValues(db: ReverbDb, userId: string, kind: 'stack' |
   const all = new Map((last?.values ?? []).map((v) => [v.label, v]));
   for (const v of values) all.set(v.label, { ...v, before: all.get(v.label)?.before ?? v.before });
   const left = [...all.values()].filter((v) => v.before !== v.after);
-  if (left.length) await record(db, userId, describeValues(kind, name, left), { ...(last ? { id: last.id } : {}), target, values: left });
+  if (left.length) await record(db, userId, describeValues(kind, name, left)!, { ...(last ? { id: last.id } : {}), target, values: left });
   else if (last) await db.delete(mcpRecords).where(and(isActivity, eq(mcpRecords.id, last.id)));
 }
 
@@ -451,13 +468,13 @@ export async function loadHistory(db: ReverbDb, userId: string, reader?: Connect
     .where(and(eq(trash.userId, userId), gt(trash.expiresAt, now)));
   // Cards need their stack. A stack or a batch of drafts comes back as a whole.
   const kept = new Set(inTrash.filter((t) => t.whole || (JSON.parse(t.from) as string[]).every((id) => names.has(id))).map((t) => t.id));
-  const works = ({ undo, undoable }: Entry) =>
-    undoable &&
-    (undo?.type === 'restore'
-      ? kept.has(undo.eventId)
-      : undo?.type === 'cards' &&
-        undoHolds(undo, undo.ids.flatMap((id) => live.get(id) ?? [])) &&
-        undo.before.every((r) => !r.stackId || names.has(r.stackId)));
+  const works = ({ undo, undoable }: Entry) => {
+    if (!undoable || !undo) return false;
+    if (undo.type === 'restore') return kept.has(undo.eventId);
+    if (undo.type !== 'cards') return false;
+    const nowRows = undo.ids.flatMap((id) => live.get(id) ?? []);
+    return undoHolds(undo, nowRows) && undoKeepsFront(undo, nowRows) && undo.before.every((r) => !r.stackId || names.has(r.stackId));
+  };
 
   const by = new Map<string, { connectionId: string; name: string }>();
   const lines: Activity[] = [];

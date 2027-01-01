@@ -269,3 +269,84 @@ test('study sessions split at a pause, by who answered and by mode', () => {
   ]);
   assert.deepEqual(list[2].parts, [{ label: 'Stacks', value: 'A, B, C' }]);
 });
+
+test('undo is not offered or done if it would leave a card with a blank front', async (t) => {
+  const { handle, call, history, stack, add, undo, later, card } = await setup(t);
+  const s = await stack('Pictures');
+  for (const id of ['med_1', 'med_2'])
+    await handle.db.insert(media).values({ id, userId: 'u1', ext: 'png', mimeType: 'image/png', sizeBytes: 1, createdAt: Date.now() });
+
+  // Direction 1: image added, then front text cleared.
+  const c1 = await add(s, 'Owl');
+  later();
+  await call('PATCH', '/api/cards/' + c1, { frontImageId: 'med_1' });
+  const addImg = (await history())[0];
+  assert.equal(addImg.undoable, true);
+  later();
+  await call('PATCH', '/api/cards/' + c1, { front: '' });
+  const clearText = (await history())[0];
+  assert.equal(clearText.undoable, true);
+  assert.equal((await history()).find((a) => a.id === addImg.id)!.undoable, false);
+  await undo(addImg, 409);
+  assert.equal((await card(s, c1)).frontImageId, 'med_1');
+  // Undoing the text clear makes adding the image undoable again.
+  await undo(clearText);
+  assert.equal((await history()).find((a) => a.id === addImg.id)!.undoable, true);
+  await undo(addImg);
+  assert.equal((await card(s, c1)).frontImageId, null);
+  assert.equal((await card(s, c1)).front, 'Owl');
+
+  // Direction 2: text added to a picture-only card, then image removed.
+  later();
+  const c2 = (await call('POST', '/api/cards', { stackId: s, front: '', frontImageId: 'med_2' })).id as string;
+  later();
+  await call('PATCH', '/api/cards/' + c2, { front: 'Robin' });
+  const addText = (await history())[0];
+  assert.equal(addText.undoable, true);
+  later();
+  await call('PATCH', '/api/cards/' + c2, { frontImageId: null });
+  const dropImg = (await history())[0];
+  assert.equal(dropImg.undoable, true);
+  assert.equal((await history()).find((a) => a.id === addText.id)!.undoable, false);
+  await undo(addText, 409);
+  assert.equal((await card(s, c2)).front, 'Robin');
+  await undo(dropImg);
+  assert.equal((await history()).find((a) => a.id === addText.id)!.undoable, true);
+  await undo(addText);
+  assert.equal((await card(s, c2)).front, '');
+  assert.equal((await card(s, c2)).frontImageId, 'med_2');
+
+  // Pre-0.7 record (whole rows in before, no fields): works when front is kept.
+  later();
+  const c3 = await add(s, 'Before');
+  later();
+  await call('PATCH', '/api/cards/' + c3, { front: 'After' });
+  const { eq } = await import('drizzle-orm');
+  const { cards: cardsTable } = await import('../db/schema.js');
+  const { digest } = await import('../services/library.js');
+  const [rowAfter] = await handle.db.select().from(cardsTable).where(eq(cardsTable.id, c3));
+  const rowBefore = { ...rowAfter, front: 'Before' };
+  const legacyId = 'legacy-undo';
+  handle.sqlite.prepare("INSERT INTO mcp_records (kind, id, user_id, connection_id, value, expires_at) VALUES ('activity', ?, 'u1', '', ?, ?)")
+    .run(legacyId, JSON.stringify({
+      id: legacyId, time: Date.now(), connectionId: '', name: 'You', revision: 0, userId: 'u1',
+      summary: 'Legacy edit', icon: 'edit', parts: [], outcome: 'Completed', undoable: true,
+      undo: { type: 'cards', ids: [c3], before: [rowBefore], after: digest([rowAfter]) },
+    }), Date.now() + 86_400_000);
+  const legacy = (await history()).find((a) => a.id === legacyId)!;
+  assert.equal(legacy.undoable, true);
+  await undo(legacy);
+  assert.equal((await card(s, c3)).front, 'Before');
+});
+
+test('imported keeps the word Imported after its cards are permanently deleted', async (t) => {
+  const { call, history, stack } = await setup(t);
+  const s = await stack('Import');
+  await call('POST', `/api/transfer/stacks/${s}/import`, { format: 'json', content: JSON.stringify({ cards: [{ front: 'Secret import', back: '' }] }) });
+  const cards = (await call('GET', '/api/cards?stackId=' + s)).cards;
+  await call('DELETE', '/api/cards/' + cards[0].id);
+  const bin = (await call('GET', '/api/library/trash')).events[0].id;
+  await call('DELETE', '/api/library/trash/' + bin);
+  const lines = say(await history());
+  assert.ok(lines.includes('Imported 1 card to Import'), JSON.stringify(lines));
+});

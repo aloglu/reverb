@@ -531,7 +531,7 @@ define(
             updatedAt: Date.now(),
           })
           .where(eq(stacks.id, s.id));
-        ctx.done = { icon: 'stack', summary: 'Renamed ' + s.name + ' to ' + p.name };
+        ctx.done = p.name === s.name ? null : { icon: 'stack', summary: 'Renamed ' + s.name + ' to ' + p.name };
         return { name: p.name };
       },
     };
@@ -552,7 +552,7 @@ define(
       stacks: [s.id],
       run: async () => {
         await ctx.db.update(stacks).set({ tabColor: p.tabColor, updatedAt: Date.now() }).where(eq(stacks.id, s.id));
-        ctx.done = { icon: 'stack', summary: 'Changed the color of ' + s.name };
+        ctx.done = p.tabColor === s.tabColor ? null : { icon: 'stack', summary: 'Changed the color of ' + s.name };
         return { tabColor: p.tabColor };
       },
     };
@@ -581,7 +581,7 @@ define(
             .update(stacks)
             .set({ sortOrder: rows[i].sortOrder, updatedAt: Date.now() })
             .where(eq(stacks.id, s));
-        ctx.done = { icon: 'stack', summary: 'Reordered the stacks' };
+        ctx.done = p.stackIds.every((id, i) => rows[i].id === id) ? null : { icon: 'stack', summary: 'Reordered the stacks' };
         return { updated: rows.length };
       },
     };
@@ -616,6 +616,7 @@ define(
       run: async () => {
         const ids = await makeCards(ctx.db, ctx.userId, s.id, fresh);
         if (ids.length) await rememberCards(ctx, ids);
+        else ctx.done = null;
         return { ids, duplicates: p.cards.filter((c) => !fresh.includes(c)).map((c) => c.front) };
       },
     };
@@ -1026,6 +1027,7 @@ define(
     run: async () => {
       const eventId = await trashBatch(ctx.db, ctx.userId, p.batchId, ctx.grant.name);
       if (eventId) await rememberTrash(ctx, eventId);
+      else ctx.done = null;
       return { discarded: true };
     },
   }),
