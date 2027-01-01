@@ -7,7 +7,7 @@ import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
 import { record, recordTrashed, recordValues } from '../services/history.js';
-import { ensureDefaultPreset } from '../services/presets.js';
+import { ensureDefaultPreset, loadStudyOptions } from '../services/presets.js';
 import { makeStack, trashCards } from '../services/library.js';
 import { libraryRevision } from '../mcp/store.js';
 import type { TransactionRunner } from '../db/client.js';
@@ -59,6 +59,11 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
       .where(eq(reviewLogs.userId, session.user.id))
       .groupBy(answerStackId);
 
+    // "Today only" limits end with the day, so tomorrow's limits say what comes back then.
+    const tomorrow = userStacks.some((st) => st.limitsTodayDay === todayKey)
+      ? await loadStudyOptions(db, session.user.id, studyDayKey(plan.dayEnd, session.user.preferences.timeZone))
+      : plan.options;
+    const nextByStack = nextReviews(plan, counts.byStack, tomorrow.limitsFor, session.user.preferences.timeZone);
     const enriched = userStacks.map((st) => {
       const row = perStack.find((r) => r.stackId === st.id);
       const totalCards = row?.total ?? 0;
@@ -75,6 +80,7 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
         matureCount,
         // After the history is cleared, the cards still know when they were last answered.
         lastReviewAt: lastByStack.find((r) => r.stackId === st.id)?.at ?? row?.lastReview ?? null,
+        nextDueAt: nextByStack.get(st.id) ?? null,
         study: {
           presetId: st.presetId && plan.options.presets.has(st.presetId) ? st.presetId : plan.options.defaultPreset.id,
           newLimit: st.newLimit,
@@ -212,6 +218,39 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
   });
 
   return app;
+}
+
+/**
+ * When each stack with nothing left to study today has cards again, by the planner's rules
+ * (see todaySummary). Cards that today's limits hold back come with the next study day.
+ */
+function nextReviews(
+  plan: Awaited<ReturnType<typeof loadStudyPlanInput>>,
+  dueByStack: Map<string, number>,
+  limitsTomorrow: (stackId: string) => { newPerDay: number; reviewsPerDay: number },
+  timeZone: string,
+) {
+  const first = new Map<string, { review: number; learning: number; held: boolean }>();
+  for (const card of plan.candidates) {
+    if (dueByStack.get(card.stackId)) continue;
+    let own = first.get(card.stackId);
+    if (!own) first.set(card.stackId, (own = { review: Infinity, learning: Infinity, held: false }));
+    if (card.state === 0) own.held ||= limitsTomorrow(card.stackId).newPerDay > 0;
+    else if (card.state === 2) {
+      if (card.due >= plan.dayEnd) own.review = Math.min(own.review, card.due);
+      else own.held ||= limitsTomorrow(card.stackId).reviewsPerDay > 0;
+    } else own.learning = Math.min(own.learning, card.due);
+  }
+  const next = new Map<string, number>();
+  for (const [stackId, own] of first) {
+    const at = Math.min(
+      own.held ? plan.dayEnd : Infinity,
+      own.review === Infinity ? Infinity : studyDayBounds(own.review, timeZone).start,
+      own.learning - plan.learnAheadMs,
+    );
+    if (at !== Infinity) next.set(stackId, at);
+  }
+  return next;
 }
 
 /** The answers that set the time estimate. Fewer than this gives no estimate. */

@@ -53,6 +53,8 @@ export interface StackSummary {
   matureCount: number;
   /** The time of the last answer in this stack, or null. */
   lastReviewAt: number | null;
+  /** When a stack with nothing due has cards again, or null. */
+  nextDueAt: number | null;
   createdAt: number;
   study: StackStudyOptions;
 }

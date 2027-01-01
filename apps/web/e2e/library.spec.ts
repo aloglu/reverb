@@ -250,7 +250,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await activityDialog.getByRole('button', { name: 'Close' }).click();
   await expect(activityDialog).toHaveCount(0);
   await nav.getByRole('button', { name: /Today/ }).click();
-  await expect(folder).toContainText('0 cards');
+  await expect(folder).toContainText('Add cards to start');
 
   // While Today is open an external client creates a stack and targets it.
   const created = await sendTool('create_stack', { name: 'Camera ' + randomUUID().slice(0, 8) });
@@ -261,10 +261,10 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(page.locator('.ac-main')).toBeEnabled();
   await button(page, 'Back').click();
   await nav.getByRole('button', { name: /Today/ }).click();
-  await expect(page.locator('.folder-words').filter({ hasText: created.name })).toContainText('0 cards');
+  await expect(page.locator('.folder-words').filter({ hasText: created.name })).toContainText('Add cards to start');
   const external = await sendTool('create_stack', { name: 'External ' + randomUUID().slice(0, 8) });
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await expect(page.locator('.folder-words').filter({ hasText: external.name })).toContainText('0 cards');
+  await expect(page.locator('.folder-words').filter({ hasText: external.name })).toContainText('Add cards to start');
   await button(page, 'Edit ' + external.name).click();
   await expect(page.getByText('No cards in this stack yet.')).toBeVisible();
   const change = await sendTool('create_cards', { stackId: external.id, cards: [{ front: 'Added remotely' }] });

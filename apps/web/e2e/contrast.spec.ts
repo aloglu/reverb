@@ -162,7 +162,7 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
     { front: 'Contrast {{check}} card', back: 'Back side', hint: 'A hint' },
     { front: 'Second card', back: 'Answer' },
   ]);
-  // Tags in every colour a user can choose, and a stack with nothing due (green "clear" tag).
+  // Tags in every colour a user can choose, and a stack with nothing due (green "done today" tag).
   for (const tabColor of ['easy', 'good', 'hard', 'plum', 'teal', 'rose', 'slate']) {
     const tagged = await makeStack(page, [{ front: `Tag ${tabColor}`, back: 'x' }]);
     expect((await page.request.patch(`/api/stacks/${tagged.id}`, { data: { tabColor } })).ok()).toBe(true);

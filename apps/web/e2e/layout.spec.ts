@@ -109,7 +109,7 @@ test('home: the Today folder shows the cards due and studies all stacks', async 
   await expect(cardFront(page)).toBeVisible();
 });
 
-test('home: with nothing due, the Today folder is clear and offers Free Practice', { tag: '@once' }, async ({ page }) => {
+test('home: with nothing due, the Today folder is done and offers Free Practice', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Nothing due', back: 'x' }]);
   const nextDueAt = Date.now() + 3 * 3600_000;
   await page.route('**/api/stacks', async (route) => {
@@ -129,12 +129,12 @@ test('home: with nothing due, the Today folder is clear and offers Free Practice
   await expect(page.getByText(stack.name)).toBeVisible();
   const today = page.locator('.pile');
   await expect(today).toHaveAttribute('data-state', 'clear');
-  await expect(today.locator('.pile-tag')).toHaveText('clear');
-  await expect(today).toContainText('All clear');
+  await expect(today.locator('.pile-tag')).toHaveText('done');
+  await expect(today).toContainText('Done for today');
   await expect(today).toContainText('You reviewed 4 today');
   await expect(today).toContainText('Next card');
   await expect(page.getByRole('button', { name: /^Start review/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'All clear. Practice anyway' }).click();
+  await page.getByRole('button', { name: 'Done for today. Free Practice' }).click();
   await expect(page).toHaveURL(/\/study$/);
   // Free Practice: the answers do not change the schedule.
   await expect(page.getByText('Free Practice').first()).toBeVisible();

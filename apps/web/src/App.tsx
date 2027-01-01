@@ -641,6 +641,12 @@ export function App() {
               if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
               navigateTo('study', target.slug);
             }}
+            onPracticeStack={(stk) => {
+              if (preferences.textToSpeech) unlockSpeechAudio(deviceVoiceOnly());
+              playClick(320, 0.024);
+              setPracticeStart(true);
+              navigateTo('study', stk.slug);
+            }}
             onOpenIndex={(stk) => {
               navigateTo('index', stk.slug);
             }}

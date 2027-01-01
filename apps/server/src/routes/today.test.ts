@@ -10,7 +10,7 @@ import { studyDayBounds } from '../services/studyPlan.js';
 
 interface StacksBody {
   totalDue: number;
-  stacks: { id: string; lastReviewAt: number | null }[];
+  stacks: { id: string; lastReviewAt: number | null; nextDueAt: number | null }[];
   today: { reviewed: number; msPerCard: number | null; nextDueAt: number | null; limitReached: boolean };
 }
 
@@ -44,6 +44,8 @@ test('the home screen data: last review per stack, answers today, time per card,
     // A review card shows from the start of the study day it falls in (4 AM), not at its exact time.
     const reviewFrom = studyDayBounds(now + 3 * 86_400_000, 'UTC').start;
     assert.deepEqual(body.today, { reviewed: 0, msPerCard: null, nextDueAt: reviewFrom, limitReached: false });
+    assert.equal(body.stacks.find((s) => s.id === 'stk_a')!.nextDueAt, reviewFrom);
+    assert.equal(body.stacks.find((s) => s.id === 'stk_b')!.nextDueAt, null);
 
     // A learning card shows when it is within the learn ahead limit (20 minutes by default).
     handle.sqlite.exec(`
@@ -86,6 +88,8 @@ test('the home screen data: last review per stack, answers today, time per card,
     body = await get();
     assert.equal(body.totalDue, 0);
     assert.equal(body.today.limitReached, true);
+    // The limit was for today only: the card comes back with the next study day.
+    assert.equal(body.stacks.find((s) => s.id === 'stk_b')!.nextDueAt, studyDayBounds(now, 'UTC').end);
   } finally {
     handle.close();
   }

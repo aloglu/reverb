@@ -805,11 +805,11 @@ body {
   .stack-grid[data-many="true"] > .pile { margin-bottom: 8px; }
   [data-many="true"] > .folder { padding-top: 0; }
   [data-many="true"] > .folder > .folder-sheet { display: none; }
-  /* The tag moves from the back sheet to the row itself, beside Edit. */
+  /* The tag moves from the back sheet to the row itself, beside the icons. */
   [data-many="true"] > .folder > .folder-sheet-2 { position: static; z-index: auto; border: 0; background: none; transform: none; }
   [data-many="true"] .folder-tab {
     top: 50%;
-    right: 62px;
+    right: 92px;
     bottom: auto;
     left: auto;
     z-index: 4;
@@ -824,9 +824,9 @@ body {
     gap: 12px;
     padding: 12px 14px 12px 16px;
   }
-  [data-many="true"] .folder-words { flex: 1; padding-right: 72px; }
+  [data-many="true"] .folder-words { flex: 1; padding-right: 88px; }
   [data-many="true"] .folder-open { font-size: 16px; }
-  [data-many="true"] .folder-foot { padding: 0; border: 0; }
+  [data-many="true"] .folder-foot { padding: 0; margin: 0; border: 0; }
   [data-many="true"] .folder-last { display: none; }
 }
 @media (min-width: 900px) {
@@ -989,7 +989,7 @@ body {
 .slot-link { margin-left: -8px; }
 
 /* A stack folder's name is its button. The hit area covers the front card;
-   the Edit link sits above it. */
+   the icons sit above it. */
 .folder-open {
   border: 0;
   background: none;
@@ -1009,7 +1009,34 @@ body {
 }
 .folder-open:focus-visible { outline: none; }
 .folder-open:focus-visible::after { outline: 2px solid var(--ink); outline-offset: 3px; border-radius: 16px; }
-.folder .index-link { position: relative; z-index: 5; }
+
+/* Free Practice and Edit: two quiet icons on the line under the name. */
+.folder-foot { padding-top: 7px; margin-bottom: -4px; }
+.folder-keys { display: flex; gap: 2px; margin-right: -9px; flex: none; }
+.folder-key {
+  position: relative;
+  z-index: 5;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 10px;
+  background: none;
+  color: var(--ink-2);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.folder-key svg { width: 18px; height: 18px; }
+.folder-key:active:not(:where([data-dismissing] *)) { background: var(--well); color: var(--ink); }
+@media (hover: hover) {
+  .folder-key:hover { background: var(--well); color: var(--accent); }
+}
+@media (pointer: coarse) {
+  .folder-keys { gap: 0; margin-right: -13px; }
+  .folder-key { width: 44px; }
+  .folder-key::after { content: ''; position: absolute; inset: -4px 0; }
+}
 
 .cloze-slot {
   display: inline-block;

@@ -5,6 +5,7 @@ import { playClick } from '../lib/sound';
 import { motionReduced, useHeld } from '../lib/presence';
 import { Swap } from '../components/Swap';
 import { useScreenBackMs, useScreenReady, useScreenShown } from '../components/ScreenStage';
+import { Icon } from './create/icons';
 import { resolveTagBackground, resolveTagInk } from '../lib/tagColors';
 
 interface BoxScreenProps {
@@ -18,6 +19,8 @@ interface BoxScreenProps {
   onAddCards: () => void;
   onNewStack: () => void;
   onStudyStack: (stackId: string) => void;
+  /** Free Practice with one stack. */
+  onPracticeStack: (stack: StackSummary) => void;
   onOpenIndex: (stack: StackSummary) => void;
   onOpenHelp: () => void;
   /** False until the first stack list arrives from the server. */
@@ -32,7 +35,7 @@ const FULL_FOLDERS = 5;
  * the same size as a stack, so every row and column lines up. With nothing
  * to show, that place is a dashed outline.
  */
-export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPractice, onAddCards, onNewStack, onStudyStack, onOpenIndex, onOpenHelp }: BoxScreenProps) {
+export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPractice, onAddCards, onNewStack, onStudyStack, onPracticeStack, onOpenIndex, onOpenHelp }: BoxScreenProps) {
   const totalCards = stacks.reduce((sum, st) => sum + st.totalCards, 0);
   const noStacks = stacks.length === 0;
   // Before the stacks arrive, the list is empty but that does not mean "no stacks":
@@ -60,11 +63,11 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
         )}
 
         {stacks.map((stack) => {
-          // An empty stack has a grey tag: it is neither due nor clear.
+          // An empty stack has a grey tag: it is neither due nor done.
           const empty = stack.totalCards === 0;
           const tabBg = empty ? 'var(--ink-3)' : resolveTagBackground(stack.tabColor, stack.dueCount);
           const tabInk = empty ? 'var(--surface)' : resolveTagInk(stack.tabColor, stack.dueCount);
-          const tag = stack.totalCards === 0 ? 'empty' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'clear';
+          const tag = empty ? 'no cards' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'done today';
           return (
             <div key={stack.id} className="folder">
               <div className="folder-sheet-2">
@@ -79,7 +82,7 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
                   <button
                     type="button"
                     className="folder-open text-[19px] font-bold tracking-tight leading-snug [overflow-wrap:anywhere]"
-                    aria-label={`${stack.totalCards === 0 ? 'Add cards to' : 'Study'} ${stack.name}, ${tag}`}
+                    aria-label={`${empty ? 'Add cards to' : 'Study'} ${stack.name}, ${tag}`}
                     onClick={() => {
                       playClick(340);
                       onStudyStack(stack.id);
@@ -88,23 +91,32 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
                     {stack.name}
                   </button>
                   <div className="text-xs font-medium tabular-nums" style={{ color: 'var(--ink-3)' }}>
-                    {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
+                    {empty ? 'Add cards to start' : `${stack.totalCards} ${stack.totalCards === 1 ? 'card' : 'cards'}`}
                   </div>
                 </div>
-                <div className="folder-foot flex items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--line)' }}>
+                <div className="folder-foot flex items-center justify-between gap-2 border-t" style={{ borderColor: 'var(--line)' }}>
                   <span className="folder-last text-xs font-medium" style={{ color: 'var(--ink-3)' }}>
-                    {lastReviewText(stack.lastReviewAt)}
+                    {empty ? '' : stack.dueCount === 0 && stack.nextDueAt ? nextReviewText(stack.nextDueAt) : lastReviewText(stack.lastReviewAt)}
                   </span>
-                  <button
-                    className="index-link"
-                    onClick={() => {
-                      playClick(360);
-                      onOpenIndex(stack);
-                    }}
-                    aria-label={`Edit ${stack.name}`}
-                  >
-                    Edit
-                  </button>
+                  <span className="folder-keys">
+                    {!empty && (
+                      <button type="button" className="folder-key" title="Free Practice" aria-label={`Free Practice with ${stack.name}`} onClick={() => onPracticeStack(stack)}>
+                        <Icon name="shuffle" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="folder-key"
+                      title="Edit"
+                      aria-label={`Edit ${stack.name}`}
+                      onClick={() => {
+                        playClick(360);
+                        onOpenIndex(stack);
+                      }}
+                    >
+                      <Icon name="pencil" />
+                    </button>
+                  </span>
                 </div>
               </div>
             </div>
@@ -369,7 +381,10 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
 
   const dueStacks = stacks.filter((st) => st.dueCount > 0);
   const heldDueStacks = useHeld(dueStacks, state === 'due');
-  const from = heldDueStacks.length === 1 ? `From ${heldDueStacks[0].name}` : `From ${heldDueStacks.length} stacks`;
+  const source = heldDueStacks.length === 1 ? heldDueStacks[0].name : `${heldDueStacks.length} stacks`;
+  // The daily limit for all stacks can hold cards back: then Today has fewer than its stacks together.
+  const limited = useHeld(dueStacks.reduce((sum, st) => sum + st.dueCount, 0) > liveDue, state === 'due');
+  const from = `${limited ? 'Your daily limit, from' : 'From'} ${source}`;
   const minutes = today?.msPerCard ? (shownDue * today.msPerCard) / 60000 : null;
   const estimate = minutes === null ? null : minutes < 1 ? 'Under a minute' : `About ${Math.round(minutes)} ${Math.round(minutes) === 1 ? 'minute' : 'minutes'}`;
   const reviewed = today?.reviewed ?? 0;
@@ -382,7 +397,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   const label =
     liveState === 'due'
       ? `Start review: ${liveDue} ${liveDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`
-      : 'All clear. Practice anyway';
+      : 'Done for today. Free Practice';
 
   // The words beside the number and the time line belong to this effect too: when the count
   // changes, the words that change roll with the number (see rollWords), in the same frame.
@@ -423,7 +438,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
         />
       ))}
       <span className="pile-carrier" aria-hidden="true" ref={carrierRef as React.RefObject<HTMLSpanElement>}>
-        <span className="pile-tag">{state === 'due' ? 'today' : 'clear'}</span>
+        <span className="pile-tag">{state === 'due' ? 'today' : 'done'}</span>
       </span>
       <span className="pile-top" ref={topRef as React.RefObject<HTMLSpanElement>}>
         <Swap as="span" id={state}>
@@ -440,7 +455,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
             </>
           ) : (
             <>
-              <span className="pile-title">All clear</span>
+              <span className="pile-title">Done for today</span>
               <span className="pile-meta">{clearNote}</span>
             </>
           )}
@@ -455,7 +470,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
             )}
           </Swap>
           <span className={`pile-key ${state === 'clear' ? 'plain' : ''}`} aria-hidden="true">
-            {state === 'due' ? 'Start Review' : 'Practice'}
+            {state === 'due' ? 'Start Review' : 'Free Practice'}
           </span>
         </span>
       </span>
@@ -555,6 +570,12 @@ function lastReviewText(at: number | null): string {
   if (days === 1) return 'Reviewed yesterday';
   if (days < 30) return `Reviewed ${days} days ago`;
   return `Reviewed on ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+}
+
+/** "Next review at 6:40 PM", "Next review tomorrow" or "Next review on Dec 9". */
+function nextReviewText(at: number): string {
+  const tomorrow = Math.round((startOfDay(at) - startOfDay(Date.now())) / DAY_MS) === 1;
+  return `Next review ${tomorrow ? 'tomorrow' : nextDueText(at)}`;
 }
 
 /** "at 6:40 PM", "tomorrow at 9:10 AM" or "on Dec 9". */
