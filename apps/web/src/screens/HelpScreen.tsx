@@ -38,7 +38,7 @@ const GUIDE_ITEMS: { id?: string; title: string; body: string }[] = [
   },
   {
     title: 'FSRS vs. Free Practice',
-    body: 'FSRS mode shows only cards due today and updates their schedule when you rate them. Free Practice lets you drill any stack whenever you want without changing your FSRS schedule.',
+    body: 'FSRS mode shows only cards due today and updates their schedule when you rate them. Free Practice shuffles all the cards of a stack, with no daily limits, and does not change your FSRS schedule. A card you rate Again comes back later in the session. Stop whenever you want.',
   },
   {
     title: 'Flip vs. Typed recall',

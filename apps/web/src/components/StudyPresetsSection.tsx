@@ -1,14 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { rememberPresets, settingsData } from '../lib/settingsData';
 import { apiFetch, type StudyPreset } from '../lib/api';
-import { canAutoFocus } from '../lib/presence';
+import { canAutoFocus, useHeld } from '../lib/presence';
 import { MenuButton } from './MenuButton';
-import { NumberField, Reveal } from './Field';
+import { NumberField } from './Field';
 import { Select } from './Select';
 import { SheetModal } from './ModalPortal';
 import { Warning } from './Warning';
 
 type NameMode = 'add' | 'clone' | 'rename' | null;
+
+/** The title and the key of the name popup. */
+function nameWords(mode: NameMode, preset: string) {
+  if (mode === 'clone') return { title: `Copy “${preset}”`, action: 'Copy Preset' };
+  if (mode === 'rename') return { title: 'Rename Preset', action: 'Rename' };
+  return { title: 'New Preset', action: 'Add Preset' };
+}
 
 /**
  * Study options presets: each stack uses one preset, and a change
@@ -21,13 +28,14 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
   const [nameMode, setNameMode] = useState<NameMode>(null);
   const [nameDraft, setNameDraft] = useState('');
   const [confirmDelete, setConfirmDelete] = useState(false);
-  // The panel below the preset row keeps its last content while it closes.
-  const lastMode = useRef<NameMode>(null);
-  if (nameMode) lastMode.current = nameMode;
-  const shownMode = nameMode ?? lastMode.current;
+  // The popup keeps its words while it closes, also when the list already shows another preset.
+  const names = useHeld(nameWords(nameMode, presets.find((p) => p.id === selectedId)?.name ?? ''), nameMode !== null);
   const nameInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
-    if (nameMode && canAutoFocus()) nameInput.current?.focus({ preventScroll: true });
+    if (!nameMode || !canAutoFocus()) return;
+    // After the popup has taken the focus.
+    const raf = window.requestAnimationFrame(() => nameInput.current?.select());
+    return () => window.cancelAnimationFrame(raf);
   }, [nameMode]);
   const [busy, setBusy] = useState(false);
 
@@ -147,7 +155,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
                 { label: 'Rename…', onSelect: () => startName('rename') },
                 ...(selected.isDefault
                   ? []
-                  : [{ label: 'Delete…', onSelect: () => { setNameMode(null); setConfirmDelete(true); }, danger: true }]),
+                  : [{ label: 'Delete…', onSelect: () => setConfirmDelete(true), danger: true }]),
               ]}
             >
               <svg className="w-4 h-4" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -160,11 +168,7 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
               id="preset-select"
               ariaLabel="Preset"
               value={selected.id}
-              onChange={(v) => {
-                setSelectedId(v);
-                setNameMode(null);
-                setConfirmDelete(false);
-              }}
+              onChange={setSelectedId}
               options={presets.map((p) => ({
                 value: p.id,
                 label: p.name,
@@ -173,29 +177,6 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
             />
           </div>
         </div>
-
-        <Reveal open={!!nameMode}>
-        <div className="px-4 py-3 border-b" style={{ borderColor: 'var(--line)', background: 'var(--well)' }}>
-          <form className="flex items-center gap-2" onSubmit={submitName}>
-            <input
-              className="t-input flex-1 min-w-0"
-              value={nameDraft}
-              onChange={(e) => setNameDraft(e.target.value)}
-              maxLength={40}
-              ref={nameInput}
-              placeholder={shownMode === 'add' ? 'Name of the new preset' : 'Preset name'}
-              aria-label={shownMode === 'add' ? 'Name of the new preset' : shownMode === 'clone' ? 'Name of the copy' : 'New name'}
-              required
-            />
-            <button type="button" className="t-btn" onClick={() => setNameMode(null)}>
-              Cancel
-            </button>
-            <button type="submit" className="t-btn primary" disabled={busy || !nameDraft.trim()}>
-              {shownMode === 'rename' ? 'Rename' : shownMode === 'clone' ? 'Copy' : 'Add Preset'}
-            </button>
-          </form>
-        </div>
-        </Reveal>
 
         <NumberSetting
           key={`${selected.id}-new`}
@@ -245,6 +226,36 @@ export function StudyPresetsSection({ onToast, stacksVersion, onOpenHelp }: { on
           )}
         </p>
       </div>
+
+      <SheetModal open={nameMode !== null} ariaLabel={names.title} onClose={() => !busy && setNameMode(null)} maxWidthClass="max-w-sm">
+        <form className="flex flex-col gap-4" onSubmit={submitName}>
+          <h2 className="text-base font-bold [overflow-wrap:anywhere]">{names.title}</h2>
+          <div className="flex flex-col gap-1">
+            <label htmlFor="preset-name" className="text-xs font-semibold" style={{ color: 'var(--ink-2)' }}>
+              Name
+            </label>
+            <input
+              id="preset-name"
+              ref={nameInput}
+              className="t-input w-full"
+              value={nameDraft}
+              onChange={(e) => setNameDraft(e.target.value)}
+              maxLength={40}
+              autoComplete="off"
+              placeholder="Slow, Exam Week…"
+              required
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" className="t-btn" disabled={busy} onClick={() => setNameMode(null)}>
+              Cancel
+            </button>
+            <button type="submit" className="t-btn primary" disabled={busy || !nameDraft.trim()}>
+              {names.action}
+            </button>
+          </div>
+        </form>
+      </SheetModal>
 
       <SheetModal open={confirmDelete} ariaLabel="Delete Preset" noFields onClose={() => !busy && setConfirmDelete(false)} maxWidthClass="max-w-sm">
         <Warning

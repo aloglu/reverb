@@ -498,3 +498,42 @@ test('POST /api/cards/bulk creates all cards in one request and detects cloze ty
     handle.close();
   }
 });
+
+test('Free Practice gives all the cards that are not paused, shuffled, with no daily limit', async () => {
+  const handle = openDatabase(':memory:');
+  try {
+    await handle.db.insert(users).values({
+      id: 'usr_free',
+      displayName: 'Free',
+      role: 'admin',
+      preferencesJson: JSON.stringify(DEFAULT_USER_PREFERENCES),
+      aiAccessMode: 'off',
+      createdAt: Date.now(),
+    });
+    const session = await createSession(handle.db, testConfig, 'usr_free');
+    const headers = { 'content-type': 'application/json', cookie: `${SESSION_COOKIE_NAME}=${session.rawToken}` };
+    const app = createApp(testConfig, handle);
+    const stk = (await (
+      await app.request('/api/stacks', { method: 'POST', headers, body: JSON.stringify({ name: 'Large' }) })
+    ).json()) as { id: string };
+    const made = (await (
+      await app.request('/api/cards/bulk', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ stackId: stk.id, cards: Array.from({ length: 80 }, (_, i) => ({ front: `Card ${i}`, back: 'x' })) }),
+      })
+    ).json()) as { ids: string[] };
+    await handle.db.update(cards).set({ suspended: true }).where(eq(cards.id, made.ids[0]));
+
+    const ids = async (mode: string) => {
+      const res = await app.request(`/api/study/queue?mode=${mode}&stackId=${stk.id}`, { headers });
+      return ((await res.json()) as { queue: { id: string }[] }).queue.map((c) => c.id);
+    };
+    const [one, two] = [await ids('free'), await ids('free')];
+    assert.deepEqual([...one].sort(), made.ids.slice(1).sort());
+    assert.notDeepEqual(one, two, 'a new order each time');
+    assert.equal((await ids('fsrs')).length, 20, 'daily review keeps its limits');
+  } finally {
+    handle.close();
+  }
+});

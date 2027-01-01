@@ -76,13 +76,51 @@ test('Settings: the preset actions are in a menu with clear names', async ({ pag
   await expect(menu.getByRole('menuitem', { name: /^Copy “.+”…$/ })).toBeVisible();
   await expect(menu.getByRole('menuitem', { name: 'Rename…' })).toBeVisible();
   await menu.getByRole('menuitem', { name: 'New Preset…' }).click();
+  const add = page.getByRole('dialog', { name: 'New Preset' });
+  const field = add.getByRole('textbox', { name: 'Name' });
+  await expect(field).toBeVisible();
   if (info.project.name === 'phone') {
-    await expect(page.getByLabel('Name of the new preset')).not.toBeFocused();
+    await expect(field).not.toBeFocused();
   } else {
-    await expect(page.getByLabel('Name of the new preset')).toBeFocused();
+    await expect(field).toBeFocused();
   }
-  await page.getByRole('button', { name: 'Cancel' }).click();
-  await expect(page.getByLabel('Name of the new preset')).toBeHidden();
+  await add.getByRole('button', { name: 'Cancel' }).click();
+  await expect(add).toHaveCount(0);
+});
+
+test('Settings: a preset is added, copied and renamed in a popup', { tag: '@once' }, async ({ page }) => {
+  const name = `Slow ${Date.now().toString(36)}`;
+  await page.goto('/settings');
+  const open = async (item: string) => {
+    await page.getByRole('button', { name: 'Preset actions' }).click();
+    await page.getByRole('menuitem', { name: item }).click();
+  };
+  const selected = page.locator('#preset-select option:checked');
+
+  await open('New Preset…');
+  let box = page.getByRole('dialog', { name: 'New Preset' });
+  await expect(box.getByRole('button', { name: 'Add Preset' })).toBeDisabled();
+  await box.getByRole('textbox', { name: 'Name' }).fill(name);
+  await box.getByRole('button', { name: 'Add Preset' }).click();
+  await expect(box).toHaveCount(0);
+  await expect(selected).toContainText(name);
+
+  await open(`Copy “${name}”…`);
+  box = page.getByRole('dialog', { name: `Copy “${name}”` });
+  await expect(box.getByRole('textbox', { name: 'Name' })).toHaveValue(`${name} copy`);
+  await box.getByRole('button', { name: 'Copy Preset' }).click();
+  await expect(box).toHaveCount(0);
+  await expect(selected).toContainText(`${name} copy`);
+
+  await open('Rename…');
+  box = page.getByRole('dialog', { name: 'Rename Preset' });
+  await box.getByRole('textbox', { name: 'Name' }).fill(`${name} two`);
+  await box.getByRole('button', { name: 'Rename' }).click();
+  await expect(box).toHaveCount(0);
+  await expect(selected).toContainText(`${name} two`);
+
+  const { presets } = (await (await page.request.get('/api/presets')).json()) as { presets: { id: string; name: string }[] };
+  for (const p of presets.filter((p) => p.name.startsWith(name))) await page.request.delete(`/api/presets/${p.id}`);
 });
 
 test('Stats: the heatmap names the weekdays and the row dates, and marks today', { tag: '@once' }, async ({ page }) => {

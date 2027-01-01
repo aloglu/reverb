@@ -133,6 +133,44 @@ test('Free Practice does not change the schedule', { tag: '@once' }, async ({ pa
   expect(after.isDue).toBe(true);
 });
 
+test('Free Practice has all the cards of a stack, brings back Again, and can start over', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, Array.from({ length: 35 }, (_, i) => ({ front: `Practice ${i}`, back: 'x' })));
+  await page.goto(`/study/${stack.slug}`);
+  await openOptions(page);
+  await page.getByRole('button', { name: 'Free Practice' }).click();
+  await closeOptions(page);
+  await expect(page.getByText('0 / 35')).toBeVisible();
+
+  // Again: the card is added once more, and Undo takes it out.
+  const first = await cardFront(page).innerText();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('1');
+  await expect(page.getByText('1 / 36')).toBeVisible();
+  await expect(cardFront(page)).not.toHaveText(first);
+  await page.getByRole('button', { name: 'Undo last rating' }).click();
+  await expect(page.getByText('0 / 35')).toBeVisible();
+  await expect(cardFront(page)).toHaveText(first);
+});
+
+test('the last practice card comes straight back after Again, and Practice Again starts over', { tag: '@once' }, async ({ page }) => {
+  const stack = await makeStack(page, [{ front: 'Only one', back: 'x' }]);
+  await page.goto(`/study/${stack.slug}`);
+  await openOptions(page);
+  await page.getByRole('button', { name: 'Free Practice' }).click();
+  await closeOptions(page);
+  await expect(page.locator('.practice-badge')).toBeVisible();
+  await page.keyboard.press('Space');
+  await page.keyboard.press('1');
+  await expect(page.getByText('1 / 2')).toBeVisible();
+  await expect(cardFront(page)).toContainText('Only one');
+  await page.keyboard.press('Space');
+  await page.keyboard.press('3');
+  await expect(page.getByText('Session complete')).toBeVisible();
+  await page.getByRole('button', { name: 'Practice Again' }).click();
+  await expect(page.getByText('0 / 1')).toBeVisible();
+  await expect(cardFront(page)).toContainText('Only one');
+});
+
 test('cloze card hides the word on the front and shows it on the back; hints open on request', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [
     { front: 'Mitochondria are the {{powerhouse}} of the cell', cardType: 'cloze', hint: 'Energy' },

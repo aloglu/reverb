@@ -3,7 +3,7 @@ import type {AuthUser} from '../auth/session.js';
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { z } from 'zod';
-import { eq, and, asc, desc, inArray, sql } from 'drizzle-orm';
+import { eq, and, desc, inArray, sql } from 'drizzle-orm';
 import { isLeechWarning, ratingSchema, recallModeSchema, studyModeSchema } from '@reverb/shared';
 import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
@@ -60,12 +60,12 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
 
     const stackId = c.req.query('stackId');
     const mode = c.req.query('mode') === 'free' ? 'free' : 'fsrs';
-    const rawLimit = Number.parseInt(c.req.query('limit') ?? '', 10);
-    const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 30;
     const now = Date.now();
 
     let rows: { card: typeof cards.$inferSelect; stackName: string }[];
     if (mode === 'fsrs') {
+      const rawLimit = Number.parseInt(c.req.query('limit') ?? '', 10);
+      const limit = Number.isFinite(rawLimit) ? Math.min(100, Math.max(1, rawLimit)) : 30;
       // Today's cards under the daily limits. Studying one stack uses that
       // stack's limits; studying all stacks also caps the total.
       const plan = await loadStudyPlanInput(db, session.user.id, session.user.preferences, now, stackId || undefined);
@@ -81,6 +81,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
       const order = new Map(ids.map((id, i) => [id, i]));
       rows = found.sort((a, b) => order.get(a.card.id)! - order.get(b.card.id)!);
     } else {
+      // Free Practice: all the cards, shuffled. It has no daily limits.
       const conditions = [eq(cards.userId, session.user.id), eq(cards.suspended, false)];
       if (stackId) conditions.push(eq(cards.stackId, stackId));
       rows = await db
@@ -88,8 +89,7 @@ export function createStudyRoutes(db: ReverbDb, config: ServerConfig, transactio
         .from(cards)
         .innerJoin(stacks, eq(cards.stackId, stacks.id))
         .where(and(...conditions))
-        .orderBy(asc(cards.due), asc(cards.createdAt))
-        .limit(limit);
+        .orderBy(sql`random()`);
     }
 
     // FSRS options come from each card's stack preset, for the interval previews.

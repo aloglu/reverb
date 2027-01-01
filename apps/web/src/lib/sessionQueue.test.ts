@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from './sessionQueue';
+import { formatWait, msUntilShowable, pickWaiting, practiceRepeatAt, type WaitingCard } from './sessionQueue';
 
 const MIN = 60_000;
 const NOW = 1_000_000;
@@ -23,6 +23,12 @@ test('at the end of the queue, the learn ahead limit shows a card early', () => 
 
 test('the earliest waiting card comes first', () => {
   assert.equal(pickWaiting([w(NOW + 9 * MIN, 'b'), w(NOW + 2 * MIN, 'a')], 5, 5, NOW, 20 * MIN), 1);
+});
+
+test('in Free Practice, a forgotten card comes back after ten others, or last', () => {
+  assert.equal(practiceRepeatAt(0, 264), 11);
+  assert.equal(practiceRepeatAt(2, 5), 5);
+  assert.equal(practiceRepeatAt(4, 5), 5, 'the last card comes straight back');
 });
 
 test('time until a waiting card can be shown, and its label', () => {

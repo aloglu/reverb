@@ -34,6 +34,14 @@ export function pickWaiting<T>(
   return -1;
 }
 
+/** Free Practice: how many other cards come before a card answered "Again" is shown again. */
+const PRACTICE_GAP = 10;
+
+/** The queue position where a practice card answered "Again" at `idx` comes back. With few cards left, it comes last. */
+export function practiceRepeatAt(idx: number, queueLength: number): number {
+  return Math.min(idx + 1 + PRACTICE_GAP, queueLength);
+}
+
 /** Milliseconds until the first waiting card can be shown at the end of a session. */
 export function msUntilShowable<T>(waiting: WaitingCard<T>[], now: number, learnAheadMs: number): number | null {
   if (waiting.length === 0) return null;

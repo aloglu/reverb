@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { and, asc, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import {
   createPresetSchema,
   updatePresetSchema,
@@ -86,7 +86,7 @@ async function candidates(ctx: Context, s: Study) {
         .select({ id: cards.id })
         .from(cards)
         .where(and(eq(cards.userId, ctx.userId), inArray(cards.stackId, scope), eq(cards.suspended, false)))
-        .orderBy(asc(cards.due), asc(cards.createdAt))
+        .orderBy(sql`random()`)
     )
       .map((r) => r.id)
       .filter((id) => !s.done.includes(id));

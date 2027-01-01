@@ -20,7 +20,7 @@ import {
 } from '../lib/offlineQueue';
 import type { ShowToast } from '../lib/toast';
 import { playClick, playPaperFlip } from '../lib/sound';
-import { formatWait, msUntilShowable, pickWaiting, type WaitingCard } from '../lib/sessionQueue';
+import { formatWait, msUntilShowable, pickWaiting, practiceRepeatAt, type WaitingCard } from '../lib/sessionQueue';
 import { useScreenReady, useScreenShown } from '../components/ScreenStage';
 import { SheetModal } from '../components/ModalPortal';
 import { StudyCardEdit, type StudyCardEditHandle } from './StudyCardEdit';
@@ -496,6 +496,13 @@ export function StudyScreen({
 
       const nearEnd = currentIdx + 3 >= queueRef.current.length;
       setResults((prev) => prev.map((r, i) => (i === currentIdx ? rating : r)));
+      const comesBack = studyMode === 'free' && rating === 1;
+      if (comesBack) {
+        const at = practiceRepeatAt(currentIdx, queueRef.current.length);
+        const repeat: QueueItem = { ...current, entryKey: `${current.id}#${++entrySeqRef.current}`, fromIdx: currentIdx };
+        setQueue((prev) => [...prev.slice(0, at), repeat, ...prev.slice(at)]);
+        setResults((prev) => [...prev.slice(0, at), null, ...prev.slice(at)]);
+      }
 
       if (advanceTimerRef.current) {
         window.clearTimeout(advanceTimerRef.current);
@@ -506,6 +513,7 @@ export function StudyScreen({
         advanceCard();
       } else {
         lastOutRef.current =
+          !comesBack &&
           currentIdx + 1 >= queueRef.current.length &&
           pickWaiting(waitingRef.current, currentIdx + 1, queueRef.current.length, Date.now(), learnAheadMs) < 0;
         const flyRaw =
@@ -909,7 +917,7 @@ export function StudyScreen({
           className={`rounded-[22px] p-10 text-center flex flex-col items-center justify-center gap-4 min-h-[clamp(340px,54dvh,440px)] sm:min-h-[420px] my-auto sm:my-0`}
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="text-xl font-bold">{queue.length === 0 ? 'Nothing due right now' : 'Session complete'}</div>
+          <div className="text-xl font-bold">{queue.length > 0 ? 'Session complete' : studyMode === 'free' ? 'No cards to practice' : 'Nothing due right now'}</div>
           {(() => {
             if (answered === 0) return null;
             const minutes = Math.max(1, Math.round((Date.now() - sessionStartRef.current) / 60_000));
@@ -950,6 +958,11 @@ export function StudyScreen({
             {studyMode === 'fsrs' && (
               <button className="t-btn" onClick={() => chooseMode('free')}>
                 Free Practice
+              </button>
+            )}
+            {studyMode === 'free' && queue.length > 0 && (
+              <button className="t-btn" onClick={() => loadQueue('free', { stay: true })}>
+                Practice Again
               </button>
             )}
             <button className={`t-btn ${studyMode === 'fsrs' && (scope.dueHere > 0 || (scope.stackId && scope.totalDue > 0)) ? '' : 'primary'}`} onClick={onDone}>
