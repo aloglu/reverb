@@ -6,16 +6,16 @@ import { z } from 'zod';
 import {
   defaultPolicy,
   ratingSchema,
-  type Activity,
   type Approval,
   type ApprovalReview,
   type Connection,
 } from '@reverb/shared';
 import { getSessionUser, parseUserPreferences } from '../auth/session.js';
-import { cards, mcpRecords, retainedMedia, trash } from '../db/schema.js';
+import { cards, mcpRecords, trash } from '../db/schema.js';
 import { undoReview } from '../routes/study.js';
-import { check, DAY, digest, restoreEvent, retain, trashCards } from '../services/library.js';
-import { checkNotOff, define, id, readCards, showFields, stack, tools, type Context, type Operation, type Undo } from './actions.js';
+import { check, DAY, digest, restoreEvent, trashCards } from '../services/library.js';
+import { markUndone, record, undoHolds, type Entry } from '../services/history.js';
+import { checkNotOff, define, id, readCards, showFields, stack, tools, type Context, type Operation } from './actions.js';
 import { connection, drop, get, member, put } from './store.js';
 import './learning.js';
 import './trash.js';
@@ -54,7 +54,6 @@ async function inTransaction<T>(handle: Services['handle'], fn: (loaded?: unknow
     }
   }
 }
-type Entry = Activity & { undo?: Undo; userId: string; revision: number };
 type Pending = {
   view: Approval;
   /** What the owner sees in reverb, if the form leaves something out. */
@@ -139,8 +138,8 @@ async function prepareUndo(ctx: Context, eventId: string, owner = false): Promis
     };
   }
   const rows = await readCards(ctx, undo.ids);
-  check(undo.after === digest(rows), 'A card changed after this action.', 409);
-  const destinations = [...new Set(undo.before.map((c) => c.stackId))];
+  check(undoHolds(undo, rows), 'A card changed after this action.', 409);
+  const destinations = [...new Set(undo.before.flatMap((c) => c.stackId ?? []))];
   for (const s of destinations) await stack(ctx, s);
   return {
     summary,
@@ -165,11 +164,7 @@ async function undoOperation(ctx: Context, eventId: string, owner = false) {
     ...op,
     run: async () => {
       const result = await op.run();
-      await ctx.db
-        .update(mcpRecords)
-        .set({ value: sql`json_remove(json_set(value,'$.undoable',json('false'),'$.outcome','Undone'),'$.undo')` })
-        .where(and(eq(mcpRecords.kind, 'activity'), eq(mcpRecords.id, eventId)));
-      await ctx.db.delete(retainedMedia).where(eq(retainedMedia.eventId, eventId));
+      await markUndone(ctx.db, eventId);
       return result;
     },
   };
@@ -201,27 +196,18 @@ async function execute(ctx: Context, name: string, op: Operation, answer?: Answe
     await notify(ctx.db, ctx.userId, 'drafts', String(result.batchId));
   if (!tools.get(name)!.write || ['start_study', 'end_study', 'next_card', 'reveal_answer'].includes(name))
     return result;
-  const id = randomUUID(),
-    time = Date.now();
-  const entry: Entry = {
-    id,
-    time,
-    revision: ctx.grant.revision,
-    name: ctx.grant.name,
-    userId: ctx.userId,
-    connectionId: ctx.grant.id,
-    summary:
-      op.requireChoice && answer?.rating
-        ? op.summary.replace(/ · [^·]*$/, ' · ' + ['', 'Again', 'Hard', 'Good', 'Easy'][answer.rating])
-        : op.summary.slice(0, 250),
-    outcome: 'Completed',
-    undoable: !!ctx.undo,
-    undo: ctx.undo,
-  };
-  await put(ctx.db, 'activity', id, entry, ctx.userId, ctx.grant.id, time + 30 * DAY);
+  let id: string = randomUUID();
+  // An undone change says so on its own line in History.
+  if (name !== 'undo_action' && name !== 'undo_review')
+    id = await record(
+      ctx.db,
+      ctx.userId,
+      ctx.done ?? { icon: 'edit', summary: op.summary },
+      { undo: ctx.undo, reviewLogId: ctx.undo?.type === 'review' ? ctx.undo.reviewLogId : undefined },
+      ctx.grant,
+    );
   if (!['submit_drafts', 'update_drafts', 'discard_batch'].includes(name))
     await put(ctx.db, 'libraryRevision', ctx.userId, id, ctx.userId);
-  if (ctx.undo?.type === 'cards') await retain(ctx.db, id, ctx.undo.before);
   return { ...result, activityId: id };
 }
 
@@ -467,13 +453,8 @@ export function approvals(services: Services) {
       )
       .orderBy(mcpRecords.expiresAt);
     const pending = summaries.map((r) => JSON.parse(r.summary));
-    const entries = await db
-      .select({ value: sql<string>`json_remove(value,'$.undo','$.userId')` })
-      .from(mcpRecords)
-      .where(and(eq(mcpRecords.userId, userId), eq(mcpRecords.kind, 'activity'), sql`expires_at > ${Date.now()}`))
-      .orderBy(sql`expires_at DESC`)
-      .limit(100);
-    return c.json({ pending, activity: entries.map((e) => JSON.parse(e.value)) });
+    // An app that is still open from before 0.7 expects a list here. History has its own address.
+    return c.json({ pending, activity: [] });
   });
   app.get('/:id', async (c) => {
     const p = await get<Pending>(db, 'pending', c.req.param('id'));

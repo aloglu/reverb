@@ -62,6 +62,34 @@ const PATHS = {
       <path d="m13 6 6 6-6 6" />
     </>
   ),
+  plus: <path d="M12 5v14M5 12h14" />,
+  cards: (
+    <>
+      <path d="M5 7h11v13H5z" />
+      <path d="M9 4h11v13" />
+    </>
+  ),
+  pencil: (
+    <>
+      <path d="M4 20h4L19 9l-4-4L4 16z" />
+      <path d="m13 7 4 4" />
+    </>
+  ),
+  play: <path d="M8 5.5v13l10.5-6.5z" />,
+  sliders: (
+    <>
+      <path d="M4 8h9M19 8h1M4 16h1M11 16h9" />
+      <path d="M16 5v6M8 13v6" />
+    </>
+  ),
+  folder: <path d="M4 6h6l2 3h8v10H4z" />,
+  page: (
+    <>
+      <path d="M6 3h8l4 4v14H6z" />
+      <path d="M10 12h4M10 16h4" />
+    </>
+  ),
+  chevron: <path d="m6 9 6 6 6-6" />,
   eye: (
     <>
       <path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" />

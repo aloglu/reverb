@@ -17,6 +17,7 @@ import {
 import { getSessionUser, type AuthUser } from '../auth/session.js';
 import type { ServerConfig } from '../env.js';
 import type { DraftBoards } from '../services/draftBoard.js';
+import { describeTrashItem, forgetTrash, lineOfTrash, markUndone, record, recordCards, recordTrashed } from '../services/history.js';
 import { createDuplicateFilter } from '../services/duplicates.js';
 import { libraryRevision } from '../mcp/store.js';
 import {
@@ -247,10 +248,13 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
           const selected = new Map(req.items.map((d) => [d.id, d.revision]));
           const rows = items.filter((d) => selected.get(d.id) === d.revision && !d.off && !d.later);
           check(rows.length === req.items.length, 'The drafts changed. Reopen the batch.', 409);
-          const stack = req.stackId
+          let stack = req.stackId
             ? await ownedStack(db, userId, req.stackId)
-            : (req.newStackName ? await findStackByName(db, userId, req.newStackName) : undefined) ??
-              (await makeStack(db, userId, { name: req.newStackName }));
+            : req.newStackName ? await findStackByName(db, userId, req.newStackName) : undefined;
+          if (!stack) {
+            stack = await makeStack(db, userId, { name: req.newStackName });
+            await record(db, userId, { icon: 'stack', summary: 'Created the stack ' + stack.name });
+          }
           const existing = await db
             .select({ front: cards.front, back: cards.back })
             .from(cards)
@@ -267,6 +271,7 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
             stack.id,
             rows.map((d) => ({ ...d, hint: d.hintOn ? d.hint : '' })),
           );
+          await recordCards(db, userId, [], ids);
           await board.saved(
             userId,
             rows.map((d) => d.id),
@@ -291,7 +296,7 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
         'This batch changed. Review it before discarding.',
         409,
       );
-      await boards.forBatch(id).clear(userId);
+      await recordTrashed(db, userId, await boards.forBatch(id).clear(userId));
     });
     return c.json({ ok: true });
   });
@@ -333,7 +338,16 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
   });
   app.post('/trash/:id/restore', async (c) => {
     const opts = restore.parse(await c.req.json().catch(() => null));
-    return c.json(await tx(() => restoreEvent(db, c.get('user').id, c.req.param('id'), opts)));
+    const userId = c.get('user').id, id = c.req.param('id');
+    return c.json(await tx(async () => {
+      // To bring all of it back is the Undo of its line in History. Only other restores get their own.
+      const line = opts.ids || opts.stackId ? undefined : await lineOfTrash(db, userId, id);
+      const change = line ? null : await describeTrashItem(db, userId, id, 'restore', opts);
+      if (line) await markUndone(db, line);
+      const result = await restoreEvent(db, userId, id, opts);
+      if (change) await record(db, userId, change);
+      return result;
+    }));
   });
   app.delete('/trash/:id', async (c) => {
     const userId = c.get('user').id;
@@ -356,8 +370,12 @@ export function createLibraryRoutes(db: ReverbDb, config: ServerConfig, tx: Tran
             events.map((e) => e.id),
           ),
         );
+      const change = id === 'all' ? null : await describeTrashItem(db, userId, id, 'remove', { ids: selection?.ids });
+      // The names of cards that are deleted for good leave History too.
+      for (const event of events) await forgetTrash(db, userId, event.id);
       if (selection) await removeSelected(db, userId, id, selection.ids);
       else for (const event of events) await removeEvent(db, userId, event.id);
+      if (events.length) await record(db, userId, change ?? { icon: 'trash', summary: 'Emptied Trash' });
       return refs.map((r) => r.mediaId);
     });
     await cleanupOrphanedMedia(db, config, userId, files);

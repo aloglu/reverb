@@ -247,6 +247,6 @@ Use the same `REVERB_SECRET` as before. When everything works, you can delete `d
 
 Before upgrading, create and check a backup. Stop writes and save a consistent copy of the full data volume. Keep the matching image and secret separately. Start the new image with a disposable copy first. Check sign-in, a draft with an image, a study schedule and the review count. Refresh old tabs after upgrade.
 
-Allow space for backups, the volume copy, recoverable cards, drafts and images. Backup files include Trash, original expiry dates, draft content and recent activity with undo data. Keep these files private. Removing items permanently does not edit existing backups. Exporting an active stack excludes Trash.
+Allow space for backups, the volume copy, recoverable cards, drafts and images. Backup files include Trash, original expiry dates, draft content and History with undo data. Keep these files private. Removing items permanently does not edit existing backups. Exporting an active stack excludes Trash.
 
 For a rollback, stop the new container. Preserve the failed volume. Start the previous image with its matching pre-upgrade volume and secret. Do not start an old image on a newer database. Changes after the snapshot will be missing. Check sign-in, cards, drafts, media and review counts before reopening access.

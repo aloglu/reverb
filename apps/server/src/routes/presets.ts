@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import { Hono } from 'hono';
 import { and, count, eq } from 'drizzle-orm';
 import { createPresetSchema, DEFAULT_PRESET_OPTIONS, updatePresetSchema } from '@reverb/shared';
-import type { ReverbDb } from '../db/client.js';
+import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { ensureDefaultPreset, type PresetRow } from '../services/presets.js';
+import { record, recordValues } from '../services/history.js';
+import { ensureDefaultPreset, presetValues, type PresetRow } from '../services/presets.js';
 
 function toJson(p: PresetRow, stackCount: number) {
   return {
@@ -22,7 +23,7 @@ function toJson(p: PresetRow, stackCount: number) {
 }
 
 /** Study options presets: each stack uses one, and a change applies to all its stacks. */
-export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
+export function createPresetRoutes(db: ReverbDb, config: ServerConfig, transaction: TransactionRunner) {
   const app = new Hono();
 
   const ownPreset = async (userId: string, id: string) =>
@@ -76,7 +77,10 @@ export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
       createdAt: now,
       updatedAt: now,
     };
-    await db.insert(studyPresets).values(row);
+    await transaction(async () => {
+      await db.insert(studyPresets).values(row);
+      await record(db, session.user.id, { icon: 'options', summary: 'Created the preset ' + row.name });
+    });
     return c.json({ preset: toJson(row, 0) }, 201);
   });
 
@@ -87,10 +91,17 @@ export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
     if (!parsed.success) return c.json({ error: 'Invalid preset values.' }, 400);
     const existing = await ownPreset(session.user.id, c.req.param('id'));
     if (!existing) return c.json({ error: 'Preset not found.' }, 404);
-    await db
-      .update(studyPresets)
-      .set({ ...parsed.data, updatedAt: Date.now() })
-      .where(eq(studyPresets.id, existing.id));
+    await transaction(async () => {
+      const [old] = await db.select().from(studyPresets).where(eq(studyPresets.id, existing.id));
+      const [now] = await db
+        .update(studyPresets)
+        .set({ ...parsed.data, updatedAt: Date.now() })
+        .where(eq(studyPresets.id, existing.id))
+        .returning();
+      if (!now) return;
+      const changed = presetValues(old, now);
+      if (changed.length) await recordValues(db, session.user.id, 'preset', now.id, now.name, changed);
+    });
     return c.json({ ok: true });
   });
 
@@ -101,7 +112,10 @@ export function createPresetRoutes(db: ReverbDb, config: ServerConfig) {
     if (!existing) return c.json({ error: 'Preset not found.' }, 404);
     if (existing.isDefault) return c.json({ error: 'The Default preset cannot be deleted.' }, 400);
     // Stacks that used it go back to the Default preset (the foreign key sets their preset to null).
-    await db.delete(studyPresets).where(eq(studyPresets.id, existing.id));
+    await transaction(async () => {
+      await db.delete(studyPresets).where(eq(studyPresets.id, existing.id));
+      await record(db, session.user.id, { icon: 'options', summary: 'Deleted the preset ' + existing.name });
+    });
     return c.json({ ok: true });
   });
 

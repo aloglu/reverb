@@ -6,6 +6,8 @@ import { pickUniqueSlug, slugifyStackName, type ReverbDb } from '../db/client.js
 import { cards, reviewLogs, stacks, studyPresets } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
+import { record, recordTrashed, recordValues } from '../services/history.js';
+import { ensureDefaultPreset } from '../services/presets.js';
 import { makeStack, trashCards } from '../services/library.js';
 import { libraryRevision } from '../mcp/store.js';
 import type { TransactionRunner } from '../db/client.js';
@@ -104,7 +106,11 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
       return c.json({ error: 'Please enter a valid stack name.' }, 400);
     }
 
-    const { id, slug } = await transaction(() => makeStack(db, session.user.id, parsed.data));
+    const { id, slug } = await transaction(async () => {
+      const made = await makeStack(db, session.user.id, parsed.data);
+      await record(db, session.user.id, { icon: 'stack', summary: 'Created the stack ' + made.name });
+      return made;
+    });
     return c.json({ id, slug, name: parsed.data.name, tabColor: parsed.data.tabColor ?? 'accent' }, 201);
   });
 
@@ -157,9 +163,8 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
       studyOptions.limitsTodayDay = anyToday ? today : null;
     }
 
-    await db
-      .update(stacks)
-      .set({
+    await transaction(async () => {
+      await db.update(stacks).set({
         name: nextName,
         slug: nextSlug,
         tabColor: parsed.data.tabColor ?? existing[0].tabColor,
@@ -167,6 +172,28 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
         updatedAt: Date.now(),
       })
       .where(eq(stacks.id, stackId));
+      const old = existing[0];
+      const today = old.limitsTodayDay === studyDayKey(Date.now(), session.user.preferences.timeZone);
+      const limit = (n: number | null) => (n === null ? 'Not set' : String(n));
+      const values = [
+        { label: 'Name', before: old.name, after: nextName },
+        { label: 'Color', before: old.tabColor, after: parsed.data.tabColor ?? old.tabColor },
+        { label: 'New per Day', before: limit(old.newLimit), after: limit(newLimit === undefined ? old.newLimit : newLimit) },
+        { label: 'Daily Reviews', before: limit(old.reviewLimit), after: limit(reviewLimit === undefined ? old.reviewLimit : reviewLimit) },
+      ];
+      if (studyOptions.newLimitToday !== undefined)
+        values.push({ label: 'New Today', before: limit(today ? old.newLimitToday : null), after: limit(studyOptions.newLimitToday) });
+      if (studyOptions.reviewLimitToday !== undefined)
+        values.push({ label: 'Reviews Today', before: limit(today ? old.reviewLimitToday : null), after: limit(studyOptions.reviewLimitToday) });
+      if (presetId !== undefined) {
+        const def = await ensureDefaultPreset(db, session.user.id);
+        const presets = await db.select().from(studyPresets).where(eq(studyPresets.userId, session.user.id));
+        const nameOf = (id: string | null) => (presets.find((p) => p.id === id) ?? def).name;
+        values.push({ label: 'Preset', before: nameOf(old.presetId), after: nameOf(presetId) });
+      }
+      const changed = values.filter((v) => v.before !== v.after);
+      if (changed.length) await recordValues(db, session.user.id, 'stack', stackId, nextName, changed);
+    });
 
     return c.json({ ok: true, slug: nextSlug });
   });
@@ -176,7 +203,11 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const stackId = c.req.param('id');
-    const trashId = await transaction(() => trashCards(db, session.user.id, { stackId }));
+    const trashId = await transaction(async () => {
+      const id = await trashCards(db, session.user.id, { stackId });
+      await recordTrashed(db, session.user.id, id);
+      return id;
+    });
     return c.json({ ok: true, trashId });
   });
 

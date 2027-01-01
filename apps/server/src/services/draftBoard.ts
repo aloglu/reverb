@@ -232,11 +232,9 @@ export class DraftBoards {
     return true;
   }
 
-  async clear(userId: string, discard = true): Promise<void> {
-    if (discard) {
-      await this.transaction(() => trashBatch(this.db, userId, this.batchId));
-      return;
-    }
+  /** Returns the item in Trash that the discarded drafts went to. */
+  async clear(userId: string, discard = true): Promise<string | null> {
+    if (discard) return this.transaction(() => trashBatch(this.db, userId, this.batchId));
     const drafts = await this.rows(userId);
     await this.db.delete(aiDrafts).where(itemsWhere(userId, this.batchId));
     await this.db.delete(aiBoards).where(batchWhere(userId, this.batchId));
@@ -246,6 +244,7 @@ export class DraftBoards {
       userId,
       drafts.flatMap((d) => [d.frontImageId, d.backImageId]),
     );
+    return null;
   }
   async saved(userId: string, ids: string[]): Promise<void> {
     if (ids.length > 0)

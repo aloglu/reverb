@@ -6,6 +6,7 @@ import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
+import { recordCards } from '../services/history.js';
 import { createInitialFsrsFields } from '../services/fsrs.js';
 import { getTransferAdapter, ImportFieldError, MAX_IMPORT_CARDS, TooManyCardsError } from '../services/transfer/index.js';
 
@@ -103,8 +104,10 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
     const fsrsInit = createInitialFsrsFields(now);
 
     await transaction(async () => {
+      const ids: string[] = [];
       for (const item of parsedCards) {
         const cardId = `crd_${crypto.randomUUID()}`;
+        ids.push(cardId);
         await db.insert(cards).values({
           id: cardId,
           stackId,
@@ -119,6 +122,7 @@ export function createTransferRoutes(db: ReverbDb, config: ServerConfig, transac
           updatedAt: now,
         });
       }
+      await recordCards(db, session.user.id, [], ids, { imported: true });
     });
 
     return c.json({ imported: parsedCards.length, skipped }, 201);

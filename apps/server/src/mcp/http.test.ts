@@ -11,7 +11,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { defaultPolicy, DEFAULT_USER_PREFERENCES, stackColorKeys } from '@reverb/shared';
+import { defaultPolicy, DEFAULT_USER_PREFERENCES, stackColorKeys, type Activity } from '@reverb/shared';
 import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
 import { openDatabase } from '../db/client.js';
 import { eq } from 'drizzle-orm';
@@ -317,7 +317,7 @@ test('empty elicitation supports forms and an exact retry cannot repeat a change
   assert.equal(first.structuredContent.updated, 1);
   assert.deepEqual(await submit(accept), first);
   assert.equal((await submit({ [key]: { action: 'decline' } })).isError, true);
-  assert.equal((await web('GET', '/api/approvals')).activity.length, 1);
+  assert.equal((await web('GET', '/api/history')).activity.filter((a: Activity) => a.connectionId).length, 1);
 });
 
 test('the linked preview is private and a change to the stack invalidates it', async (t) => {
@@ -921,8 +921,54 @@ test('a rating that waits for the learner requires a choice and a later edit blo
   await tool('undo_review', args(), true);
   await web('POST', '/api/approvals/' + activityId + '/undo', {}, 409);
   await web('DELETE', '/api/stats/history');
-  assert.equal((await web('GET', '/api/approvals')).activity.length, 0);
+  assert.equal((await web('GET', '/api/history')).activity.filter((a: Activity) => a.connectionId).length, 0);
   assert.equal((await tool('get_review_history')).reviews.length, 0);
+});
+
+test('History names the assistant, shows old and new text, and keeps its ratings in one line', async (t) => {
+  const { web, tool, stackId, policy, handle } = await setup(t);
+  const rights = Object.fromEntries(Object.keys(policy.rights).map((k) => [k, 'allow']));
+  await web('PATCH', '/api/connections/permissions', { rights, revision: policy.revision });
+  const call = (name: string, args: object) => tool(name, { requestId: randomUUID(), ...args });
+  const { ids } = await call('create_cards', { stackId, cards: [{ front: 'One', back: '1' }, { front: 'Two', back: '2' }] });
+  const edit = await call('edit_cards', { cards: [{ id: ids[0], back: 'I' }, { id: ids[1], back: 'II', hint: 'after one' }] });
+  await call('set_stack_options', { stackId, options: { newLimit: 3 } });
+  const { presets } = await tool('list_presets');
+  await call('update_preset', { presetId: presets[0].id, options: { newPerDay: 7 } });
+  await call('trash_stack', { stackId });
+  const { trash } = await tool('list_trash').then((r) => ({ trash: r.items ?? r.trash ?? r.events }));
+  await call('restore_from_trash', { trashId: trash[0].id ?? trash[0].trashId });
+  const list = async (): Promise<Activity[]> => (await web('GET', '/api/history')).activity.filter((a: Activity) => a.connectionId);
+  const lines = await list();
+  assert.deepEqual(lines.map((a) => a.summary), [
+    'Restored the stack Visible',
+    'Deleted the stack Visible',
+    'Changed New per Day in ' + presets[0].name,
+    'Changed New per Day in Visible',
+    'Edited 2 cards in Visible',
+    'Added 2 cards to Visible',
+  ]);
+  assert.ok(lines.every((a) => a.name === 'ChatGPT' && !a.undoable));
+  const edited = lines[4].parts.sort((a, b) => a.label.localeCompare(b.label));
+  assert.deepEqual(edited, [{ label: 'One', value: '1 → I' }, { label: 'Two', value: '2 → II\nEmpty → after one' }]);
+  assert.ok(edit.activityId);
+
+  // An undone change says so on its own line.
+  const pause = await call('set_suspension', { cardIds: ids, suspended: true });
+  await call('undo_action', { activityId: pause.activityId });
+  assert.deepEqual((await list()).slice(0, 1).map((a) => [a.summary, a.undone]), [['Paused 2 cards in Visible', true]]);
+  assert.equal((await list()).length, lines.length + 1);
+
+  const { sessionId } = await call('start_study', { stackId });
+  for (let i = 0; i < 2; i++) {
+    await call('next_card', { sessionId });
+    await call('reveal_answer', { sessionId });
+    await call('submit_rating', { sessionId, rating: 3 });
+  }
+  assert.deepEqual((await list()).slice(0, 2).map((a) => a.summary), ['Studied Visible, 2 cards', 'Paused 2 cards in Visible']);
+  await web('DELETE', '/api/stats/history');
+  assert.equal((await list())[0].summary, 'Paused 2 cards in Visible');
+  assert.equal(handle.sqlite.prepare("SELECT count(*) n FROM mcp_records WHERE kind='activity' AND value LIKE '%Rate card%'").get()!.n, 0);
 });
 
 test('two connections to one account stay separate across restarts and simultaneous retries', async (t) => {

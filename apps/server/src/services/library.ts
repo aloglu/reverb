@@ -169,7 +169,7 @@ export async function batchRoom(db: ReverbDb, userId: string) {
 }
 
 type Card = typeof cards.$inferSelect;
-type Snapshot = {
+export type Snapshot = {
   stack?: typeof stacks.$inferSelect;
   cards: Card[];
   links?: { id: string; cardId: string | null }[];

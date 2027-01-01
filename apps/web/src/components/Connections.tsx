@@ -11,7 +11,6 @@ import {
 import { apiFetch, type PublicUser } from '../lib/api';
 import type { ShowToast } from '../lib/toast';
 import { playClick } from '../lib/sound';
-import { draftsChanged } from '../lib/draftBoard';
 import { settingsData, type ConnectionRequests } from '../lib/settingsData';
 import { useHeightChange } from '../lib/motion';
 import { SheetModal } from './ModalPortal';
@@ -151,15 +150,13 @@ export function useConnections() {
 
 export function Connections({ user, toast, mcp, stacks }: Props) {
   const { state, patch } = mcp;
-  const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [], activity: [] });
+  const [requests, load] = useState<ConnectionRequests>(() => settingsData().requests ?? { pending: [] });
   const [permissionsOpen, showPermissions] = useState(false);
   const [assistantsOpen, setAssistantsOpen] = useState(false);
-  const [activityOpen, setActivityOpen] = useState(false);
   const [busy, block] = useState(false);
   const [error, warn] = useState('');
   const [permissionsError, setPermissionsError] = useState('');
   const [assistantsError, setAssistantsError] = useState('');
-  const [activityError, setActivityError] = useState('');
   const [askDisableServer, setAskDisableServer] = useState(false);
   const [askDisconnect, setAskDisconnect] = useState('');
   const lock = useRef(false);
@@ -167,7 +164,6 @@ export function Connections({ user, toast, mcp, stacks }: Props) {
   const permissionsButton = useRef<HTMLButtonElement>(null);
   const permissionsHeading = useRef<HTMLHeadingElement>(null);
   const assistantsHeading = useRef<HTMLHeadingElement>(null);
-  const activityHeading = useRef<HTMLHeadingElement>(null);
   const permissionsOpenRef = useRef(permissionsOpen);
   permissionsOpenRef.current = permissionsOpen;
   useHeightChange(body, state?.enabled);
@@ -178,18 +174,11 @@ export function Connections({ user, toast, mcp, stacks }: Props) {
   }, [assistantsOpen, askDisconnect, state?.connections.length]);
 
   useEffect(() => {
-    if (activityOpen) focusDialogPanel(activityHeading.current);
-  }, [activityOpen, requests.activity]);
-
-  useEffect(() => {
     if (permissionsError) scrollDialogTop(permissionsHeading.current);
   }, [permissionsError]);
   useEffect(() => {
     if (assistantsError) scrollDialogTop(assistantsHeading.current);
   }, [assistantsError]);
-  useEffect(() => {
-    if (activityError) scrollDialogTop(activityHeading.current);
-  }, [activityError]);
 
   async function run(onError: (msg: string) => void, fn: () => Promise<void>) {
     if (lock.current) return;
@@ -397,22 +386,6 @@ export function Connections({ user, toast, mcp, stacks }: Props) {
                   )}
                 </>
               )}
-              {requests.activity.length > 0 && (
-                <div className="lib-line justify-between">
-                  <b>Recent Activity</b>
-                  <button
-                    type="button"
-                    className="t-btn shrink-0"
-                    aria-haspopup="dialog"
-                    onClick={() => {
-                      setActivityError('');
-                      setActivityOpen(true);
-                    }}
-                  >
-                    Open
-                  </button>
-                </div>
-              )}
               <ReadOnlyLinks stacks={stacks} toast={toast} />
             </div>
           ) : !error ? (
@@ -556,70 +529,6 @@ export function Connections({ user, toast, mcp, stacks }: Props) {
             </>
           )}
         </Swap>
-      </SheetModal>
-
-      <SheetModal
-        open={activityOpen}
-        ariaLabel="Recent Activity"
-        onClose={() => {
-          setActivityOpen(false);
-          setActivityError('');
-        }}
-        maxWidthClass="max-w-lg"
-      >
-        <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">
-          <h2 ref={activityHeading} className="text-lg font-bold">
-            Recent Activity
-          </h2>
-          <button
-            type="button"
-            className="t-btn icon-only"
-            aria-label="Close"
-            onClick={() => {
-              setActivityOpen(false);
-              setActivityError('');
-            }}
-          >
-            <Icon name="x" />
-          </button>
-        </div>
-        <div className="lib-content pop-lines">
-          <Reveal open={!!activityError}>
-            <p className="lib-note" role="alert">
-              {activityError}
-            </p>
-          </Reveal>
-          <p className="lib-note">
-            Changes in the last 30 days. Undo is available for unchanged cards, recent ratings and items still in Trash.
-          </p>
-          {requests.activity.map((a) => (
-            <div key={a.id} className="lib-line">
-              <div className="flex-1 min-w-0">
-                {a.summary}
-                <div className="draft-status">
-                  {a.name} · {new Date(a.time).toLocaleString()} · {a.outcome}
-                </div>
-              </div>
-              {a.undoable && (
-                <button
-                  type="button"
-                  className="t-btn shrink-0"
-                  disabled={busy}
-                  onClick={() =>
-                    void run(setActivityError, async () => {
-                      await send(approvals + '/' + a.id + '/undo', 'POST');
-                      draftsChanged();
-                      await refresh();
-                      toast('Change undone');
-                    })
-                  }
-                >
-                  Undo
-                </button>
-              )}
-            </div>
-          ))}
-        </div>
       </SheetModal>
     </div>
   );

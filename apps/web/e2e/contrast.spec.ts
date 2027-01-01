@@ -179,6 +179,12 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
       await page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click();
       await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
     }],
+    ['history', '/settings', async () => {
+      await page.getByRole('button', { name: 'Open History' }).click();
+      const dialog = page.getByRole('dialog', { name: 'History' });
+      await dialog.locator('button.history-main').first().click();
+      await expect(dialog.locator('.history-parts').first()).toBeVisible();
+    }],
     ['stack page', `/stacks/${stack.slug}/edit`, async (p) => {
       await p.getByText('Second card').click();
     }],

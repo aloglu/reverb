@@ -103,3 +103,16 @@ export async function schedulerForStack(db: ReverbDb, userId: string, stackId: s
     .limit(1);
   return schedulerOptionsOf(rows[0] ?? (await ensureDefaultPreset(db, userId)));
 }
+
+/** What differs between two versions of a preset, in the words of Settings. */
+export function presetValues(old: PresetRow, now: PresetRow) {
+  const all = (p: PresetRow) => ({
+    Name: p.name,
+    'New per Day': String(p.newPerDay),
+    'Daily Reviews': String(p.reviewsPerDay),
+    Retention: Math.round(p.desiredRetention * 100) + '%',
+    'Max Interval': p.maximumIntervalDays + (p.maximumIntervalDays === 1 ? ' day' : ' days'),
+  });
+  const after: Record<string, string> = all(now);
+  return Object.entries(all(old)).flatMap(([label, before]) => (before === after[label] ? [] : [{ label, before, after: after[label] }]));
+}

@@ -62,7 +62,7 @@ When an assistant studies with you, two permissions decide if you confirm each r
 
 Free Practice keeps the schedule intact, so it needs only the **Free Practice** permission. Use **Undo** to take back a wrong rating.
 
-**Recent Activity** (select **Open** in **Settings → Connections**) shows up to 100 changes from the last 30 days. Undo is available for eligible changes while the affected items are unchanged. Undoing a card addition moves it to Trash. To disconnect an assistant, open **Assistants** in **Settings → Connections**, choose **Disconnect** next to its name and confirm. Disabling a member or the service revokes affected connections. Submitted drafts remain yours. Revocation cannot recall data already sent to an assistant.
+**History** (select **Open History** in **Settings → History and Trash**) shows the changes of the last 30 days, yours and those of assistants. Tap a line to see what changed, for example the old and the new text. Undo shows while the change can still be undone. Undoing a card addition moves it to Trash. Ratings show as one line for each study session, without Undo: an assistant can take back the last rating with `undo_review`. To disconnect an assistant, open **Assistants** in **Settings → Connections**, choose **Disconnect** next to its name and confirm. Disabling a member or the service revokes affected connections. Submitted drafts remain yours. Revocation cannot recall data already sent to an assistant.
 
 An assistant cannot access account controls, passkeys, backups, history clearing or permanent removal from Trash. Review the assistant's own data retention and cost terms before sharing cards.
 

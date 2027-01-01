@@ -2,6 +2,7 @@ import { and, desc, eq, gt } from 'drizzle-orm';
 import { z } from 'zod';
 import { trash } from '../db/schema.js';
 import { check, restoreEvent } from '../services/library.js';
+import { describeTrashItem } from '../services/history.js';
 import { cardCount, define, id, page, pagination, showFronts, stack, type Context } from './actions.js';
 
 type Item = { id?: string; stackId?: string; front: string; back: string; hint: string };
@@ -105,6 +106,7 @@ define(
       temporaryScope: whole ? row.id : dest?.id,
       stacks: [...new Set([...chosen.flatMap((c) => c.stackId ?? []), ...(p.stackId ? [p.stackId] : [])])],
       run: async () => {
+        ctx.done = await describeTrashItem(ctx.db, ctx.userId, row.id, 'restore', { ids: p.cardIds, stackId: p.stackId });
         const result = await restoreEvent(ctx.db, ctx.userId, row.id, { ids: p.cardIds, stackId: p.stackId });
         return 'batchId' in result
           ? { ...result, reviewUrl: ctx.config.origin + '/drafts/' + encodeURIComponent(result.batchId!) }

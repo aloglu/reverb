@@ -230,8 +230,7 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(page.getByRole('heading', { name: 'Review request' })).toBeInViewport();
   const nav = page.getByRole('navigation', { name: 'Main' });
   const folder = page.locator('.folder-words').filter({ hasText: stack.name });
-  const activityRow = page.locator('#settings-connections .lib-line').filter({ hasText: 'Recent Activity' });
-  const activityOpen = activityRow.getByRole('button', { name: 'Open' });
+  const activityOpen = button(page, 'Open History');
   const refresh = () => page.waitForResponse((r) => r.url().endsWith('/api/stacks') && r.ok());
   await expect(nav).toHaveCount(0);
   await expect(page.locator('pre.connection-details')).toContainText('Approved');
@@ -243,12 +242,9 @@ test('connect a client, approve a change in reverb, undo and revoke', async ({ p
   await expect(folder).toContainText('1 card');
   await nav.getByRole('button', { name: 'Settings' }).click();
   await activityOpen.click();
-  const activityDialog = page.getByRole('dialog', { name: 'Recent Activity' });
+  const activityDialog = page.getByRole('dialog', { name: 'History' });
   await checkSheet(page);
-  const undo = activityDialog
-    .locator('.lib-line')
-    .filter({ hasText: stack.name })
-    .getByRole('button', { name: 'Undo' });
+  const undo = activityDialog.getByRole('button', { name: `Undo: Added “Direct” to ${stack.name}` });
   await Promise.all([refresh(), undo.click()]);
   await expect.poll(() => serverCards(page, stack.id)).toEqual([]);
   await activityDialog.getByRole('button', { name: 'Close' }).click();
@@ -653,7 +649,7 @@ test('Trash and MCP Permissions keep Settings in position and use one sheet entr
   if (!enabled) await server.click();
   await expect(button(page, 'Edit')).toBeVisible();
   for (const [section, trigger, title] of [
-    ['Trash', 'Open Trash', 'Trash'],
+    ['History and Trash', 'Open Trash', 'Trash'],
     ['Connections', 'Edit', 'MCP Permissions'],
   ]) {
     const link = nav.getByRole('link', { name: section, exact: true });
@@ -1029,7 +1025,7 @@ test('assistant newStackName shows in Drafts and review, can be changed, and mer
   await page.getByRole('dialog', { name: 'Disconnect Assistant' }).getByRole('button', { name: 'Disconnect', exact: true }).click();
 });
 
-test('Assistants and Recent Activity popups scroll under a sticky heading and keep action buttons compact on small phones', { tag: '@once' }, async ({ page }) => {
+test('Assistants and History popups scroll under a sticky heading and keep action buttons compact on small phones', { tag: '@once' }, async ({ page }) => {
   const now = Date.now();
   const connections = Array.from({ length: 14 }, (_, i) => ({
     id: `conn_${i}`,
@@ -1041,10 +1037,13 @@ test('Assistants and Recent Activity popups scroll under a sticky heading and ke
   const activity = Array.from({ length: 16 }, (_, i) => ({
     id: `act_${i}`,
     name: i % 2 === 0 ? 'Claude' : 'ChatGPT',
+    connectionId: 'conn_0',
+    icon: 'edit',
+    parts: [{ label: 'Cards', value: 'One, Two' }],
     summary: `Edited ${i + 1} cards in Stack ${i + 1}`,
     time: now - i * 3_600_000,
-    outcome: i < 4 ? 'Done' : 'Undone',
     undoable: i < 4,
+    undone: i >= 4,
   }));
   await page.route('**/api/connections', (route) =>
     route.fulfill({
@@ -1081,24 +1080,23 @@ test('Assistants and Recent Activity popups scroll under a sticky heading and ke
       },
     }),
   );
-  await page.route('**/api/approvals', (route) => route.fulfill({ json: { pending: [], activity } }));
+  await page.route('**/api/history', (route) => route.fulfill({ json: { activity } }));
 
   await page.setViewportSize({ width: 360, height: 640 });
   await page.goto('/settings');
   const conn = page.locator('#settings-connections');
   await expect(conn.getByText('Member access')).toHaveCount(0);
 
-  for (const [label, title, btnName] of [
-    ['Assistants', 'Assistants', 'Disconnect Assistant 1'],
-    ['Recent Activity', 'Recent Activity', 'Undo'],
-  ]) {
-    const openBtn = conn.locator('.lib-line').filter({ hasText: label }).getByRole('button', { name: 'Open' });
+  for (const [openBtn, title, btnName, row] of [
+    [conn.locator('.lib-line').filter({ hasText: 'Assistants' }).getByRole('button', { name: 'Open' }), 'Assistants', 'Disconnect Assistant 1', 'lib-line'],
+    [button(page, 'Open History'), 'History', 'Undo: Edited 1 cards in Stack 1', 'history-row'],
+  ] as const) {
     await openBtn.click();
     const dialog = page.getByRole('dialog', { name: title });
     await checkSheet(page);
     const actionBtn = dialog.getByRole('button', { name: btnName }).first();
     const [rowBox, btnBox] = await Promise.all([
-      actionBtn.locator('xpath=ancestor::div[contains(@class,"lib-line")]').boundingBox(),
+      actionBtn.locator('xpath=ancestor::div[contains(@class,"' + row + '")]').boundingBox(),
       actionBtn.boundingBox(),
     ]);
     // Compact button at the right, not full-width.
@@ -1443,8 +1441,8 @@ test('a rating that waits in reverb shows the card and starts at the suggested r
     await expect(page.getByLabel('Your rating')).toContainText('Good');
     await button(page, 'Approve').click();
     await expect(page.getByRole('heading', { name: 'Request approved' })).toBeVisible();
-    const { activity } = await (await page.request.get('/api/approvals')).json();
-    expect(activity[0].summary).toBe('Rate card · Capital of Peru? · Good');
+    const { activity } = await (await page.request.get('/api/history')).json();
+    expect(activity[0]).toMatchObject({ summary: `Studied ${stack.name}, 1 card`, connectionId: expect.stringMatching(/./) });
   } finally {
     const cur = await (await page.request.get('/api/connections')).json();
     const prior = new Set((before.connections ?? []).map((c: { id: string }) => c.id));

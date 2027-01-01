@@ -63,14 +63,24 @@ export interface Assistant {
 }
 export type AccountPolicy = Policy & { revision: number };
 export type Connection = Assistant & AccountPolicy;
+/** One line of a change that opened in History, for example "Before" and the old text. */
+export interface ActivityPart {
+  label: string;
+  value: string;
+}
+export type ActivityIcon =
+  | 'study' | 'add' | 'edit' | 'move' | 'pause' | 'resume' | 'trash' | 'restore' | 'options' | 'stack' | 'drafts' | 'image';
+/** One line in History. The member's own changes have an empty connectionId. */
 export interface Activity {
   id: string;
   connectionId: string;
   name: string;
   summary: string;
+  icon: ActivityIcon;
+  parts: ActivityPart[];
   time: number;
-  outcome: string;
   undoable: boolean;
+  undone: boolean;
 }
 export interface Approval {
   id: string;

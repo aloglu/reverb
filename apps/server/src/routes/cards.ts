@@ -1,3 +1,4 @@
+import { recordCards, recordTrashed, record } from '../services/history.js';
 import {trashCards,check,makeStack,makeCards,once} from '../services/library.js';
 import crypto from 'node:crypto';
 import { Hono } from 'hono';
@@ -105,8 +106,11 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
 
     const {newStackName,...card} = parsed.data;
     const result = await transaction(async()=>{
-      const stackId=card.stackId==='__new__' && newStackName ? (await makeStack(db,session.user.id,{name:newStackName})).id : card.stackId;
+      const isNew=card.stackId==='__new__' && !!newStackName;
+      const stackId=isNew ? (await makeStack(db,session.user.id,{name:newStackName})).id : card.stackId;
+      if (isNew) await record(db,session.user.id,{icon:'stack',summary:'Created the stack '+newStackName});
       const [id] = await makeCards(db,session.user.id,stackId,[card]);
+      await recordCards(db,session.user.id,[],[id]);
       return {id,stackId,cardType:cardTypeOf(card.front)};
     });
     return c.json(result,201);
@@ -167,7 +171,10 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     });
 
     if (parsed.data.draftIds.length) return c.json({ error: 'Refresh reverb and review the current batch before adding drafts.' }, 409);
-    await db.insert(cards).values(rows);
+    await transaction(async () => {
+      await db.insert(cards).values(rows);
+      await recordCards(db, session.user.id, [], rows.map((r) => r.id));
+    });
     return c.json({ ids: rows.map((r) => r.id), count: rows.length }, 201);
   });
 
@@ -211,9 +218,10 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     const nextBackImageId = parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId;
     if (!nextFront && !nextFrontImageId) return c.json({ error: 'A card needs front text or a front image.' }, 400);
 
-    await db
-      .update(cards)
-      .set({
+    await transaction(async () => {
+      // Read again: another change can come in between.
+      const before = await db.select().from(cards).where(eq(cards.id, cardId));
+      await db.update(cards).set({
         stackId: parsed.data.stackId ?? cur.stackId,
         cardType: nextType,
         front: nextFront,
@@ -225,6 +233,9 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
         updatedAt: Date.now(),
       })
       .where(eq(cards.id, cardId));
+      // History keeps a replaced image for its Undo.
+      if (before.length) await recordCards(db, session.user.id, before, [cardId]);
+    });
 
     const replacedMedia: string[] = [];
     if (cur.frontImageId && cur.frontImageId !== nextFrontImageId) replacedMedia.push(cur.frontImageId);
@@ -254,24 +265,33 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     const ownedIds = owned.map((o) => o.id);
     if (ownedIds.length === 0) return c.json({ updated: 0 });
 
-    const now = Date.now();
+    const userId = session.user.id;
     if (action === 'delete') {
-      const trashId = await transaction(() => trashCards(db, session.user.id, { ids: ownedIds }));
+      const trashId = await transaction(async () => {
+        const id = await trashCards(db, userId, { ids: ownedIds });
+        await recordTrashed(db, userId, id);
+        return id;
+      });
       c.header('X-Trash-Id', trashId);
-    } else if (action === 'suspend') {
-      await db.update(cards).set({ suspended: true, updatedAt: now }).where(inArray(cards.id, ownedIds));
-    } else if (action === 'unsuspend') {
-      await db.update(cards).set({ suspended: false, updatedAt: now }).where(inArray(cards.id, ownedIds));
-    } else if (action === 'move') {
+      return c.json({ updated: ownedIds.length });
+    }
+    if (action === 'move') {
       if (!stackId) return c.json({ error: 'Target stackId is required.' }, 400);
       const target = await db
         .select()
         .from(stacks)
-        .where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)))
+        .where(and(eq(stacks.id, stackId), eq(stacks.userId, userId)))
         .limit(1);
       if (target.length === 0) return c.json({ error: 'Target stack not found.' }, 404);
-      await db.update(cards).set({ stackId, updatedAt: now }).where(inArray(cards.id, ownedIds));
     }
+    const change = action === 'move' ? { stackId } : { suspended: action === 'suspend' };
+    await transaction(async () => {
+      const before = await db.select().from(cards).where(and(eq(cards.userId, userId), inArray(cards.id, ownedIds)));
+      // Cards that are like this already are not part of the change.
+      const changed = before.filter((r) => (action === 'move' ? r.stackId !== stackId : r.suspended !== change.suspended));
+      await db.update(cards).set({ ...change, updatedAt: Date.now() }).where(inArray(cards.id, ownedIds));
+      if (changed.length) await recordCards(db, userId, changed, changed.map((r) => r.id));
+    });
 
     return c.json({ updated: ownedIds.length });
   });
@@ -281,7 +301,11 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     if (!session) return c.json({ error: 'Unauthorized' }, 401);
 
     const cardId = c.req.param('id');
-    const trashId = await transaction(() => trashCards(db, session.user.id, { ids: [cardId] }));
+    const trashId = await transaction(async () => {
+      const id = await trashCards(db, session.user.id, { ids: [cardId] });
+      await recordTrashed(db, session.user.id, id);
+      return id;
+    });
     return c.json({ ok: true, trashId });
   });
 

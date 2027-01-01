@@ -9,6 +9,7 @@ import { useScreenReady } from './ScreenStage';
 import { ListItem, ItemLines } from './ItemList';
 import { NumberSetting } from './StudyPresetsSection';
 import { settingsData, rememberLibrary, type LibraryLimits } from '../lib/settingsData';
+import { HistoryRow } from './History';
 import { Select } from './Select';
 import { Swap, SIDE } from './Swap';
 import { Reveal } from './Field';
@@ -441,13 +442,16 @@ export function TrashSection({ stacks, toast, onChange }: Common & { onChange: (
   return (
     <section id="settings-trash" className="settings-section">
       <h2 className="text-[12px] font-bold uppercase tracking-wider px-1.5 pb-2" style={{ color: 'var(--ink-3)' }}>
-        Trash
+        History and Trash
       </h2>
-      <div className="lib-settings flex items-center justify-between gap-2 px-4 py-3">
-        <span className="text-sm font-semibold">Deleted items</span>
-        <button className="t-btn" aria-haspopup="dialog" aria-busy={loading} onClick={openTrash}>
-          Open Trash
-        </button>
+      <div className="lib-settings">
+        <HistoryRow toast={toast} onChange={onChange} />
+        <div className="notification-row">
+          <span>Deleted items</span>
+          <button className="t-btn" aria-haspopup="dialog" aria-busy={loading} onClick={openTrash}>
+            Open Trash
+          </button>
+        </div>
       </div>
       <SheetModal open={open} ariaLabel={title} onClose={onClose} maxWidthClass="max-w-lg">
         <div className="sheet-heading z-10 flex min-h-11 items-center justify-between gap-2">

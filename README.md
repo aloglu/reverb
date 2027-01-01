@@ -26,6 +26,7 @@ Your agent can also help you study, identify difficult cards, organize stacks an
 - **Connected agents** — A built-in MCP server with OAuth authorization and configurable permissions.
 - **Read-only links** — Show the cards you choose on another device, website or script. Off until you make a link.
 - **Drafts and Trash** — Review proposed cards and recover deleted items.
+- **History** — See what you and your assistants changed in the last 30 days, and undo it.
 - **Learning statistics** — Retention, streaks, activity and review forecasts.
 - **Data portability** — JSON and CSV import and export.
 - **Self-hosting** — One Docker container, passkey authentication, multiple accounts and automatic backups.

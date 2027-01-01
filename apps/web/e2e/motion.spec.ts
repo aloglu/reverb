@@ -216,11 +216,10 @@ test('motion: Settings opens complete, with no blank page and no late section', 
   expect(first(`${layer} #settings-connections`)).toBe(heading);
 });
 
-test('motion: Settings waits for saved backups and recent activity without pushing Account down', { tag: '@once' }, async ({ page }) => {
+test('motion: Settings waits for saved backups and approvals without pushing Account down', { tag: '@once' }, async ({ page }) => {
   await page.route('**/api/approvals', async (route) => {
     await new Promise((r) => setTimeout(r, 350));
-    const activity = [{ id: 'one', name: 'Assistant', summary: 'Created a stack', time: Date.now(), outcome: 'Completed', undoable: false }];
-    await route.fulfill({ json: { pending: [], activity } });
+    await route.fulfill({ json: { pending: [] } });
   });
   await page.route('**/api/backups', async (route) => {
     await new Promise((r) => setTimeout(r, 700));
@@ -233,7 +232,6 @@ test('motion: Settings waits for saved backups and recent activity without pushi
   // record() fails when the section is pushed down in one frame.
   expect(f.some((x) => x.s[account]), 'Settings opens').toBe(true);
   await expect(page.locator('#settings-data').getByText('Saved Backups')).toBeVisible();
-  await expect(page.locator('#settings-connections').getByText('Recent Activity')).toBeVisible();
 });
 
 test('motion: the typed field opens and closes with its height, and Free Practice swaps the card', { tag: '@once' }, async ({ page }) => {

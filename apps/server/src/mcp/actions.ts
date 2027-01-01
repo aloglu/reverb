@@ -36,6 +36,7 @@ import {
   trashBatch,
   trashCards,
 } from '../services/library.js';
+import { cardsUndo, describeCards, describeTrashed, type Change, type Undo } from '../services/history.js';
 import { createDuplicateFilter } from '../services/duplicates.js';
 import type { OpenImage } from '../services/imageLinks.js';
 import { loadStudyOptions } from '../services/presets.js';
@@ -95,10 +96,6 @@ const batch = z.array(card).min(1).max(300);
 const cardGuide =
   ' Card text: {{word}} in front hides that word and makes a fill-in-the-blank card. front and back take simple Markdown: **bold**, *italic*, ~~strike~~, `code`, fenced code blocks, "- " lists and [label](https://…) links. Headings, tables, numbered lists, quotes, math and image links show as plain text, so do not use them. hint is plain text. To put an image on a card, send the card first, then use add_images.';
 export type Row = typeof cards.$inferSelect;
-export type Undo =
-  | { type: 'restore'; eventId: string }
-  | { type: 'cards'; before: Row[]; ids: string[]; after: string }
-  | { type: 'review'; reviewLogId: string; cardId: string; after: string };
 /** One side shown for approval, or selected before a download without an approval. */
 export type ImageTarget = {
   target: string;
@@ -118,6 +115,8 @@ export type Context = {
   db: DatabaseHandle['db'];
   userId: string;
   undo?: Undo;
+  /** What happened, as History says it. Without it, History shows the summary of the request. */
+  done?: Change | null;
   approvedImages?: ImageTarget[];
   /** What `Operation.load` gave. */
   loaded?: unknown;
@@ -214,7 +213,13 @@ export async function readCards(ctx: Context, ids: string[]) {
   return rows;
 }
 export async function rememberCards(ctx: Context, ids: string[], before: Row[] = []) {
-  ctx.undo = { type: 'cards', ids, before, after: digest(await readCards(ctx, ids)) };
+  const after = await readCards(ctx, ids);
+  ctx.undo = cardsUndo(before, after);
+  ctx.done = await describeCards(ctx.db, ctx.userId, before, after);
+}
+async function rememberTrash(ctx: Context, eventId: string) {
+  ctx.undo = { type: 'restore', eventId };
+  ctx.done = await describeTrashed(ctx.db, ctx.userId, eventId);
 }
 export async function preferences(ctx: Context) {
   return parseUserPreferences((await member(ctx.db, ctx.userId)).preferencesJson);
@@ -470,6 +475,7 @@ define(
     summary: 'Create stack “' + p.name + '”',
     run: async () => {
       const { id, name } = await makeStack(ctx.db, ctx.userId, p);
+      ctx.done = { icon: 'stack', summary: 'Created the stack ' + name };
       return { id, name };
     },
   }),
@@ -500,6 +506,7 @@ define(
             updatedAt: Date.now(),
           })
           .where(eq(stacks.id, s.id));
+        ctx.done = { icon: 'stack', summary: 'Renamed ' + s.name + ' to ' + p.name };
         return { name: p.name };
       },
     };
@@ -520,6 +527,7 @@ define(
       stacks: [s.id],
       run: async () => {
         await ctx.db.update(stacks).set({ tabColor: p.tabColor, updatedAt: Date.now() }).where(eq(stacks.id, s.id));
+        ctx.done = { icon: 'stack', summary: 'Changed the color of ' + s.name };
         return { tabColor: p.tabColor };
       },
     };
@@ -548,6 +556,7 @@ define(
             .update(stacks)
             .set({ sortOrder: rows[i].sortOrder, updatedAt: Date.now() })
             .where(eq(stacks.id, s));
+        ctx.done = { icon: 'stack', summary: 'Reordered the stacks' };
         return { updated: rows.length };
       },
     };
@@ -666,7 +675,7 @@ async function changeCards(ctx: Context, given: string[], change: CardChange): P
     run: async () => {
       if ('trash' in change) {
         const eventId = await trashCards(ctx.db, ctx.userId, { ids: cardIds }, ctx.grant.name);
-        ctx.undo = { type: 'restore', eventId };
+        await rememberTrash(ctx, eventId);
       } else {
         await ctx.db
           .update(cards)
@@ -727,7 +736,7 @@ define(
       stacks: [s.id],
       run: async () => {
         const eventId = await trashCards(ctx.db, ctx.userId, { stackId: s.id }, ctx.grant.name);
-        ctx.undo = { type: 'restore', eventId };
+        await rememberTrash(ctx, eventId);
         return { moved: rows.length };
       },
     };
@@ -887,6 +896,11 @@ define(
           await waitingElsewhere(ctx, batchId, target, targetStack?.name ?? newStackName),
           { remembers: false },
         );
+        ctx.done = {
+          icon: 'drafts',
+          summary: 'Sent ' + (rows.length === 1 ? '1 draft' : rows.length + ' drafts') + ' for ' + (targetStack?.name ?? newStackName ?? 'review'),
+          parts: p.title ? [{ label: 'Batch', value: p.title }] : [],
+        };
         const warnings = rows.flatMap((r) => {
           const broken = hasBrokenCloze(r.front);
           const problems = [
@@ -985,7 +999,7 @@ define(
     ...(await draftOperation(ctx, p.batchId, 'Discard drafts')),
     run: async () => {
       const eventId = await trashBatch(ctx.db, ctx.userId, p.batchId, ctx.grant.name);
-      if (eventId) ctx.undo = { type: 'restore', eventId };
+      if (eventId) await rememberTrash(ctx, eventId);
       return { discarded: true };
     },
   }),
@@ -1051,6 +1065,7 @@ define(
           .update(aiBoards)
           .set({ updatedAt: Date.now(), revision: board.revision + 1 })
           .where(batchWhere(ctx.userId, p.batchId));
+        ctx.done = { icon: 'drafts', summary: moves ? 'Sent the drafts “' + board.title + '” to ' + destName : 'Edited the drafts “' + board.title + '”' };
         if (!moves) return { updated: p.changes.length };
         await ctx.boards
           .forBatch(p.batchId)

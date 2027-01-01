@@ -56,6 +56,12 @@ test('phone: every control has a 44px tap area', async ({ page }, info) => {
       await page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click();
       await expect(page.getByRole('dialog', { name: 'Trash' })).toBeVisible();
     }],
+    ['history', '/settings', async () => {
+      await page.getByRole('button', { name: 'Open History' }).click();
+      const dialog = page.getByRole('dialog', { name: 'History' });
+      await dialog.locator('button.history-main').first().click();
+      await expect(dialog.locator('.history-parts').first()).toBeVisible();
+    }],
     ['stack page', `/stacks/${stack.slug}/edit`],
     ['stack page, cards selected', `/stacks/${stack.slug}/edit`, async () => {
       await page.getByRole('checkbox', { name: 'Select all cards' }).check();

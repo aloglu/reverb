@@ -1,3 +1,4 @@
+import { daysAgo } from '../lib/days';
 import { useEffect, useRef, useState } from 'react';
 import { apiFetch, downloadBackupFile } from '../lib/api';
 import { rememberBackups, settingsData } from '../lib/settingsData';
@@ -43,9 +44,7 @@ export function formatSize(bytes: number): string {
 function formatWhen(ms: number, now = new Date()): string {
   const d = new Date(ms);
   const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  const day = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-  const that = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-  const days = Math.round((day - that) / 86_400_000);
+  const days = daysAgo(ms, now);
   if (days === 0) return `Today, ${time}`;
   if (days === 1) return `Yesterday, ${time}`;
   const date = d.toLocaleDateString(undefined, {

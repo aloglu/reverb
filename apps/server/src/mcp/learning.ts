@@ -23,7 +23,8 @@ import { imageLink, loadImages } from '../services/imageLinks.js';
 import { recordReview, undoReview } from '../routes/study.js';
 import { createExactFilter } from '../services/duplicates.js';
 import { loadStudyPlanInput, planFor, studyDayKey } from '../services/studyPlan.js';
-import { ensureDefaultPreset, schedulerForStack } from '../services/presets.js';
+import { ensureDefaultPreset, schedulerForStack, presetValues } from '../services/presets.js';
+import { describeValues } from '../services/history.js';
 import { previewIntervals } from '../services/fsrs.js';
 import { getTransferAdapter, ImportFieldError, MAX_IMPORT_CARDS } from '../services/transfer/index.js';
 import { LibraryError, batchWhere, check, digest, makeCards } from '../services/library.js';
@@ -341,6 +342,7 @@ define(
       await ctx.db
         .insert(studyPresets)
         .values({ ...DEFAULT_PRESET_OPTIONS, id, name: p.name, userId: ctx.userId, createdAt: now, updatedAt: now });
+      ctx.done = { icon: 'options', summary: 'Created the preset ' + p.name };
       return { id };
     },
   }),
@@ -372,6 +374,9 @@ for (const name of ['update_preset', 'delete_preset'])
               .update(studyPresets)
               .set({ ...p.options, updatedAt: Date.now() })
               .where(eq(studyPresets.id, p.presetId));
+          ctx.done = remove
+            ? { icon: 'options', summary: 'Deleted the preset ' + entry.row.name }
+            : describeValues('preset', entry.row.name, presetValues(entry.row, { ...entry.row, ...p.options }));
           return { ok: true };
         },
       };
@@ -419,12 +424,24 @@ define(
             updatedAt: Date.now(),
           })
           .where(eq(stacks.id, s.id));
+        const was: Record<string, unknown> = now;
+        const shown = (v: unknown) => (v === null ? 'Not set' : String(v));
+        ctx.done = describeValues('stack', s.name, [
+          ...(presetId === undefined ? [] : [{ label: 'Preset', before: nameOf(s.presetId) ?? 'Default', after: nameOf(presetId)! }]),
+          ...Object.entries(limits).map(([key, v]) => ({ label: limitNames[key], before: shown(was[key]), after: shown(v) })),
+        ].filter((v) => v.before !== v.after));
         return { updated: true };
       },
     };
   },
 );
 
+const limitNames: Record<string, string> = {
+  newLimit: 'New per Day',
+  reviewLimit: 'Daily Reviews',
+  newLimitToday: 'New Today',
+  reviewLimitToday: 'Reviews Today',
+};
 const format = z.enum(['json', 'csv']);
 const file = { stackId: id, format, content: z.string().max(5000000) };
 for (const name of ['preview_import', 'import_cards'])
@@ -499,6 +516,7 @@ for (const name of ['preview_import', 'import_cards'])
           const paused = ids.filter((_, i) => fresh[i].suspended);
           if (paused.length) await ctx.db.update(cards).set({ suspended: true }).where(inArray(cards.id, paused));
           if (ids.length) await rememberCards(ctx, ids);
+          if (ctx.done) ctx.done.summary = ctx.done.summary.replace('Added', 'Imported');
           return { imported: ids.length, skipped: parsed.skipped, duplicates, duplicateFronts };
         },
       };
@@ -675,6 +693,7 @@ define(
         if (onDrafts)
           for (const batchId of new Set(added.map((a) => batchOf.get(a.id)!)))
             await putOnDrafts(ctx, batchId, added.filter((a) => batchOf.get(a.id) === batchId));
+        if (onDrafts) ctx.done = { icon: 'image', summary: 'Added ' + (added.length === 1 ? '1 image' : added.length + ' images') + ' to drafts' };
         else if (added.length) {
           const changed = [...new Set(added.map((a) => a.id))];
           const before = await readCards(ctx, changed);
@@ -788,6 +807,7 @@ for (const name of ['attach_image', 'get_image'])
           const { id } = await storeImage(ctx.db, ctx.config, ctx.userId, Buffer.from(p.data, 'base64'));
           if (data) {
             await putOnDrafts(ctx, data.board.batchId, [{ id: row.id, side, mediaId: id }]);
+            ctx.done = { icon: 'image', summary: 'Added 1 image to drafts' };
           } else {
             await ctx.db
               .update(cards)

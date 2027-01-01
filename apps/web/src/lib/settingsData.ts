@@ -1,5 +1,5 @@
 import type { ConnectionState } from '../components/Connections';
-import type { Activity, Approval } from '@reverb/shared';
+import type { Approval } from '@reverb/shared';
 import { apiFetch, type StudyPreset } from './api';
 import type { SpeechAdminSettings, SpeechStatus, SpeechVoices } from './speech';
 
@@ -9,7 +9,7 @@ import type { SpeechAdminSettings, SpeechStatus, SpeechVoices } from './speech';
  * Settings still loads it again in the background to stay current.
  */
 export type LibraryLimits = { maxBatches: number; retention: number };
-export type ConnectionRequests = { pending: Omit<Approval, 'details'>[]; activity: Activity[] };
+export type ConnectionRequests = { pending: Omit<Approval, 'details'>[] };
 export interface SettingsData {
   library: LibraryLimits | null;
   connections: ConnectionState | null;

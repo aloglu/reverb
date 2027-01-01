@@ -269,11 +269,11 @@ export async function clearHistory(db: ReverbDb, userId: string, timeZone: strin
   };
   await db.update(users).set({ clearedTodayJson: JSON.stringify(cleared) }).where(eq(users.id, userId));
   await db.delete(reviewLogs).where(eq(reviewLogs.userId, userId));
-  // The assistant activity list also stores the card front, rating and an undo link.
+  // The records of assistants' ratings also store the card front, rating and an undo link.
   await db.delete(mcpRecords).where(and(
     eq(mcpRecords.userId, userId),
     eq(mcpRecords.kind, 'activity'),
-    sql`json_extract(value,'$.undo.type')='review'`,
+    sql`(json_extract(value,'$.undo.type')='review' OR json_extract(value,'$.reviewLogId') IS NOT NULL)`,
   ));
   await db.update(mcpRecords).set({ value: sql`json_remove(value,'$.last')` })
     .where(and(eq(mcpRecords.userId, userId), eq(mcpRecords.kind, 'study')));

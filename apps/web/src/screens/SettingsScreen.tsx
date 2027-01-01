@@ -249,7 +249,7 @@ function SettingsContent({
     { id: 'settings-connections', label: 'Connections' },
     { id: 'settings-account', label: 'Account' },
     ...(user.role === 'admin' ? [{ id: 'settings-members', label: 'Members' }] : []),
-    { id: 'settings-trash', label: 'Trash' },
+    { id: 'settings-trash', label: 'History and Trash' },
     { id: 'settings-about', label: 'About' },
   ];
 

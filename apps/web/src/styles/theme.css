@@ -3222,6 +3222,27 @@ label.lib-line:has(.t-check) { padding-inline: 12px; cursor: pointer; }
 .trash-rows .lib-row span { white-space: normal; }
 @media (max-width:400px) {.draft-inbox .item-tile {display:none}.draft-inbox .ix-rw>div{padding-inline:12px}.draft-inbox .item-body{gap:8px}}
 
+/* ---------- History (components/History.tsx) ----------
+   The tile, the words and the Undo key keep their places when a line opens.
+   What opens lines up with the words. */
+.history-who { display: flex; margin-top: 12px; }
+.history-who .seg-tab { flex: 1; min-height: 36px; justify-content: center; }
+.history h3 { padding: 20px 0 2px; font-size: 13px; font-weight: 700; color: var(--ink-2); }
+.history-line { border-bottom: 1px solid var(--line); }
+.history-row { display: flex; align-items: center; gap: 12px; }
+.history-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; min-height: 66px; padding: 10px 0; text-align: left; }
+button.history-main { cursor: pointer; }
+.history-tile { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; color: var(--ink-2); background: var(--well); }
+.history-title { display: block; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.history-title.undone { color: var(--ink-2); text-decoration: line-through; }
+.history-meta { display: flex; align-items: center; gap: 4px; margin-top: 2px; font-size: 13px; color: var(--ink-2); }
+.history-chevron { flex: none; width: 14px; height: 14px; transition: transform 0.24s var(--even); }
+.history-chevron.open { transform: rotate(180deg); }
+.history-undone { flex: none; font-size: 13px; color: var(--ink-2); }
+.history-parts { display: grid; gap: 10px; margin: 0 0 14px 46px; padding: 12px 14px; border-radius: 12px; background: var(--well); }
+.history-parts dt { font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.history-parts dd { font-size: 14px; line-height: 20px; white-space: pre-wrap; overflow-wrap: anywhere; }
+
 .notification-row {
   display: flex;
   align-items: center;

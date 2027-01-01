@@ -29,6 +29,7 @@ import { createStudyRoutes } from './routes/study.js';
 import { createPreferenceRoutes } from './routes/preferences.js';
 import { createStatsRoutes } from './routes/stats.js';
 import { createPresetRoutes } from './routes/presets.js';
+import { createHistoryRoutes } from './routes/history.js';
 import { createTransferRoutes } from './routes/transfer.js';
 import { createMediaRoutes } from './routes/media.js';
 import { createVersionRoutes } from './routes/version.js';
@@ -181,6 +182,7 @@ export function createApp(
   app.route('/', oauthRoutes(dbHandle, config, opts?.loadMetadata));
   app.route('/api/connections', controls(dbHandle, config));
   app.route('/api/approvals', approvals(services));
+  app.route('/api/history', createHistoryRoutes(dbHandle.db, config));
   app.route('/api/library', createLibraryRoutes(dbHandle.db, config, dbHandle.transaction, boards));
   app.route('/api/auth', createAuthRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/admin', createAdminRoutes(dbHandle.db, config));
@@ -190,7 +192,7 @@ export function createApp(
   app.route('/api/notifications', notificationRoutes(dbHandle, config));
   app.route('/api/me', createPreferenceRoutes(dbHandle.db, config));
   app.route('/api/stats', createStatsRoutes(dbHandle.db, config, dbHandle.transaction));
-  app.route('/api/presets', createPresetRoutes(dbHandle.db, config));
+  app.route('/api/presets', createPresetRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/transfer', createTransferRoutes(dbHandle.db, config, dbHandle.transaction));
   app.route('/api/media', createMediaRoutes(dbHandle.db, config));
   app.route('/api/version', createVersionRoutes(dbHandle.db, config));
