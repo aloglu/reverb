@@ -67,7 +67,7 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
           const empty = stack.totalCards === 0;
           const tabBg = empty ? 'var(--ink-3)' : resolveTagBackground(stack.tabColor, stack.dueCount);
           const tabInk = empty ? 'var(--surface)' : resolveTagInk(stack.tabColor, stack.dueCount);
-          const tag = empty ? 'no cards' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'done today';
+          const tag = empty ? 'empty' : stack.dueCount > 0 ? `${stack.dueCount} due` : 'done';
           return (
             <div key={stack.id} className="folder">
               <div className="folder-sheet-2">
@@ -91,12 +91,12 @@ export function BoxScreen({ stacks, loaded, totalDue, today, onReviewAll, onPrac
                     {stack.name}
                   </button>
                   <div className="text-xs font-medium tabular-nums" style={{ color: 'var(--ink-3)' }}>
-                    {empty ? 'Add cards to start' : `${stack.totalCards} ${stack.totalCards === 1 ? 'card' : 'cards'}`}
+                    {stack.totalCards} {stack.totalCards === 1 ? 'card' : 'cards'}
                   </div>
                 </div>
                 <div className="folder-foot flex items-center justify-between gap-2 border-t" style={{ borderColor: 'var(--line)' }}>
                   <span className="folder-last text-xs font-medium" style={{ color: 'var(--ink-3)' }}>
-                    {empty ? '' : stack.dueCount === 0 && stack.nextDueAt ? nextReviewText(stack.nextDueAt) : lastReviewText(stack.lastReviewAt)}
+                    {empty ? '' : stack.dueCount === 0 && stack.nextDueAt ? dueText(stack.nextDueAt) : lastReviewText(stack.lastReviewAt)}
                   </span>
                   <span className="folder-keys">
                     {!empty && (
@@ -383,21 +383,24 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
   const heldDueStacks = useHeld(dueStacks, state === 'due');
   const source = heldDueStacks.length === 1 ? heldDueStacks[0].name : `${heldDueStacks.length} stacks`;
   // The daily limit for all stacks can hold cards back: then Today has fewer than its stacks together.
-  const limited = useHeld(dueStacks.reduce((sum, st) => sum + st.dueCount, 0) > liveDue, state === 'due');
-  const from = `${limited ? 'Your daily limit, from' : 'From'} ${source}`;
+  const inStacks = dueStacks.reduce((sum, st) => sum + st.dueCount, 0);
+  const from = useHeld(inStacks > liveDue ? `Daily limit (${inStacks} due)` : source, state === 'due');
   const minutes = today?.msPerCard ? (shownDue * today.msPerCard) / 60000 : null;
   const estimate = minutes === null ? null : minutes < 1 ? 'Under a minute' : `About ${Math.round(minutes)} ${Math.round(minutes) === 1 ? 'minute' : 'minutes'}`;
   const reviewed = today?.reviewed ?? 0;
-  const clearNote = today?.limitReached
-    ? 'More are due after today’s limit'
-    : today?.nextDueAt
-      ? `Next card ${nextDueText(today.nextDueAt)}`
-      : 'Nothing due now';
+  // The stacks also count new cards that come back tomorrow, so Today never names a later day than they do.
+  const nextDueAt = Math.min(...[today?.nextDueAt, ...stacks.map((st) => st.nextDueAt)].map((at) => at ?? Infinity));
+  const clearNote =
+    today?.limitReached || dueStacks.length > 0
+      ? 'Daily limit reached'
+      : nextDueAt < Infinity
+        ? dueText(nextDueAt)
+        : 'Nothing due';
 
   const label =
     liveState === 'due'
       ? `Start review: ${liveDue} ${liveDue === 1 ? 'card' : 'cards'}${estimate ? `, ${estimate.toLowerCase()}` : ''}`
-      : 'Done for today. Free Practice';
+      : 'All done. Free Practice';
 
   // The words beside the number and the time line belong to this effect too: when the count
   // changes, the words that change roll with the number (see rollWords), in the same frame.
@@ -455,7 +458,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
             </>
           ) : (
             <>
-              <span className="pile-title">Done for today</span>
+              <span className="pile-title">All done</span>
               <span className="pile-meta">{clearNote}</span>
             </>
           )}
@@ -466,7 +469,7 @@ function TodayPile({ stacks, totalDue: liveDue, today, onReviewAll, onPractice }
             {state === 'due' ? (
               <span className="pile-meta pile-words" ref={estRef} />
             ) : (
-              <span className="pile-meta">{reviewed > 0 ? `You reviewed ${reviewed} today` : ''}</span>
+              <span className="pile-meta">{reviewed > 0 ? `${reviewed} reviewed today` : ''}</span>
             )}
           </Swap>
           <span className={`pile-key ${state === 'clear' ? 'plain' : ''}`} aria-hidden="true">
@@ -564,7 +567,7 @@ function startOfDay(t: number) {
 
 /** "Reviewed today", "Reviewed 3 days ago": calendar days on this device. */
 function lastReviewText(at: number | null): string {
-  if (at === null) return 'Not reviewed yet';
+  if (at === null) return 'Not started';
   const days = Math.round((startOfDay(Date.now()) - startOfDay(at)) / DAY_MS);
   if (days <= 0) return 'Reviewed today';
   if (days === 1) return 'Reviewed yesterday';
@@ -572,17 +575,10 @@ function lastReviewText(at: number | null): string {
   return `Reviewed on ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }
 
-/** "Next review at 6:40 PM", "Next review tomorrow" or "Next review on Dec 9". */
-function nextReviewText(at: number): string {
-  const tomorrow = Math.round((startOfDay(at) - startOfDay(Date.now())) / DAY_MS) === 1;
-  return `Next review ${tomorrow ? 'tomorrow' : nextDueText(at)}`;
-}
-
-/** "at 6:40 PM", "tomorrow at 9:10 AM" or "on Dec 9". */
-function nextDueText(at: number): string {
+/** "Due at 6:40 PM", "Due tomorrow" or "Due Dec 9". */
+function dueText(at: number): string {
   const days = Math.round((startOfDay(at) - startOfDay(Date.now())) / DAY_MS);
-  const time = new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
-  if (days <= 0) return `at ${time}`;
-  if (days === 1) return `tomorrow at ${time}`;
-  return `on ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
+  if (days <= 0) return `Due at ${new Date(at).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' })}`;
+  if (days === 1) return 'Due tomorrow';
+  return `Due ${new Date(at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}`;
 }

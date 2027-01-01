@@ -130,11 +130,11 @@ test('home: with nothing due, the Today folder is done and offers Free Practice'
   const today = page.locator('.pile');
   await expect(today).toHaveAttribute('data-state', 'clear');
   await expect(today.locator('.pile-tag')).toHaveText('done');
-  await expect(today).toContainText('Done for today');
-  await expect(today).toContainText('You reviewed 4 today');
-  await expect(today).toContainText('Next card');
+  await expect(today).toContainText('All done');
+  await expect(today).toContainText('4 reviewed today');
+  await expect(today).toContainText('Due ');
   await expect(page.getByRole('button', { name: /^Start review/ })).toHaveCount(0);
-  await page.getByRole('button', { name: 'Done for today. Free Practice' }).click();
+  await page.getByRole('button', { name: 'All done. Free Practice' }).click();
   await expect(page).toHaveURL(/\/study$/);
   // Free Practice: the answers do not change the schedule.
   await expect(page.getByText('Free Practice').first()).toBeVisible();

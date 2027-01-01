@@ -277,7 +277,7 @@ test('stack folders show the card count and the last review; the name studies, t
   await page.goto('/');
   const folder = page.locator('.stack-grid .folder', { hasText: stack.name });
   await expect(folder).toContainText('1 card');
-  await expect(folder).toContainText('Not reviewed yet');
+  await expect(folder).toContainText('Not started');
   await expect(folder.locator('.folder-tab')).toHaveText('1 due');
   await folder.getByRole('button', { name: `Edit ${stack.name}` }).click();
   await expect(page).toHaveURL(new RegExp(`/stacks/${stack.slug}/edit$`));
@@ -291,18 +291,18 @@ test('stack folders show the card count and the last review; the name studies, t
   await expect(page.locator('.practice-badge')).toHaveText('Free Practice');
 });
 
-test('a stack that is done says when the next review is; an empty one asks for cards', { tag: '@once' }, async ({ page }) => {
+test('a stack that is done says when the next review is; an empty one is marked empty', { tag: '@once' }, async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Done today', back: 'x' }]);
   const none = await makeStack(page, []);
   const { cards } = (await (await page.request.get(`/api/cards?stackId=${stack.id}`)).json()) as { cards: { id: string }[] };
   expect((await page.request.post('/api/study/review', { data: { cardId: cards[0].id, rating: 4 } })).ok()).toBe(true);
   await page.goto('/');
   const done = page.locator('.stack-grid .folder', { hasText: stack.name });
-  await expect(done.locator('.folder-tab')).toHaveText('done today');
-  await expect(done).toContainText(/Next review (tomorrow|on )/);
+  await expect(done.locator('.folder-tab')).toHaveText('done');
+  await expect(done).toContainText(/Due (tomorrow|[A-Z])/);
   const empty = page.locator('.stack-grid .folder', { hasText: none.name });
-  await expect(empty.locator('.folder-tab')).toHaveText('no cards');
-  await expect(empty).toContainText('Add cards to start');
+  await expect(empty.locator('.folder-tab')).toHaveText('empty');
+  await expect(empty).toContainText('0 cards');
   await expect(empty.getByRole('button', { name: /^Free Practice/ })).toHaveCount(0);
 });
 
@@ -314,7 +314,7 @@ test('Today says when the daily limit holds cards back', { tag: '@once' }, async
     await route.fulfill({ response: res, json: { ...json, totalDue: 8, stacks: json.stacks.map((s, i) => ({ ...s, dueCount: i === 0 ? 20 : 0 })) } });
   });
   await page.goto('/');
-  await expect(page.locator('.pile')).toContainText('Your daily limit, from ');
+  await expect(page.locator('.pile')).toContainText('Daily limit (20 due)');
 });
 
 test('phone: one stack folder per row, at full width', async ({ page }, info) => {
