@@ -16,6 +16,7 @@ export const permissions = {
   manageDrafts: 'Edit or discard submitted drafts',
   otherDrafts: 'Access drafts from other sources',
   progress: 'Read progress and review history',
+  history: 'Read History',
   practice: 'Free Practice',
   rate: 'Submit review ratings',
   automatic: 'Grade answers automatically',
@@ -33,6 +34,7 @@ export const defaultPolicy: Policy = {
   rights: {
     library: 'allow',
     progress: 'allow',
+    history: 'off',
     submit: 'allow',
     manageDrafts: 'ask',
     otherDrafts: 'off',

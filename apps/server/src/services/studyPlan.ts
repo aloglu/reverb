@@ -356,3 +356,39 @@ export function studyCounts(input: StudyPlanInput) {
   const all = planFor(input, true);
   return { byStack, newByStack, total: all.length, newTotal: countNew(all) };
 }
+
+/**
+ * When each stack with nothing left to study today has cards again, by the planner's rules
+ * (see todaySummary in routes/stacks.ts). Cards that today's limits hold back come with the next study day.
+ */
+export async function nextDueByStack(
+  db: ReverbDb,
+  userId: string,
+  plan: StudyPlanInput,
+  dueByStack: Map<string, number>,
+  timeZone: string,
+): Promise<Map<string, number>> {
+  // "Today only" limits end with the day, so tomorrow's limits say what comes back then.
+  const { limitsFor: limitsTomorrow } = await loadStudyOptions(db, userId, studyDayKey(plan.dayEnd, timeZone));
+  const first = new Map<string, { review: number; learning: number; held: boolean }>();
+  for (const card of plan.candidates) {
+    if (dueByStack.get(card.stackId)) continue;
+    let own = first.get(card.stackId);
+    if (!own) first.set(card.stackId, (own = { review: Infinity, learning: Infinity, held: false }));
+    if (card.state === 0) own.held ||= limitsTomorrow(card.stackId).newPerDay > 0;
+    else if (card.state === 2) {
+      if (card.due >= plan.dayEnd) own.review = Math.min(own.review, card.due);
+      else own.held ||= limitsTomorrow(card.stackId).reviewsPerDay > 0;
+    } else own.learning = Math.min(own.learning, card.due);
+  }
+  const next = new Map<string, number>();
+  for (const [stackId, own] of first) {
+    const at = Math.min(
+      own.held ? plan.dayEnd : Infinity,
+      own.review === Infinity ? Infinity : studyDayBounds(own.review, timeZone).start,
+      own.learning - plan.learnAheadMs,
+    );
+    if (at !== Infinity) next.set(stackId, at);
+  }
+  return next;
+}

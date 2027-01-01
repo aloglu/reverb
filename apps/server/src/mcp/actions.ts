@@ -36,7 +36,7 @@ import {
   trashBatch,
   trashCards,
 } from '../services/library.js';
-import { cardsUndo, describeCards, describeTrashed, type Change, type Undo } from '../services/history.js';
+import { cardsUndo, describeCards, describeTrashed, loadHistory, type Change, type Undo } from '../services/history.js';
 import { createDuplicateFilter } from '../services/duplicates.js';
 import type { OpenImage } from '../services/imageLinks.js';
 import { loadStudyOptions } from '../services/presets.js';
@@ -402,7 +402,7 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
       ? 'List individual reviews newest first, including reviews of deleted cards, which have no cardId or front. Optionally filter by stack.'
       : name === 'get_forecast'
         ? 'See scheduled reviews for the next seven days across the account or for one stack. Now includes overdue cards. New cards are not counted and daily limits are ignored: use dueToday from get_stats for how much there is to study today.'
-        : 'Summarize learning progress, retention, activity and stack health for the account or one stack. dueToday is how much there is to study today, within the daily limits. Account totals include deleted stacks. Pagination applies to stack health.',
+        : 'Summarize learning progress, retention, activity and stack health for the account or one stack. dueToday is how much there is to study today, within the daily limits. For a stack with nothing due, nextDue says when it has cards again. Account totals include deleted stacks. Pagination applies to stack health.',
     'progress',
     false,
     { ...(name === 'get_forecast' ? {} : page), stackId: id.optional() },
@@ -458,6 +458,31 @@ for (const name of ['get_stats', 'get_forecast', 'get_review_history'])
       };
     },
   );
+
+define(
+  'list_changes',
+  'List what changed in the library in the last 30 days, newest first: changes by the user, by you and by other assistants, with the old and new text. Ratings show as one line for each study session. Pass the activityId to undo_action only if canUndo is true.',
+  'history',
+  false,
+  page,
+  async (ctx, p) => ({
+    summary: 'Read the History of changes',
+    needs: ['library'],
+    run: async () => {
+      const all = await loadHistory(ctx.db, ctx.userId, ctx.grant);
+      const changes = all.slice(p.offset, p.offset + p.limit).map((a) => ({
+        activityId: a.icon === 'study' ? null : a.id,
+        by: a.connectionId ? a.name : 'The user',
+        summary: a.summary,
+        details: a.parts,
+        time: new Date(a.time).toISOString(),
+        undone: a.undone,
+        canUndo: a.undoable,
+      }));
+      return { changes, ...pagination(p.offset, changes.length, all.length) };
+    },
+  }),
+);
 
 const colorGuide =
   'Use ' + stackColorKeys.join(', ') + ' or a six-digit hex color such as #57e389. Defaults to accent.';
@@ -898,6 +923,7 @@ define(
         );
         ctx.done = {
           icon: 'drafts',
+          drafts: true,
           summary: 'Sent ' + (rows.length === 1 ? '1 draft' : rows.length + ' drafts') + ' for ' + (targetStack?.name ?? newStackName ?? 'review'),
           parts: p.title ? [{ label: 'Batch', value: p.title }] : [],
         };
@@ -1065,7 +1091,7 @@ define(
           .update(aiBoards)
           .set({ updatedAt: Date.now(), revision: board.revision + 1 })
           .where(batchWhere(ctx.userId, p.batchId));
-        ctx.done = { icon: 'drafts', summary: moves ? 'Sent the drafts “' + board.title + '” to ' + destName : 'Edited the drafts “' + board.title + '”' };
+        ctx.done = { icon: 'drafts', drafts: true, summary: moves ? 'Sent the drafts “' + board.title + '” to ' + destName : 'Edited the drafts “' + board.title + '”' };
         if (!moves) return { updated: p.changes.length };
         await ctx.boards
           .forBatch(p.batchId)

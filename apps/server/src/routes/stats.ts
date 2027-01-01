@@ -5,7 +5,7 @@ import type { ReverbDb, TransactionRunner } from '../db/client.js';
 import { cards, reviewLogs, stacks } from '../db/schema.js';
 import type { ServerConfig } from '../env.js';
 import { getSessionUser } from '../auth/session.js';
-import { answerStackId, clearHistory, loadStudyPlanInput, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
+import { answerStackId, clearHistory, loadStudyPlanInput, nextDueByStack, safeTimeZone, studyCounts, studyDayBounds, studyDayKey } from '../services/studyPlan.js';
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const HALF_DAY_MS = DAY_MS / 2;
@@ -223,7 +223,9 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
 
     const retentionByStack = new Map(stackRetention.map((r) => [r.stackId, r]));
     const due = studyCounts(plan);
+    const nextDue = await nextDueByStack(db, userId, plan, due.byStack, zone);
     const stackHealth = userStacks.map((st) => {
+      const next = nextDue.get(st.id);
       const ret = retentionByStack.get(st.id);
       return {
         id: st.id,
@@ -231,6 +233,7 @@ export async function learningStats(db:ReverbDb,userId:string,preferences:import
         totalCards: totalsByStack.get(st.id) ?? 0,
         dueCount: due.byStack.get(st.id) ?? 0,
         dueNew: due.newByStack.get(st.id) ?? 0,
+        nextDue: next === undefined ? null : new Date(next).toISOString(),
         retentionRate: ret ? percent(Number(ret.passed ?? 0), ret.n) : null,
       };
     });

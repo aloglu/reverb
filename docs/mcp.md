@@ -31,7 +31,7 @@ Use an assistant that supports [MCP 2026-07-28](https://modelcontextprotocol.io/
 2. As the account you want to share, go to **Settings → Connections** and copy the server URL. Select **Edit** beside **Permissions** to set access before connecting. For example, use `https://reverb.example.com/mcp`.
 3. Add that URL as a remote MCP server in your assistant. Choose Streamable HTTP and OAuth if asked. For client registration, choose **CIMD**. In Claude, this is **Claude's OAuth client (CIMD)**. The assistant must be able to reach reverb. A hosted service cannot use your computer's localhost address.
 4. Sign in to reverb with your passkey if prompted. On the connection page, check the signed-in account, the client domain and any separate return address. The app supplies its own name. Only proceed if you recognize the app and address.
-5. Review the permission groups. Select **Show all 20** to see each action. Choose **Connect** or **Decline**. Your settings apply to all your stacks and all current and future assistants. You can change them at any time in **Settings → Connections → Edit**. Each change saves immediately and clears pending requests, temporary access and active assistant study sessions.
+5. Review the permission groups. Select **Show all 21** to see each action. Choose **Connect** or **Decline**. Your settings apply to all your stacks and all current and future assistants. You can change them at any time in **Settings → Connections → Edit**. Each change saves immediately and clears pending requests, temporary access and active assistant study sessions.
 
 Try asking the assistant to “Make three draft cards about photosynthesis and leave them in reverb for me to review.” Check the batch in Drafts before adding it. For a read-only trial, turn off every action except reading stacks, cards and progress.
 
@@ -41,7 +41,7 @@ Try asking the assistant to “Make three draft cards about photosynthesis and l
 | --- | --- |
 | Allow | Read cards, stacks and progress. Submit drafts, create stacks and use Free Practice. |
 | Ask | Edit submitted drafts. Edit, move, pause and resume cards. Rename, recolor or reorder stacks. Change study options. Submit scheduled ratings. Attach images, transfer files, move items to Trash, undo changes and restore from Trash. |
-| Off | Add cards directly, access drafts from other sources or grade automatically. |
+| Off | Add cards directly, read History, access drafts from other sources or grade automatically. |
 
 **All permissions**, at the top, sets every action to the same choice. **Undo** in the message brings the earlier choices back. If you choose **Ask** there, **Add cards directly** turns off.
 
@@ -105,6 +105,8 @@ For example, the following arguments for `submit_drafts` propose a batch for a n
 - For how much there is to study today, use `dueToday` from `get_stats`. It follows the daily limits and counts new cards and reviews apart. In `search_cards`, the state `due` means cards already in study that are overdue or scheduled for today, without the daily limits. The first day of `get_forecast` counts the same cards. Both leave out new cards.
 - `search_cards` looks through fronts, backs and hints. Case does not matter, and I, İ, ı and i count as one letter. `find_difficult_cards` starts at 8 lapses. Set `minLapses` to change that.
 - If **Read progress and review history** is set to Allow, `get_card` and `search_cards` also return `state` (`new`, `learning`, `review` or `relearning`), `due` and `lapses`. The times in `due` and in the `reviewedAt` of `get_review_history` are ISO 8601 in UTC.
+- In `get_stats`, each stack in `stackHealth` has `nextDue`: when a stack with nothing due today has cards again. It counts cards that today's limits hold back.
+- `list_changes` reads History. It needs the **Read History** permission, which is off at first, because History holds your own changes and those of other assistants. Study sessions show only if **Read progress and review history** is set to Allow, and drafts from other sources only if access to them is. `canUndo` marks the changes that `undo_action` can take back: those of the same connection, made since the permissions last changed.
 - For `list_stacks`, `search_cards` and `find_difficult_cards`, `total` counts all matches. Pass `nextOffset` as `offset` with the same filters until it is `null`. Pages default to 30 entries and allow up to 100.
 - For `create_stack`, set `tabColor` to `accent` (default), `easy`, `good`, `hard`, `plum`, `teal`, `rose`, `slate` or a six-digit hex color such as `#57e389`.
 - Use `get_stack` to read a stack's preset and daily limits, and `list_presets` for the stacks that use each preset. Use `set_stack_options` to change them and `set_stack_color` to change a stack's color.

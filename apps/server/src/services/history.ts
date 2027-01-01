@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, gte, inArray, sql } from 'drizzle-orm';
-import { clozePlainText, type Activity, type ActivityIcon, type ActivityPart } from '@reverb/shared';
+import { clozePlainText, type Activity, type ActivityIcon, type ActivityPart, type Connection } from '@reverb/shared';
 import { cards, mcpRecords, retainedMedia, reviewLogs, stacks, trash } from '../db/schema.js';
 import type { ReverbDb } from '../db/client.js';
 import { put } from '../mcp/store.js';
@@ -42,6 +42,8 @@ export interface Change {
   /** The cards or drafts whose text is in `summary` or `parts`, and the summary without that text. */
   cards?: string[];
   plain?: string;
+  /** The change is about drafts that wait in Drafts. */
+  drafts?: boolean;
 }
 type Value = { label: string; before: string; after: string };
 export type Entry = Omit<Activity, 'undone' | 'icon' | 'parts'> & {
@@ -56,6 +58,7 @@ export type Entry = Omit<Activity, 'undone' | 'icon' | 'parts'> & {
   reviewLogId?: string;
   cards?: string[];
   plain?: string;
+  drafts?: boolean;
   /** What a settings change is about, so that the next one can join it. */
   target?: string;
   values?: Value[];
@@ -181,10 +184,10 @@ export async function describeCards(db: ReverbDb, userId: string, before: Row[],
 
 /** The name of a deleted item in Trash, and its cards. */
 function describeItem(data: Snapshot, label: string, rows: Front[], whole = true) {
-  if (data.board) return { what: 'the drafts “' + clip(label, 80) + '”', plain: 'drafts', parts: cardsPart(rows) };
+  if (data.board) return { what: 'the drafts “' + clip(label, 80) + '”', plain: 'drafts', drafts: true, parts: cardsPart(rows) };
   if (data.stack && whole)
-    return { what: 'the stack ' + data.stack.name, plain: 'the stack ' + data.stack.name, parts: rows.length === 1 ? [{ label: 'Card', value: cardName(rows[0].front) || 'Picture card' }] : cardsPart(rows) };
-  return { what: named(rows), plain: cardCount(rows.length), parts: cardsPart(rows) };
+    return { what: 'the stack ' + data.stack.name, plain: 'the stack ' + data.stack.name, drafts: false, parts: rows.length === 1 ? [{ label: 'Card', value: cardName(rows[0].front) || 'Picture card' }] : cardsPart(rows) };
+  return { what: named(rows), plain: cardCount(rows.length), drafts: false, parts: cardsPart(rows) };
 }
 async function trashItem(db: ReverbDb, userId: string, eventId: string) {
   const [row] = await db.select().from(trash).where(and(eq(trash.id, eventId), eq(trash.userId, userId)));
@@ -195,11 +198,11 @@ async function trashItem(db: ReverbDb, userId: string, eventId: string) {
 export async function describeTrashed(db: ReverbDb, userId: string, eventId: string): Promise<Change | null> {
   const item = await trashItem(db, userId, eventId);
   if (!item) return null;
-  const { what, plain, parts } = describeItem(item.data, item.label, item.rows);
+  const { what, plain, drafts, parts } = describeItem(item.data, item.label, item.rows);
   const from = new Set(item.data.cards.map((c) => c.stackId));
   const name = !item.data.stack && from.size === 1 ? (await stackNames(db, userId)).get([...from][0]) : undefined;
   const place = name ? ' from ' + name : '';
-  return { icon: 'trash', summary: 'Deleted ' + what + place, plain: 'Deleted ' + plain + place, cards: idsShown(item.rows), parts };
+  return { icon: 'trash', summary: 'Deleted ' + what + place, plain: 'Deleted ' + plain + place, drafts, cards: idsShown(item.rows), parts };
 }
 /** Call it before the change: the item is gone from Trash after. */
 export async function describeTrashItem(
@@ -213,12 +216,12 @@ export async function describeTrashItem(
   if (!item) return null;
   const chosen = options.ids && new Set(options.ids);
   const rows = chosen ? item.data.cards.filter((c) => chosen.has(c.id)) : item.rows;
-  const { what, plain, parts } = describeItem(item.data, item.label, rows, !chosen);
+  const { what, plain, drafts, parts } = describeItem(item.data, item.label, rows, !chosen);
   // The text of cards that are deleted for good does not stay behind.
   if (action === 'remove') return { icon: 'trash', summary: 'Permanently deleted ' + plain };
   const to = options.stackId ? (await stackNames(db, userId)).get(options.stackId) : undefined;
   const place = to ? ' to ' + to : '';
-  return { icon: 'restore', summary: 'Restored ' + what + place, plain: 'Restored ' + plain + place, cards: idsShown(rows), parts };
+  return { icon: 'restore', summary: 'Restored ' + what + place, plain: 'Restored ' + plain + place, drafts, cards: idsShown(rows), parts };
 }
 
 type Actor = { id: string; name: string; revision: number };
@@ -243,6 +246,7 @@ export async function record(
     parts: change.parts ?? [],
     cards: change.cards,
     plain: change.plain && clip(change.plain, 250),
+    drafts: change.drafts || undefined,
     outcome: 'Completed',
     undoable: !!extra.undo,
     ...extra,
@@ -415,8 +419,12 @@ export function studySessions(answers: Answer[], by: Map<string, { connectionId:
   });
 }
 
-/** Everything in History, newest first. */
-export async function loadHistory(db: ReverbDb, userId: string): Promise<Activity[]> {
+/**
+ * Everything in History, newest first. For an assistant (`reader`), its other permissions
+ * still count: no drafts from other sources and no study sessions unless those are allowed,
+ * and Undo only for its own changes.
+ */
+export async function loadHistory(db: ReverbDb, userId: string, reader?: Connection): Promise<Activity[]> {
   const now = Date.now();
   const entries: Entry[] = (
     await db
@@ -454,9 +462,10 @@ export async function loadHistory(db: ReverbDb, userId: string): Promise<Activit
   const by = new Map<string, { connectionId: string; name: string }>();
   const lines: Activity[] = [];
   for (const e of entries) {
+    const own = !reader || (e.connectionId === reader.id && e.revision === reader.revision && reader.rights.undo !== 'off');
     const answer = e.reviewLogId ?? (e.undo?.type === 'review' ? e.undo.reviewLogId : undefined);
     if (answer) by.set(answer, { connectionId: e.connectionId, name: e.name });
-    else
+    else if (!reader || (e.icon && !e.drafts) || e.connectionId === reader.id || reader.rights.otherDrafts === 'allow')
       lines.push({
         id: e.id,
         connectionId: e.connectionId,
@@ -465,11 +474,11 @@ export async function loadHistory(db: ReverbDb, userId: string): Promise<Activit
         icon: e.icon ?? 'edit',
         parts: e.parts ?? [],
         time: e.time,
-        undoable: works(e),
+        undoable: own && works(e),
         undone: e.outcome === 'Undone',
       });
   }
-  const answers = await db
+  const answers = reader && reader.rights.progress !== 'allow' ? [] : await db
     .select({ id: reviewLogs.id, cardId: reviewLogs.cardId, stackId: answerStackId, mode: reviewLogs.mode, time: reviewLogs.reviewedAt })
     .from(reviewLogs)
     .leftJoin(cards, eq(reviewLogs.cardId, cards.id))

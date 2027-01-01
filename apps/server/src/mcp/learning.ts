@@ -693,7 +693,7 @@ define(
         if (onDrafts)
           for (const batchId of new Set(added.map((a) => batchOf.get(a.id)!)))
             await putOnDrafts(ctx, batchId, added.filter((a) => batchOf.get(a.id) === batchId));
-        if (onDrafts) ctx.done = { icon: 'image', summary: 'Added ' + (added.length === 1 ? '1 image' : added.length + ' images') + ' to drafts' };
+        if (onDrafts) ctx.done = { icon: 'image', drafts: true, summary: 'Added ' + (added.length === 1 ? '1 image' : added.length + ' images') + ' to drafts' };
         else if (added.length) {
           const changed = [...new Set(added.map((a) => a.id))];
           const before = await readCards(ctx, changed);
@@ -807,7 +807,7 @@ for (const name of ['attach_image', 'get_image'])
           const { id } = await storeImage(ctx.db, ctx.config, ctx.userId, Buffer.from(p.data, 'base64'));
           if (data) {
             await putOnDrafts(ctx, data.board.batchId, [{ id: row.id, side, mediaId: id }]);
-            ctx.done = { icon: 'image', summary: 'Added 1 image to drafts' };
+            ctx.done = { icon: 'image', drafts: true, summary: 'Added 1 image to drafts' };
           } else {
             await ctx.db
               .update(cards)

@@ -78,7 +78,10 @@ export async function permitted(db: ReverbDb, userId: string) {
 const storedPolicy = policySchema.extend({ revision: z.number().int().positive() });
 export async function accountPolicy(db: ReverbDb, userId: string): Promise<AccountPolicy> {
   const saved = await get<unknown>(db, 'policy', userId);
-  return saved === undefined ? { ...defaultPolicy, revision: 1 } : storedPolicy.parse(saved);
+  if (saved === undefined) return { ...defaultPolicy, revision: 1 };
+  // Saved before this permission existed: it stays off until the member turns it on.
+  const { rights, ...rest } = saved as Partial<AccountPolicy>;
+  return storedPolicy.parse({ ...rest, rights: { history: 'off', ...rights } });
 }
 export async function connection(db: ReverbDb, id: string, userId?: string) {
   const app = await get<Assistant>(db, 'connection', id);

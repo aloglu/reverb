@@ -971,6 +971,58 @@ test('History names the assistant, shows old and new text, and keeps its ratings
   assert.equal(handle.sqlite.prepare("SELECT count(*) n FROM mcp_records WHERE kind='activity' AND value LIKE '%Rate card%'").get()!.n, 0);
 });
 
+test('an assistant reads History only with its own permission, and sees what it can undo', async (t) => {
+  const { web, tool, rpc, stackId, policy, handle } = await setup(t);
+  // Permissions saved before Read History existed keep working, with it off.
+  const { history: _, ...older } = policy.rights;
+  handle.sqlite.prepare("INSERT OR REPLACE INTO mcp_records (kind, id, user_id, connection_id, value, expires_at) SELECT 'policy', id, id, '', ?, 9007199254740991 FROM users WHERE id = (SELECT user_id FROM stacks WHERE id = ?)")
+    .run(JSON.stringify({ rights: older, revision: policy.revision }), stackId);
+  const now = (await web('GET', '/api/connections')).policy;
+  assert.equal(now.rights.history, 'off');
+  const names = (await rpc('tools/list')).result.tools.map((x: { name: string }) => x.name);
+  assert.ok(names.includes('get_stats') && !names.includes('list_changes'));
+
+  const allow = Object.fromEntries(Object.keys(policy.rights).map((k) => [k, 'allow']));
+  const open = await web('PATCH', '/api/connections/permissions', { rights: { ...allow, otherDrafts: 'off' }, revision: now.revision });
+  const call = (name: string, args: object) => tool(name, { requestId: randomUUID(), ...args });
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'Mine', back: 'Answer' }, 201);
+  await call('edit_cards', { cards: [{ id, back: 'Better' }] });
+  await web('POST', '/api/study/review', { cardId: id, rating: 3 });
+  // A change to drafts that came from somewhere else.
+  handle.sqlite.prepare("INSERT INTO mcp_records (kind, id, user_id, connection_id, value, expires_at) SELECT 'activity', 'drafts-of-other', user_id, 'other', ?, ? FROM stacks WHERE id = ?")
+    .run(JSON.stringify({ id: 'drafts-of-other', connectionId: 'other', name: 'Other', revision: 1, summary: 'Secret drafts', icon: 'drafts', drafts: true, parts: [], time: Date.now(), outcome: 'Completed', undoable: false }), Date.now() + 86_400_000, stackId);
+
+  const read = async () => (await tool('list_changes')).changes as any[];
+  let changes = await read();
+  assert.deepEqual(changes.slice(0, 3).map((c) => [c.by, c.summary.split(' ')[0], c.canUndo]), [['The user', 'Studied', false], ['ChatGPT', 'Edited', true], ['The user', 'Added', false]]);
+  assert.equal(changes[0].activityId, null);
+  assert.deepEqual(changes[1].details.map((d: any) => d.value), ['Answer', 'Better']);
+  assert.ok(!Number.isNaN(Date.parse(changes[1].time)));
+  const first = await tool('list_changes', { limit: 1 });
+  assert.deepEqual([first.changes.length, first.total, first.nextOffset], [1, 5, 1]);
+  await call('undo_action', { activityId: changes[1].activityId });
+  assert.deepEqual((await read()).map((c) => [c.undone, c.canUndo])[1], [true, false]);
+
+  // The other permissions still count.
+  const less = await web('PATCH', '/api/connections/permissions', { rights: { ...open.rights, progress: 'off', otherDrafts: 'allow' }, revision: open.revision });
+  changes = await read();
+  assert.ok(changes.some((c) => c.summary === 'Secret drafts') && !changes.some((c) => c.summary.startsWith('Studied')));
+  await web('PATCH', '/api/connections/permissions', { rights: { ...less.rights, library: 'off' }, revision: less.revision });
+  await tool('list_changes', {}, true);
+});
+
+test('stats say when a stack with nothing due has cards again', async (t) => {
+  const { web, tool, stackId, hidden } = await setup(t);
+  const { id } = await web('POST', '/api/cards', { stackId, front: 'One', back: '1' }, 201);
+  const next = async () => Object.fromEntries((await tool('get_stats')).stackHealth.map((s: any) => [s.id, s.nextDue]));
+  assert.deepEqual(await next(), { [stackId]: null, [hidden]: null });
+  await web('POST', '/api/study/review', { cardId: id, rating: 4 });
+  const { stacks } = await web('GET', '/api/stacks');
+  const nextDueAt = stacks.find((s: any) => s.id === stackId).nextDueAt;
+  assert.ok(nextDueAt > Date.now());
+  assert.deepEqual(await next(), { [stackId]: new Date(nextDueAt).toISOString(), [hidden]: null });
+});
+
 test('two connections to one account stay separate across restarts and simultaneous retries', async (t) => {
   const { web, tool, stackId, authorize, restart, request, headers, token, policy } = await setup(t);
   const { id } = await web('POST', '/api/cards', { stackId, front: 'Original' }, 201);

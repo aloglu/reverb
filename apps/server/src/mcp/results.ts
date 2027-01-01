@@ -48,6 +48,7 @@ const stackHealth = z.looseObject({
   totalCards: number,
   dueCount: number.describe('Cards to study today if only this stack is studied, within its own limits.'),
   dueNew: number.describe('How many of dueCount are new cards.'),
+  nextDue: text.nullable().describe('When a stack with nothing due today has cards again, ISO 8601 in UTC. Null if cards are due now or none are scheduled.'),
   retentionRate: percentage,
 });
 const preset = z.looseObject({
@@ -73,6 +74,20 @@ const fields: Record<string, z.ZodRawShape> = {
   find_difficult_cards: { cards: z.array(card), ...pagination },
   get_card: card.shape,
   get_review_history: { scope: identifiers, reviews: z.array(review), ...pagination },
+  list_changes: {
+    changes: z.array(
+      z.looseObject({
+        activityId: text.nullable().describe('Null for a study session.'),
+        by: text.describe('The name of the assistant, or “The user”.'),
+        summary: text,
+        details: z.array(z.looseObject({ label: text, value: text })),
+        time: text.describe('ISO 8601 in UTC.'),
+        undone: flag,
+        canUndo: flag.describe('True if undo_action can take this change back now. Only changes of this connection, since the last change of its permissions.'),
+      }),
+    ),
+    ...pagination,
+  },
   get_forecast: stats,
   get_stats: {
     ...stats,
