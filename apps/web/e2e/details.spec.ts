@@ -734,6 +734,16 @@ test('Settings: a sideways swipe or trackpad move changes the theme filter, one 
   }
   await swipe(far);
   await at('Neutral');
+  // Something stops the slide on its way, such as a tile that the browser scrolls into view: it still arrives.
+  for (const name of ['All', 'Fresh']) {
+    await filter(name).click();
+    await dialog.locator('.theme-pages').evaluate(async (el) => {
+      await new Promise((r) => setTimeout(r, 60));
+      el.scrollTo({ left: el.scrollLeft, behavior: 'instant' });
+    });
+    await expect.poll(() => dialog.locator('.theme-pages').evaluate((el) => Math.round((el.scrollLeft / el.clientWidth) * 100) / 100)).toBe(name === 'All' ? 0 : 3);
+    await at(name);
+  }
   await filter('All').click();
   await page.waitForTimeout(700);
   await swipe(0, -150);

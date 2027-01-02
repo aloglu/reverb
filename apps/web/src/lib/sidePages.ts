@@ -26,6 +26,8 @@ export function attachSidePages(box: HTMLElement, start: number, { onPage, onMov
   let width = box.clientWidth;
   /** The pages slide to `page` by themselves, after `go` or a finished swipe. */
   let gliding = false;
+  /** How often a slide was started again because something had stopped it. */
+  let again = 0;
 
   const last = () => box.children.length - 1;
   const clamp = (n: number, low: number, high: number) => Math.max(low, Math.min(high, n));
@@ -44,6 +46,13 @@ export function attachSidePages(box: HTMLElement, start: number, { onPage, onMov
 
   function settle() {
     if (swipe && !swipe.done) return;
+    // Something stopped the slide on its way, such as a tile that the browser scrolled into view: go on.
+    if (target !== null && Math.abs(box.scrollLeft - target * width) > 1 && again < 3) {
+      again++;
+      scrollTo(target, again < 3);
+      return settleSoon();
+    }
+    again = 0;
     target = null;
     gliding = false;
     move(false);
