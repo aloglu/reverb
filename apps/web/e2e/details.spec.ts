@@ -160,28 +160,6 @@ test('Stats: Stack Health says what the bar is, and "N due" stays on one line', 
 
 // ---------- Settings ----------
 
-test('Settings: the theme picker shows swatches and works with arrows', { tag: '@once' }, async ({ page }) => {
-  await page.goto('/settings');
-  const group = page.getByRole('radiogroup', { name: 'Theme' });
-  await expect(group.getByRole('radio')).toHaveCount(10);
-  await expect(group.getByRole('radio', { name: 'Prism' })).toHaveAttribute('aria-checked', 'true');
-  // Each swatch is drawn with its own theme's colours.
-  const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundImage);
-  expect(await desk('viridian')).not.toBe(await desk('indigo'));
-  try {
-    await group.getByRole('radio', { name: 'Viridian' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'viridian');
-    await expect(group.getByRole('radio', { name: 'Viridian' })).toHaveAttribute('aria-checked', 'true');
-    await page.keyboard.press('ArrowRight');
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'teal');
-    await expect(group.getByRole('radio', { name: 'Teal' })).toBeFocused();
-  } finally {
-    // Wait for the app's own saves first, so this one is the last.
-    await page.waitForLoadState('networkidle');
-    await page.request.patch('/api/me/preferences', { data: { theme: 'prism' } });
-  }
-});
-
 test('desktop: Settings has a section menu that follows the scroll', async ({ page }, info) => {
   test.skip(isPhone(info), 'Wide screens only');
   await page.goto('/settings');
@@ -649,24 +627,157 @@ test('Settings: dropdowns share one width, number fields fit their value, and a 
   }
 });
 
-test('Settings: the theme row scrolls sideways and opens with the chosen theme in view', { tag: '@once' }, async ({ page }) => {
-  const prefs = async (theme: string) => expect((await page.request.patch('/api/me/preferences', { data: { theme } })).ok()).toBe(true);
-  await prefs('ash');
+/** Opens Settings → Theme, and gives the popup and what is in view in it. */
+async function openThemes(page: Page) {
+  await page.goto('/settings');
+  await page.locator('#settings-preferences').getByRole('button', { name: 'Open', exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: 'Theme' });
+  await expect(dialog).toBeVisible();
+  await page.waitForTimeout(450);
+  const inView = dialog.locator('.theme-page:not([inert])');
+  return { dialog, inView, filter: (name: string) => dialog.getByRole('radio', { name, exact: true }) };
+}
+const setTheme = async (page: Page, theme: string) => expect((await page.request.patch('/api/me/preferences', { data: { theme } })).ok()).toBe(true);
+
+test('Settings: themes are sorted in the popup, filters narrow them, and a choice is kept', async ({ page }) => {
+  await setTheme(page, 'glow-trans');
   try {
-    await page.setViewportSize({ width: 340, height: 740 });
-    await page.goto('/settings');
-    const chosen = page.getByRole('radio', { name: 'Ash' });
-    await expect(chosen).toBeChecked();
-    await expect(chosen).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'ash');
-    await expect(page.getByRole('radio', { name: 'Prism' })).not.toBeInViewport({ ratio: 1 });
-    // The arrow keys go round, and bring the next theme into view.
-    await chosen.press('ArrowRight');
-    await expect(page.getByRole('radio', { name: 'Prism' })).toBeInViewport({ ratio: 1 });
-    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const { dialog, inView, filter } = await openThemes(page);
+    await expect(filter('All')).toBeChecked();
+    await expect(inView).toHaveCount(1);
+    await expect(inView.locator('.theme-tile')).toHaveCount(26);
+    await expect(inView.getByRole('radio', { name: 'Trans' })).toBeInViewport({ ratio: 1 });
+    const sorted = async () => {
+      for (const grid of await inView.locator('.theme-grid').all()) {
+        const names = await grid.locator('.theme-name').allTextContents();
+        expect(names).toEqual([...names].sort());
+      }
+    };
+    await sorted();
+    const filters = await dialog.locator('.theme-filter .seg-tab').allTextContents();
+    expect(filters).toEqual(['All', ...filters.slice(1).sort()]);
+    // All of the popup is on the screen, and no filter name is cut off.
+    const size = page.viewportSize()!;
+    for (const key of await dialog.locator('.theme-filter .seg-tab').all()) {
+      const box = (await key.boundingBox())!;
+      expect(box.x).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width).toBeLessThanOrEqual(size.width);
+    }
+    // Each tile is drawn with its own theme's colours.
+    const room = (id: string) => inView.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundImage);
+    expect(new Set(await Promise.all(['viridian', 'indigo', 'glow-dusk', 'glow-ayshe'].map(room))).size).toBe(4);
+    const seen = new Set<string>();
+    for (const name of filters.slice(1)) {
+      await filter(name).click();
+      await expect(filter(name)).toBeChecked();
+      await expect(inView).toHaveCount(1);
+      await expect(inView).toHaveAttribute('aria-label', `Theme, ${name}`);
+      await sorted();
+      for (const t of await inView.locator('.theme-name').allTextContents()) seen.add(t);
+    }
+    expect(seen.size).toBe(26);
+    await filter('Calm').click();
+    await expect(inView).toHaveCount(1);
+    await expect(inView).toHaveAttribute('aria-label', 'Theme, Calm');
+    await inView.getByRole('radio', { name: 'Indigo' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'indigo');
+    await expect(filter('Calm')).toBeChecked();
+    await inView.getByRole('radio', { name: 'Indigo' }).press('ArrowRight');
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'teal');
+    await expect(inView.getByRole('radio', { name: 'Teal' })).toBeFocused();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toHaveCount(0);
+    await expect(page.locator('#settings-preferences .row-count').first()).toHaveText('Teal');
+    await expect.poll(async () => (await (await page.request.get('/api/auth/status')).json()).user.preferences.theme).toBe('teal');
   } finally {
-    await prefs('prism');
+    await setTheme(page, 'prism');
   }
+});
+
+test('Settings: a sideways swipe or trackpad move changes the theme filter, one at a time', async ({ page }, info) => {
+  const { dialog, inView, filter } = await openThemes(page);
+  const box = (await dialog.locator('.theme-pages').boundingBox())!;
+  const y = Math.min(box.y + 220, page.viewportSize()!.height - 60);
+  const cdp = await page.context().newCDPSession(page);
+  /** Left is negative. */
+  const swipe = async (dx: number, dy = 0) => {
+    const x = box.x + box.width / 2 - dx / 2;
+    if (isPhone(info)) {
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y }] });
+      for (let i = 1; i <= 10; i++) {
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x: x + (dx * i) / 10, y: y + (dy * i) / 10 }] });
+        await page.waitForTimeout(12);
+      }
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    } else {
+      // A trackpad: many small steps that fade out.
+      await page.mouse.move(box.x + box.width / 2, y);
+      for (const k of [0.03, 0.1, 0.17, 0.2, 0.17, 0.12, 0.08, 0.05, 0.03, 0.02, 0.01, 0.01, 0.01]) {
+        await page.mouse.wheel(-dx * k, -dy * k);
+        await page.waitForTimeout(16);
+      }
+    }
+    await page.waitForTimeout(700);
+  };
+  const at = async (name: string) => {
+    await expect(filter(name)).toBeChecked();
+    await expect(inView).toHaveAttribute('aria-label', `Theme, ${name}`);
+    // The thumb lies under the chosen filter.
+    const off = () => dialog.locator('.theme-filter').evaluate((el) => Math.abs(el.querySelector('.seg-thumb')!.getBoundingClientRect().left - el.querySelector('.active')!.getBoundingClientRect().left));
+    await expect.poll(off).toBeLessThan(1.5);
+  };
+  const far = box.width * 0.55;
+  await at('All');
+  for (const name of ['Calm', 'Dreamy', 'Fresh', 'Neutral', 'Warm', 'Warm']) {
+    await swipe(-far);
+    await at(name);
+  }
+  await swipe(far);
+  await at('Neutral');
+  await filter('All').click();
+  await page.waitForTimeout(700);
+  await swipe(0, -150);
+  await at('All');
+  expect(await inView.evaluate((el) => el.scrollTop)).toBeGreaterThan(40);
+  await swipe(far);
+  await at('All');
+  if (!isPhone(info)) {
+    // A second push while the page still slides goes on to the next page, never back.
+    const order = await dialog.locator('.theme-pages').evaluate(async (el) => {
+      const seen: string[] = [];
+      const note = () => {
+        const name = el.querySelector('.theme-page:not([inert])')!.getAttribute('aria-label')!.slice(7);
+        if (seen.at(-1) !== name) seen.push(name);
+      };
+      const watch = new MutationObserver(note);
+      watch.observe(el, { subtree: true, attributes: true, attributeFilter: ['inert'] });
+      const push = async () => {
+        for (const k of [0.04, 0.12, 0.16, 0.05, 0.03]) {
+          el.dispatchEvent(new WheelEvent('wheel', { deltaX: el.clientWidth * k, bubbles: true, cancelable: true }));
+          await new Promise(requestAnimationFrame);
+        }
+      };
+      await push();
+      await push();
+      await new Promise((r) => setTimeout(r, 900));
+      watch.disconnect();
+      return seen;
+    });
+    expect(order).toEqual(['Calm', 'Dreamy']);
+    await at('Dreamy');
+    // Focus in a page that leaves goes to the filter, and Tab goes on to the page in view.
+    await inView.getByRole('radio', { name: 'Rose' }).focus();
+    await swipe(far);
+    await at('Calm');
+    await expect(filter('Calm')).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await page.keyboard.press('Tab');
+    await at('Dreamy');
+    expect(await inView.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  }
+  // None of it chose a theme or closed the popup.
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'prism');
+  await expect(dialog).toBeVisible();
 });
 
 test('a tap outside an open dropdown or menu only closes it', async ({ page }, info) => {
@@ -678,7 +789,7 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   const open = page.locator('select:open');
   await expect(intervals).toBeVisible();
   const was = (await intervals.getAttribute('class'))!;
-  for (const target of [intervals, ahead, page.getByRole('combobox', { name: 'Reduce Motion' }), page.getByRole('radio', { name: 'Indigo' })]) {
+  for (const target of [intervals, ahead, page.getByRole('combobox', { name: 'Reduce Motion' }), page.locator('#settings-preferences').getByRole('button', { name: 'Open', exact: true })]) {
     await press(recall);
     await expect(open).toHaveCount(1);
     await press(target);
@@ -689,7 +800,7 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   await expect(recall).toHaveValue('flip');
   await expect(intervals).toHaveClass(was);
   await expect(ahead).not.toBeFocused();
-  await expect(page.locator('html')).toHaveAttribute('data-surface', 'prism');
+  await expect(page.getByRole('dialog')).toHaveCount(0);
   // The next tap acts as usual.
   await press(ahead);
   await expect(ahead).toBeFocused();

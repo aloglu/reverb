@@ -1,18 +1,8 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardBack, cardFront, makeStack, ratingKey, serverCard, serverCards, studyMenu } from './helpers';
+import { cardBack, cardFront, closeOptions, makeStack, openOptions, ratingKey, serverCard, serverCards, studyMenu } from './helpers';
 
 const MINUTE = 60_000;
 const DAY = 24 * 60 * MINUTE;
-
-async function openOptions(page: Page) {
-  await studyMenu(page, 'Study Options');
-  await expect(page.locator('.sheet-backdrop')).toBeVisible();
-}
-
-async function closeOptions(page: Page) {
-  await page.locator('.sheet-backdrop').getByRole('button', { name: 'Close' }).click();
-  await expect(page.locator('.sheet-backdrop')).toHaveCount(0);
-}
 
 test('flip with Space, rate with a key, and the server saves the answer', async ({ page }) => {
   const stack = await makeStack(page, [{ front: 'Capital of Peru', back: 'Lima' }]);

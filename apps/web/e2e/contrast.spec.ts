@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
-import { cardFront, makeStack, openList } from './helpers';
+import { THEME_IDS } from '@reverb/shared';
+import { cardFront, closeOptions, makeStack, openList, openOptions } from './helpers';
 
 /*
  * WCAG AA text contrast, measured in the browser: for every visible text, the
@@ -8,7 +9,6 @@ import { cardFront, makeStack, openList } from './helpers';
  * Every screen below is checked in every theme, light and dark.
  */
 
-const THEMES = ['prism', 'carmine', 'sienna', 'ochre', 'viridian', 'teal', 'indigo', 'mauve', 'rose', 'ash'] as const;
 const MODES = ['light', 'dark'] as const;
 
 interface Failure {
@@ -24,6 +24,12 @@ interface Failure {
 function auditInPage(): Failure[] {
   type RGBA = [number, number, number, number];
   const parse = (c: string): RGBA => {
+    // What the browser makes of color-mix().
+    const mixed = c.match(/color\(srgb ([^)]+)\)/);
+    if (mixed) {
+      const p = mixed[1].split(/[ /]+/).map(Number);
+      return [p[0] * 255, p[1] * 255, p[2] * 255, p[3] ?? 1];
+    }
     const m = c.match(/rgba?\(([^)]+)\)/);
     if (!m) return [0, 0, 0, 0];
     const p = m[1].split(/[ ,/]+/).filter(Boolean).map(Number);
@@ -46,14 +52,30 @@ function auditInPage(): Failure[] {
     const [x, y] = [lum(a), lum(b)];
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   };
-  // The colours under a text: one, or two where the desk's gradient runs between them.
+  const stops = (image: string) => (image.match(/rgba?\([^)]+\)/g) ?? []).map(parse);
+  // A glow theme's light is drawn by body::before. Where it has more than one layer, the see-through
+  // ones lie over the last: count every colour that one of them can make with it.
+  const light = (): RGBA[] => {
+    const all = stops(getComputedStyle(document.body, '::before').backgroundImage);
+    const solid = all.filter((c) => c[3] >= 1);
+    const plain = solid.at(-1)!;
+    return [...solid, ...all.filter((c) => c[3] > 0 && c[3] < 1).map((c) => over(c, plain))];
+  };
+  // The colours under a text: one, or several where a gradient runs between them.
   const backgrounds = (el: Element): RGBA[] => {
     const layers: RGBA[] = [];
     let base: RGBA[] = [[255, 255, 255, 1]];
     for (let e: Element | null = el; e; e = e.parentElement) {
       const cs = getComputedStyle(e);
       if (e === document.body) {
-        base = (cs.backgroundImage.match(/rgba?\([^)]+\)/g) ?? [cs.backgroundColor]).map(parse);
+        base = document.documentElement.dataset.surface!.startsWith('glow-') ? light() : stops(cs.backgroundImage);
+        if (!base.length) base = [parse(cs.backgroundColor)];
+        break;
+      }
+      // A gradient of solid colours, such as a card in a glow theme.
+      const own = stops(cs.backgroundImage);
+      if (own.length && own.every((c) => c[3] >= 1) && !/url|color\(/.test(cs.backgroundImage)) {
+        base = own;
         break;
       }
       // Text on a picture or a gradient: this check cannot measure it.
@@ -72,7 +94,8 @@ function auditInPage(): Failure[] {
       if (cs.visibility === 'hidden' || cs.display === 'none') return false;
       // A card face turned away, or text behind a closed layer.
       if (cs.backfaceVisibility === 'hidden' && e.closest('.card-flipper') && (e.closest('.card-flipper')!.classList.contains('flipped') ? e.classList.contains('card-front') : e.classList.contains('card-back'))) return false;
-      if (e.getAttribute('aria-hidden') === 'true') return false;
+      // Except on the Today pile: it reads its state aloud in one label, and its key is hidden only from that.
+      if (e.getAttribute('aria-hidden') === 'true' && !e.closest('.pile')) return false;
     }
     return true;
   };
@@ -80,12 +103,17 @@ function auditInPage(): Failure[] {
   const inactive = (el: Element) => !!el.closest('[disabled], [aria-disabled="true"]');
 
   const out: Failure[] = [];
+  const texts = new Map<Element, string>();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-  const seen = new Set<Element>();
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
-    const el = n.parentElement;
-    if (!el || seen.has(el) || !n.textContent?.trim()) continue;
-    seen.add(el);
+    const text = n.textContent?.trim();
+    if (text && n.parentElement && !texts.has(n.parentElement)) texts.set(n.parentElement, text);
+  }
+  // What is typed in a field is not a text node.
+  document.querySelectorAll<HTMLInputElement>('input, textarea').forEach((field) => {
+    if (field.value && !['checkbox', 'radio'].includes(field.type)) texts.set(field, field.value);
+  });
+  for (const [el, text] of texts) {
     if (el.closest('script, style, option, svg') || !visible(el) || inactive(el)) continue;
     const cs = getComputedStyle(el);
     const under = backgrounds(el);
@@ -102,7 +130,7 @@ function auditInPage(): Failure[] {
     const r = on(bg);
     if (r < need - 0.01) {
       out.push({
-        text: n.textContent.trim().slice(0, 40),
+        text: text.slice(0, 40),
         ratio: Math.round(r * 100) / 100,
         need,
         fg: cs.color,
@@ -114,9 +142,17 @@ function auditInPage(): Failure[] {
   return out;
 }
 
+async function typeRecall(page: Page) {
+  await expect(cardFront(page)).toBeVisible();
+  await openOptions(page);
+  await page.getByRole('button', { name: 'Typed Recall' }).click();
+  await closeOptions(page);
+  await page.getByPlaceholder('Type your recall & press Enter…').fill('Back sidf ex');
+}
+
 async function auditAllThemes(page: Page, screen: string) {
   const failures: string[] = [];
-  for (const theme of THEMES) {
+  for (const theme of THEME_IDS) {
     for (const mode of MODES) {
       // The app applies the saved theme again when its data loads: if that happened
       // during a measurement, measure again.
@@ -162,7 +198,7 @@ async function auditAllThemes(page: Page, screen: string) {
 }
 
 test('text contrast meets WCAG AA on every screen, in every theme', async ({ page }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(420_000);
   const stack = await makeStack(page, [
     { front: 'Contrast {{check}} card', back: 'Back side', hint: 'A hint' },
     { front: 'Second card', back: 'Answer' },
@@ -176,9 +212,23 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
   const cards = (await (await page.request.get(`/api/cards?stackId=${clear.id}`)).json()) as { cards: { id: string }[] };
   expect((await page.request.post('/api/study/review', { data: { cardId: cards.cards[0].id, rating: 4 } })).ok()).toBe(true);
 
+  const code = await makeStack(page, [{ front: 'Run `npm test` now', back: '```js\nconst a = 1; // note\nlet s = "text"; new Map();\n```' }]);
+
   const failures: string[] = [];
   const screens: [string, string, ((p: Page) => Promise<void>)?][] = [
     ['home', '/'],
+    ['all done', '/', async (p) => {
+      // Other tests have cards due, so only this page is told that there are none.
+      await p.route('**/api/stacks', async (route) => {
+        const res = await route.fetch();
+        const data = await res.json();
+        for (const st of data.stacks) st.dueCount = 0;
+        await route.fulfill({ response: res, json: { ...data, totalDue: 0 } });
+      });
+      await p.reload();
+      await expect(p.locator('.pile[data-state="clear"]')).toBeVisible();
+      await p.unroute('**/api/stacks');
+    }],
     ['drafts', '/drafts'],
     ['trash', '/settings', async () => {
       await page.locator('button[aria-haspopup="dialog"]').filter({hasText:'Trash'}).click();
@@ -195,6 +245,10 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
     }],
     ['stats', '/stats'],
     ['settings', '/settings'],
+    ['themes', '/settings', async (p) => {
+      await p.locator('#settings-preferences').getByRole('button', { name: 'Open', exact: true }).click();
+      await expect(p.getByRole('dialog', { name: 'Theme' })).toBeVisible();
+    }],
     ['passkeys', '/settings', async (p) => void (await openList(p, 'Passkeys'))],
     ['members', '/settings', async (p) => void (await openList(p, 'Members'))],
     ['permissions', '/settings', async () => {
@@ -210,6 +264,22 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
     ['study back', `/study/${stack.slug}`, async (p) => {
       await expect(cardFront(p)).toBeVisible();
       await p.keyboard.press('Space');
+      await expect(p.locator('.card-flipper.flipped')).toBeVisible();
+    }],
+    ['code front', `/study/${code.slug}`, async (p) => {
+      await expect(cardFront(p)).toBeVisible();
+    }],
+    ['code back', `/study/${code.slug}`, async (p) => {
+      await expect(cardFront(p)).toBeVisible();
+      await p.keyboard.press('Space');
+      await expect(p.locator('.card-flipper.flipped')).toBeVisible();
+    }],
+    ['typed front', `/study/${stack.slug}`, async (p) => {
+      await typeRecall(p);
+    }],
+    ['typed back', `/study/${stack.slug}`, async (p) => {
+      await typeRecall(p);
+      await p.keyboard.press('Enter');
       await expect(p.locator('.card-flipper.flipped')).toBeVisible();
     }],
   ];

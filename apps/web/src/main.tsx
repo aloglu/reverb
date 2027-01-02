@@ -2,6 +2,7 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import '@fontsource-variable/dm-sans/opsz.css';
 import './styles/theme.css';
+import './styles/glow.css';
 import { App } from './App';
 
 // Block pinch-to-zoom on iOS Safari / PWA (which ignores viewport user-scalable=no).

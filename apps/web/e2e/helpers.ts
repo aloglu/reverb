@@ -93,3 +93,13 @@ export async function openList(page: Page, name: 'Passkeys' | 'Members') {
   await expect(dialog).toBeVisible();
   return dialog;
 }
+
+export async function openOptions(page: Page) {
+  await studyMenu(page, 'Study Options');
+  await expect(page.locator('.sheet-backdrop')).toBeVisible();
+}
+
+export async function closeOptions(page: Page) {
+  await page.locator('.sheet-backdrop').getByRole('button', { name: 'Close' }).click();
+  await expect(page.locator('.sheet-backdrop')).toHaveCount(0);
+}

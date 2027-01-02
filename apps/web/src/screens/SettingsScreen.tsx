@@ -269,19 +269,15 @@ function SettingsContent({
           className="rounded-2xl overflow-hidden"
           style={{ background: 'var(--surface)', border: '1px solid var(--line)', boxShadow: 'var(--card-shadow)' }}
         >
-          <div className="flex flex-col gap-3 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
-            <div id="theme-picker-label" className="text-sm font-semibold">
-              Theme
-            </div>
-            <ThemePicker
-              value={preferences.theme}
-              appearance={preferences.appearance}
-              onChange={(theme) => {
-                if (theme !== preferences.theme) playClick(420);
-                onUpdatePreferences({ theme });
-              }}
-            />
-          </div>
+          <ThemePicker
+            value={preferences.theme}
+            appearance={preferences.appearance}
+            onChange={(theme) => {
+              if (theme === preferences.theme) return;
+              playClick(420);
+              onUpdatePreferences({ theme });
+            }}
+          />
 
           <div className="flex items-center justify-between gap-4 px-4 py-3 border-b" style={{ borderColor: 'var(--line)' }}>
             <div className="text-sm font-semibold">Appearance</div>

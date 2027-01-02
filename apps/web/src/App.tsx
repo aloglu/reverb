@@ -285,7 +285,8 @@ export function App() {
   useEffect(() => {
     let remountRaf = 0;
     const apply = () => {
-      document.documentElement.dataset.surface = preferences.theme;
+      // A newer server can send a theme that this copy of the app does not have yet.
+      document.documentElement.dataset.surface = isOneOf(THEME_IDS, preferences.theme) ? preferences.theme : DEFAULT_USER_PREFERENCES.theme;
       document.documentElement.dataset.theme = resolveAppearance(preferences.appearance);
       const isReduced = resolveReducedMotion(preferences.reducedMotion);
       document.documentElement.dataset.motion = isReduced ? 'reduced' : 'full';

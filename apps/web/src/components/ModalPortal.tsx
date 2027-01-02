@@ -83,14 +83,14 @@ function keepFocusedVisible(panel: HTMLElement | null) {
   }
 }
 
-function hasScrollableAncestor(target: EventTarget | null, stopAt: HTMLElement): boolean {
+function hasScrollableAncestor(target: EventTarget | null, stopAt: HTMLElement, upOrDown: boolean): boolean {
   let node: Element | null =
     target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
   while (node) {
     const style = window.getComputedStyle(node);
     const canScrollY = (style.overflowY === 'auto' || style.overflowY === 'scroll') && node.scrollHeight > node.clientHeight + 1;
     const canScrollX = (style.overflowX === 'auto' || style.overflowX === 'scroll') && node.scrollWidth > node.clientWidth + 1;
-    if (canScrollY || canScrollX) return true;
+    if (canScrollY || (canScrollX && !upOrDown)) return true;
     if (node === stopAt) break;
     node = node.parentElement;
   }
@@ -303,13 +303,24 @@ export function SheetModal({
     const backdrop = backdropRef.current;
     const panel = panelRef.current;
     if (!backdrop || !panel) return;
+    let from = { x: 0, y: 0 };
+    const onTouchStart = (e: TouchEvent) => {
+      from = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+    };
     const onTouchMove = (e: TouchEvent) => {
-      if (!panel.contains(e.target as Node) || !hasScrollableAncestor(e.target, panel)) {
-        e.preventDefault();
+      const t = e.touches[0];
+      // Something that scrolls only sideways does not hold a finger that moves up or down.
+      const upOrDown = Math.abs(t.clientY - from.y) > Math.abs(t.clientX - from.x);
+      if (!panel.contains(e.target as Node) || !hasScrollableAncestor(e.target, panel, upOrDown)) {
+        if (e.cancelable) e.preventDefault();
       }
     };
+    backdrop.addEventListener('touchstart', onTouchStart, { passive: true });
     backdrop.addEventListener('touchmove', onTouchMove, { passive: false });
-    return () => backdrop.removeEventListener('touchmove', onTouchMove);
+    return () => {
+      backdrop.removeEventListener('touchstart', onTouchStart);
+      backdrop.removeEventListener('touchmove', onTouchMove);
+    };
   }, [mounted]);
 
   useEffect(() => {

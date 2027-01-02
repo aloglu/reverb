@@ -1,4 +1,10 @@
-export const THEME_IDS = ['prism', 'carmine', 'sienna', 'ochre', 'viridian', 'teal', 'indigo', 'mauve', 'rose', 'ash'] as const;
+export const THEME_IDS = [
+  'prism', 'carmine', 'sienna', 'ochre', 'viridian', 'teal', 'indigo', 'mauve', 'rose', 'ash',
+  // A soft light in the middle of the room (styles/glow.css).
+  'glow-aegean', 'glow-arctic', 'glow-aurora', 'glow-ayshe', 'glow-dusk', 'glow-ember',
+  'glow-firefly', 'glow-honey', 'glow-lagoon', 'glow-lamplight', 'glow-midnight', 'glow-moonlight',
+  'glow-orchid', 'glow-pride', 'glow-sunset', 'glow-trans',
+] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
 
 /** Themes of older versions, each with the one that took its place. index.html has the same list. */

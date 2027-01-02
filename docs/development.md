@@ -11,7 +11,7 @@ reverb uses unified TypeScript with npm workspaces and Node's built-in `node:sql
 
 - `packages/shared` — Shared Zod schemas, TypeScript types, `{{word}}` Cloze parser, and typed-recall character diff.
 - `apps/server` — Hono API server, Drizzle ORM + SQLite (WAL), Passkey auth, FSRS scheduler, draft review, MCP, and CLI (`cli.ts`).
-- `apps/web` — React, Vite, Tailwind CSS v4, theme tokens (`src/styles/theme.css`), offline review retry queue, and PWA shell.
+- `apps/web` — React, Vite, Tailwind CSS v4, theme tokens (`src/styles/theme.css`, and `glow.css` for the Glow themes), offline review retry queue, and PWA shell.
 
 ## Commands
 

@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_USER_PREFERENCES } from '@reverb/shared';
+import { DEFAULT_USER_PREFERENCES, THEME_IDS } from '@reverb/shared';
 import { userPreferencesSchema } from '@reverb/shared/schemas';
 import { loadConfig } from '../env.js';
 import { openDatabase, slugifyStackName } from '../db/client.js';
@@ -14,7 +14,7 @@ import { createVersionRoutes, isNewerVersion } from './version.js';
 import { createInitialFsrsFields, scheduleReview } from '../services/fsrs.js';
 import { csvTransferAdapter } from '../services/transfer/index.js';
 
-test('preferences support 10 themes, 6 sound packs, and legacy migrations', () => {
+test('preferences support 26 themes, 6 sound packs, and legacy migrations', () => {
   assert.equal(DEFAULT_USER_PREFERENCES.soundPack, 'off');
   assert.equal(DEFAULT_USER_PREFERENCES.textToSpeech, false);
   const migrated = userPreferencesSchema.parse({ theme: 'slate', sound: false });
@@ -30,6 +30,8 @@ test('preferences support 10 themes, 6 sound packs, and legacy migrations', () =
   for (const [old, now] of [['paper', 'prism'], ['studio', 'ash'], ['sage', 'viridian'], ['ocean', 'indigo'], ['plum', 'mauve']]) {
     assert.equal(userPreferencesSchema.parse({ theme: old }).theme, now);
   }
+  assert.equal(new Set(THEME_IDS).size, 26);
+  for (const theme of THEME_IDS) assert.equal(userPreferencesSchema.parse({ theme }).theme, theme);
   assert.equal(userPreferencesSchema.safeParse({ theme: 'toString' }).success, false);
   assert.equal(full.soundPack, 'droplet');
 });

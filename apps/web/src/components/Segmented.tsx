@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from 'react';
+import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 export interface SegmentedOption<T extends string> {
   value: T;
@@ -8,7 +8,9 @@ export interface SegmentedOption<T extends string> {
 /**
  * Keys side by side, one of them chosen (.seg-rail). The light thumb slides
  * to the chosen key; on first show it is already in place. With `value` null,
- * no key is chosen and the thumb is not there.
+ * no key is chosen and the thumb is not there. With `follow`, a box of pages
+ * that scrolls sideways (lib/sidePages.ts), one for each key, the thumb is as
+ * far between two keys as the box is between two pages.
  */
 export function Segmented<T extends string>({
   options,
@@ -16,18 +18,47 @@ export function Segmented<T extends string>({
   onChange,
   ariaLabel,
   className = '',
+  follow,
 }: {
   options: SegmentedOption<T>[];
   value: T | null;
   onChange: (value: T) => void;
   ariaLabel: string;
   className?: string;
+  follow?: RefObject<HTMLElement | null>;
 }) {
   const rail = useRef<HTMLDivElement>(null);
   const thumb = useRef<HTMLDivElement>(null);
   const placed = useRef(false);
 
+  // Not a layout effect: the box comes after this control, so its ref is not set yet then.
+  useEffect(() => {
+    const pages = follow?.current;
+    const r = rail.current;
+    const t = thumb.current;
+    if (!pages || !r || !t) return;
+    const keys = Array.from(r.querySelectorAll<HTMLButtonElement>('.seg-tab'));
+    t.style.transition = 'none';
+    const place = () => {
+      const at = Math.max(0, Math.min(keys.length - 1, pages.scrollLeft / (pages.clientWidth || 1)));
+      const a = keys[Math.floor(at)];
+      const b = keys[Math.ceil(at)];
+      const part = at % 1;
+      t.style.width = `${a.offsetWidth + (b.offsetWidth - a.offsetWidth) * part}px`;
+      t.style.transform = `translateX(${a.offsetLeft + (b.offsetLeft - a.offsetLeft) * part - 3}px)`;
+    };
+    place();
+    pages.addEventListener('scroll', place, { passive: true });
+    const ro = new ResizeObserver(place);
+    ro.observe(r);
+    return () => {
+      pages.removeEventListener('scroll', place);
+      ro.disconnect();
+    };
+  }, [follow, options]);
+
   useLayoutEffect(() => {
+    if (follow) return;
     const place = () => {
       const r = rail.current;
       const t = thumb.current;
@@ -52,7 +83,7 @@ export function Segmented<T extends string>({
     const ro = new ResizeObserver(place);
     if (rail.current) ro.observe(rail.current);
     return () => ro.disconnect();
-  }, [value, options]);
+  }, [value, options, follow]);
 
   return (
     <div className={`seg-rail ${className}`} ref={rail} role="radiogroup" aria-label={ariaLabel}>
