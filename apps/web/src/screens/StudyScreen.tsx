@@ -599,7 +599,7 @@ export function StudyScreen({
     setUndoing(true);
     try {
       await entry.pendingPromise;
-      const removedFromOffline = removePendingReview(entry.clientReviewId);
+      const removedFromOffline = await removePendingReview(entry.clientReviewId, userId);
       let restoredIntervals: Record<RatingValue, string> | undefined;
       if (!removedFromOffline && !entry.refused) {
         const res = await apiFetch<{ ok: boolean; intervals?: Record<RatingValue, string> }>('/api/study/undo', {
@@ -643,7 +643,7 @@ export function StudyScreen({
     } finally {
       setUndoing(false);
     }
-  }, [clearTimers, onReviewed, onToast, undoStack, undoing]);
+  }, [clearTimers, onReviewed, onToast, undoStack, undoing, userId]);
 
   const handleUndo = useCallback(async () => {
     const pending = undo();

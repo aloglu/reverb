@@ -187,62 +187,60 @@ export function createCardRoutes(db: ReverbDb, config: ServerConfig, transaction
     if (!parsed.success) return c.json({ error: 'Invalid card update.' }, 400);
 
     const cardId = c.req.param('id');
-    const existing = await db
-      .select()
-      .from(cards)
-      .where(and(eq(cards.id, cardId), eq(cards.userId, session.user.id)))
-      .limit(1);
-    if (existing.length === 0) return c.json({ error: 'Card not found.' }, 404);
-
-    const cur = existing[0];
-    if (parsed.data.stackId && parsed.data.stackId !== cur.stackId) {
-      const targetStack = await db
+    // In one transaction: a change to another field that comes in at the same time is kept.
+    const saved = await transaction(async () => {
+      const [cur] = await db
         .select()
-        .from(stacks)
-        .where(and(eq(stacks.id, parsed.data.stackId), eq(stacks.userId, session.user.id)))
+        .from(cards)
+        .where(and(eq(cards.id, cardId), eq(cards.userId, session.user.id)))
         .limit(1);
-      if (targetStack.length === 0) return c.json({ error: 'Target stack not found.' }, 404);
-    }
+      if (!cur) return { error: 'Card not found.', status: 404 as const };
 
-    if (
-      (parsed.data.frontImageId !== undefined && !(await verifyOwnedMedia(db, session.user.id, parsed.data.frontImageId))) ||
-      (parsed.data.backImageId !== undefined && !(await verifyOwnedMedia(db, session.user.id, parsed.data.backImageId)))
-    ) {
-      return c.json({ error: 'Attached image not found.' }, 400);
-    }
+      if (parsed.data.stackId && parsed.data.stackId !== cur.stackId) {
+        const targetStack = await db
+          .select()
+          .from(stacks)
+          .where(and(eq(stacks.id, parsed.data.stackId), eq(stacks.userId, session.user.id)))
+          .limit(1);
+        if (targetStack.length === 0) return { error: 'Target stack not found.', status: 404 as const };
+      }
 
-    const nextFront = parsed.data.front ?? cur.front;
-    // The front decides the type (cardTypeOf), as when a card is made.
-    const nextType = cardTypeOf(nextFront);
+      if (
+        (parsed.data.frontImageId !== undefined && !(await verifyOwnedMedia(db, session.user.id, parsed.data.frontImageId))) ||
+        (parsed.data.backImageId !== undefined && !(await verifyOwnedMedia(db, session.user.id, parsed.data.backImageId)))
+      ) {
+        return { error: 'Attached image not found.', status: 400 as const };
+      }
 
-    const nextFrontImageId = parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId;
-    const nextBackImageId = parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId;
-    if (!nextFront && !nextFrontImageId) return c.json({ error: 'A card needs front text or a front image.' }, 400);
+      const front = parsed.data.front ?? cur.front;
+      const frontImageId = parsed.data.frontImageId !== undefined ? parsed.data.frontImageId : cur.frontImageId;
+      const backImageId = parsed.data.backImageId !== undefined ? parsed.data.backImageId : cur.backImageId;
+      if (!front && !frontImageId) return { error: 'A card needs front text or a front image.', status: 400 as const };
 
-    await transaction(async () => {
-      // Read again: another change can come in between.
-      const before = await db.select().from(cards).where(eq(cards.id, cardId));
       await db.update(cards).set({
         stackId: parsed.data.stackId ?? cur.stackId,
-        cardType: nextType,
-        front: nextFront,
+        // The front decides the type (cardTypeOf), as when a card is made.
+        cardType: cardTypeOf(front),
+        front,
         back: parsed.data.back ?? cur.back,
         hint: parsed.data.hint ?? cur.hint,
-        frontImageId: nextFrontImageId,
-        backImageId: nextBackImageId,
+        frontImageId,
+        backImageId,
         suspended: parsed.data.suspended ?? cur.suspended,
         updatedAt: Date.now(),
       })
       .where(eq(cards.id, cardId));
       // History keeps a replaced image for its Undo.
-      if (before.length) await recordCards(db, session.user.id, before, [cardId]);
-    });
+      await recordCards(db, session.user.id, [cur], [cardId]);
 
-    const replacedMedia: string[] = [];
-    if (cur.frontImageId && cur.frontImageId !== nextFrontImageId) replacedMedia.push(cur.frontImageId);
-    if (cur.backImageId && cur.backImageId !== nextBackImageId) replacedMedia.push(cur.backImageId);
-    if (replacedMedia.length > 0) {
-      await cleanupOrphanedMedia(db, config, session.user.id, replacedMedia);
+      const replacedMedia: string[] = [];
+      if (cur.frontImageId && cur.frontImageId !== frontImageId) replacedMedia.push(cur.frontImageId);
+      if (cur.backImageId && cur.backImageId !== backImageId) replacedMedia.push(cur.backImageId);
+      return { replacedMedia };
+    });
+    if ('error' in saved) return c.json({ error: saved.error }, saved.status);
+    if (saved.replacedMedia.length > 0) {
+      await cleanupOrphanedMedia(db, config, session.user.id, saved.replacedMedia);
     }
 
     return c.json({ ok: true });

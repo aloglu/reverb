@@ -125,48 +125,49 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
     if (!parsed.success) return c.json({ error: 'Invalid stack update.' }, 400);
 
     const stackId = c.req.param('id');
-    const existing = await db
-      .select()
-      .from(stacks)
-      .where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)))
-      .limit(1);
-    if (existing.length === 0) return c.json({ error: 'Stack not found.' }, 404);
-
-    const nextName = parsed.data.name ?? existing[0].name;
-    let nextSlug = existing[0].slug;
-    if (parsed.data.name && parsed.data.name !== existing[0].name) {
-      const userStacks = await db.select().from(stacks).where(eq(stacks.userId, session.user.id));
-      const taken = new Set(userStacks.filter((s) => s.id !== stackId).map((s) => s.slug).filter(Boolean));
-      nextSlug = pickUniqueSlug(slugifyStackName(nextName), taken);
-    }
-
-    // Study options: the preset must be one of the user's presets; null = Default.
-    const { presetId, newLimit, reviewLimit, newLimitToday, reviewLimitToday } = parsed.data;
-    if (presetId) {
-      const owned = await db
-        .select({ id: studyPresets.id })
-        .from(studyPresets)
-        .where(and(eq(studyPresets.id, presetId), eq(studyPresets.userId, session.user.id)))
+    // In one transaction: a change to another field that comes in at the same time is kept.
+    const saved = await transaction(async () => {
+      const existing = await db
+        .select()
+        .from(stacks)
+        .where(and(eq(stacks.id, stackId), eq(stacks.userId, session.user.id)))
         .limit(1);
-      if (owned.length === 0) return c.json({ error: 'Preset not found.' }, 404);
-    }
-    const studyOptions: Partial<typeof stacks.$inferInsert> = {};
-    if (presetId !== undefined) studyOptions.presetId = presetId;
-    if (newLimit !== undefined) studyOptions.newLimit = newLimit;
-    if (reviewLimit !== undefined) studyOptions.reviewLimit = reviewLimit;
-    if (newLimitToday !== undefined || reviewLimitToday !== undefined) {
-      // "Today only" limits are valid until the next study day starts (4 AM).
-      const today = studyDayKey(Date.now(), session.user.preferences.timeZone);
-      const sameDay = existing[0].limitsTodayDay === today;
-      studyOptions.newLimitToday = newLimitToday !== undefined ? newLimitToday : sameDay ? existing[0].newLimitToday : null;
-      studyOptions.reviewLimitToday =
-        reviewLimitToday !== undefined ? reviewLimitToday : sameDay ? existing[0].reviewLimitToday : null;
-      // A date only when a "Today only" limit is set.
-      const anyToday = studyOptions.newLimitToday != null || studyOptions.reviewLimitToday != null;
-      studyOptions.limitsTodayDay = anyToday ? today : null;
-    }
+      if (existing.length === 0) return { error: 'Stack not found.' };
 
-    await transaction(async () => {
+      const nextName = parsed.data.name ?? existing[0].name;
+      let nextSlug = existing[0].slug;
+      if (parsed.data.name && parsed.data.name !== existing[0].name) {
+        const userStacks = await db.select().from(stacks).where(eq(stacks.userId, session.user.id));
+        const taken = new Set(userStacks.filter((s) => s.id !== stackId).map((s) => s.slug).filter(Boolean));
+        nextSlug = pickUniqueSlug(slugifyStackName(nextName), taken);
+      }
+
+      // Study options: the preset must be one of the user's presets; null = Default.
+      const { presetId, newLimit, reviewLimit, newLimitToday, reviewLimitToday } = parsed.data;
+      if (presetId) {
+        const owned = await db
+          .select({ id: studyPresets.id })
+          .from(studyPresets)
+          .where(and(eq(studyPresets.id, presetId), eq(studyPresets.userId, session.user.id)))
+          .limit(1);
+        if (owned.length === 0) return { error: 'Preset not found.' };
+      }
+      const studyOptions: Partial<typeof stacks.$inferInsert> = {};
+      if (presetId !== undefined) studyOptions.presetId = presetId;
+      if (newLimit !== undefined) studyOptions.newLimit = newLimit;
+      if (reviewLimit !== undefined) studyOptions.reviewLimit = reviewLimit;
+      if (newLimitToday !== undefined || reviewLimitToday !== undefined) {
+        // "Today only" limits are valid until the next study day starts (4 AM).
+        const today = studyDayKey(Date.now(), session.user.preferences.timeZone);
+        const sameDay = existing[0].limitsTodayDay === today;
+        studyOptions.newLimitToday = newLimitToday !== undefined ? newLimitToday : sameDay ? existing[0].newLimitToday : null;
+        studyOptions.reviewLimitToday =
+          reviewLimitToday !== undefined ? reviewLimitToday : sameDay ? existing[0].reviewLimitToday : null;
+        // A date only when a "Today only" limit is set.
+        const anyToday = studyOptions.newLimitToday != null || studyOptions.reviewLimitToday != null;
+        studyOptions.limitsTodayDay = anyToday ? today : null;
+      }
+
       await db.update(stacks).set({
         name: nextName,
         slug: nextSlug,
@@ -196,9 +197,10 @@ export function createStackRoutes(db: ReverbDb, config: ServerConfig, transactio
       }
       const changed = values.filter((v) => v.before !== v.after);
       if (changed.length) await recordValues(db, session.user.id, 'stack', stackId, nextName, changed);
+      return { slug: nextSlug };
     });
-
-    return c.json({ ok: true, slug: nextSlug });
+    if ('error' in saved) return c.json({ error: saved.error }, 404);
+    return c.json({ ok: true, slug: saved.slug });
   });
 
   app.delete('/:id', async (c) => {

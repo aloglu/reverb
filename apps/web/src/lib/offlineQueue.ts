@@ -72,7 +72,12 @@ export function clearPendingReviews(userId: string): void {
   writeQueue(readQueue().filter((item) => !belongsTo(item, userId)));
 }
 
-export function removePendingReview(clientReviewId: string): boolean {
+/**
+ * Takes back an answer that is still on this device. False if it is not here: then the server has it.
+ * Waits for answers on their way first, because one of them can be this one.
+ */
+export async function removePendingReview(clientReviewId: string, userId: string): Promise<boolean> {
+  while (inFlight.has(userId)) await inFlight.get(userId);
   const queue = readQueue();
   const next = queue.filter((item) => item.clientReviewId !== clientReviewId && item.id !== clientReviewId);
   if (next.length === queue.length) return false;

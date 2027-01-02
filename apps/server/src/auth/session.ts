@@ -31,9 +31,14 @@ export function isSecureRequest(c: Context, config: ServerConfig): boolean {
   return proto?.split(',')[0]?.trim().toLowerCase() === 'https';
 }
 
+/** A value that this version does not know, such as a theme of a newer one, gets its default. The others stay. */
 export function parseUserPreferences(json: string): UserPreferences {
   try {
-    return userPreferencesSchema.parse(JSON.parse(json));
+    const stored = JSON.parse(json);
+    const parsed = userPreferencesSchema.safeParse(stored);
+    if (parsed.success) return parsed.data;
+    for (const issue of parsed.error.issues) delete stored[issue.path[0]];
+    return userPreferencesSchema.parse(stored);
   } catch {
     return { ...DEFAULT_USER_PREFERENCES };
   }

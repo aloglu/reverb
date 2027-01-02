@@ -81,6 +81,8 @@ export async function runCleanup(handle: DatabaseHandle, config: ServerConfig, n
       .returning({ id: media.id });
     if (deleted.length === 0) continue; // A card started to use it a moment ago.
     result.media++;
+    // A restore has started since: the file can belong to its data. If not, a later run finds it.
+    if (isRestoring()) return result;
     try {
       const name = mediaFileName(row);
       if (name) fs.unlinkSync(path.join(mediaDir, name));

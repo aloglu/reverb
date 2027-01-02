@@ -9,7 +9,7 @@ import { loadConfig } from '../env.js';
 import { openDatabase, slugifyStackName } from '../db/client.js';
 import { createApp } from '../index.js';
 import { users } from '../db/schema.js';
-import { createSession, SESSION_COOKIE_NAME } from '../auth/session.js';
+import { createSession, parseUserPreferences, SESSION_COOKIE_NAME } from '../auth/session.js';
 import { createVersionRoutes, isNewerVersion } from './version.js';
 import { createInitialFsrsFields, scheduleReview } from '../services/fsrs.js';
 import { csvTransferAdapter } from '../services/transfer/index.js';
@@ -34,6 +34,14 @@ test('preferences support 26 themes, 6 sound packs, and legacy migrations', () =
   for (const theme of THEME_IDS) assert.equal(userPreferencesSchema.parse({ theme }).theme, theme);
   assert.equal(userPreferencesSchema.safeParse({ theme: 'toString' }).success, false);
   assert.equal(full.soundPack, 'droplet');
+});
+
+test('a saved value that this version does not know gets its default, and the other preferences stay', () => {
+  const stored = { ...DEFAULT_USER_PREFERENCES, appearance: 'dark', timeZone: 'Europe/Istanbul', learnAheadMinutes: 5 };
+  const read = parseUserPreferences(JSON.stringify({ ...stored, theme: 'glow-of-the-future' }));
+  assert.deepEqual(read, { ...stored, theme: 'prism' });
+  assert.deepEqual(parseUserPreferences('null'), DEFAULT_USER_PREFERENCES);
+  assert.deepEqual(parseUserPreferences('{'), DEFAULT_USER_PREFERENCES);
 });
 
 test('version check compares semver and handles 404 or newer GitHub releases', async () => {
@@ -421,6 +429,14 @@ test('a changed front sets the card type: no hidden words makes a basic card, hi
     assert.equal(await typeOf(), 'basic', 'no hidden words left: basic');
     assert.equal((await patch({ front: 'The {{nucleus}} holds DNA' })).status, 200);
     assert.equal(await typeOf(), 'cloze', 'a hidden word again: cloze');
+    // Two changes at the same time, to different fields: both stay.
+    await Promise.all([patch({ back: 'new back' }), patch({ hint: 'new hint' }), patch({ suspended: true })]);
+    const both = handle.sqlite.prepare('SELECT back, hint, suspended FROM cards WHERE id = ?').get(id);
+    assert.deepEqual({ ...both }, { back: 'new back', hint: 'new hint', suspended: 1 });
+    const patchStack = (body: object) => app.request(`/api/stacks/${stack.id}`, { method: 'PATCH', headers, body: JSON.stringify(body) });
+    await Promise.all([patchStack({ name: 'Renamed' }), patchStack({ tabColor: 'teal' })]);
+    const named = handle.sqlite.prepare('SELECT name, tab_color FROM stacks WHERE id = ?').get(stack.id);
+    assert.deepEqual({ ...named }, { name: 'Renamed', tab_color: 'teal' });
     // The same rule when a card is made: the front decides, not the type sent.
     const plain = await app.request('/api/cards', {
       method: 'POST', headers, body: JSON.stringify({ stackId: stack.id, cardType: 'cloze', front: 'Mitochondria', back: '' }),

@@ -150,7 +150,7 @@ test('offlineQueue serializes concurrent flushes and preserves reviews enqueued 
   }
 });
 
-test('removePendingReview cancels a queued review by clientReviewId', () => {
+test('removePendingReview cancels a queued review by clientReviewId', async () => {
   installMockStorage();
   clearPendingReviews('one');
 
@@ -175,10 +175,31 @@ test('removePendingReview cancels a queued review by clientReviewId', () => {
     clientReviewId: 'crev_keep_me',
   });
 
-  assert.equal(removePendingReview('crev_missing'), false);
-  assert.equal(removePendingReview('crev_cancel_me'), true);
+  assert.equal(await removePendingReview('crev_missing', 'one'), false);
+  assert.equal(await removePendingReview('crev_cancel_me', 'one'), true);
   assert.equal(getPendingReviewCount(), 1);
   clearPendingReviews('one');
+});
+
+test('removePendingReview waits for an answer on its way, and says that the server has it', async (t) => {
+  installMockStorage();
+  enqueueReview({
+    userId: 'one',
+    cardId: 'crd_a',
+    rating: 1,
+    mode: 'fsrs',
+    recallMode: 'flip',
+    elapsedMs: 400,
+    clientReviewedAt: 1700000030000,
+    clientReviewId: 'crev_sent',
+  });
+  let answer!: (res: Response) => void;
+  t.mock.method(globalThis, 'fetch', () => new Promise<Response>((resolve) => (answer = resolve)));
+  const flushed = flushPendingReviews('one');
+  const removed = removePendingReview('crev_sent', 'one');
+  answer(new Response('{}', { status: 200 }));
+  assert.equal(await removed, false);
+  assert.deepEqual(await flushed, { sent: 1, refused: 0 });
 });
 
 test('signing in or out as someone else keeps offline answers and stops on a session change', async (t) => {
