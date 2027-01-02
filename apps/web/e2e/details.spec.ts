@@ -677,8 +677,9 @@ test('Settings: themes are sorted in the popup, filters narrow them, and a choic
     }
     expect(seen.size).toBe(26);
     await filter('Calm').click();
-    await expect(inView).toHaveCount(1);
     await expect(inView).toHaveAttribute('aria-label', 'Theme, Calm');
+    // At rest first: a click that Playwright tries again scrolls the tile to an edge, and that turns the page.
+    await expect.poll(() => dialog.locator('.theme-pages').evaluate((el) => el.scrollLeft / el.clientWidth)).toBe(1);
     await inView.getByRole('radio', { name: 'Indigo' }).click();
     await expect(page.locator('html')).toHaveAttribute('data-surface', 'indigo');
     await expect(filter('Calm')).toBeChecked();

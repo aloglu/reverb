@@ -219,12 +219,9 @@ test('text contrast meets WCAG AA on every screen, in every theme', async ({ pag
     ['home', '/'],
     ['all done', '/', async (p) => {
       // Other tests have cards due, so only this page is told that there are none.
-      await p.route('**/api/stacks', async (route) => {
-        const res = await route.fetch();
-        const data = await res.json();
-        for (const st of data.stacks) st.dueCount = 0;
-        await route.fulfill({ response: res, json: { ...data, totalDue: 0 } });
-      });
+      const data = await (await p.request.get('/api/stacks')).json();
+      for (const st of data.stacks) st.dueCount = 0;
+      await p.route('**/api/stacks', (route) => route.fulfill({ json: { ...data, totalDue: 0 } }));
       await p.reload();
       await expect(p.locator('.pile[data-state="clear"]')).toBeVisible();
       await p.unroute('**/api/stacks');
