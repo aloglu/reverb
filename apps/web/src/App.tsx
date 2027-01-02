@@ -438,26 +438,29 @@ export function App() {
       await sendKeptAnswers(data.user.id);
       const admin = data.user.role === 'admin';
       const cache = settingsData();
-      let stacksError: unknown;
+      // What Settings needs loads after Today's stacks, tied to this session.
+      const loadRest = async () => {
+        if (cache !== settingsData()) return;
+        void prefetchSettings(admin);
+        void loadSpeechSettings(admin).catch(() => {});
+        await Promise.all([
+          apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys').then((pk) => {
+            if (cache === settingsData()) setPasskeys(pk.passkeys);
+          }),
+          admin &&
+            apiFetch<{ users: AdminUserItem[] }>('/api/admin/users').then((adm) => {
+              if (cache === settingsData()) setAdminUsers(adm.users);
+            }),
+        ]);
+      };
       try {
         await loadStacks();
       } catch (err) {
-        stacksError = err;
+        // Say at once that the server does not answer: do not wait for the rest.
+        void loadRest().catch(() => {});
+        throw err;
       }
-      if (cache !== settingsData()) return;
-      // Load what Settings needs after Today's stacks arrive, tied to this session.
-      void prefetchSettings(admin);
-      void loadSpeechSettings(admin).catch(() => {});
-      const passkeysReq = apiFetch<{ passkeys: PasskeyItem[] }>('/api/auth/passkeys').then((pk) => {
-        if (cache === settingsData()) setPasskeys(pk.passkeys);
-      });
-      const usersReq = admin
-        ? apiFetch<{ users: AdminUserItem[] }>('/api/admin/users').then((adm) => {
-            if (cache === settingsData()) setAdminUsers(adm.users);
-          })
-        : Promise.resolve();
-      await Promise.all([passkeysReq, usersReq]);
-      if (stacksError) throw stacksError;
+      await loadRest();
     }
   }, [connecting, loadStacks, sendKeptAnswers]);
 

@@ -110,7 +110,7 @@ export function presetValues(old: PresetRow, now: PresetRow) {
     Name: p.name,
     'New per Day': String(p.newPerDay),
     'Daily Reviews': String(p.reviewsPerDay),
-    Retention: Math.round(p.desiredRetention * 100) + '%',
+    Retention: Number((p.desiredRetention * 100).toFixed(2)) + '%',
     'Max Interval': p.maximumIntervalDays + (p.maximumIntervalDays === 1 ? ' day' : ' days'),
   });
   const after: Record<string, string> = all(now);

@@ -1011,6 +1011,16 @@ test('an assistant reads History only with its own permission, and sees what it 
   await tool('list_changes', {}, true);
 });
 
+test('History keeps a small change of retention', async (t) => {
+  const { web, tool, policy } = await setup(t);
+  await web('PATCH', '/api/connections/permissions', { ...policy, rights: { ...policy.rights, presets: 'allow' } });
+  const { presets } = await tool('list_presets');
+  await tool('update_preset', { requestId: randomUUID(), presetId: presets[0].id, options: { desiredRetention: 0.904 } });
+  const [line] = (await web('GET', '/api/history')).activity as Activity[];
+  assert.equal(line.summary, 'Changed Retention in ' + presets[0].name);
+  assert.deepEqual(line.parts.map((p) => p.value), ['90%', '90.4%']);
+});
+
 test('stats say when a stack with nothing due has cards again', async (t) => {
   const { web, tool, stackId, hidden } = await setup(t);
   const { id } = await web('POST', '/api/cards', { stackId, front: 'One', back: '1' }, 201);
