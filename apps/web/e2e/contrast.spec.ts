@@ -8,7 +8,7 @@ import { cardFront, makeStack, openList } from './helpers';
  * Every screen below is checked in every theme, light and dark.
  */
 
-const THEMES = ['paper', 'studio', 'sage', 'ocean', 'plum'] as const;
+const THEMES = ['prism', 'carmine', 'sienna', 'ochre', 'viridian', 'teal', 'indigo', 'mauve', 'rose', 'ash'] as const;
 const MODES = ['light', 'dark'] as const;
 
 interface Failure {
@@ -46,19 +46,23 @@ function auditInPage(): Failure[] {
     const [x, y] = [lum(a), lum(b)];
     return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
   };
-  const background = (el: Element): RGBA | null => {
+  // The colours under a text: one, or two where the desk's gradient runs between them.
+  const backgrounds = (el: Element): RGBA[] => {
     const layers: RGBA[] = [];
+    let base: RGBA[] = [[255, 255, 255, 1]];
     for (let e: Element | null = el; e; e = e.parentElement) {
       const cs = getComputedStyle(e);
+      if (e === document.body) {
+        base = (cs.backgroundImage.match(/rgba?\([^)]+\)/g) ?? [cs.backgroundColor]).map(parse);
+        break;
+      }
       // Text on a picture or a gradient: this check cannot measure it.
-      if (cs.backgroundImage !== 'none' && !cs.backgroundImage.startsWith('linear-gradient(rgba(0, 0, 0, 0)')) return null;
+      if (cs.backgroundImage !== 'none' && !cs.backgroundImage.startsWith('linear-gradient(rgba(0, 0, 0, 0)')) return [];
       const c = parse(cs.backgroundColor);
       if (c[3] > 0) layers.push(c);
       if (c[3] >= 1) break;
     }
-    let bg: RGBA = [255, 255, 255, 1];
-    for (let i = layers.length - 1; i >= 0; i--) bg = over(layers[i], bg);
-    return bg;
+    return base.map((under) => layers.reduceRight((bg, layer) => over(layer, bg), under));
   };
   const visible = (el: Element) => {
     const r = el.getBoundingClientRect();
@@ -84,17 +88,18 @@ function auditInPage(): Failure[] {
     seen.add(el);
     if (el.closest('script, style, option, svg') || !visible(el) || inactive(el)) continue;
     const cs = getComputedStyle(el);
-    const bg = background(el);
-    if (!bg) continue;
+    const under = backgrounds(el);
+    if (!under.length) continue;
     let fg = parse(cs.color);
     let opacity = 1;
     for (let e: Element | null = el; e; e = e.parentElement) opacity *= Number(getComputedStyle(e).opacity);
     fg = [fg[0], fg[1], fg[2], fg[3] * opacity];
-    const shown = over(fg, bg);
+    const on = (c: RGBA) => ratio(over(fg, c), c);
+    const bg = under.reduce((a, b) => (on(b) < on(a) ? b : a));
     const size = parseFloat(cs.fontSize);
     const bold = Number(cs.fontWeight) >= 700;
     const need = size >= 24 || (bold && size >= 18.66) ? 3 : 4.5;
-    const r = ratio(shown, bg);
+    const r = on(bg);
     if (r < need - 0.01) {
       out.push({
         text: n.textContent.trim().slice(0, 40),

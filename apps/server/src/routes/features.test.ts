@@ -14,19 +14,23 @@ import { createVersionRoutes, isNewerVersion } from './version.js';
 import { createInitialFsrsFields, scheduleReview } from '../services/fsrs.js';
 import { csvTransferAdapter } from '../services/transfer/index.js';
 
-test('preferences support 5 themes, 6 sound packs, and legacy migrations', () => {
+test('preferences support 10 themes, 6 sound packs, and legacy migrations', () => {
   assert.equal(DEFAULT_USER_PREFERENCES.soundPack, 'off');
   assert.equal(DEFAULT_USER_PREFERENCES.textToSpeech, false);
   const migrated = userPreferencesSchema.parse({ theme: 'slate', sound: false });
-  assert.equal(migrated.theme, 'ocean');
+  assert.equal(migrated.theme, 'indigo');
   assert.equal(migrated.soundPack, 'off');
 
   const migratedSepia = userPreferencesSchema.parse({ theme: 'sepia', soundPack: 'chime' });
-  assert.equal(migratedSepia.theme, 'plum');
+  assert.equal(migratedSepia.theme, 'mauve');
   assert.equal(migratedSepia.soundPack, 'chime');
 
-  const full = userPreferencesSchema.parse({ theme: 'sage', soundPack: 'droplet' });
-  assert.equal(full.theme, 'sage');
+  const full = userPreferencesSchema.parse({ theme: 'viridian', soundPack: 'droplet' });
+  assert.equal(full.theme, 'viridian');
+  for (const [old, now] of [['paper', 'prism'], ['studio', 'ash'], ['sage', 'viridian'], ['ocean', 'indigo'], ['plum', 'mauve']]) {
+    assert.equal(userPreferencesSchema.parse({ theme: old }).theme, now);
+  }
+  assert.equal(userPreferencesSchema.safeParse({ theme: 'toString' }).success, false);
   assert.equal(full.soundPack, 'droplet');
 });
 

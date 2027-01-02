@@ -163,22 +163,22 @@ test('Stats: Stack Health says what the bar is, and "N due" stays on one line', 
 test('Settings: the theme picker shows swatches and works with arrows', { tag: '@once' }, async ({ page }) => {
   await page.goto('/settings');
   const group = page.getByRole('radiogroup', { name: 'Theme' });
-  await expect(group.getByRole('radio')).toHaveCount(5);
-  await expect(group.getByRole('radio', { name: 'Warm Paper' })).toHaveAttribute('aria-checked', 'true');
+  await expect(group.getByRole('radio')).toHaveCount(10);
+  await expect(group.getByRole('radio', { name: 'Prism' })).toHaveAttribute('aria-checked', 'true');
   // Each swatch is drawn with its own theme's colours.
-  const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundColor);
-  expect(await desk('sage')).not.toBe(await desk('ocean'));
+  const desk = (id: string) => group.locator(`[data-surface="${id}"]`).evaluate((el) => getComputedStyle(el).backgroundImage);
+  expect(await desk('viridian')).not.toBe(await desk('indigo'));
   try {
-    await group.getByRole('radio', { name: 'Sage Desk' }).click();
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'sage');
-    await expect(group.getByRole('radio', { name: 'Sage Desk' })).toHaveAttribute('aria-checked', 'true');
+    await group.getByRole('radio', { name: 'Viridian' }).click();
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'viridian');
+    await expect(group.getByRole('radio', { name: 'Viridian' })).toHaveAttribute('aria-checked', 'true');
     await page.keyboard.press('ArrowRight');
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'ocean');
-    await expect(group.getByRole('radio', { name: 'Ocean Blue' })).toBeFocused();
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'teal');
+    await expect(group.getByRole('radio', { name: 'Teal' })).toBeFocused();
   } finally {
     // Wait for the app's own saves first, so this one is the last.
     await page.waitForLoadState('networkidle');
-    await page.request.patch('/api/me/preferences', { data: { theme: 'paper' } });
+    await page.request.patch('/api/me/preferences', { data: { theme: 'prism' } });
   }
 });
 
@@ -651,21 +651,21 @@ test('Settings: dropdowns share one width, number fields fit their value, and a 
 
 test('Settings: the theme row scrolls sideways and opens with the chosen theme in view', { tag: '@once' }, async ({ page }) => {
   const prefs = async (theme: string) => expect((await page.request.patch('/api/me/preferences', { data: { theme } })).ok()).toBe(true);
-  await prefs('plum');
+  await prefs('ash');
   try {
     await page.setViewportSize({ width: 340, height: 740 });
     await page.goto('/settings');
-    const chosen = page.getByRole('radio', { name: 'Soft Plum' });
+    const chosen = page.getByRole('radio', { name: 'Ash' });
     await expect(chosen).toBeChecked();
     await expect(chosen).toBeInViewport({ ratio: 1 });
-    await expect(page.locator('html')).toHaveAttribute('data-surface', 'plum');
-    await expect(page.getByRole('radio', { name: 'Warm Paper' })).not.toBeInViewport({ ratio: 1 });
+    await expect(page.locator('html')).toHaveAttribute('data-surface', 'ash');
+    await expect(page.getByRole('radio', { name: 'Prism' })).not.toBeInViewport({ ratio: 1 });
     // The arrow keys go round, and bring the next theme into view.
     await chosen.press('ArrowRight');
-    await expect(page.getByRole('radio', { name: 'Warm Paper' })).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole('radio', { name: 'Prism' })).toBeInViewport({ ratio: 1 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
   } finally {
-    await prefs('paper');
+    await prefs('prism');
   }
 });
 
@@ -678,7 +678,7 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   const open = page.locator('select:open');
   await expect(intervals).toBeVisible();
   const was = (await intervals.getAttribute('class'))!;
-  for (const target of [intervals, ahead, page.getByRole('combobox', { name: 'Reduce Motion' }), page.getByRole('radio', { name: 'Ocean Blue' })]) {
+  for (const target of [intervals, ahead, page.getByRole('combobox', { name: 'Reduce Motion' }), page.getByRole('radio', { name: 'Indigo' })]) {
     await press(recall);
     await expect(open).toHaveCount(1);
     await press(target);
@@ -689,7 +689,7 @@ test('a tap outside an open dropdown or menu only closes it', async ({ page }, i
   await expect(recall).toHaveValue('flip');
   await expect(intervals).toHaveClass(was);
   await expect(ahead).not.toBeFocused();
-  await expect(page.locator('html')).toHaveAttribute('data-surface', 'paper');
+  await expect(page.locator('html')).toHaveAttribute('data-surface', 'prism');
   // The next tap acts as usual.
   await press(ahead);
   await expect(ahead).toBeFocused();

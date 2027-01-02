@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="en" data-surface="paper" data-theme="light">
+<html lang="en" data-surface="prism" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <meta name="theme-color" content="#ECE7DC" />
+    <meta name="theme-color" content="#F3F3F0" />
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-title" content="reverb" />
@@ -18,16 +18,23 @@
         var raw = localStorage.getItem('reverb.theme');
         if (raw) {
           var t = JSON.parse(raw);
-          var themes = ['paper', 'studio', 'sage', 'ocean', 'plum'];
+          // Themes of older versions (the same list is in packages/shared/src/constants.ts).
+          var old = { paper: 'prism', sepia: 'mauve', studio: 'ash', sage: 'viridian', ocean: 'indigo', slate: 'indigo', plum: 'mauve' };
           var apps = ['light', 'dark', 'system'];
           var desks = {
-            paper: { light: '#ECE7DC', dark: '#151311' },
-            studio: { light: '#F4F5F7', dark: '#0A0B0D' },
-            sage: { light: '#DFE6DD', dark: '#111814' },
-            ocean: { light: '#D2E0F2', dark: '#0A1526' },
-            plum: { light: '#ECDCE1', dark: '#1B1117' },
+            prism: { light: '#F3F3F0', dark: '#131416' },
+            carmine: { light: '#DDCBC4', dark: '#360F11' },
+            sienna: { light: '#E2CFBD', dark: '#2A1A10' },
+            ochre: { light: '#E1DAB8', dark: '#241F11' },
+            viridian: { light: '#C5D4C8', dark: '#03241C' },
+            teal: { light: '#BDD6D9', dark: '#00232A' },
+            indigo: { light: '#C5D1DD', dark: '#0D1B3A' },
+            mauve: { light: '#D0CCD4', dark: '#27162E' },
+            rose: { light: '#E2CDD3', dark: '#35111F' },
+            ash: { light: '#D4D2D0', dark: '#1F1E1D' },
           };
-          var surf = t && themes.indexOf(t.theme) !== -1 ? t.theme : 'paper';
+          var theme = t && (old[t.theme] || t.theme);
+          var surf = desks[theme] ? theme : 'prism';
           document.documentElement.dataset.surface = surf;
           var resolved = 'light';
           if (t && apps.indexOf(t.appearance) !== -1) {

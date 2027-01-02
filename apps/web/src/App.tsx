@@ -9,6 +9,7 @@ import {
   isOneOf,
   REDUCED_MOTIONS,
   THEME_IDS,
+  currentThemeId,
   type UserPreferences,
 } from '@reverb/shared';
 import {
@@ -116,9 +117,10 @@ function loadCachedPreferences(): UserPreferences {
     const raw = localStorage.getItem('reverb.theme');
     if (raw) {
       const parsed = JSON.parse(raw) as Record<string, unknown>;
+      const theme = currentThemeId(parsed.theme);
       return {
         ...DEFAULT_USER_PREFERENCES,
-        ...(isOneOf(THEME_IDS, parsed.theme) ? { theme: parsed.theme } : {}),
+        ...(isOneOf(THEME_IDS, theme) ? { theme } : {}),
         ...(isOneOf(APPEARANCES, parsed.appearance) ? { appearance: parsed.appearance } : {}),
         ...(isOneOf(REDUCED_MOTIONS, parsed.reducedMotion) ? { reducedMotion: parsed.reducedMotion } : {}),
       };

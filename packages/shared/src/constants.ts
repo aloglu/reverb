@@ -1,5 +1,11 @@
-export const THEME_IDS = ['paper', 'studio', 'sage', 'ocean', 'plum'] as const;
+export const THEME_IDS = ['prism', 'carmine', 'sienna', 'ochre', 'viridian', 'teal', 'indigo', 'mauve', 'rose', 'ash'] as const;
 export type ThemeId = (typeof THEME_IDS)[number];
+
+/** Themes of older versions, each with the one that took its place. index.html has the same list. */
+const OLD_THEMES: Record<string, ThemeId> = { paper: 'prism', sepia: 'mauve', studio: 'ash', sage: 'viridian', ocean: 'indigo', slate: 'indigo', plum: 'mauve' };
+export function currentThemeId(theme: unknown): unknown {
+  return typeof theme === 'string' && Object.hasOwn(OLD_THEMES, theme) ? OLD_THEMES[theme] : theme;
+}
 
 export const APPEARANCES = ['light', 'dark', 'system'] as const;
 export type Appearance = (typeof APPEARANCES)[number];
@@ -45,7 +51,7 @@ export interface UserPreferences {
 }
 
 export const DEFAULT_USER_PREFERENCES: UserPreferences = {
-  theme: 'paper',
+  theme: 'prism',
   appearance: 'light',
   sound: false,
   soundPack: 'off',

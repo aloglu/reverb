@@ -10,6 +10,7 @@ import {
   SOUND_PACKS,
   STUDY_MODES,
   THEME_IDS,
+  currentThemeId,
   type PresetOptions,
   type UserPreferences,
 } from './constants.js';
@@ -83,8 +84,7 @@ export const userPreferencesSchema = z.preprocess((raw) => {
     if (!('soundPack' in obj) && 'sound' in obj) {
       obj.soundPack = obj.sound === false ? 'off' : 'paper';
     }
-    if (obj.theme === 'slate') obj.theme = 'ocean';
-    if (obj.theme === 'sepia') obj.theme = 'plum';
+    if ('theme' in obj) obj.theme = currentThemeId(obj.theme);
     return obj;
   }
   return raw;

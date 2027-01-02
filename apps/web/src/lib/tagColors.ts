@@ -7,7 +7,7 @@ export interface TagColorPreset {
 }
 
 const colors = {
-  accent: { label: 'Terracotta', css: 'var(--accent)' },
+  accent: { label: 'Theme', css: 'var(--accent)' },
   easy: { label: 'Cobalt', css: 'var(--c-easy)' },
   good: { label: 'Sage', css: 'var(--c-good)' },
   hard: { label: 'Amber', css: 'var(--c-hard)' },

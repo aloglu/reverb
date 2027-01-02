@@ -3,11 +3,16 @@ import type { Appearance, ThemeId } from '@reverb/shared';
 import { useMediaQuery } from '../lib/useMediaQuery';
 
 const THEMES: { id: ThemeId; name: string }[] = [
-  { id: 'paper', name: 'Warm Paper' },
-  { id: 'studio', name: 'Crisp Studio' },
-  { id: 'sage', name: 'Sage Desk' },
-  { id: 'ocean', name: 'Ocean Blue' },
-  { id: 'plum', name: 'Soft Plum' },
+  { id: 'prism', name: 'Prism' },
+  { id: 'carmine', name: 'Carmine' },
+  { id: 'sienna', name: 'Sienna' },
+  { id: 'ochre', name: 'Ochre' },
+  { id: 'viridian', name: 'Viridian' },
+  { id: 'teal', name: 'Teal' },
+  { id: 'indigo', name: 'Indigo' },
+  { id: 'mauve', name: 'Mauve' },
+  { id: 'rose', name: 'Rose' },
+  { id: 'ash', name: 'Ash' },
 ];
 
 interface ThemePickerProps {
